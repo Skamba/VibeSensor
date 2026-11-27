@@ -29,7 +29,7 @@ def group_findings_by_source(
 
     Wheel/tire findings at distinct ``strongest_location`` values are kept
     in separate groups so that multi-corner faults surface independently.
-    Other sources group by ``source_normalized`` only.
+    Other sources group by ``suspected_source`` only.
 
     Collects unique order labels from all members of a source group
     and attaches them as signatures on the representative Finding.
@@ -40,10 +40,10 @@ def group_findings_by_source(
     groups: dict[str, list[Finding]] = defaultdict(list)
     for f in findings:
         loc_norm = (f.strongest_location or "").strip().lower()
-        if f.source_normalized == VibrationSource.WHEEL_TIRE and loc_norm:
-            key = f"{f.source_normalized}::{loc_norm}"
+        if f.suspected_source is VibrationSource.WHEEL_TIRE and loc_norm:
+            key = f"{f.suspected_source}::{loc_norm}"
         else:
-            key = f.source_normalized
+            key = str(f.suspected_source)
         groups[key].append(f)
 
     grouped: list[tuple[float, Finding]] = []

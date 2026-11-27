@@ -29,7 +29,7 @@ def _finding(
 ) -> Finding:
     return Finding(
         finding_id=finding_id,
-        suspected_source=source,
+        suspected_source=VibrationSource(source),
         confidence=confidence,
         strongest_location=location,
     )
@@ -235,11 +235,6 @@ class TestImpossibleFindingStates:
     def test_ranking_score_inf_raises(self) -> None:
         with pytest.raises(ValueError, match="ranking_score must be finite"):
             Finding(finding_id="F001", ranking_score=float("inf"))
-
-    def test_unknown_source_string_coerced_to_unknown(self) -> None:
-        """An unrecognised source string is auto-coerced to VibrationSource.UNKNOWN."""
-        f = Finding(finding_id="F001", suspected_source="banana_motor")
-        assert f.suspected_source is VibrationSource.UNKNOWN
 
     def test_kind_auto_derived_reference(self) -> None:
         """REF_ prefix → FindingKind.REFERENCE."""

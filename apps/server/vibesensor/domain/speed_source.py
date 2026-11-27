@@ -38,8 +38,6 @@ class SpeedSource:
     manual_speed_kmh: float | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.kind, SpeedSourceKind):
-            object.__setattr__(self, "kind", SpeedSourceKind(self.kind))
         if self.kind is SpeedSourceKind.MANUAL:
             if self.manual_speed_kmh is None:
                 raise ValueError("SpeedSource with kind=MANUAL requires a manual_speed_kmh value")

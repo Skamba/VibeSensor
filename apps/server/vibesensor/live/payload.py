@@ -99,8 +99,6 @@ def build_multi_spectrum_payload(
         if buf is None or not buf.latest_spectrum:
             continue
         client_freq = buf.latest_spectrum["x"]["freq"]
-        if not isinstance(client_freq, np.ndarray):
-            client_freq = np.array(client_freq, dtype=np.float32)
         if shared_freq is None:
             shared_freq = client_freq
         elif client_freq is not shared_freq and (

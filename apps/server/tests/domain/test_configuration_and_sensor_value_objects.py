@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from vibesensor.domain.diagnostic_case import DiagnosticCase
 from vibesensor.domain.finding import Finding
+from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.run_capture import ConfigurationSnapshot, RunCapture
 from vibesensor.domain.sensor import Sensor, SensorPlacement
 from vibesensor.domain.test_run import TestRun
@@ -93,7 +94,7 @@ class TestConfigurationSnapshot:
 
         from vibesensor.domain.run_capture import RunSetup
 
-        finding = Finding(suspected_source="wheel/tire", confidence=0.8)
+        finding = Finding(suspected_source=VibrationSource.WHEEL_TIRE, confidence=0.8)
         case = DiagnosticCase(case_id="case-snap")
         case = case.add_run(
             TestRun(

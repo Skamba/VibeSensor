@@ -138,7 +138,14 @@ follow_imports = "normal"
 # Every strict check, including no_implicit_reexport: import each name from the
 # module that defines it.
 strict = true
+warn_unreachable = true
 show_error_codes = true
+
+[[tool.mypy.overrides]]
+# _granian_loop branches on sys.platform; mypy checks the Linux branch only and
+# would call the other platforms' return unreachable.
+module = "vibesensor.app.serve"
+warn_unreachable = false
 
 [tool.importlinter]
 # Package dependency rules, enforced by `lint-imports` in `make lint` and CI.

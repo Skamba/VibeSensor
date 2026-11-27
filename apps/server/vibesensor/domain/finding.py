@@ -115,14 +115,6 @@ class Finding:
 
     def __post_init__(self) -> None:
         """Auto-derive ``kind`` and validate invariants."""
-        # Coerce str → VibrationSource for convenience (tests, direct construction).
-        src = self.suspected_source
-        if not isinstance(src, VibrationSource):
-            normed = str(src).strip().lower()
-            try:
-                object.__setattr__(self, "suspected_source", VibrationSource(normed))
-            except ValueError:
-                object.__setattr__(self, "suspected_source", VibrationSource.UNKNOWN)
         if self.kind is None:
             object.__setattr__(
                 self,
@@ -198,11 +190,6 @@ class Finding:
     @property
     def is_diagnostic(self) -> bool:
         return self.kind is FindingKind.DIAGNOSTIC
-
-    @property
-    def source_normalized(self) -> str:
-        """Lower-cased, stripped suspected source for comparison."""
-        return self.suspected_source.strip().lower()
 
     @property
     def signature_labels(self) -> tuple[str, ...]:

@@ -87,13 +87,17 @@ def switch_current(root: Path, slot: str) -> None:
 
 def read_pending(root: Path) -> PendingBoot | None:
     try:
-        data = json.loads((root / PENDING_FILE).read_text(encoding="utf-8"))
-        pending = PendingBoot(**data)
+        data: object = json.loads((root / PENDING_FILE).read_text(encoding="utf-8"))
+        # The file is ours, but a torn or hand-edited one must not pass for a pending boot.
+        if not (
+            isinstance(data, dict)
+            and isinstance(data.get("candidate"), str)
+            and isinstance(data.get("previous"), str)
+        ):
+            return None
+        return PendingBoot(**data)
     except (OSError, ValueError, TypeError):
         return None
-    if not (isinstance(pending.candidate, str) and isinstance(pending.previous, str)):
-        return None
-    return pending
 
 
 def revert(root: Path, pending: PendingBoot, reason: str) -> None:

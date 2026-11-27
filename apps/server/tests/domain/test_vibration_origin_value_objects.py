@@ -18,7 +18,7 @@ def test_from_analysis_inputs_preserves_typed_contract() -> None:
         alternative_locations=["front_right"],
     )
     origin = VibrationOrigin.from_analysis_inputs(
-        suspected_source=Finding(suspected_source="wheel/tire").suspected_source,
+        suspected_source=Finding(suspected_source=VibrationSource.WHEEL_TIRE).suspected_source,
         hotspot=hotspot,
         dominance_ratio=1.05,
         speed_band="80-90 km/h",
@@ -56,7 +56,7 @@ def test_vibration_origin_from_payload_uses_boundary_decode() -> None:
 def test_origin_payload_from_finding_projects_canonical_boundary_shape() -> None:
     finding = Finding(
         finding_id="F001",
-        suspected_source="wheel/tire",
+        suspected_source=VibrationSource.WHEEL_TIRE,
         strongest_location="front_left",
         strongest_speed_band="80-90 km/h",
         dominance_ratio=1.05,
@@ -68,7 +68,7 @@ def test_origin_payload_from_finding_projects_canonical_boundary_shape() -> None
             dominance_ratio=1.05,
         ),
         origin=VibrationOrigin.from_analysis_inputs(
-            suspected_source=Finding(suspected_source="wheel/tire").suspected_source,
+            suspected_source=Finding(suspected_source=VibrationSource.WHEEL_TIRE).suspected_source,
             hotspot=LocationHotspot.from_analysis_inputs(
                 strongest_location="front_left",
                 ambiguous=True,
@@ -95,7 +95,7 @@ def test_origin_payload_from_finding_projects_canonical_boundary_shape() -> None
 
 
 def test_origin_payload_from_finding_returns_empty_when_no_origin() -> None:
-    finding = Finding(finding_id="F002", suspected_source="unknown")
+    finding = Finding(finding_id="F002", suspected_source=VibrationSource.UNKNOWN)
     payload = origin_payload_from_finding(finding)
     assert payload == {}
 
@@ -109,7 +109,7 @@ def test_from_finding_returns_existing_origin() -> None:
     )
     finding = Finding(
         finding_id="F001",
-        suspected_source="wheel/tire",
+        suspected_source=VibrationSource.WHEEL_TIRE,
         origin=existing_origin,
     )
 
@@ -125,7 +125,7 @@ def test_from_finding_constructs_from_location_hotspot() -> None:
     )
     finding = Finding(
         finding_id="F002",
-        suspected_source="wheel/tire",
+        suspected_source=VibrationSource.WHEEL_TIRE,
         strongest_speed_band="80-90 km/h",
         dominance_ratio=1.3,
         location=hotspot,
@@ -143,7 +143,7 @@ def test_from_finding_constructs_from_location_hotspot() -> None:
 def test_from_finding_constructs_from_strongest_location() -> None:
     finding = Finding(
         finding_id="F003",
-        suspected_source="engine",
+        suspected_source=VibrationSource.ENGINE,
         strongest_location="rear",
         strongest_speed_band="60-70 km/h",
         dominance_ratio=0.9,
@@ -158,7 +158,7 @@ def test_from_finding_constructs_from_strongest_location() -> None:
 
 
 def test_from_finding_returns_none_when_no_data() -> None:
-    finding = Finding(finding_id="F004", suspected_source="unknown")
+    finding = Finding(finding_id="F004", suspected_source=VibrationSource.UNKNOWN)
     assert VibrationOrigin.from_finding(finding) is None
 
 

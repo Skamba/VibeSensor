@@ -26,7 +26,7 @@ def make_finding(
     """Build a minimal domain ``Finding`` with sensible defaults."""
     base = Finding(
         finding_id=finding_id,
-        suspected_source=suspected_source,
+        suspected_source=VibrationSource(suspected_source),
         confidence=confidence,
         severity=severity,
         ranking_score=ranking_score,

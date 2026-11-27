@@ -7,6 +7,7 @@ from test_support.findings import make_finding_payload
 
 from vibesensor.analysis.top_cause_selection import group_findings_by_source, select_top_causes
 from vibesensor.domain.finding import Finding
+from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.summary.finding_fields import finding_from_payload
 
 
@@ -137,7 +138,7 @@ class TestSelectTopCauses:
         if expected_first_signatures is not None:
             assert domain_findings[0].signature_labels == expected_first_signatures
             assert domain_findings[0].confidence == pytest.approx(0.90)
-            assert domain_findings[0].source_normalized == "wheel/tire"
+            assert domain_findings[0].suspected_source is VibrationSource.WHEEL_TIRE
 
 
 def test_group_findings_by_source_keeps_tied_wheel_locations_separate_in_input_order() -> None:

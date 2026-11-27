@@ -11,6 +11,7 @@ from vibesensor.analysis.summary_payload import analysis_result_to_summary
 from vibesensor.domain.diagnostic_case import DiagnosticCase
 from vibesensor.domain.driving_segment import DrivingPhase, DrivingPhaseInterval, DrivingSegment
 from vibesensor.domain.finding import Finding
+from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.run_capture import RunCapture, RunSetup
 from vibesensor.domain.sensor import Sensor
 from vibesensor.domain.test_run import TestRun
@@ -30,7 +31,7 @@ def _make_test_run_finding(
 ) -> Finding:
     return Finding(
         finding_id=finding_id,
-        suspected_source=suspected_source,
+        suspected_source=VibrationSource(suspected_source),
         confidence=confidence,
         strongest_location=strongest_location,
     )
@@ -55,7 +56,10 @@ class TestTestRunQueries:
         diag = _make_test_run_finding("F003", strongest_location="Left Front")
         ref = _make_test_run_finding("REF_SPEED", suspected_source="unknown", confidence=1.0)
         info = Finding(
-            finding_id="F002", confidence=0.10, severity="info", suspected_source="unknown"
+            finding_id="F002",
+            confidence=0.10,
+            severity="info",
+            suspected_source=VibrationSource.UNKNOWN,
         )
 
         result = _make_test_run(findings=(ref, first, diag, info), top_causes=(diag,))

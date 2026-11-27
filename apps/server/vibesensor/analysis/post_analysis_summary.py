@@ -114,10 +114,7 @@ def build_post_analysis_summary(run: PostAnalysisRunInput) -> PersistedAnalysis:
         state: str,
         explanation: str,
     ) -> None:
-        run_suitability = summary_payload.get("run_suitability")
-        if run_suitability is None:
-            run_suitability = []
-            summary_payload["run_suitability"] = run_suitability
+        run_suitability = summary_payload["run_suitability"]
         warning_payload: RunSuitabilityCheck = {
             "check_key": check_key,
             "state": state,

@@ -4,7 +4,7 @@ import pytest
 
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_evidence import FindingEvidence
-from vibesensor.domain.finding_types import ConfidenceLevel
+from vibesensor.domain.finding_types import ConfidenceLevel, VibrationSource
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.summary.finding_fields import finding_from_payload
 
@@ -23,7 +23,7 @@ class TestFindingDomainObject:
             pytest.param(
                 Finding(
                     finding_id="F001",
-                    suspected_source="wheel/tire",
+                    suspected_source=VibrationSource.WHEEL_TIRE,
                     confidence=0.85,
                     severity="high",
                 ),
@@ -58,10 +58,6 @@ class TestFindingDomainObject:
         assert finding.is_diagnostic is expected_is_diagnostic
         assert finding.is_reference is expected_is_reference
         assert finding.is_informational is expected_is_info
-
-    def test_source_normalized(self) -> None:
-        finding = Finding(suspected_source=" Wheel/Tire ")
-        assert finding.source_normalized == "wheel/tire"
 
     def test_ref_prefix_override_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
         payload: dict[str, object] = {
@@ -122,7 +118,7 @@ class TestFindingComposition:
         evidence = FindingEvidence(match_rate=0.9, snr_db=15.0)
         finding = Finding(
             finding_id="F001",
-            suspected_source="wheel/tire",
+            suspected_source=VibrationSource.WHEEL_TIRE,
             confidence=0.85,
             evidence=evidence,
         )
@@ -137,7 +133,7 @@ class TestFindingComposition:
         )
         finding = Finding(
             finding_id="F001",
-            suspected_source="wheel/tire",
+            suspected_source=VibrationSource.WHEEL_TIRE,
             confidence=0.85,
             location=location,
         )
@@ -246,22 +242,24 @@ class TestFindingEnrichments:
         ("finding", "expected"),
         [
             pytest.param(
-                Finding(suspected_source="wheel/tire"),
+                Finding(suspected_source=VibrationSource.WHEEL_TIRE),
                 True,
                 id="known-source",
             ),
             pytest.param(
-                Finding(suspected_source="unknown"),
+                Finding(suspected_source=VibrationSource.UNKNOWN),
                 False,
                 id="placeholder-no-location",
             ),
             pytest.param(
-                Finding(suspected_source="unknown", strongest_location="front_left_wheel"),
+                Finding(
+                    suspected_source=VibrationSource.UNKNOWN, strongest_location="front_left_wheel"
+                ),
                 True,
                 id="placeholder-with-location",
             ),
             pytest.param(
-                Finding(suspected_source="unknown_resonance"),
+                Finding(suspected_source=VibrationSource.UNKNOWN_RESONANCE),
                 False,
                 id="unknown-resonance",
             ),
@@ -327,7 +325,9 @@ class TestFindingEnrichments:
         assert finding.phase_adjusted_score == expected
 
     def test_with_id(self) -> None:
-        finding = Finding(finding_id="F001", suspected_source="engine", confidence=0.7)
+        finding = Finding(
+            finding_id="F001", suspected_source=VibrationSource.ENGINE, confidence=0.7
+        )
         renamed = finding.with_id("F002")
         assert renamed.finding_id == "F002"
         assert renamed.suspected_source == "engine"

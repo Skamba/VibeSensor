@@ -180,7 +180,7 @@ def _split_multi_location_findings(
     """
     result: list[tuple[float, DomainFinding]] = list(findings)
     for score, finding in findings:
-        if finding.source_normalized != VibrationSource.WHEEL_TIRE:
+        if finding.suspected_source is not VibrationSource.WHEEL_TIRE:
             continue
         hotspot = finding.location
         if hotspot is None:

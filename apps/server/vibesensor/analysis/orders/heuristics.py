@@ -120,7 +120,7 @@ def suppress_engine_aliases(
     wheels = [
         (score, finding)
         for score, finding in findings
-        if finding.source_normalized in _WHEEL_ORDER_SOURCES
+        if finding.suspected_source in _WHEEL_ORDER_SOURCES
     ]
     best_wheel_conf = max((finding.effective_confidence for _, finding in wheels), default=0.0)
     best_wheel_ranking = max((score for score, _ in wheels), default=0.0)
@@ -128,7 +128,7 @@ def suppress_engine_aliases(
     if best_wheel_conf > 0:
         settings = ORDER_HEURISTIC_SETTINGS
         for index, (ranking_score, finding) in enumerate(findings):
-            if finding.source_normalized != VibrationSource.ENGINE:
+            if finding.suspected_source is not VibrationSource.ENGINE:
                 continue
             wheel_harmonic = finding.finding_key in wheel_locked_engine_keys and any(
                 _level_at_wheel_corner_db(wheel, finding) >= settings.wheel_locked_alias_margin_db

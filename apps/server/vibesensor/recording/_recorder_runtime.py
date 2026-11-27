@@ -85,12 +85,6 @@ def flush_active_run_tick(
         timestamp_utc=timestamp_utc,
         run_start_mono_s=live_start_mono_s,
     )
-    if not isinstance(live_rows, list):
-        logger.warning(
-            "Metrics logger sample builder returned %s instead of list; dropping tick.",
-            type(live_rows).__name__,
-        )
-        live_rows = []
     speeds = [row.speed_kmh for row in live_rows if row.speed_kmh is not None]
     if speeds:
         # Rows of one tick share a timestamp; their mean speed stands for it, as

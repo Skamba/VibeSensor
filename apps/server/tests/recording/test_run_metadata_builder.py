@@ -130,7 +130,7 @@ class TestFirmwareVersionForRun:
     def test_blank_and_missing_versions_are_ignored(self) -> None:
         def _get(cid: str) -> MagicMock:
             record = MagicMock(spec=ClientRecord)
-            record.firmware_version = {"c1": " ", "c2": None}.get(cid)
+            record.firmware_version = {"c1": " ", "c2": ""}[cid]
             return record
 
         reg = create_autospec(ClientRegistry, instance=True)

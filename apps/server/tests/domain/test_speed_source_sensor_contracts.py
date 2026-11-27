@@ -46,12 +46,7 @@ def test_speed_source_manual_contract_rejects_missing_or_non_positive_speed(
     manual_speed_kmh: float | None,
 ) -> None:
     with pytest.raises(ValueError, match="manual_speed_kmh"):
-        SpeedSource(kind="manual", manual_speed_kmh=manual_speed_kmh)
-
-
-def test_speed_source_rejects_unknown_kind() -> None:
-    with pytest.raises(ValueError):
-        SpeedSource(kind="satnav")
+        SpeedSource(kind=SpeedSourceKind.MANUAL, manual_speed_kmh=manual_speed_kmh)
 
 
 @pytest.mark.parametrize(

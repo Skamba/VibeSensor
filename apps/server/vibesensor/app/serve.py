@@ -42,10 +42,9 @@ _BIND_ERROR_NUMBERS: frozenset[int] = frozenset({errno.EACCES, errno.EADDRINUSE,
 def _granian_loop() -> Loops:
     """Return the canonical Granian loop implementation for this platform."""
     if sys.platform.startswith("linux"):
-        import uvloop
+        # A missing uvloop fails here, at startup, not inside Granian's worker.
+        import uvloop  # noqa: F401
 
-        if not callable(getattr(uvloop, "new_event_loop", None)):
-            raise RuntimeError("uvloop is unavailable for Granian startup")
         return Loops.uvloop
     return Loops.asyncio
 

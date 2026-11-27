@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
@@ -14,8 +15,8 @@ __all__ = ["DrivingPhaseSummary"]
 class DrivingPhaseSummary:
     """Typed internal phase-summary snapshot for reconstruction support."""
 
-    phase_counts: dict[str, int] = field(default_factory=dict)
-    phase_pcts: dict[str, float] = field(default_factory=dict)
+    phase_counts: Mapping[str, int] = field(default_factory=dict)
+    phase_pcts: Mapping[str, float] = field(default_factory=dict)
     total_samples: int = 0
     segment_count: int = 0
     has_cruise: bool = False
