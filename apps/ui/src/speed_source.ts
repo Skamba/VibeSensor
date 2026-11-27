@@ -14,10 +14,6 @@ export type SpeedReadoutLabelKey =
   | "speed.obd2"
   | "speed.fallback";
 
-function isManualLikeSpeedSource(source: string | null | undefined): boolean {
-  return source === "manual" || source === "fallback_manual";
-}
-
 /** The source the server reports in use, else the live runtime, else the setting. */
 export function resolveEffectiveSpeedSource(
   settings: SpeedSourceSnapshot,
@@ -25,15 +21,6 @@ export function resolveEffectiveSpeedSource(
 ): string | null {
   return (
     settings.resolvedSpeedSource || runtimeSpeedSource || settings.speedSource
-  );
-}
-
-export function isManualEffectiveSpeedSource(
-  settings: SpeedSourceSnapshot,
-  runtimeSpeedSource?: string | null,
-): boolean {
-  return isManualLikeSpeedSource(
-    resolveEffectiveSpeedSource(settings, runtimeSpeedSource),
   );
 }
 

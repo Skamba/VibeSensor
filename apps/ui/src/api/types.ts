@@ -39,9 +39,6 @@ export type HistoryInsightsResult =
   | HistoryInsightsAnalyzingPayload;
 export type HistoryListPayload = Schema<"HistoryListResponse">;
 export type HistoryRunPayload = Schema<"HistoryRunResponse">;
-export type HistoryRunAnalysisPayload = NonNullable<
-  HistoryRunPayload["analysis"]
->;
 export type LanguagePayload = Schema<"LanguageResponse">;
 export type LocationOption = Schema<"LocationOptionResponse">;
 export type LoggingStatusPayload = Schema<"RecordingStatusResponse">;

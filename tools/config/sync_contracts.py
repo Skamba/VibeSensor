@@ -50,7 +50,6 @@ _WS_ALIASES = {
     "WsSpectrumSeries": "SpectrumSeriesPayload",
     "WsSpectraPayload": "SpectraPayload",
     "WsRotationalSpeedValue": "RotationalSpeedValuePayload",
-    "WsOrderBand": "OrderBandPayload",
     "WsRotationalSpeeds": "RotationalSpeedsPayload",
     "WsClientInfo": "ClientApiRow",
     "LiveWsPayload": "LiveWsPayload",

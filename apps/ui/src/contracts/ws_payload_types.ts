@@ -87,7 +87,6 @@ export type StrengthMetricsPayload = WsSchema<"VibrationStrengthMetrics">;
 export type WsSpectrumSeries = WsSchema<"SpectrumSeriesPayload">;
 export type WsSpectraPayload = WsSchema<"SpectraPayload">;
 export type WsRotationalSpeedValue = WsSchema<"RotationalSpeedValuePayload">;
-export type WsOrderBand = WsSchema<"OrderBandPayload">;
 export type WsRotationalSpeeds = WsSchema<"RotationalSpeedsPayload">;
 export type WsClientInfo = WsSchema<"ClientApiRow">;
 export type LiveWsPayload = WsSchema<"LiveWsPayload">;

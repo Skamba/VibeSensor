@@ -24,7 +24,6 @@ import {
   fallbackReasonKey,
   gpsFixWaitS,
   gpsReceiverMissing,
-  isManualEffectiveSpeedSource,
   resolveEffectiveSpeedSource,
   type SpeedSourceSnapshot,
 } from "../src/speed_source";
@@ -55,7 +54,6 @@ describe("effective speed source", () => {
       {
         label: string;
         effective: string | null;
-        manual: boolean;
       },
     ]
   >([
@@ -69,13 +67,12 @@ describe("effective speed source", () => {
       {
         label: "speed.fallback",
         effective: "fallback_manual",
-        manual: true,
       },
     ],
     [
       "gps stays selected when gps is resolved",
       { speedSource: "gps", manualSpeedKph: 80, resolvedSpeedSource: "gps" },
-      { label: "speed.gps", effective: "gps", manual: false },
+      { label: "speed.gps", effective: "gps" },
     ],
     [
       "a manual setting shows before live status arrives",
@@ -83,13 +80,12 @@ describe("effective speed source", () => {
       {
         label: "speed.override",
         effective: "manual",
-        manual: true,
       },
     ],
     [
       "unavailable gps does not invent manual mode",
       { speedSource: "gps", manualSpeedKph: null, resolvedSpeedSource: "none" },
-      { label: "speed.gps", effective: "none", manual: false },
+      { label: "speed.gps", effective: "none" },
     ],
     [
       "a resolved OBD-II source reads as OBD",
@@ -98,12 +94,11 @@ describe("effective speed source", () => {
         manualSpeedKph: null,
         resolvedSpeedSource: "obd2",
       },
-      { label: "speed.obd2", effective: "obd2", manual: false },
+      { label: "speed.obd2", effective: "obd2" },
     ],
   ])("%s", (_name, settings, expected) => {
     expect(deriveSpeedReadoutLabelKey(settings)).toBe(expected.label);
     expect(resolveEffectiveSpeedSource(settings)).toBe(expected.effective);
-    expect(isManualEffectiveSpeedSource(settings)).toBe(expected.manual);
   });
 
   test("the live runtime source applies until the server resolves one", () => {
@@ -114,9 +109,6 @@ describe("effective speed source", () => {
     };
     expect(deriveSpeedReadoutLabelKey(settings, "fallback_manual")).toBe(
       "speed.fallback",
-    );
-    expect(isManualEffectiveSpeedSource(settings, "fallback_manual")).toBe(
-      true,
     );
     expect(
       deriveSpeedReadoutLabelKey(
