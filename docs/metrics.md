@@ -585,20 +585,6 @@ schema. This section lists only metric fields, not the full persistence schema.
 | `strength_peak_amp_g` | float | Peak amplitude used to compute dB strength |
 | `strength_floor_amp_g` | float | Noise-floor amplitude used to compute dB strength |
 
-### Removed fields (previously present, now deleted)
-
-The following fields were removed to eliminate ambiguity. They are no longer written or read:
-
-- `vib_mag_rms_g` — removed; was RMS of 3-axis combined magnitude
-- `vib_mag_p2p_g` — removed; was peak-to-peak of 3-axis combined magnitude
-- `noise_floor_amp_p20_g` — removed; internal intermediate, use `vibration_strength_db`
-- `strength_floor_amp_g` — removed; internal intermediate
-- `strength_peak_band_rms_amp_g` — removed; use `top_peaks[0].amp`
-- `strength_db` — renamed to `vibration_strength_db`
-- `combined_spectrum_db_above_floor` — removed from API/WebSocket; use `combined_spectrum_amp_g`
-- `severity_db` — renamed to `vibration_strength_db` in live event payloads
-- `top_strength_peaks` — renamed to `top_peaks`
-
 ## The live view and the report
 
 The live view shows the same numbers the report gives, on the same scales,
@@ -685,7 +671,7 @@ once a second.
 
 ## WebSocket / API Payloads
 
-The `spectrum_payload` endpoint includes:
+Each sensor's spectrum in the live WebSocket payload (`build_spectrum_payload`) includes:
 
 ```json
 {

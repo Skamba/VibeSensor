@@ -44,7 +44,7 @@ file.pdf]` (`vibesensor.cli.report`) renders the same report from a stored run.
 |---|---|
 | `report/view_model.py` | Pure translation of the stored analysis + `RunMetadata` into a `ReportView`: every localized string, number format (decimal comma in Dutch), and chart series the PDF draws. Never re-derives the verdict, level, order labels, amplitudes, or zones. |
 | `report/run_quality.py` | Wording of each suitability check (plain sentence plus its specifics) and which run warnings a failing check already states. The quality page and the History run detail's warning banners both use it, so they say the same thing, with speeds in the user's speed unit setting (History reloads an open run when the unit changes). |
-| `report/pdf.py` | ReportLab canvas renderer with built-in Helvetica: one function per page (`_owner_page`, `_mechanic_page`, `_quality_page`), the car diagram, and the spectrum and amplitude-vs-speed charts. Layout only. |
+| `report/pdf.py` | ReportLab canvas renderer with built-in Helvetica: one function per page (`_owner_page`, `_mechanic_page`, and `_quality_section` on the data-quality page), the car diagram, and the spectrum and amplitude-vs-speed charts. Layout only. |
 | `report/service.py` | `HistoryReportService`: loads the run, picks the language, reads the user's time zone and speed unit settings, caches PDFs per language, zone and unit, and calls the injected renderer (composition imports ReportLab lazily on first use). |
 | `report/cache.py` | LRU PDF cache with per-key build coordination. |
 | `report/i18n.py` | `tr()` lookup in `data/report_i18n.json` (English and Dutch), `normalize_lang()`, and `resolve_i18n()` for language-neutral refs in summary warnings and suitability checks. |
