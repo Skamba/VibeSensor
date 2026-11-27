@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 
 from vibesensor.dsp.vibration_strength import (
-    _combined_spectrum_amp_g_array,
     _noise_floor_amp_p20_g_aligned,
     combined_spectrum_amp_g,
+    combined_spectrum_amp_g_array,
     compute_vibration_strength_db,
     compute_vibration_strength_rows,
     median,
@@ -61,7 +61,7 @@ class TestPercentile:
 
 class TestCombinedSpectrumAmpG:
     def test_internal_helper_returns_ndarray(self) -> None:
-        result = _combined_spectrum_amp_g_array(
+        result = combined_spectrum_amp_g_array(
             axis_spectra_amp_g=[[3.0], [4.0], [0.0]],
         )
         assert isinstance(result, np.ndarray)

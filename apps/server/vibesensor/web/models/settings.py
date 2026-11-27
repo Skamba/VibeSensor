@@ -9,10 +9,10 @@ from pydantic import BaseModel, Field
 from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.settings.settings_types import LanguageCode, SpeedUnitCode
 from vibesensor.speed.speed_source_config import ResolvedSpeedSource
-from vibesensor.web.models.base import _FrozenBase
+from vibesensor.web.models.base import FrozenBase
 
 
-class AnalysisSettingsRequest(_FrozenBase):
+class AnalysisSettingsRequest(FrozenBase):
     """Request body for updating vehicle analysis settings (tire geometry, gear ratios, etc.)."""
 
     tire_width_mm: float | None = Field(default=None, gt=0)
@@ -34,25 +34,25 @@ class AnalysisSettingsRequest(_FrozenBase):
     tire_deflection_factor: float | None = Field(default=None, ge=0.85, le=1.0)
 
 
-class LanguageRequest(_FrozenBase):
+class LanguageRequest(FrozenBase):
     """Request body for changing the UI language."""
 
     language: LanguageCode
 
 
-class SpeedUnitRequest(_FrozenBase):
+class SpeedUnitRequest(FrozenBase):
     """Request body for changing the displayed speed unit."""
 
     speed_unit: SpeedUnitCode
 
 
-class ActiveCarRequest(_FrozenBase):
+class ActiveCarRequest(FrozenBase):
     """Request body for selecting the active car profile."""
 
     car_id: str = Field(min_length=1)
 
 
-class SpeedSourceRequest(_FrozenBase):
+class SpeedSourceRequest(FrozenBase):
     """Request body for configuring the speed source (GPS, manual, OBD2, etc.)."""
 
     speed_source: SpeedSourceKind | None = None
@@ -101,7 +101,7 @@ class SpeedSourceStatusResponse(BaseModel):
     stale_timeout_s: float
 
 
-class ObdPairRequest(_FrozenBase):
+class ObdPairRequest(FrozenBase):
     """Request body for pairing and selecting a Bluetooth OBD adapter."""
 
     mac_address: str = Field(min_length=1, max_length=64)
@@ -198,7 +198,7 @@ class AnalysisSettingsResponse(BaseModel):
     tire_deflection_factor: float
 
 
-class BrowserClockRequest(_FrozenBase):
+class BrowserClockRequest(FrozenBase):
     """The browser's clock and IANA time zone, reported when the UI connects."""
 
     epoch_ms: int = Field(gt=0)

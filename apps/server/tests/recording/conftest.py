@@ -298,9 +298,9 @@ class _FailingAppendHistoryDB(HistoryDB):
 
     def __init__(self, db_path: Path) -> None:
         super().__init__(db_path)
-        from vibesensor.recording.recorder import _MAX_APPEND_RETRIES
+        from vibesensor.recording.persistence_writer import MAX_APPEND_RETRIES
 
-        self.append_failures_remaining = _MAX_APPEND_RETRIES
+        self.append_failures_remaining = MAX_APPEND_RETRIES
 
     def append_samples(self, run_id: str, samples: list[SensorFrame]) -> int:
         if self.append_failures_remaining > 0:

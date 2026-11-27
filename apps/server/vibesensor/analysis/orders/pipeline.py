@@ -9,8 +9,8 @@ import numpy as np
 import numpy.typing as npt
 
 from vibesensor.analysis._reference_resolution import (
-    _NOT_MEASURED_RPM_SOURCES,
     ESTIMATED_RPM_SOURCE,
+    NOT_MEASURED_RPM_SOURCES,
 )
 from vibesensor.analysis._types import PhaseLabels
 from vibesensor.analysis.constants import (
@@ -29,7 +29,7 @@ from vibesensor.analysis.orders.fixed_tones import (
 )
 from vibesensor.analysis.orders.heuristics import suppress_engine_aliases
 from vibesensor.analysis.orders.match_rate import (
-    _compute_effective_match_rate,
+    compute_effective_match_rate,
     order_min_match_rate,
 )
 from vibesensor.analysis.orders.matching import (
@@ -45,7 +45,7 @@ from vibesensor.analysis.orders.physics import (
     WHEEL_HARMONIC_HYPOTHESES,
     OrderHypothesis,
     ReferenceColumns,
-    _order_hypotheses,
+    order_hypotheses,
     reference_columns,
 )
 from vibesensor.analysis.orders.scoring import (
@@ -81,7 +81,7 @@ def _rpm_measured(table: DriveTable) -> npt.NDArray[np.bool_]:
     """The samples carrying a measured engine RPM (an engine order is placed from it)."""
     measured_source = np.array(
         [
-            source.strip().lower() not in _NOT_MEASURED_RPM_SOURCES
+            source.strip().lower() not in NOT_MEASURED_RPM_SOURCES
             for source in table.engine_rpm_sources
         ],
         dtype=np.bool_,
@@ -283,7 +283,7 @@ class OrderAnalysisSession:
 
         matches = [
             (hypothesis, self._match_hypothesis(hypothesis))
-            for hypothesis in _order_hypotheses(self._context.engine_profile)
+            for hypothesis in order_hypotheses(self._context.engine_profile)
             if self._should_test(hypothesis)
         ]
         wheel_peaks = frozenset().union(
@@ -468,7 +468,7 @@ class OrderAnalysisSession:
         min_match_rate = order_min_match_rate(self._speed_constancy)
 
         effective_match_rate, focused_speed_band, per_location_dominant = (
-            _compute_effective_match_rate(
+            compute_effective_match_rate(
                 match.heard_match_rate,
                 min_match_rate,
                 match.possible_by_speed_bin,
@@ -526,7 +526,7 @@ class OrderAnalysisSession:
         return ranking_score, finding
 
 
-def _build_order_findings(request: OrderAnalysisRequest) -> list[DomainFinding]:
+def build_order_findings(request: OrderAnalysisRequest) -> list[DomainFinding]:
     """Build order-tracking findings by testing all hypotheses."""
     session = OrderAnalysisSession(request)
     return session.analyze()

@@ -15,7 +15,7 @@ from vibesensor.recording.lifecycle_state import (
     RunLifecycleState,
 )
 from vibesensor.recording.persistence_writer import RunPersistenceWriter
-from vibesensor.recording.sample_builder import _LIVE_SAMPLE_WINDOW_S, build_sample_records
+from vibesensor.recording.sample_builder import LIVE_SAMPLE_WINDOW_S, build_sample_records
 from vibesensor.recording.sample_speed_context import resolve_speed_context
 from vibesensor.recording.sensor_frame import SensorFrame
 
@@ -71,7 +71,7 @@ class SampleFlushOrchestrator:
     def _refresh_recent_client_metrics(
         self,
         *,
-        max_age_s: float | None = _LIVE_SAMPLE_WINDOW_S,
+        max_age_s: float | None = LIVE_SAMPLE_WINDOW_S,
     ) -> None:
         """Refresh metrics only for clients that still have recent live samples."""
         active_client_ids = self._registry.active_client_ids()
@@ -106,7 +106,7 @@ class SampleFlushOrchestrator:
         run_id: str,
         t_s: float,
         timestamp_utc: str,
-        live_sample_window_s: float | None = _LIVE_SAMPLE_WINDOW_S,
+        live_sample_window_s: float | None = LIVE_SAMPLE_WINDOW_S,
         run_start_mono_s: float | None = None,
     ) -> list[SensorFrame]:
         analysis_settings_snapshot = self._analysis_settings_snapshot()

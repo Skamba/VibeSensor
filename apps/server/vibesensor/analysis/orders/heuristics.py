@@ -8,7 +8,7 @@ from dataclasses import replace
 import numpy as np
 
 from vibesensor.analysis.constants import ORDER_MIN_CONFIDENCE, ORDER_MIN_MATCH_POINTS
-from vibesensor.analysis.math_utils import _mean, _ramp
+from vibesensor.analysis.math_utils import mean_or_zero, ramp
 from vibesensor.analysis.orders.matching import MatchedWindows
 from vibesensor.analysis.orders.settings import ORDER_HEURISTIC_SETTINGS
 from vibesensor.domain.finding import Finding as DomainFinding
@@ -48,18 +48,18 @@ def detect_diffuse_excitation(
             )
             loc_amps = matches.amp[at_location[matches.location] & (matches.amp > 0)].tolist()
             if loc_amps:
-                loc_mean_amps[location] = _mean(loc_amps)
+                loc_mean_amps[location] = mean_or_zero(loc_amps)
     if len(loc_rates) < 2:
         return False, 1.0
     rate_range = max(loc_rates) - min(loc_rates)
-    mean_rate = _mean(loc_rates)
+    mean_rate = mean_or_zero(loc_rates)
     amp_uniformity = 1.0
     if len(loc_mean_amps) >= 2:
         max_amp = max(loc_mean_amps.values())
         min_amp = min(loc_mean_amps.values())
         if min_amp > 0:
             amp_ratio = settings.diffuse_amplitude_dominance_ratio
-            amp_uniformity = 1.0 - _ramp(
+            amp_uniformity = 1.0 - ramp(
                 max_amp / min_amp, amp_ratio, amp_ratio + settings.diffuse_amplitude_ramp
             )
     range_limit = settings.diffuse_match_rate_range_threshold
@@ -68,9 +68,9 @@ def detect_diffuse_excitation(
         amp_uniformity
         * (
             1.0
-            - _ramp(rate_range, range_limit, range_limit + settings.diffuse_match_rate_range_ramp)
+            - ramp(rate_range, range_limit, range_limit + settings.diffuse_match_rate_range_ramp)
         )
-        * _ramp(mean_rate, min_mean_rate - settings.diffuse_mean_rate_ramp, min_mean_rate)
+        * ramp(mean_rate, min_mean_rate - settings.diffuse_mean_rate_ramp, min_mean_rate)
     )
     if diffuseness <= 0.0:
         return False, 1.0

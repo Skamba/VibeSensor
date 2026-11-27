@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 import numpy as np
 
 from vibesensor.analysis._counters import counter_delta
-from vibesensor.analysis._sample_metrics import _sensor_limit_g
+from vibesensor.analysis._sample_metrics import sensor_limit_g
 from vibesensor.analysis._types import AccelStatistics
 from vibesensor.analysis.constants import SPEED_COVERAGE_MIN_PCT, SPEED_MIN_POINTS
 from vibesensor.analysis.phase_segmentation import (
@@ -20,10 +20,10 @@ from vibesensor.analysis.phase_segmentation import (
     PhaseSegment,
     segment_run_phases,
 )
-from vibesensor.analysis.speed_profile_helpers import _speed_stats
+from vibesensor.analysis.speed_profile_helpers import speed_stats
 from vibesensor.common.time_utils import parse_iso8601
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
-from vibesensor.dsp.statistics_utils import _mean_variance
+from vibesensor.dsp.statistics_utils import mean_variance
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SampleColumns, rows_of_groups
 
@@ -41,7 +41,7 @@ def compute_accel_statistics(
     sensor_model: object,
 ) -> AccelStatistics:
     """Compute per-axis values, aggregate amplitude metrics, and saturation counts."""
-    sensor_limit = _sensor_limit_g(sensor_model)
+    sensor_limit = sensor_limit_g(sensor_model)
     sat_threshold = sensor_limit * _SATURATION_FRACTION if sensor_limit is not None else None
 
     x, y, z = samples.accel_x_g, samples.accel_y_g, samples.accel_z_g
@@ -65,9 +65,9 @@ def compute_accel_statistics(
     strength_db = samples.vibration_strength_db
     amp_metric_values: list[float] = strength_db[~np.isnan(strength_db)].tolist()
 
-    x_mean, x_var = _mean_variance(accel_x_vals)
-    y_mean, y_var = _mean_variance(accel_y_vals)
-    z_mean, z_var = _mean_variance(accel_z_vals)
+    x_mean, x_var = mean_variance(accel_x_vals)
+    y_mean, y_var = mean_variance(accel_y_vals)
+    z_mean, z_var = mean_variance(accel_z_vals)
     return {
         "accel_x_vals": accel_x_vals,
         "accel_y_vals": accel_y_vals,
@@ -110,7 +110,7 @@ def prepare_speed_and_phases(
 ) -> tuple[list[float], SpeedProfileSummary, float, bool, list[DrivingPhase], list[PhaseSegment]]:
     """Compute speed stats and phase segmentation shared by multiple entry points."""
     speed_values: list[float] = samples.speed_kmh[samples.speed_kmh > 0].tolist()
-    speed_stats = _speed_stats(speed_values)
+    stats = speed_stats(speed_values)
     speed_non_null_pct = (len(speed_values) / len(samples) * 100.0) if len(samples) else 0.0
     speed_sufficient = (
         speed_non_null_pct >= SPEED_COVERAGE_MIN_PCT and len(speed_values) >= SPEED_MIN_POINTS
@@ -118,7 +118,7 @@ def prepare_speed_and_phases(
     per_sample_phases, phase_segments = segment_run_phases(samples)
     return (
         speed_values,
-        speed_stats,
+        stats,
         speed_non_null_pct,
         speed_sufficient,
         per_sample_phases,

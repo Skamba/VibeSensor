@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass, field
 from threading import RLock
 
-from vibesensor.settings.car_settings import _UpdateWithRollback
+from vibesensor.settings.car_settings import UpdateWithRollback
 from vibesensor.settings.settings_transaction import log_settings_change
 from vibesensor.speed.speed_source_config import (
     SpeedSourceConfig,
@@ -36,7 +36,7 @@ class PersistedSpeedSourceSettingsService:
         *,
         lock: RLock,
         state: SpeedSourceSettingsState,
-        update_with_rollback: _UpdateWithRollback,
+        update_with_rollback: UpdateWithRollback,
     ) -> None:
         self._lock = lock
         self._state = state

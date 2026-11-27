@@ -25,7 +25,7 @@ from vibesensor.simulator.profiles import (
 )
 from vibesensor.simulator.road_surface import ISO8608_GD_N0_M3, RoadSurface
 from vibesensor.simulator.road_vibration import RoadVibration, SensorMount, mount_for_name
-from vibesensor.simulator.sim_scene import _normalize_wheel_slot
+from vibesensor.simulator.sim_scene import normalize_wheel_slot
 from vibesensor.simulator.wheel_kinematics import CORNERS, DriveState, SimCar
 
 __all__ = ["SimClient", "make_client_id"]
@@ -202,7 +202,7 @@ class SimClient:
             self.current_speed_kmh, self.current_accel_mps2, self.current_curvature_1pm
         )
         if base.startswith("wheel_"):
-            hz = self.car.wheel_hz(corner or _normalize_wheel_slot(self.name), state)
+            hz = self.car.wheel_hz(corner or normalize_wheel_slot(self.name), state)
         elif base.startswith("shaft_"):
             hz = self.car.shaft_hz(state)
         else:
@@ -212,7 +212,7 @@ class SimClient:
     def order_force_tone(self, force: OrderForce) -> tuple[float, tuple[float, float, float]]:
         """The frequency and level (mg per axis) at which this sensor reads *force* now."""
         hz = self.order_tone_hz(force.order_key) * force.multiple
-        own = _normalize_wheel_slot(self.name)
+        own = normalize_wheel_slot(self.name)
         corner = force.order_key.partition("@")[2] or own
         tire = self.car.tires[CORNERS.index(corner) if corner in CORNERS else 0]
         amps = order_force_mg(force, hz, self.mount, tire.rim_radius_m, own_wheel=corner == own)

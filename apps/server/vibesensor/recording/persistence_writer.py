@@ -28,17 +28,17 @@ __all__ = [
     "AppendRowsResult",
     "PersistenceStatusSnapshot",
     "RunPersistenceWriter",
-    "_APPEND_RETRY_DELAYS_S",
-    "_MAX_APPEND_RETRIES",
-    "_MAX_HISTORY_CREATE_RETRIES",
-    "_RETRY_COOLDOWN_BASE_S",
+    "APPEND_RETRY_DELAYS_S",
+    "MAX_APPEND_RETRIES",
+    "MAX_HISTORY_CREATE_RETRIES",
+    "RETRY_COOLDOWN_BASE_S",
 ]
 
-_MAX_HISTORY_CREATE_RETRIES = 5
-_RETRY_COOLDOWN_BASE_S = 2.0
+MAX_HISTORY_CREATE_RETRIES = 5
+RETRY_COOLDOWN_BASE_S = 2.0
 """Base seconds for exponential backoff between retry cycles."""
-_MAX_APPEND_RETRIES = 3
-_APPEND_RETRY_DELAYS_S = (0.1, 0.3)
+MAX_APPEND_RETRIES = 3
+APPEND_RETRY_DELAYS_S = (0.1, 0.3)
 
 MetadataBuilder = Callable[[str, str], RunMetadata]
 RunIdMatcher = Callable[[str], bool]
@@ -169,7 +169,7 @@ class RunPersistenceWriter:
                 return
             if history_db is None or self._history_run_created:
                 return
-            if self._history_create_fail_count >= _MAX_HISTORY_CREATE_RETRIES:
+            if self._history_create_fail_count >= MAX_HISTORY_CREATE_RETRIES:
                 if self._monotonic() < self._retry_after_mono_s:
                     return
                 self._retry_cycle_count += 1
@@ -197,10 +197,10 @@ class RunPersistenceWriter:
                     return
                 self._history_create_fail_count += 1
                 fail_count = self._history_create_fail_count
-                if fail_count >= _MAX_HISTORY_CREATE_RETRIES:
+                if fail_count >= MAX_HISTORY_CREATE_RETRIES:
                     cooldown = min(
                         10.0,
-                        _RETRY_COOLDOWN_BASE_S * (2**self._retry_cycle_count),
+                        RETRY_COOLDOWN_BASE_S * (2**self._retry_cycle_count),
                     )
                     self._retry_after_mono_s = self._monotonic() + cooldown
                 else:
@@ -208,7 +208,7 @@ class RunPersistenceWriter:
             msg = (
                 f"history create_run failed"
                 f" (attempt {fail_count}"
-                f"/{_MAX_HISTORY_CREATE_RETRIES}): {exc}"
+                f"/{MAX_HISTORY_CREATE_RETRIES}): {exc}"
             )
             self.set_last_write_error(msg)
             if cooldown is not None:
@@ -249,7 +249,7 @@ class RunPersistenceWriter:
                 history_created = self._history_run_created
             if history_created:
                 last_exc: Exception | None = None
-                for attempt in range(_MAX_APPEND_RETRIES):
+                for attempt in range(MAX_APPEND_RETRIES):
                     try:
                         write_start = self._monotonic()
                         rows_written = history_db.append_samples(run_id, rows)
@@ -276,15 +276,15 @@ class RunPersistenceWriter:
                         return AppendRowsResult(history_created=True, rows_written=rows_written)
                     except (sqlite3.Error, OSError) as exc:
                         last_exc = exc
-                        if attempt < _MAX_APPEND_RETRIES - 1:
-                            self._sleep(_APPEND_RETRY_DELAYS_S[attempt])
+                        if attempt < MAX_APPEND_RETRIES - 1:
+                            self._sleep(APPEND_RETRY_DELAYS_S[attempt])
                 with self._lock:
                     self._dropped_sample_count += len(rows)
                 self.set_last_write_error(f"history append_samples failed: {last_exc}")
                 self._logger_provider().warning(
                     "Failed to append %d samples to history DB after %d attempts",
                     len(rows),
-                    _MAX_APPEND_RETRIES,
+                    MAX_APPEND_RETRIES,
                     exc_info=True,
                 )
                 return AppendRowsResult(history_created=True, rows_written=0)
@@ -296,7 +296,7 @@ class RunPersistenceWriter:
                 len(rows),
                 run_id,
                 fail_count,
-                _MAX_HISTORY_CREATE_RETRIES,
+                MAX_HISTORY_CREATE_RETRIES,
             )
             return AppendRowsResult(history_created=False, rows_written=0)
         with self._lock:

@@ -25,10 +25,10 @@ from vibesensor.recording.lifecycle_state import (
     RunLifecycleState,
 )
 from vibesensor.recording.persistence_writer import (
-    _APPEND_RETRY_DELAYS_S,
-    _MAX_APPEND_RETRIES,
-    _MAX_HISTORY_CREATE_RETRIES,
-    _RETRY_COOLDOWN_BASE_S,
+    APPEND_RETRY_DELAYS_S,
+    MAX_APPEND_RETRIES,
+    MAX_HISTORY_CREATE_RETRIES,
+    RETRY_COOLDOWN_BASE_S,
     RunPersistenceWriter,
 )
 from vibesensor.recording.raw_capture import (
@@ -67,10 +67,10 @@ _RAW_CAPTURE_MAX_SYNC_RTT_US = 50_000
 
 __all__ = [
     "RunRecorder",
-    "_APPEND_RETRY_DELAYS_S",
-    "_MAX_APPEND_RETRIES",
-    "_MAX_HISTORY_CREATE_RETRIES",
-    "_RETRY_COOLDOWN_BASE_S",
+    "APPEND_RETRY_DELAYS_S",
+    "MAX_APPEND_RETRIES",
+    "MAX_HISTORY_CREATE_RETRIES",
+    "RETRY_COOLDOWN_BASE_S",
 ]
 
 

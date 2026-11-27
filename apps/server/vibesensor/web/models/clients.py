@@ -5,16 +5,16 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from vibesensor.live.payload_types import ClientApiRow
-from vibesensor.web.models.base import _FrozenBase
+from vibesensor.web.models.base import FrozenBase
 
 
-class IdentifyRequest(_FrozenBase):
+class IdentifyRequest(FrozenBase):
     """Request body for the ``/api/clients/{id}/identify`` endpoint."""
 
     duration_ms: int = Field(default=1500, ge=100, le=60_000)
 
 
-class SetLocationRequest(_FrozenBase):
+class SetLocationRequest(FrozenBase):
     """Request body for setting the sensor location code."""
 
     location_code: str = Field(min_length=0, max_length=64)

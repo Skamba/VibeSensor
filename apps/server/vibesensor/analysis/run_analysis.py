@@ -7,7 +7,7 @@ from vibesensor.analysis._analysis_result_builder import build_analysis_result
 from vibesensor.analysis._run_input import (
     DiagnosticsRunInput,
 )
-from vibesensor.analysis._validation import _validate_required_strength_metrics
+from vibesensor.analysis._validation import validate_required_strength_metrics
 from vibesensor.analysis.findings_bundle import build_findings_bundle
 from vibesensor.analysis.prepared_analysis_context import (
     prepare_analysis_context,
@@ -39,7 +39,7 @@ class RunAnalysis:
         self._file_name = file_name
         self._language = normalize_lang(lang)
 
-        _validate_required_strength_metrics(self._run.samples)
+        validate_required_strength_metrics(self._run.samples)
         self._prepared = prepare_run_data(self._run.context, self._run.samples, self._run.peaks)
         self._accel_stats = compute_accel_statistics(
             self._run.samples,

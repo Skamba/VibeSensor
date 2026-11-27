@@ -47,7 +47,7 @@ _AXLE_TIRE_ASPECT_KEYS = frozenset(
 _TIRE_REFERENCE_ASPECT_KEYS = _FLAT_TIRE_ASPECT_KEYS | _AXLE_TIRE_ASPECT_KEYS
 
 
-class _UpdateWithRollback(Protocol):
+class UpdateWithRollback(Protocol):
     def __call__(
         self,
         *,
@@ -68,7 +68,7 @@ class CarSettingsState:
     active_car_id: str | None = None
 
 
-def _clamp_str(value: object, maxlen: int) -> str:
+def clamp_str(value: object, maxlen: int) -> str:
     """Strip and truncate *value* to *maxlen* characters."""
     return str(value).strip()[:maxlen]
 
@@ -89,7 +89,7 @@ class CarSettingsService:
         *,
         lock: RLock,
         state: CarSettingsState,
-        update_with_rollback: _UpdateWithRollback,
+        update_with_rollback: UpdateWithRollback,
     ) -> None:
         self._lock = lock
         self._state = state
@@ -194,14 +194,14 @@ class CarSettingsService:
             if "name" in car_data:
                 raw_name = car_data["name"]
                 if isinstance(raw_name, str):
-                    clamped = _clamp_str(raw_name, 64)
+                    clamped = clamp_str(raw_name, 64)
                     if clamped:
                         new_name = clamped
             new_car_type = car.car_type
             if "type" in car_data:
                 raw_type = car_data["type"]
                 if isinstance(raw_type, str):
-                    clamped = _clamp_str(raw_type, 32)
+                    clamped = clamp_str(raw_type, 32)
                     if clamped:
                         new_car_type = clamped
             new_aspects: AnalysisSettingsPayload = analysis_settings_payload_from_mapping(
@@ -227,7 +227,7 @@ class CarSettingsService:
             if "variant" in car_data:
                 raw_variant = car_data["variant"]
                 if isinstance(raw_variant, str) and raw_variant:
-                    new_variant = _clamp_str(raw_variant, 64) or None
+                    new_variant = clamp_str(raw_variant, 64) or None
                 else:
                     new_variant = None
             # Without an explicit status, every reference the user edited becomes

@@ -16,7 +16,7 @@ from vibesensor.summary.contracts import (
     AnalysisSummary,
     AnalysisSummaryCoreResponse,
 )
-from vibesensor.web.models.base import ApiPayloadObject, _StrictBase
+from vibesensor.web.models.base import ApiPayloadObject, StrictBase
 
 
 class HistoryArtifactAvailabilityResponse(BaseModel):
@@ -111,7 +111,7 @@ class HistoryListResponse(BaseModel):
     runs: list[HistoryListEntryResponse]
 
 
-class HistoryRunResponse(_StrictBase):
+class HistoryRunResponse(StrictBase):
     """Response body for a single history run with metadata and optional analysis."""
 
     run_id: str

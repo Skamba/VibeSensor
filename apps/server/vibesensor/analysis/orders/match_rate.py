@@ -22,7 +22,7 @@ def order_min_match_rate(speed_constancy: float) -> float:
     )
 
 
-def _compute_effective_match_rate(
+def compute_effective_match_rate(
     match_rate: float,
     min_match_rate: float,
     possible_by_speed_bin: dict[str, int],

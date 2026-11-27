@@ -7,11 +7,11 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from vibesensor.analysis._sensor_locations import (
-    _locations_connected_throughout_run,
     location_labels,
+    locations_connected_throughout_run,
 )
 from vibesensor.analysis.phase_segmentation import DrivingPhase, PhaseSegment
-from vibesensor.analysis.signal_aggregation import _sensor_intensity_by_location
+from vibesensor.analysis.signal_aggregation import sensor_intensity_by_location
 from vibesensor.domain.driving_segment import DrivingPhaseInterval
 from vibesensor.domain.driving_segment import DrivingSegment as DomainDrivingSegment
 from vibesensor.domain.finding import Finding as DomainFinding
@@ -87,12 +87,12 @@ def build_sensor_analysis(
 ) -> tuple[list[str], set[str], list[LocationIntensitySummary]]:
     """Build sensor location lists and intensity rows from analysed samples."""
     sensor_locations = sorted(label for label in location_labels(samples, metadata)[1] if label)
-    connected_locations = _locations_connected_throughout_run(samples, metadata=metadata)
-    sensor_intensity_by_location = _sensor_intensity_by_location(
+    connected_locations = locations_connected_throughout_run(samples, metadata=metadata)
+    intensity_by_location = sensor_intensity_by_location(
         samples,
         include_locations=set(sensor_locations),
         metadata=metadata,
         connected_locations=connected_locations,
         per_sample_phases=per_sample_phases,
     )
-    return sensor_locations, connected_locations, sensor_intensity_by_location
+    return sensor_locations, connected_locations, intensity_by_location

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from vibesensor.analysis.peaks.scoring import PeakBin
 from vibesensor.analysis.phase_segmentation import DrivingPhase
-from vibesensor.analysis.speed_profile_helpers import _speed_profile_from_points
+from vibesensor.analysis.speed_profile_helpers import speed_profile_from_points
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import FindingKind, VibrationSource
@@ -14,7 +14,7 @@ _CRUISE_PHASE_VAL: str = DrivingPhase.CRUISE.value
 
 def assemble_peak_finding(peak_bin: PeakBin) -> DomainFinding:
     """Export a scored peak bin as a canonical domain finding."""
-    _, _, derived_speed_band = _speed_profile_from_points(peak_bin.speed_amp_pairs)
+    _, _, derived_speed_band = speed_profile_from_points(peak_bin.speed_amp_pairs)
     speed_band = derived_speed_band or "-"
 
     total_phase_hits = sum(peak_bin.phases_for_bin.values())

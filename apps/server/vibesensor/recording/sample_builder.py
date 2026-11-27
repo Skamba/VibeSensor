@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     pass
 
 
-_LIVE_SAMPLE_WINDOW_S = 2.0
+LIVE_SAMPLE_WINDOW_S = 2.0
 
 
 def build_sample_records(
@@ -46,7 +46,7 @@ def build_sample_records(
     default_sample_rate_hz: int,
     sensor_metadata_reader: SensorSettingsService | None = None,
     run_sensor_presentation_resolver: Callable[..., tuple[str, str]] | None = None,
-    live_sample_window_s: float | None = _LIVE_SAMPLE_WINDOW_S,
+    live_sample_window_s: float | None = LIVE_SAMPLE_WINDOW_S,
     run_start_mono_s: float | None = None,
 ) -> list[SensorFrame]:
     """Build one batch of typed sample records from all active clients."""

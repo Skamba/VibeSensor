@@ -16,7 +16,7 @@ _WHEEL_SLOT_ALIASES: dict[str, str] = {
 }
 
 
-def _normalize_wheel_slot(name: str) -> str | None:
+def normalize_wheel_slot(name: str) -> str | None:
     normalized = name.strip().lower().replace("_", "-").replace(" ", "-")
     if normalized in _WHEEL_SLOT_ALIASES:
         return _WHEEL_SLOT_ALIASES[normalized]
@@ -27,9 +27,9 @@ def _normalize_wheel_slot(name: str) -> str | None:
     return None
 
 
-def _cross_corner_coupling(source_name: str, sink_name: str) -> float:
-    source = _normalize_wheel_slot(source_name)
-    sink = _normalize_wheel_slot(sink_name)
+def cross_corner_coupling(source_name: str, sink_name: str) -> float:
+    source = normalize_wheel_slot(source_name)
+    sink = normalize_wheel_slot(sink_name)
     if source is None or sink is None:
         return 0.34
     if source == sink:
@@ -69,7 +69,7 @@ class RoadSceneController:
         active_name = self.clients[active_idx].name
         for i, client in enumerate(self.clients):
             client.scene_mode = "single"
-            coupling = _cross_corner_coupling(active_name, client.name)
+            coupling = cross_corner_coupling(active_name, client.name)
             if i == active_idx:
                 client.profile_name = "wheel_mild_imbalance"
                 client.scene_gain = self.rng.uniform(0.78, 1.05)
@@ -114,7 +114,7 @@ class RoadSceneController:
             client.scene_mode = "highway100-sync"
             client.profile_name = (
                 "wheel_mild_imbalance"
-                if _normalize_wheel_slot(client.name) is not None
+                if normalize_wheel_slot(client.name) is not None
                 else "rear_body"
             )
             client.scene_gain = self.rng.uniform(0.54, 0.78)

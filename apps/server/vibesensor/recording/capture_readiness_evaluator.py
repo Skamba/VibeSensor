@@ -25,7 +25,7 @@ from vibesensor.recording.capture_readiness_state import (
     CaptureReadinessStateSnapshot,
     IntegrityState,
     SpeedObservation,
-    _is_finite_number,
+    is_finite_number,
 )
 from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 
@@ -118,7 +118,7 @@ def _obd_rpm_fresh(
         speed is not None
         and speed.source == "obd2"
         and obd is not None
-        and _is_finite_number(obd.rpm)
+        and is_finite_number(obd.rpm)
         and obd.rpm_age_s is not None
         and obd.rpm_age_s <= policy.max_obd_rpm_age_s
     )
@@ -244,7 +244,7 @@ def _reference_check(
     effective_speed_kmh = speed.speed_kmh
     if speed_source == "manual":
         if (
-            not _is_finite_number(effective_speed_kmh)
+            not is_finite_number(effective_speed_kmh)
             or effective_speed_kmh is None
             or effective_speed_kmh <= 0.0
         ):
@@ -298,7 +298,7 @@ def _reference_check(
 
     # A live reading of 0 km/h is valid: the car may be parked when the run starts.
     if (
-        not _is_finite_number(effective_speed_kmh)
+        not is_finite_number(effective_speed_kmh)
         or effective_speed_kmh is None
         or effective_speed_kmh < 0.0
     ):
@@ -312,7 +312,7 @@ def _reference_check(
     # An EV has no engine RPM to wait for; many EVs do not report it at all.
     electric = run_context.car is not None and run_context.car.fuel_type == "EV"
     if speed_source == "obd2" and not electric:
-        if obd is None or not _is_finite_number(obd.rpm):
+        if obd is None or not is_finite_number(obd.rpm):
             return CaptureReadinessCheck(
                 check_key="reference_ready",
                 state="fail",
@@ -364,7 +364,7 @@ def _speed_check(
     speed_source = speed.source
     speed_kmh = speed.speed_kmh
     if speed_source == "manual":
-        if not _is_finite_number(speed_kmh) or speed_kmh is None:
+        if not is_finite_number(speed_kmh) or speed_kmh is None:
             return CaptureReadinessCheck(
                 check_key="speed_stable",
                 state="warn",
@@ -398,7 +398,7 @@ def _speed_check(
         or speed.fallback_active
         or speed.age_s is None
         or speed.age_s > policy.max_speed_age_s
-        or not _is_finite_number(speed_kmh)
+        or not is_finite_number(speed_kmh)
     ):
         return CaptureReadinessCheck(
             check_key="speed_stable",

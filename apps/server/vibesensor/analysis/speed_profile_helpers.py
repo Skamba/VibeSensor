@@ -19,11 +19,11 @@ from vibesensor.analysis.constants import (
     STEADY_SPEED_STDDEV_KMH,
     STEADY_SPEED_STDDEV_RAMP_KMH,
 )
-from vibesensor.analysis.math_utils import _ramp, _weighted_percentile
+from vibesensor.analysis.math_utils import ramp, weighted_percentile
 from vibesensor.common.json_utils import as_float_or_none as _as_float
 from vibesensor.domain.finding import speed_band_sort_key, speed_bin_label
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
-from vibesensor.dsp.statistics_utils import _mean_variance
+from vibesensor.dsp.statistics_utils import mean_variance
 from vibesensor.recording.sample_columns import SampleColumns, coded, first_seen
 
 # Fewer matched points than this in a speed bin say little about how hard it shakes there.
@@ -42,13 +42,13 @@ def speed_steadiness(stddev_kmh: float | None, range_kmh: float | None) -> float
         return 0.0
     return min(
         1.0
-        - _ramp(
+        - ramp(
             stddev_kmh,
             STEADY_SPEED_STDDEV_KMH,
             STEADY_SPEED_STDDEV_KMH + STEADY_SPEED_STDDEV_RAMP_KMH,
         ),
         1.0
-        - _ramp(
+        - ramp(
             range_kmh,
             STEADY_SPEED_RANGE_KMH,
             STEADY_SPEED_RANGE_KMH + STEADY_SPEED_RANGE_RAMP_KMH,
@@ -60,7 +60,7 @@ def speed_constancy(stddev_kmh: float | None) -> float:
     """How constant the speed was, 0 to 1: 1 under 0.5 km/h stddev, 0 from 1.0 km/h."""
     if stddev_kmh is None:
         return 0.0
-    return 1.0 - _ramp(
+    return 1.0 - ramp(
         stddev_kmh,
         CONSTANT_SPEED_STDDEV_KMH,
         CONSTANT_SPEED_STDDEV_KMH + CONSTANT_SPEED_STDDEV_RAMP_KMH,
@@ -127,12 +127,12 @@ def _loudest_speed_window(
     return (low_kmh, low_kmh + float(SPEED_BIN_WIDTH_KMH))
 
 
-def _speed_stats(speed_values: Sequence[float]) -> SpeedProfileSummary:
+def speed_stats(speed_values: Sequence[float]) -> SpeedProfileSummary:
     if not speed_values:
         return SpeedProfileSummary()
     vmin = min(speed_values)
     vmax = max(speed_values)
-    vmean, var = _mean_variance(list(speed_values))
+    vmean, var = mean_variance(list(speed_values))
     stddev = sqrt(var) if var is not None else 0.0
     vrange = max(0.0, vmax - vmin)
     return SpeedProfileSummary(
@@ -145,7 +145,7 @@ def _speed_stats(speed_values: Sequence[float]) -> SpeedProfileSummary:
     )
 
 
-def _speed_stats_by_phase(
+def speed_stats_by_phase(
     samples: SampleColumns,
     per_sample_phases: Sequence[PhaseLabel],
 ) -> dict[str, SpeedProfileSummary]:
@@ -160,7 +160,7 @@ def _speed_stats_by_phase(
             phase_speeds[phase_key].append(speed)
     result: dict[str, SpeedProfileSummary] = {}
     for phase_key in phase_sample_counts:
-        base = _speed_stats(phase_speeds.get(phase_key, []))
+        base = speed_stats(phase_speeds.get(phase_key, []))
         result[phase_key] = SpeedProfileSummary(
             min_kmh=base.min_kmh,
             max_kmh=base.max_kmh,
@@ -176,7 +176,7 @@ def _speed_stats_by_phase(
 _SENTINEL = object()
 
 
-def _phase_to_str(phase: object) -> str | None:
+def phase_to_str(phase: object) -> str | None:
     """Return the string value for a phase object (DrivingPhase or str)."""
     if phase is None:
         return None
@@ -186,7 +186,7 @@ def _phase_to_str(phase: object) -> str | None:
     return str(val)
 
 
-def _speed_profile_from_points(
+def speed_profile_from_points(
     points: Sequence[tuple[float, float]],
     *,
     allowed_speed_bins: Sequence[str] | set[str] | None = None,
@@ -222,8 +222,8 @@ def _speed_profile_from_points(
         return None, None, None
 
     peak_speed_kmh = max(valid, key=lambda item: item[1])[0]
-    low = _weighted_percentile(valid, 0.10)
-    high = _weighted_percentile(valid, 0.90)
+    low = weighted_percentile(valid, 0.10)
+    high = weighted_percentile(valid, 0.90)
     if low is None or high is None:
         return peak_speed_kmh, None, None
     if high < low:

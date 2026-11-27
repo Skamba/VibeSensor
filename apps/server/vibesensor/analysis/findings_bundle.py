@@ -6,7 +6,7 @@ from vibesensor.analysis._analysis_models import (
     FindingsBundle,
     PreparedAnalysisContext,
 )
-from vibesensor.analysis.findings import _build_findings
+from vibesensor.analysis.findings import build_findings
 from vibesensor.analysis.run_analysis_projection import build_phase_timeline
 from vibesensor.analysis.top_cause_selection import select_top_causes
 from vibesensor.domain.vibration_origin import VibrationOrigin
@@ -17,7 +17,7 @@ __all__ = ["build_findings_bundle"]
 def build_findings_bundle(context: PreparedAnalysisContext) -> FindingsBundle:
     """Build findings plus derived diagnosis narrative fields."""
 
-    domain_findings = _build_findings(context.findings_request())
+    domain_findings = build_findings(context.findings_request())
     diagnostic_findings = tuple(finding for finding in domain_findings if not finding.is_reference)
     phase_timeline = build_phase_timeline(
         context.prepared.phase_segments,

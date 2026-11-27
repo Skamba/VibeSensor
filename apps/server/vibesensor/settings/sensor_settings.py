@@ -8,7 +8,7 @@ from threading import RLock
 
 from vibesensor.domain.locations import label_for_code
 from vibesensor.domain.sensor import normalize_sensor_id
-from vibesensor.settings.car_settings import _clamp_str, _UpdateWithRollback
+from vibesensor.settings.car_settings import UpdateWithRollback, clamp_str
 from vibesensor.settings.location_assignment_validator import (
     AssignedLocation,
     LocationAssignmentValidator,
@@ -40,7 +40,7 @@ class SensorSettingsService:
         *,
         lock: RLock,
         state: SensorSettingsState,
-        update_with_rollback: _UpdateWithRollback,
+        update_with_rollback: UpdateWithRollback,
     ) -> None:
         self._lock = lock
         self._state = state
@@ -78,7 +78,7 @@ class SensorSettingsService:
                 updated = SensorConfig(sensor_id=sensor_id, name=sensor_id, location_code="")
             else:
                 updated = SensorConfig.from_dict(sensor_id, existing.to_dict())
-            updated.name = _clamp_str(name, 64) or sensor_id
+            updated.name = clamp_str(name, 64) or sensor_id
             _LOCATION_VALIDATOR.validate_assignment(
                 owner_id=sensor_id,
                 location_code=normalized_location,

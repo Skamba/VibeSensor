@@ -406,7 +406,7 @@ the penalty eases out beyond it.
 
 The presence cap reads the order's heard match rate over the whole run, not
 the rate rescued to its best speed band, driving phase or location
-(`_compute_effective_match_rate`); for an order whose tracked reads hear it
+(`compute_effective_match_rate`); for an order whose tracked reads hear it
 only while braking, the whole run is its braking windows at the sensors that
 hear it where they hear it more often there (`heard_match_rate`, "What the
 reads decide" in `docs/order_tracking.md`): brake judder has no windows

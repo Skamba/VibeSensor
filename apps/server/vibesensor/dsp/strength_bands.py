@@ -41,7 +41,7 @@ _BAND_MIN_DB_VALUES: Final[npt.NDArray[np.float64]] = np.array(
 )
 
 
-def _buckets_for_strength_db_aligned(
+def buckets_for_strength_db_aligned(
     vibration_strength_db_values: npt.NDArray[np.float64],
 ) -> list[str]:
     indexes = np.searchsorted(

@@ -81,7 +81,7 @@ name), not new code. Half orders get keys and codes of their own
 The profile's orders are what every stage uses:
 
 - The analysis tests one hypothesis per order
-  (`analysis/orders/physics.py::_order_hypotheses(profile)`): an inline-6 is
+  (`analysis/orders/physics.py::order_hypotheses(profile)`): an inline-6 is
   tested at E1 and E3, not E2. An EV has none.
 - The run metadata snapshots the profile (`RunCarMetadata.engine_profile`), so
   a run is analysed with the engine the car had when it was recorded.
@@ -238,7 +238,7 @@ coordinates the evidence flow:
    the stored sample peaks. Orders placed from the speed are matched without
    each sensor's fixed tones (see "Fixed tones" below); an engine order placed
    from measured RPM keeps every peak.
-3. Use `_compute_effective_match_rate()` to rescue or focus the evidence around
+3. Use `compute_effective_match_rate()` to rescue or focus the evidence around
    the best speed band or dominant location. It starts from the match rate at
    the sensors that hear the order (see "Heard matches" below). Below the
    minimum match rate (`order_min_match_rate()`: 0.25, rising to 0.55 as the
@@ -654,7 +654,7 @@ Three rules follow the reads into the existing scoring:
   that stands clear in one braking cell alone still matches between the
   stops: its braking rate (0.08 at physical amplitudes on a firm-stops drive)
   would cap a finding heard in 0.79 of its windows at Weak.
-- **Match-rate rescue** (`_compute_effective_match_rate()`): a phase label
+- **Match-rate rescue** (`compute_effective_match_rate()`): a phase label
   whose driving phase has cells that hear the order rescues the rate where
   its own matches reach the minimum rate, with the same minimum windows and
   matches as the speed-band rescue.

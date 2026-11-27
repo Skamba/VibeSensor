@@ -16,11 +16,11 @@ from vibesensor.analysis.constants import (
     NEGLIGIBLE_STRENGTH_MAX_DB,
     ORDER_MIN_MATCH_POINTS,
 )
-from vibesensor.analysis.math_utils import _corr_abs_clamped, _mean, _ramp
+from vibesensor.analysis.math_utils import corr_abs_clamped, mean_or_zero, ramp
 from vibesensor.analysis.orders.matching import MatchedWindows
 from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.phase_segmentation import DrivingPhase
-from vibesensor.analysis.speed_profile_helpers import _speed_profile_from_points
+from vibesensor.analysis.speed_profile_helpers import speed_profile_from_points
 from vibesensor.domain.order_match import moving_speed_range
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -158,7 +158,7 @@ def _strength_cap(absolute_strength_db: float) -> float:
     """The most a finding this strong may score: at most Weak under 8 dB, lifting above."""
     settings = ORDER_CONFIDENCE_SETTINGS
     cap = settings.weak_confidence_cap
-    lifted = _ramp(
+    lifted = ramp(
         absolute_strength_db,
         NEGLIGIBLE_STRENGTH_MAX_DB,
         NEGLIGIBLE_STRENGTH_MAX_DB + settings.negligible_strength_ramp_db,
@@ -172,14 +172,14 @@ def _presence_cap(match_rate: float, min_match_rate: float) -> float:
     The cap lifts over the next ``presence_ramp`` of match rate, so passing the
     minimum adds a Weak finding rather than a Strong one. An order under the
     minimum exists only when rescued by its best speed band or location
-    (``_compute_effective_match_rate``); it is heard less often than "just
+    (``compute_effective_match_rate``); it is heard less often than "just
     often enough", so it stays at most Weak. Judged on the rescued rate
     instead, the score fell from Strong to Weak as the run-wide rate rose past
     the minimum.
     """
     settings = ORDER_CONFIDENCE_SETTINGS
     cap = settings.weak_confidence_cap
-    lifted = _ramp(match_rate, min_match_rate, min_match_rate + settings.presence_ramp)
+    lifted = ramp(match_rate, min_match_rate, min_match_rate + settings.presence_ramp)
     return cap + lifted * (settings.confidence_ceiling - cap)
 
 
@@ -187,7 +187,7 @@ def _light_strength_factor(absolute_strength_db: float) -> float:
     """Penalty for a light vibration (under 16 dB), easing out over the next few dB."""
     settings = ORDER_CONFIDENCE_SETTINGS
     penalty = settings.light_strength_penalty
-    return penalty + (1.0 - penalty) * _ramp(
+    return penalty + (1.0 - penalty) * ramp(
         absolute_strength_db,
         LIGHT_STRENGTH_MAX_DB,
         LIGHT_STRENGTH_MAX_DB + settings.light_strength_ramp_db,
@@ -209,7 +209,7 @@ def _spatial_weakness(
         return 1.0
     if weak_separation_edge is None or dominance_ratio is None:
         return 0.0
-    return 1.0 - _ramp(
+    return 1.0 - ramp(
         dominance_ratio,
         weak_separation_edge,
         weak_separation_edge + ORDER_CONFIDENCE_SETTINGS.weak_separation_edge_ramp,
@@ -228,7 +228,7 @@ def _spread_penalty(dominance_ratio: float | None, *, no_wheel_sensors: bool) ->
     uniform_dominance = settings.weak_separation_uniform_dominance
     penalty = settings.weak_separation_uniform_penalty + (
         settings.weak_separation_mild_penalty - settings.weak_separation_uniform_penalty
-    ) * _ramp(
+    ) * ramp(
         dominance_ratio,
         uniform_dominance,
         uniform_dominance + settings.weak_separation_uniform_ramp,
@@ -237,7 +237,7 @@ def _spread_penalty(dominance_ratio: float | None, *, no_wheel_sensors: bool) ->
         threshold = settings.weak_separation_dominance_threshold
         penalty += (
             settings.weak_separation_strong_penalty - settings.weak_separation_mild_penalty
-        ) * _ramp(
+        ) * ramp(
             dominance_ratio,
             threshold,
             threshold + settings.weak_separation_edge_ramp,
@@ -254,7 +254,7 @@ def _few_sensor_scale(n_connected_locations: int, localization_confidence: float
         scale = settings.dual_sensor_confidence_scale
     else:
         return 1.0
-    return 1.0 - (1.0 - scale) * _ramp(
+    return 1.0 - (1.0 - scale) * ramp(
         localization_confidence,
         settings.few_sensor_scale_from_localization,
         settings.few_sensor_scale_full_localization,
@@ -287,25 +287,25 @@ def _zone_credit(
     alias_fraction = settings.wheel_alias_shared_peak_fraction
     return (
         max(0.0, min(1.0, corroboration - 1.0))
-        * _ramp(
+        * ramp(
             zone_match_rate,
             settings.zone_min_match_rate,
             settings.zone_min_match_rate + settings.zone_match_rate_ramp,
         )
-        * _ramp(
+        * ramp(
             error_score,
             settings.zone_min_error_score,
             settings.zone_min_error_score + settings.zone_error_score_ramp,
         )
         * (
             1.0
-            - _ramp(
+            - ramp(
                 wheel_shared_fraction,
                 alias_fraction - settings.zone_wheel_alias_ramp,
                 alias_fraction,
             )
         )
-        * _ramp(
+        * ramp(
             absolute_strength_db,
             LIGHT_STRENGTH_MAX_DB - settings.zone_strength_ramp_db,
             LIGHT_STRENGTH_MAX_DB + settings.zone_strength_ramp_db,
@@ -382,7 +382,7 @@ def compute_matched_speed_phase_evidence(
     )
     speed_phase_weights = phase_weight[evidence.phase[inside]].tolist()
 
-    peak_speed_kmh, speed_window_kmh, strongest_speed_band = _speed_profile_from_points(
+    peak_speed_kmh, speed_window_kmh, strongest_speed_band = speed_profile_from_points(
         speed_points,
         allowed_speed_bins=[focused_speed_band] if focused_speed_band else None,
         phase_weights=speed_phase_weights or None,
@@ -464,11 +464,11 @@ def compute_phase_stats(
         for group, possible in possible_by_group.items()
         if matched_by_group[group] >= min_match_points
     ]
-    ramp = ORDER_CONFIDENCE_SETTINGS.phase_rate_ramp
+    rate_ramp = ORDER_CONFIDENCE_SETTINGS.phase_rate_ramp
     return (
         per_phase_confidence,
         sum(1 for rate in rates if rate >= min_match_rate),
-        sum(_ramp(rate, min_match_rate, min_match_rate + ramp) for rate in rates),
+        sum(ramp(rate, min_match_rate, min_match_rate + rate_ramp) for rate in rates),
     )
 
 
@@ -478,11 +478,11 @@ def compute_amplitude_and_error_stats(
     constant_speed: bool,
 ) -> tuple[float, float, float, float, float | None]:
     """Amplitude, floor, relative-error and correlation statistics of the matched windows."""
-    mean_amp = _mean(evidence.amp.tolist())
-    mean_floor = _mean(evidence.floor.tolist())
-    mean_rel_err = _mean(evidence.rel_error.tolist()) if len(evidence) else 1.0
+    mean_amp = mean_or_zero(evidence.amp.tolist())
+    mean_floor = mean_or_zero(evidence.floor.tolist())
+    mean_rel_err = mean_or_zero(evidence.rel_error.tolist()) if len(evidence) else 1.0
     corr = (
-        _corr_abs_clamped(evidence.predicted_hz.tolist(), evidence.matched_hz.tolist())
+        corr_abs_clamped(evidence.predicted_hz.tolist(), evidence.matched_hz.tolist())
         if len(evidence) >= 3 and not constant_speed
         else None
     )

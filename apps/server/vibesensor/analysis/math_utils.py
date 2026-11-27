@@ -6,14 +6,14 @@ from collections.abc import Sequence
 from math import isfinite, sqrt
 
 
-def _mean(values: Sequence[float]) -> float:
+def mean_or_zero(values: Sequence[float]) -> float:
     """Arithmetic mean returning 0.0 for empty inputs."""
     if not values:
         return 0.0
     return sum(values) / len(values)
 
 
-def _ramp(value: float, low: float, high: float) -> float:
+def ramp(value: float, low: float, high: float) -> float:
     """0 at or below *low*, 1 at or above *high*, linear in between."""
     return max(0.0, min(1.0, (value - low) / (high - low)))
 
@@ -42,7 +42,7 @@ def _corr_abs(x_vals: Sequence[float], y_vals: Sequence[float]) -> float | None:
     return result if isfinite(result) else None
 
 
-def _corr_abs_clamped(x: Sequence[float], y: Sequence[float]) -> float | None:
+def corr_abs_clamped(x: Sequence[float], y: Sequence[float]) -> float | None:
     """Absolute Pearson correlation, clamped to [0, 1]."""
     raw = _corr_abs(x, y)
     if raw is None:
@@ -50,7 +50,7 @@ def _corr_abs_clamped(x: Sequence[float], y: Sequence[float]) -> float | None:
     return max(0.0, min(1.0, raw))
 
 
-def _weighted_percentile(
+def weighted_percentile(
     pairs: Sequence[tuple[float, float]],
     q: float,
 ) -> float | None:

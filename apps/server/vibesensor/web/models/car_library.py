@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from vibesensor.web.models.base import _StrictBase
+from vibesensor.web.models.base import StrictBase
 
 
 class CarLibraryBrandsResponse(BaseModel):
@@ -15,7 +15,7 @@ class CarLibraryBrandsResponse(BaseModel):
     brands: list[str]
 
 
-class CarLibraryGearboxEntry(_StrictBase):
+class CarLibraryGearboxEntry(StrictBase):
     """A gearbox option from the car library (gear ratios)."""
 
     name: str = Field(min_length=1)
@@ -42,7 +42,7 @@ class CarLibraryGearboxEntry(_StrictBase):
     requires_manual_confirmation: bool | None = None
 
 
-class CarLibraryTireDimensionsEntry(_StrictBase):
+class CarLibraryTireDimensionsEntry(StrictBase):
     """One axle's tire dimensions."""
 
     width_mm: float = Field(gt=0)
@@ -50,7 +50,7 @@ class CarLibraryTireDimensionsEntry(_StrictBase):
     rim_in: float = Field(gt=0)
 
 
-class CarLibraryTireOptionEntry(_StrictBase):
+class CarLibraryTireOptionEntry(StrictBase):
     """A tire size option from the car library."""
 
     name: str = Field(min_length=1)
@@ -63,14 +63,14 @@ class CarLibraryTireOptionEntry(_StrictBase):
     source_confidence: str | None = None
 
 
-class CarLibraryEngineProfileEntry(_StrictBase):
+class CarLibraryEngineProfileEntry(StrictBase):
     """The engine's layout and cylinder count, read from the library's engine text."""
 
     layout: Literal["inline", "v", "flat", "w", "rotary"]
     cylinders: int = Field(ge=1)
 
 
-class CarLibraryVariantEntry(_StrictBase):
+class CarLibraryVariantEntry(StrictBase):
     """A specific variant/trim of a car library model entry.
 
     A variant whose rows differ only by model year is split into one entry
@@ -97,7 +97,7 @@ class CarLibraryVariantEntry(_StrictBase):
     )
 
 
-class CarLibraryModelEntry(_StrictBase):
+class CarLibraryModelEntry(StrictBase):
     """A full car library entry with brand, model, tire options, and variants.
 
     One entry per model generation; ``model`` names the generation code and

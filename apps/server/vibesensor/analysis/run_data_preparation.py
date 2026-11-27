@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from vibesensor.analysis._sample_metrics import _run_noise_baseline_g
+from vibesensor.analysis._sample_metrics import run_noise_baseline_g_from_table
 from vibesensor.analysis._view_types import (
     PhaseSpeedBreakdownRowData,
     SpeedBreakdownRowData,
@@ -14,12 +14,12 @@ from vibesensor.analysis._view_types import (
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
 from vibesensor.analysis.phase_segmentation import DrivingPhase, PhaseSegment
 from vibesensor.analysis.signal_aggregation import (
-    _phase_speed_breakdown,
-    _speed_breakdown,
+    phase_speed_breakdown,
+    speed_breakdown,
 )
 from vibesensor.analysis.speed_profile_helpers import (
-    _speed_stats_by_phase,
     speed_constancy,
+    speed_stats_by_phase,
     speed_steadiness,
 )
 from vibesensor.analysis.statistics import (
@@ -105,8 +105,8 @@ def prepare_run_data(
         phase_segments,
     ) = prepare_speed_and_phases(samples)
     drive_table = build_drive_table(samples, peaks)
-    run_noise_baseline_g = _run_noise_baseline_g(drive_table)
-    speed_breakdown = _speed_breakdown(samples, drive_table) if speed_sufficient else []
+    run_noise_baseline_g = run_noise_baseline_g_from_table(drive_table)
+    breakdown = speed_breakdown(samples, drive_table) if speed_sufficient else []
     speed_breakdown_skipped_reason: JsonObject | None = None
     if not speed_sufficient:
         speed_breakdown_skipped_reason = i18n_ref(
@@ -131,10 +131,10 @@ def prepare_run_data(
             speed_stats,
             phase_info,
         ),
-        speed_stats_by_phase=_speed_stats_by_phase(samples, per_sample_phases),
-        speed_breakdown=speed_breakdown,
+        speed_stats_by_phase=speed_stats_by_phase(samples, per_sample_phases),
+        speed_breakdown=breakdown,
         speed_breakdown_skipped_reason=speed_breakdown_skipped_reason,
-        phase_speed_breakdown=_phase_speed_breakdown(samples, per_sample_phases),
+        phase_speed_breakdown=phase_speed_breakdown(samples, per_sample_phases),
     )
 
 

@@ -15,7 +15,7 @@ from vibesensor.analysis.peaks.table import (
 )
 from vibesensor.analysis.run_analysis_projection import build_domain_driving_segments
 from vibesensor.analysis.run_data_preparation import build_phase_summary
-from vibesensor.analysis.speed_profile_helpers import _speed_stats
+from vibesensor.analysis.speed_profile_helpers import speed_stats
 from vibesensor.domain.diagnostic_case import DiagnosticCase
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.run_capture import RunCapture, RunSetup
@@ -57,7 +57,7 @@ def build_analysis_result(
     """Build the final app-level analysis result."""
 
     metadata = context.context
-    summary_speed_stats = _speed_stats(context.prepared.speed_values)
+    summary_speed_stats = speed_stats(context.prepared.speed_values)
     summary_phase_info = build_phase_summary(context.prepared.phase_segments)
     peaks_table = annotate_peak_rows_with_order_labels(
         top_peaks_table_rows(

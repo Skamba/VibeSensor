@@ -22,7 +22,7 @@ from test_support.synthetic_samples import make_sample
 
 from vibesensor.analysis.location_analysis import summarize_order_match_locations
 from vibesensor.analysis.orders.matching import OrderMatchAccumulator
-from vibesensor.analysis.orders.physics import _order_hypotheses
+from vibesensor.analysis.orders.physics import order_hypotheses
 from vibesensor.analysis.orders.scoring import (
     OrderFindingBuildContext,
     OrderFindingScore,
@@ -180,7 +180,7 @@ def _tracked_score(
         connected_locations=set(levels),
         lang="en",
     )
-    hypothesis = next(h for h in _order_hypotheses() if h.key == hypothesis_key)
+    hypothesis = next(h for h in order_hypotheses() if h.key == hypothesis_key)
     return score_order_finding(hypothesis, match, context=context)
 
 

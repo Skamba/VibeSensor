@@ -15,7 +15,7 @@ class MissingStrengthMetricsError(ValueError):
     """
 
 
-def _validate_required_strength_metrics(samples: SampleColumns) -> None:
+def validate_required_strength_metrics(samples: SampleColumns) -> None:
     """Require at least one precomputed strength-metric sample in the run input."""
     if not len(samples) or not np.isnan(samples.vibration_strength_db).all():
         return

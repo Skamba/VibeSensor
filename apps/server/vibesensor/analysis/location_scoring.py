@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.analysis.math_utils import _weighted_percentile
+from vibesensor.analysis.math_utils import weighted_percentile
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.domain.locations import has_any_wheel_location, is_wheel_location
@@ -225,8 +225,8 @@ def select_best_location_result(
 def weighted_speed_window_label(speed_weight_pairs: Sequence[tuple[float, float]]) -> str | None:
     """Return a human-readable weighted speed window for one location winner."""
     valid = [(speed, weight) for speed, weight in speed_weight_pairs if speed > 0]
-    p10 = _weighted_percentile(valid, 0.10)
-    p90 = _weighted_percentile(valid, 0.90)
+    p10 = weighted_percentile(valid, 0.10)
+    p90 = weighted_percentile(valid, 0.90)
     if p10 is None or p90 is None:
         return None
     low = floor(min(p10, p90))

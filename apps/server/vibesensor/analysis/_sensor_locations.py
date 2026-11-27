@@ -75,7 +75,7 @@ def fallback_location_label(client_id: str) -> str:
     return f"Sensor …{suffix}" if suffix else "Unknown sensor"
 
 
-def _locations_connected_throughout_run(
+def locations_connected_throughout_run(
     samples: SampleColumns,
     *,
     metadata: RunMetadata | None = None,

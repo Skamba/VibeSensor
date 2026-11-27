@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from vibesensor.simulator.scripted_scenario_models import ScenarioPhase
 from vibesensor.simulator.sim_client import SimClient
-from vibesensor.simulator.sim_scene import _normalize_wheel_slot
+from vibesensor.simulator.sim_scene import normalize_wheel_slot
 
 __all__ = ["apply_phase", "matches_scripted_target", "target_clients", "target_specificity"]
 
@@ -10,8 +10,8 @@ __all__ = ["apply_phase", "matches_scripted_target", "target_clients", "target_s
 def matches_scripted_target(client_name: str, target: str) -> bool:
     normalized_client = client_name.strip().lower().replace("_", "-").replace(" ", "-")
     normalized_target = target.strip().lower().replace("_", "-").replace(" ", "-")
-    client_slot = _normalize_wheel_slot(client_name)
-    target_slot = _normalize_wheel_slot(target)
+    client_slot = normalize_wheel_slot(client_name)
+    target_slot = normalize_wheel_slot(target)
 
     if normalized_target == "all":
         return True

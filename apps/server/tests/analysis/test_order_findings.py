@@ -23,7 +23,7 @@ from vibesensor.analysis.drive_table import build_drive_table
 from vibesensor.analysis.orders.brake_attribution import only_while_braking
 from vibesensor.analysis.orders.heuristics import suppress_engine_aliases
 from vibesensor.analysis.orders.match_rate import (
-    _compute_effective_match_rate,
+    compute_effective_match_rate,
     order_min_match_rate,
 )
 from vibesensor.analysis.orders.matching import OrderMatchAccumulator
@@ -50,9 +50,9 @@ def _run_rescue(
     possible_by_phase: dict[str, int] | None = None,
     matched_by_phase: dict[str, int] | None = None,
 ) -> tuple[float, str | None, bool]:
-    """Call ``_compute_effective_match_rate`` with common defaults."""
+    """Call ``compute_effective_match_rate`` with common defaults."""
     possible, matched = _bins(*speed_specs)
-    return _compute_effective_match_rate(
+    return compute_effective_match_rate(
         match_rate=match_rate,
         min_match_rate=min_match_rate,
         possible_by_speed_bin=possible,

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.analysis._sample_metrics import _floor_from_peaks
+from vibesensor.analysis._sample_metrics import floor_from_peaks
 from vibesensor.analysis._sensor_locations import location_labels
 from vibesensor.analysis.constants import MIN_ANALYSIS_FREQ_HZ
 from vibesensor.domain.finding import speed_bin_label
@@ -62,7 +62,7 @@ class DriveTable:
     speed_bin_of: npt.NDArray[np.intp]
     speed_bins: Sequence[str]
     # Each sample's floor: its own where over 0, else from its analysed peaks
-    # (``_sample_metrics._floor_from_peaks``).
+    # (``_sample_metrics.floor_from_peaks``).
     floor_amp_g: npt.NDArray[np.float64]
     has_floor: npt.NDArray[np.bool_]
     engine_rpm: npt.NDArray[np.float64]
@@ -266,12 +266,12 @@ def _floors(
     peak_amp: npt.NDArray[np.float64],
     peak_start: npt.NDArray[np.intp],
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
-    """Each sample's floor: its own where over 0, else from its peaks (``_floor_from_peaks``)."""
+    """Each sample's floor: its own where over 0, else from its peaks (``floor_from_peaks``)."""
     floors = strength_floors.copy()
     has_floor = floors > 0
     floors[~has_floor] = np.nan
     for row in np.flatnonzero(~has_floor).tolist():
-        estimate = _floor_from_peaks(peak_amp[peak_start[row] : peak_start[row + 1]].tolist())
+        estimate = floor_from_peaks(peak_amp[peak_start[row] : peak_start[row + 1]].tolist())
         if estimate is not None:
             floors[row] = estimate
             has_floor[row] = True

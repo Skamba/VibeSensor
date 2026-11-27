@@ -21,8 +21,8 @@ from vibesensor.analysis._reference_findings import SPEED_REFERENCE_FINDING_ID
 from vibesensor.analysis._reference_resolution import (
     ENGINE_OFF_RPM_SOURCE,
     ESTIMATED_RPM_SOURCE,
-    _tire_reference_from_context,
     effective_engine_rpm,
+    tire_reference_from_context,
 )
 from vibesensor.analysis._sensor_locations import location_labels
 from vibesensor.analysis.constants import (
@@ -1705,7 +1705,7 @@ def _rpm_readings(metadata: RunMetadata, table: DriveTable) -> tuple[RpmSourceVa
     plug-in hybrid's measured 0 rpm (engine off) counts as measured RPM; a
     combustion car's 0 rpm reading is a bad one, estimated from speed instead.
     """
-    tire_circumference_m, _ = _tire_reference_from_context(metadata)
+    tire_circumference_m, _ = tire_reference_from_context(metadata)
     engine = effective_engine_rpm(table, metadata, tire_circumference_m)
     off = np.array([source == ENGINE_OFF_RPM_SOURCE for source in engine.sources], dtype=np.bool_)[
         engine.source_of

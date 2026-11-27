@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from math import log1p
 
-from vibesensor.analysis._sample_metrics import _effective_baseline_floor
+from vibesensor.analysis._sample_metrics import effective_baseline_floor
 from vibesensor.analysis.constants import NEGLIGIBLE_STRENGTH_MAX_DB, SNR_LOG_DIVISOR
-from vibesensor.analysis.math_utils import _ramp
+from vibesensor.analysis.math_utils import ramp
 from vibesensor.analysis.peaks.classification import classify_peak_type
 from vibesensor.analysis.peaks.settings import PEAK_CONFIDENCE_SETTINGS
 from vibesensor.analysis.peaks.statistics import (
@@ -96,10 +96,10 @@ def _compute_peak_confidence(
             confidence,
             _lifting_cap(
                 settings.low_spatial_concentration_cap,
-                _ramp(spatial_concentration, low, low + settings.low_spatial_concentration_ramp),
+                ramp(spatial_concentration, low, low + settings.low_spatial_concentration_ramp),
             ),
         )
-    lifted = _ramp(
+    lifted = ramp(
         peak_strength_db,
         NEGLIGIBLE_STRENGTH_MAX_DB,
         NEGLIGIBLE_STRENGTH_MAX_DB + settings.negligible_strength_ramp_db,
@@ -158,7 +158,7 @@ class PeakBin:
             total_location_sample_counts=total_location_sample_counts,
             loc_counts_for_bin=loc_counts_for_bin,
         )
-        effective_floor = _effective_baseline_floor(
+        effective_floor = effective_baseline_floor(
             run_noise_baseline_g,
             extra_fallback=stats.mean_floor_amp,
         )

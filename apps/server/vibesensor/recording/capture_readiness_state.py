@@ -109,7 +109,7 @@ def _state_speed_sample_kmh(
         or speed.fallback_active
         or speed.age_s is None
         or speed.age_s > policy.max_speed_age_s
-        or not _is_finite_number(speed.speed_kmh)
+        or not is_finite_number(speed.speed_kmh)
         or speed.speed_kmh is None
         or speed.speed_kmh < policy.min_ready_speed_kmh
     ):
@@ -210,5 +210,5 @@ class CaptureReadinessState:
         return tuple(self._speed_history)
 
 
-def _is_finite_number(value: object) -> bool:
+def is_finite_number(value: object) -> bool:
     return isinstance(value, NUMERIC_TYPES) and not isinstance(value, bool) and math.isfinite(value)

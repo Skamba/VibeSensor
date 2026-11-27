@@ -5,10 +5,10 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, model_validator
 
 from vibesensor.updates.models import UpdateTransport
-from vibesensor.web.models.base import _FrozenBase
+from vibesensor.web.models.base import FrozenBase
 
 
-class UpdateStartRequest(_FrozenBase):
+class UpdateStartRequest(FrozenBase):
     """Request body to start an OTA software update (provides Wi-Fi credentials)."""
 
     transport: UpdateTransport = UpdateTransport.wifi
@@ -28,7 +28,7 @@ class UpdateStartRequest(_FrozenBase):
         return self
 
 
-class EspFlashStartRequest(_FrozenBase):
+class EspFlashStartRequest(FrozenBase):
     """Request body to start an ESP32 firmware flash job."""
 
     port: str | None = None

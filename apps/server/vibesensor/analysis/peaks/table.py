@@ -10,7 +10,10 @@ from math import floor
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.analysis._sample_metrics import _effective_baseline_floor, _run_noise_baseline_g
+from vibesensor.analysis._sample_metrics import (
+    effective_baseline_floor,
+    run_noise_baseline_g_from_table,
+)
 from vibesensor.analysis._view_types import PeakTableRowData
 from vibesensor.analysis.constants import MEMS_NOISE_FLOOR_G, SPEED_BIN_WIDTH_KMH
 from vibesensor.analysis.drive_table import DriveTable, counts_by_group, groups_in_order
@@ -62,8 +65,8 @@ def top_peaks_table_rows(
     if freq_bin_hz <= 0:
         freq_bin_hz = 1.0
     if run_noise_baseline_g is None:
-        run_noise_baseline_g = _run_noise_baseline_g(table)
-    baseline_floor = _effective_baseline_floor(run_noise_baseline_g)
+        run_noise_baseline_g = run_noise_baseline_g_from_table(table)
+    baseline_floor = effective_baseline_floor(run_noise_baseline_g)
     run_noise_baseline_db: float | None = (
         compute_db(baseline_floor, MEMS_NOISE_FLOOR_G) if run_noise_baseline_g is not None else None
     )

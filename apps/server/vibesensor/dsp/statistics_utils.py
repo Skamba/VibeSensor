@@ -7,7 +7,7 @@ from typing import TypedDict
 from vibesensor.dsp.vibration_strength import percentile
 
 
-def _mean_variance(values: list[float]) -> tuple[float | None, float | None]:
+def mean_variance(values: list[float]) -> tuple[float | None, float | None]:
     """Return the mean and sample variance for *values*."""
     if not values:
         return None, None
@@ -20,7 +20,7 @@ def _mean_variance(values: list[float]) -> tuple[float | None, float | None]:
 
 
 class _OutlierSummary(TypedDict):
-    """Return type of :func:`_outlier_summary`."""
+    """Return type of :func:`outlier_summary`."""
 
     count: int
     outlier_count: int
@@ -29,7 +29,7 @@ class _OutlierSummary(TypedDict):
     upper_bound: float | None
 
 
-def _outlier_summary(values: list[float]) -> _OutlierSummary:
+def outlier_summary(values: list[float]) -> _OutlierSummary:
     """Summarize Tukey-IQR outlier bounds and counts for *values*."""
     if not values:
         return {

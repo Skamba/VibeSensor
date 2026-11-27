@@ -18,7 +18,7 @@ from vibesensor.dsp.constants import (
 from vibesensor.dsp.vibration_strength import (
     StrengthRows,
     VibrationStrengthMetrics,
-    _combined_spectrum_amp_g_array,
+    combined_spectrum_amp_g_array,
     compute_vibration_strength_db,
     compute_vibration_strength_rows,
     empty_vibration_strength_metrics,
@@ -457,7 +457,7 @@ def _amplitude_spectra(
 
 
 def _combined_amp(amp_slices: list[FloatArray]) -> FloatArray:
-    return _combined_spectrum_amp_g_array(
+    return combined_spectrum_amp_g_array(
         axis_spectra_amp_g=amp_slices,
         axis_count_for_mean=len(amp_slices),
     ).astype(

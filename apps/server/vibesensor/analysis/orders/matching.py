@@ -25,7 +25,7 @@ from vibesensor.analysis.constants import (
     ORDER_VARIABLE_MIN_MATCHED_SPEED_BINS,
 )
 from vibesensor.analysis.drive_table import DriveTable
-from vibesensor.analysis.math_utils import _corr_abs_clamped, _ramp
+from vibesensor.analysis.math_utils import corr_abs_clamped, ramp
 from vibesensor.analysis.orders.physics import OrderHypothesis, ReferenceColumns
 from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.orders.tracking import (
@@ -35,7 +35,7 @@ from vibesensor.analysis.orders.tracking import (
     speed_rates_kmh_per_s,
     window_duration_s,
 )
-from vibesensor.analysis.speed_profile_helpers import _phase_to_str
+from vibesensor.analysis.speed_profile_helpers import phase_to_str
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import OrderMatchObservation, SensorOrderLevel
 from vibesensor.dsp.constants import FFT_N, SAMPLE_RATE_HZ
@@ -192,7 +192,7 @@ class OrderMatchAccumulator:
     # heard in, where it is not heard driving (``_phase_heard_rate``).
     phase_heard_rate: float | None = None
     # The phase labels whose match rate may rescue the order's
-    # (``_compute_effective_match_rate``): those of the driving phases its
+    # (``compute_effective_match_rate``): those of the driving phases its
     # tracked reads hear it in.
     rescue_phases: frozenset[str] = frozenset()
 
@@ -294,7 +294,7 @@ class OrderMatchAccumulator:
         matched_speed_bins = sum(1 for count in self.matched_by_speed_bin.values() if count > 0)
         if matched_speed_bins >= ORDER_VARIABLE_MIN_MATCHED_SPEED_BINS:
             return True
-        corr = _corr_abs_clamped(
+        corr = corr_abs_clamped(
             self.matches.predicted_hz.tolist(), self.matches.matched_hz.tolist()
         )
         return corr is not None and corr >= ORDER_VARIABLE_MIN_CORRELATION
@@ -399,7 +399,7 @@ def _corroboration(shares: dict[str, float]) -> float:
     """
     settings = ORDER_CONFIDENCE_SETTINGS
     low = settings.heard_location_min_share
-    return sum(_ramp(share, low, low + settings.corroboration_ramp) for share in shares.values())
+    return sum(ramp(share, low, low + settings.corroboration_ramp) for share in shares.values())
 
 
 def _line_half_width_hz(hz: npt.NDArray[np.float64], bin_hz: float) -> npt.NDArray[np.float64]:
@@ -570,7 +570,7 @@ def drive_facts(
     """The drive's ``DriveFacts``."""
     has_phases = per_sample_phases is not None and len(per_sample_phases) == table.size
     phase_of, phases = coded(
-        [_phase_to_str(phase) for phase in per_sample_phases]
+        [phase_to_str(phase) for phase in per_sample_phases]
         if has_phases and per_sample_phases is not None
         else [None] * table.size
     )

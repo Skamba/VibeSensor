@@ -20,10 +20,10 @@ if TYPE_CHECKING:
 # lockstep with the wheels, so it cannot tell an engine order from a wheel order.
 ESTIMATED_RPM_SOURCE = "estimated_from_speed_and_ratios"
 ENGINE_OFF_RPM_SOURCE = "engine_off"
-_NOT_MEASURED_RPM_SOURCES = frozenset({"", ESTIMATED_RPM_SOURCE, "missing", "context_unaligned"})
+NOT_MEASURED_RPM_SOURCES = frozenset({"", ESTIMATED_RPM_SOURCE, "missing", "context_unaligned"})
 
 
-def _tire_reference_from_context(context: RunMetadata) -> tuple[float | None, str | None]:
+def tire_reference_from_context(context: RunMetadata) -> tuple[float | None, str | None]:
     """Return the wheel reference circumference and the metadata source name."""
     spec = context.order_reference_spec
     if spec is not None and spec.supports_wheel_reference:
@@ -78,7 +78,7 @@ def effective_engine_rpm(
     known = measured.copy()
     if context.fuel_type == "PHEV":
         not_measured = np.array(
-            [name in _NOT_MEASURED_RPM_SOURCES for name in measured_sources], dtype=np.bool_
+            [name in NOT_MEASURED_RPM_SOURCES for name in measured_sources], dtype=np.bool_
         )
         off = ~measured & table.has_engine_rpm & ~not_measured[table.engine_rpm_source_of]
         source[off] = engine_off

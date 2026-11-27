@@ -5,7 +5,7 @@ import shlex
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from vibesensor.simulator.sim_scene import _cross_corner_coupling, _normalize_wheel_slot
+from vibesensor.simulator.sim_scene import cross_corner_coupling, normalize_wheel_slot
 
 if TYPE_CHECKING:
     from vibesensor.simulator.sim_client import SimClient
@@ -24,10 +24,10 @@ def choose_default_profile(index: int) -> str:
 
 def apply_one_wheel_mild_scenario(clients: Sequence[SimClient], fault_wheel: str) -> None:
     target = fault_wheel.strip().lower()
-    target_slot = _normalize_wheel_slot(target)
+    target_slot = normalize_wheel_slot(target)
     for client in clients:
         normalized_name = client.name.strip().lower()
-        client_slot = _normalize_wheel_slot(normalized_name)
+        client_slot = normalize_wheel_slot(normalized_name)
         is_fault = normalized_name == target or (
             target_slot is not None and client_slot == target_slot
         )
@@ -40,7 +40,7 @@ def apply_one_wheel_mild_scenario(clients: Sequence[SimClient], fault_wheel: str
             client.noise_scale = 1.04
             client.pulse(0.40)
         else:
-            coupling = _cross_corner_coupling(fault_wheel, client.name)
+            coupling = cross_corner_coupling(fault_wheel, client.name)
             client.profile_name = "wheel_mild_imbalance" if client_slot is not None else "rear_body"
             # Keep non-fault sensors active (real coupling), but clearly below fault.
             client.scene_gain = 0.30 + 0.20 * coupling
@@ -73,7 +73,7 @@ def apply_engine_order_scenario(clients: Sequence[SimClient]) -> None:
     front-axle sensors sit closest to the engine bay and read it strongest.
     """
     for client in clients:
-        slot = _normalize_wheel_slot(client.name)
+        slot = normalize_wheel_slot(client.name)
         near_engine = slot is not None and slot.startswith("front-")
         client.profile_name = "engine_order"
         client.scene_mode = "engine-order"

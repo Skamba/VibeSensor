@@ -6,15 +6,15 @@ from collections.abc import Sequence
 
 from vibesensor.analysis import _reference_findings
 from vibesensor.analysis._analysis_models import FindingsBuildRequest
-from vibesensor.analysis._reference_resolution import _tire_reference_from_context
-from vibesensor.analysis._sensor_locations import _locations_connected_throughout_run
+from vibesensor.analysis._reference_resolution import tire_reference_from_context
+from vibesensor.analysis._sensor_locations import locations_connected_throughout_run
 from vibesensor.analysis.orders.pipeline import (
     OrderAnalysisRequest,
-    _build_order_findings,
+    build_order_findings,
 )
 from vibesensor.analysis.peaks.findings import (
     PeakFindingAnalyzer,
-    _build_persistent_peak_findings,
+    build_persistent_peak_findings,
     collect_order_frequencies,
     prepare_analysis_samples,
 )
@@ -57,7 +57,7 @@ def finalize_findings(
     return tuple(result)
 
 
-def _build_findings(request: FindingsBuildRequest) -> tuple[DomainFinding, ...]:
+def build_findings(request: FindingsBuildRequest) -> tuple[DomainFinding, ...]:
     """Build and rank all findings for a completed run.
 
     Coordinates reference checks (speed, wheel, engine, sample-rate), order
@@ -67,7 +67,7 @@ def _build_findings(request: FindingsBuildRequest) -> tuple[DomainFinding, ...]:
     """
     context = request.context
     samples = request.samples
-    tire_circumference_m, _ = _tire_reference_from_context(context)
+    tire_circumference_m, _ = tire_reference_from_context(context)
     findings: list[DomainFinding]
     findings, engine_ref_sufficient = _reference_findings.build_reference_findings(
         context=context,
@@ -84,7 +84,7 @@ def _build_findings(request: FindingsBuildRequest) -> tuple[DomainFinding, ...]:
         request.table.subset(analysis_rows) if analysis_rows is not None else request.table
     )
 
-    order_findings = _build_order_findings(
+    order_findings = build_order_findings(
         OrderAnalysisRequest(
             context=context,
             samples=analysis_samples,
@@ -96,7 +96,7 @@ def _build_findings(request: FindingsBuildRequest) -> tuple[DomainFinding, ...]:
             tire_circumference_m=(tire_circumference_m if request.speed_sufficient else None),
             engine_ref_sufficient=engine_ref_sufficient,
             raw_sample_rate_hz=request.raw_sample_rate_hz,
-            connected_locations=_locations_connected_throughout_run(analysis_samples),
+            connected_locations=locations_connected_throughout_run(analysis_samples),
             lang=request.lang,
             per_sample_phases=list(analysis_phases),
         ),
@@ -104,7 +104,7 @@ def _build_findings(request: FindingsBuildRequest) -> tuple[DomainFinding, ...]:
     findings.extend(order_findings)
     order_freqs = collect_order_frequencies(order_findings)
     findings.extend(
-        _build_persistent_peak_findings(
+        build_persistent_peak_findings(
             table=analysis_table,  # IDLE-filtered; issue #191
             order_finding_freqs=order_freqs,
             per_sample_phases=analysis_phases,

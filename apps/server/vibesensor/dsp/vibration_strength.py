@@ -29,7 +29,7 @@ from typing import Final, NotRequired, TypedDict, cast
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.dsp.strength_bands import _buckets_for_strength_db_aligned, bucket_for_strength
+from vibesensor.dsp.strength_bands import bucket_for_strength, buckets_for_strength_db_aligned
 
 __all__ = [
     "CALIBRATION_PROFILE_ID",
@@ -116,7 +116,7 @@ class StrengthRows:
 
     def strength_buckets(self) -> list[str]:
         """Each row's strength bucket: its first peak's, or that of 0 dB without peaks."""
-        return _buckets_for_strength_db_aligned(self.first_peak(self.peak_db))
+        return buckets_for_strength_db_aligned(self.first_peak(self.peak_db))
 
     def metrics(self, row: int) -> VibrationStrengthMetrics:
         """Row *row*'s strength, as ``compute_vibration_strength_db`` has it."""
@@ -133,7 +133,7 @@ class StrengthRows:
                 self.peak_hz[start:stop].tolist(),
                 self.peak_amp[start:stop].tolist(),
                 self.peak_db[start:stop].tolist(),
-                _buckets_for_strength_db_aligned(self.peak_db[start:stop]),
+                buckets_for_strength_db_aligned(self.peak_db[start:stop]),
                 self.peak_local_floor_amp_g[start:stop].tolist(),
                 strict=True,
             )
@@ -233,7 +233,7 @@ def _median_or_zero(values: npt.NDArray[np.float64]) -> float:
     return float((partitioned[mid - 1] + partitioned[mid]) * 0.5)
 
 
-def _combined_spectrum_amp_g_array(
+def combined_spectrum_amp_g_array(
     *,
     axis_spectra_amp_g: Sequence[ArrayLike] | npt.NDArray[np.floating],
     axis_count_for_mean: int | None = None,
@@ -288,7 +288,7 @@ def combined_spectrum_amp_g(
         denominator fixed (e.g. always divide by 3 even when only 2 axes are
         valid), which preserves comparability across partial-axis frames.
     """
-    result = _combined_spectrum_amp_g_array(
+    result = combined_spectrum_amp_g_array(
         axis_spectra_amp_g=axis_spectra_amp_g,
         axis_count_for_mean=axis_count_for_mean,
     )

@@ -7,7 +7,7 @@ import numpy.typing as npt
 
 from vibesensor.analysis._types import PhaseLabels
 from vibesensor.analysis.drive_table import DriveTable, counts_by_group, groups_in_order
-from vibesensor.analysis.speed_profile_helpers import _phase_to_str
+from vibesensor.analysis.speed_profile_helpers import phase_to_str
 from vibesensor.recording.sample_columns import coded
 
 
@@ -126,10 +126,10 @@ def accumulate_peak_bin_stats(
 def _phase_codes(
     table: DriveTable, per_sample_phases: PhaseLabels | None, has_phases: bool
 ) -> tuple[npt.NDArray[np.intp], list[str]]:
-    """Each sample's phase label (``_phase_to_str``) as an index into the labels; -1 for none."""
+    """Each sample's phase label (``phase_to_str``) as an index into the labels; -1 for none."""
     if not has_phases or per_sample_phases is None:
         return np.full(table.size, -1, dtype=np.intp), []
-    labels = [_phase_to_str(phase) for phase in per_sample_phases[: table.size]]
+    labels = [phase_to_str(phase) for phase in per_sample_phases[: table.size]]
     labels += [None] * (table.size - len(labels))
     codes, names = coded(labels)
     # A sample without a label is not counted.

@@ -13,9 +13,9 @@ from test_support.obd_runtime import FakeClock
 
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.persistence_writer import (
-    _MAX_APPEND_RETRIES,
-    _MAX_HISTORY_CREATE_RETRIES,
-    _RETRY_COOLDOWN_BASE_S,
+    MAX_APPEND_RETRIES,
+    MAX_HISTORY_CREATE_RETRIES,
+    RETRY_COOLDOWN_BASE_S,
     RunPersistenceWriter,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
@@ -91,7 +91,7 @@ def test_successful_appends_persist_rows_and_count_no_drops(make_writer) -> None
 
 
 def test_transient_append_failure_is_retried(make_writer) -> None:
-    writer, db = make_writer(append_failures=_MAX_APPEND_RETRIES - 1)
+    writer, db = make_writer(append_failures=MAX_APPEND_RETRIES - 1)
 
     result = writer.append_rows(run_id="run-1", start_time_utc=_START, rows=_rows(2))
 
@@ -103,7 +103,7 @@ def test_transient_append_failure_is_retried(make_writer) -> None:
 def test_exhausted_append_retries_drop_rows_and_drops_accumulate_until_reset(
     make_writer,
 ) -> None:
-    writer, db = make_writer(append_failures=10 * _MAX_APPEND_RETRIES)
+    writer, db = make_writer(append_failures=10 * MAX_APPEND_RETRIES)
 
     for _ in range(3):
         result = writer.append_rows(run_id="run-1", start_time_utc=_START, rows=_rows(2))
@@ -122,20 +122,20 @@ def test_exhausted_create_retries_drop_rows_until_the_cooldown_expires(
     make_writer,
     clock: FakeClock,
 ) -> None:
-    writer, db = make_writer(create_failures=_MAX_HISTORY_CREATE_RETRIES)
+    writer, db = make_writer(create_failures=MAX_HISTORY_CREATE_RETRIES)
 
     # Within the retry budget every append retries create_run immediately.
-    for _ in range(_MAX_HISTORY_CREATE_RETRIES):
+    for _ in range(MAX_HISTORY_CREATE_RETRIES):
         writer.append_rows(run_id="run-1", start_time_utc=_START, rows=_rows(1))
     assert db.get_run("run-1") is None
-    assert writer.status_snapshot().dropped_sample_count == _MAX_HISTORY_CREATE_RETRIES
+    assert writer.status_snapshot().dropped_sample_count == MAX_HISTORY_CREATE_RETRIES
 
     # Budget exhausted: no retry before the cooldown, rows are dropped.
-    clock.advance(_RETRY_COOLDOWN_BASE_S - 0.1)
+    clock.advance(RETRY_COOLDOWN_BASE_S - 0.1)
     assert (
         writer.append_rows(run_id="run-1", start_time_utc=_START, rows=_rows(3)).rows_written == 0
     )
-    assert writer.status_snapshot().dropped_sample_count == _MAX_HISTORY_CREATE_RETRIES + 3
+    assert writer.status_snapshot().dropped_sample_count == MAX_HISTORY_CREATE_RETRIES + 3
     assert "create_run failed" in str(writer.status_snapshot().write_error)
 
     # After the cooldown the run is created and writes resume.
@@ -147,8 +147,8 @@ def test_exhausted_create_retries_drop_rows_until_the_cooldown_expires(
 
 
 def test_reset_restarts_the_create_retry_budget_for_a_new_run(make_writer) -> None:
-    writer, db = make_writer(create_failures=_MAX_HISTORY_CREATE_RETRIES)
-    for _ in range(_MAX_HISTORY_CREATE_RETRIES):
+    writer, db = make_writer(create_failures=MAX_HISTORY_CREATE_RETRIES)
+    for _ in range(MAX_HISTORY_CREATE_RETRIES):
         writer.append_rows(run_id="run-1", start_time_utc=_START, rows=_rows(1))
 
     writer.reset()

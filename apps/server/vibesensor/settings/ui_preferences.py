@@ -8,7 +8,7 @@ from threading import RLock
 from typing import get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from vibesensor.settings.car_settings import _UpdateWithRollback
+from vibesensor.settings.car_settings import UpdateWithRollback
 from vibesensor.settings.settings_transaction import log_settings_change
 from vibesensor.settings.settings_types import LanguageCode, SpeedUnitCode
 from vibesensor.settings.snapshot_codec import (
@@ -57,7 +57,7 @@ class UiPreferencesService:
         *,
         lock: RLock,
         state: UiPreferencesState,
-        update_with_rollback: _UpdateWithRollback,
+        update_with_rollback: UpdateWithRollback,
     ) -> None:
         self._lock = lock
         self._state = state

@@ -8,7 +8,7 @@ import numpy as np
 
 from vibesensor.common.json_utils import as_float_or_none as _as_float
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
-from vibesensor.dsp.statistics_utils import _outlier_summary
+from vibesensor.dsp.statistics_utils import outlier_summary
 from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.summary.data_quality_contracts import (
     DataQualityResponse as DataQualityPayload,
@@ -41,7 +41,7 @@ def _percent_missing(samples: SampleColumns, field: str) -> float:
 
 
 def _outlier_summary_payload(values: list[float]) -> OutlierSummaryPayload:
-    summary = _outlier_summary(values)
+    summary = outlier_summary(values)
     return {
         "count": summary["count"],
         "outlier_count": summary["outlier_count"],

@@ -15,9 +15,9 @@ from vibesensor.analysis._view_types import (
     PhaseSpeedBreakdownRowData,
     SpeedBreakdownRowData,
 )
-from vibesensor.analysis.math_utils import _mean
+from vibesensor.analysis.math_utils import mean_or_zero
 from vibesensor.analysis.phase_segmentation import DrivingPhase
-from vibesensor.analysis.speed_profile_helpers import _phase_to_str
+from vibesensor.analysis.speed_profile_helpers import phase_to_str
 from vibesensor.domain.finding import speed_band_sort_key
 from vibesensor.domain.location_hotspot import (
     LocationIntensitySummary,
@@ -50,7 +50,7 @@ def _counter_delta(counter_values: Sequence[tuple[float | None, float]]) -> int:
 _EMPTY_BUCKET_COUNTS: dict[str, int] = {f"l{idx}": 0 for idx in range(6)}
 
 
-def _phase_speed_breakdown(
+def phase_speed_breakdown(
     samples: SampleColumns,
     per_sample_phases: Sequence[DrivingPhase],
 ) -> list[PhaseSpeedBreakdownRowData]:
@@ -64,7 +64,7 @@ def _phase_speed_breakdown(
         zip(samples.speed_kmh.tolist(), optional_floats(samples.vibration_strength_db), strict=True)
     ):
         phase = per_sample_phases[idx] if idx < n_phases else "unknown"
-        phase_key = _phase_to_str(phase) or "unknown"
+        phase_key = phase_to_str(phase) or "unknown"
         counts[phase_key] += 1
         # A speed of NaN (none) is not over 0.
         if speed > 0:
@@ -84,16 +84,16 @@ def _phase_speed_breakdown(
             PhaseSpeedBreakdownRowData(
                 phase=phase_key,
                 count=counts[phase_key],
-                mean_speed_kmh=_mean(speed_vals) if speed_vals else None,
+                mean_speed_kmh=mean_or_zero(speed_vals) if speed_vals else None,
                 max_speed_kmh=max(speed_vals) if speed_vals else None,
-                mean_vibration_strength_db=_mean(amp_vals) if amp_vals else None,
+                mean_vibration_strength_db=mean_or_zero(amp_vals) if amp_vals else None,
                 max_vibration_strength_db=max(amp_vals) if amp_vals else None,
             ),
         )
     return rows
 
 
-def _speed_breakdown(samples: SampleColumns, table: DriveTable) -> list[SpeedBreakdownRowData]:
+def speed_breakdown(samples: SampleColumns, table: DriveTable) -> list[SpeedBreakdownRowData]:
     """Vibration statistics by speed bin (*table* is *samples* as a drive table)."""
     strength_db = samples.vibration_strength_db
     bins = sorted(
@@ -110,14 +110,14 @@ def _speed_breakdown(samples: SampleColumns, table: DriveTable) -> list[SpeedBre
             SpeedBreakdownRowData(
                 speed_range=label,
                 count=int(bin_rows.size),
-                mean_vibration_strength_db=_mean(values) if values else None,
+                mean_vibration_strength_db=mean_or_zero(values) if values else None,
                 max_vibration_strength_db=max(values) if values else None,
             ),
         )
     return rows
 
 
-def _sensor_intensity_by_location(
+def sensor_intensity_by_location(
     samples: SampleColumns,
     include_locations: Sequence[str] | set[str] | None = None,
     *,
@@ -136,7 +136,7 @@ def _sensor_intensity_by_location(
     phase_amp: dict[str, dict[str, list[float]]] = {}
     has_phases = per_sample_phases is not None and len(per_sample_phases) == len(samples)
     phase_keys = (
-        [_phase_to_str(phase) or "unknown" for phase in per_sample_phases]
+        [phase_to_str(phase) or "unknown" for phase in per_sample_phases]
         if has_phases and per_sample_phases is not None
         else []
     )
@@ -249,7 +249,7 @@ def _sensor_intensity_by_location(
             location_phase_intensity = {
                 phase_key: PhaseIntensitySummary(
                     count=len(phase_vals),
-                    mean_intensity_db=_mean(phase_vals) if phase_vals else None,
+                    mean_intensity_db=mean_or_zero(phase_vals) if phase_vals else None,
                     max_intensity_db=max(phase_vals) if phase_vals else None,
                 )
                 for phase_key, phase_vals in loc_phases.items()
@@ -265,7 +265,7 @@ def _sensor_intensity_by_location(
                 usable_sample_count=usable_sample_count,
                 usable_sample_coverage_ratio=usable_sample_coverage_ratio,
                 usable_sample_coverage_warning=usable_sample_coverage_warning,
-                mean_intensity_db=_mean(values) if values else None,
+                mean_intensity_db=mean_or_zero(values) if values else None,
                 p50_intensity_db=percentile(values_sorted, 0.50) if values else None,
                 p95_intensity_db=percentile(values_sorted, 0.95) if values else None,
                 max_intensity_db=max(values) if values else None,

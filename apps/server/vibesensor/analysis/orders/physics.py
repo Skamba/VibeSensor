@@ -128,7 +128,7 @@ def _driveshaft_hz(
     return hz, known
 
 
-def _order_label(order: float, base: str) -> str:
+def order_label(order: float, base: str) -> str:
     """Return a language-neutral order label like ``'1x wheel'`` or ``'1.5x engine'``."""
     return f"{order:g}x {base}"
 
@@ -242,7 +242,7 @@ WHEEL_HARMONIC_HYPOTHESES: tuple[OrderHypothesis, ...] = tuple(
 
 
 @cache
-def _order_hypotheses(engine_profile: EngineProfile | None = None) -> tuple[OrderHypothesis, ...]:
+def order_hypotheses(engine_profile: EngineProfile | None = None) -> tuple[OrderHypothesis, ...]:
     """The hypotheses an order analysis tests: the road-speed orders and the engine's.
 
     The engine orders are the ones *engine_profile* excites (``engine_orders``);

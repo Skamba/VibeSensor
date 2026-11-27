@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from vibesensor.dsp.strength_bands import (
-    _buckets_for_strength_db_aligned,
     bucket_for_strength,
+    buckets_for_strength_db_aligned,
 )
 
 # -- bucket_for_strength -------------------------------------------------------
@@ -29,6 +29,6 @@ def test_bucket_examples(vibration_strength_db: float, expected: str) -> None:
 
 def test_batch_buckets_match_scalar_helper() -> None:
     values = np.array([-5.0, 0.0, 7.9, 8.0, 15.9, 16.0, 45.9, 46.0, 120.0], dtype=np.float64)
-    result = _buckets_for_strength_db_aligned(values)
+    result = buckets_for_strength_db_aligned(values)
     expected = [bucket_for_strength(float(value)) for value in values]
     assert result == expected

@@ -33,7 +33,7 @@ from vibesensor.analysis.orders.matching import (
     _off_the_line,
     _sensors_that_hear,
 )
-from vibesensor.analysis.orders.physics import _order_hypotheses
+from vibesensor.analysis.orders.physics import order_hypotheses
 from vibesensor.analysis.orders.scoring import (
     OrderFindingBuildContext,
     OrderFindingScore,
@@ -528,7 +528,7 @@ def _wheel_score(match: OrderMatchAccumulator, *, match_rate: float = 1.0) -> Or
         connected_locations=set(_LOCATIONS),
         lang="en",
     )
-    wheel_1x = next(h for h in _order_hypotheses() if h.key == "wheel_1x")
+    wheel_1x = next(h for h in order_hypotheses() if h.key == "wheel_1x")
     return score_order_finding(wheel_1x, match, context=context)
 
 

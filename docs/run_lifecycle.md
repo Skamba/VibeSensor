@@ -258,7 +258,7 @@ before sample rows are appended.
 `append_rows()` has a separate retry budget:
 
 - up to `3` append attempts total
-- retry delays come from `_APPEND_RETRY_DELAYS_S = (0.1, 0.3)`
+- retry delays come from `APPEND_RETRY_DELAYS_S = (0.1, 0.3)`
 - if all attempts fail, the rows are counted as dropped and the last write error
   is updated
 

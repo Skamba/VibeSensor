@@ -9,8 +9,8 @@ from test_support.report_helpers import analysis_sample_with_peaks as sample
 
 from vibesensor.analysis._view_types import PeakTableRowData
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
-from vibesensor.analysis.findings import _build_persistent_peak_findings
 from vibesensor.analysis.peaks.classification import classify_peak_type
+from vibesensor.analysis.peaks.findings import build_persistent_peak_findings
 from vibesensor.analysis.peaks.scoring import _compute_peak_confidence
 from vibesensor.analysis.peaks.table import (
     annotate_peak_rows_with_order_labels,
@@ -29,7 +29,7 @@ def _table(samples: list[dict]) -> DriveTable:
 
 
 def _findings_at(samples: list[dict], frequency: str) -> list:
-    findings = _build_persistent_peak_findings(
+    findings = build_persistent_peak_findings(
         table=_table(samples),
         order_finding_freqs=set(),
         per_sample_phases=None,

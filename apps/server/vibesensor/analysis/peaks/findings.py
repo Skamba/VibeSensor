@@ -8,7 +8,7 @@ from collections.abc import Sequence
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.analysis._sample_metrics import _run_noise_baseline_g
+from vibesensor.analysis._sample_metrics import run_noise_baseline_g_from_table
 from vibesensor.analysis._types import PhaseLabels
 from vibesensor.analysis.constants import ORDER_SUPPRESS_PERSISTENT_MIN_CONF
 from vibesensor.analysis.drive_table import DriveTable
@@ -30,7 +30,7 @@ PERSISTENT_PEAK_MAX_FINDINGS = 3
 
 __all__ = [
     "PeakFindingAnalyzer",
-    "_build_persistent_peak_findings",
+    "build_persistent_peak_findings",
     "collect_order_frequencies",
     "prepare_analysis_samples",
 ]
@@ -79,7 +79,7 @@ def collect_order_frequencies(order_findings: list[DomainFinding]) -> set[float]
     return order_freqs
 
 
-def _build_persistent_peak_findings(
+def build_persistent_peak_findings(
     *,
     table: DriveTable,
     order_finding_freqs: set[float],
@@ -106,7 +106,7 @@ class PeakFindingAnalyzer:
         "_order_finding_freqs",
         "_freq_bin_hz",
         "_per_sample_phases",
-        "_run_noise_baseline_g",
+        "run_noise_baseline_g",
     )
 
     def __init__(
@@ -122,7 +122,7 @@ class PeakFindingAnalyzer:
         self._order_finding_freqs = order_finding_freqs
         self._freq_bin_hz = max(freq_bin_hz, 0.01)
         self._per_sample_phases = per_sample_phases
-        self._run_noise_baseline_g = run_noise_baseline_g
+        self.run_noise_baseline_g = run_noise_baseline_g
 
     def analyze(self) -> list[DomainFinding]:
         """Run the full peak-finding analysis and return ordered findings."""
@@ -140,9 +140,9 @@ class PeakFindingAnalyzer:
         if stats.n_samples == 0:
             return []
 
-        run_noise_baseline_g = self._run_noise_baseline_g
+        run_noise_baseline_g = self.run_noise_baseline_g
         if run_noise_baseline_g is None:
-            run_noise_baseline_g = _run_noise_baseline_g(self._table)
+            run_noise_baseline_g = run_noise_baseline_g_from_table(self._table)
 
         bins = self._score_bins(
             stats,
