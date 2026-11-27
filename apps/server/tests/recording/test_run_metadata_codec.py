@@ -45,7 +45,7 @@ def test_run_metadata_codec_roundtrip_uses_nested_symptom_and_reference_context(
     assert "tire_circumference_m" not in payload
 
 
-def test_run_metadata_msgspec_codec_roundtrip_preserves_nested_fields() -> None:
+def test_run_metadata_json_roundtrip_preserves_nested_fields() -> None:
     metadata = run_metadata_from_mapping(
         {
             "run_id": "run-msgspec",

@@ -3,48 +3,31 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import cast
 
 import msgspec
 
 from vibesensor.common.json_types import JsonObject, is_json_object
+from vibesensor.common.json_utils import as_float_or_none, as_int_or_none
 from vibesensor.common.scalars import text_or_none
+from vibesensor.common.time_utils import coerce_utc_offset_seconds
+from vibesensor.domain.diagnostic_case import Symptom
 from vibesensor.domain.engine_profile import engine_profile_payload
 from vibesensor.power.monitor import POWER_ISSUES, PowerIssue
-from vibesensor.recording.run_metadata_codecs import (
-    PayloadFieldSpec,
-    bool_decoder,
-    decoded_values,
-    float_decoder,
-    include_if_not_none,
-    int_decoder,
-    language_decoder,
-    optional_text_decoder,
-    project_payload_fields,
-    required_text_decoder,
-    utc_offset_decoder,
-)
-from vibesensor.recording.run_metadata_sections import (
-    reference_context_to_json_object,
-    reference_tire_circumference,
-    run_finalization_stage_to_json_object,
-    run_finalization_stages_from_payload,
-    run_guided_phases_from_payload,
-    run_raw_capture_finalize_from_payload,
-    run_raw_capture_finalize_to_json_object,
-    run_sensor_snapshot_to_json_object,
-    run_sensor_snapshots_from_payload,
-    symptom_from_payload,
-    symptom_to_json_object,
-)
 from vibesensor.recording.run_schema import (
+    GUIDED_PHASES,
     PEAK_PICKER_METHOD,
     RUN_METADATA_TYPE,
     RUN_SCHEMA_VERSION,
+    RawCaptureFinalizeStatus,
     RunCarMetadata,
+    RunFinalizationStageResult,
+    RunFinalizationStageStatus,
+    RunGuidedPhase,
     RunMetadata,
+    RunRawCaptureFinalize,
+    RunSensorMetadata,
     RunStartClock,
 )
 from vibesensor.settings.analysis_settings_codec import (
@@ -60,208 +43,23 @@ from vibesensor.settings.car_config import (
     fuel_type_or_none,
 )
 
-__all__ = [
-    "run_metadata_from_json",
-    "run_metadata_from_mapping",
-    "run_metadata_to_json_object",
-]
-
 _LOGGER = logging.getLogger(__name__)
 
-
-class _RunMetadataRecord(msgspec.Struct, kw_only=True, frozen=True):
-    """Msgspec-owned run metadata record for persisted JSONL envelopes."""
-
-    record_type: str = RUN_METADATA_TYPE
-    schema_version: str = RUN_SCHEMA_VERSION
-    run_id: object = ""
-    start_time_utc: object = ""
-    end_time_utc: object = None
-    sensor_model: object = "unknown"
-    firmware_version: object = None
-    strength_algorithm_version: object = None
-    peak_detector_version: object = None
-    calibration_profile_id: object = None
-    vehicle_baseline_profile_id: object = None
-    raw_sample_rate_hz: object = None
-    configured_raw_sample_rate_hz: object = None
-    feature_interval_s: object = None
-    fft_window_size_samples: object = None
-    fft_window_type: object = None
-    peak_picker_method: object = PEAK_PICKER_METHOD
-    accel_scale_g_per_lsb: object = None
-    incomplete_for_order_analysis: object = False
-    analysis_settings_snapshot: object = None
-    active_car_snapshot: object = None
-    sensor_snapshots: object = None
-    raw_capture_finalize: object = None
-    finalization_stages: object = None
-    guided_phases: object = None
-    case_id: object = ""
-    sensor_mac: object = None
-    symptom: object = None
-    report_date: object = None
-    language: object = "en"
-    reference_context: object = None
-    recorded_utc_offset_seconds: object = None
-    start_time_unverified: object = False
-    start_clock: object = None
-    start_time_corrected_by_s: object = None
-    power_issues: object = None
-    interrupted: object = False
-
-
-@dataclass(frozen=True, slots=True)
-class _RunMetadataScalarState:
-    record_type: str
-    schema_version: str
-    run_id: str
-    start_time_utc: str
-    end_time_utc: str | None
-    sensor_model: str
-    firmware_version: str | None
-    strength_algorithm_version: str | None
-    peak_detector_version: str | None
-    calibration_profile_id: str | None
-    vehicle_baseline_profile_id: str | None
-    raw_sample_rate_hz: int | None
-    configured_raw_sample_rate_hz: int | None
-    feature_interval_s: float | None
-    fft_window_size_samples: int | None
-    fft_window_type: str | None
-    peak_picker_method: str
-    accel_scale_g_per_lsb: float | None
-    incomplete_for_order_analysis: bool
-    case_id: str
-    sensor_mac: str | None
-    report_date: str | None
-    language: str
-    recorded_utc_offset_seconds: int | None
-    start_time_unverified: bool
-    start_time_corrected_by_s: float | None
-    interrupted: bool
-
-
-_RUN_METADATA_SCALAR_FIELD_SPECS: tuple[PayloadFieldSpec, ...] = (
-    PayloadFieldSpec(
-        "record_type",
-        "record_type",
-        required_text_decoder("record_type", RUN_METADATA_TYPE),
-    ),
-    PayloadFieldSpec(
-        "schema_version",
-        "schema_version",
-        required_text_decoder("schema_version", RUN_SCHEMA_VERSION),
-    ),
-    PayloadFieldSpec("run_id", "run_id", required_text_decoder("run_id")),
-    PayloadFieldSpec(
-        "start_time_utc",
-        "start_time_utc",
-        required_text_decoder("start_time_utc"),
-    ),
-    PayloadFieldSpec("end_time_utc", "end_time_utc", optional_text_decoder("end_time_utc")),
-    PayloadFieldSpec(
-        "sensor_model",
-        "sensor_model",
-        required_text_decoder("sensor_model", "unknown"),
-    ),
-    PayloadFieldSpec(
-        "firmware_version",
-        "firmware_version",
-        optional_text_decoder("firmware_version"),
-    ),
-    PayloadFieldSpec(
-        "strength_algorithm_version",
-        "strength_algorithm_version",
-        optional_text_decoder("strength_algorithm_version"),
-    ),
-    PayloadFieldSpec(
-        "peak_detector_version",
-        "peak_detector_version",
-        optional_text_decoder("peak_detector_version"),
-    ),
-    PayloadFieldSpec(
-        "calibration_profile_id",
-        "calibration_profile_id",
-        optional_text_decoder("calibration_profile_id"),
-    ),
-    PayloadFieldSpec(
-        "vehicle_baseline_profile_id",
-        "vehicle_baseline_profile_id",
-        optional_text_decoder("vehicle_baseline_profile_id"),
-    ),
-    PayloadFieldSpec("raw_sample_rate_hz", "raw_sample_rate_hz", int_decoder("raw_sample_rate_hz")),
-    PayloadFieldSpec(
-        "configured_raw_sample_rate_hz",
-        "configured_raw_sample_rate_hz",
-        int_decoder("configured_raw_sample_rate_hz"),
-    ),
-    PayloadFieldSpec(
-        "feature_interval_s", "feature_interval_s", float_decoder("feature_interval_s")
-    ),
-    PayloadFieldSpec(
-        "fft_window_size_samples",
-        "fft_window_size_samples",
-        int_decoder("fft_window_size_samples"),
-    ),
-    PayloadFieldSpec(
-        "fft_window_type", "fft_window_type", optional_text_decoder("fft_window_type")
-    ),
-    PayloadFieldSpec(
-        "peak_picker_method",
-        "peak_picker_method",
-        required_text_decoder("peak_picker_method", PEAK_PICKER_METHOD),
-    ),
-    PayloadFieldSpec(
-        "accel_scale_g_per_lsb",
-        "accel_scale_g_per_lsb",
-        float_decoder("accel_scale_g_per_lsb"),
-    ),
-    PayloadFieldSpec(
-        "incomplete_for_order_analysis",
-        "incomplete_for_order_analysis",
-        bool_decoder("incomplete_for_order_analysis"),
-    ),
-    PayloadFieldSpec("case_id", "case_id", required_text_decoder("case_id")),
-    PayloadFieldSpec("sensor_mac", "sensor_mac", optional_text_decoder("sensor_mac")),
-    PayloadFieldSpec("report_date", "report_date", optional_text_decoder("report_date")),
-    PayloadFieldSpec("language", "language", language_decoder("language")),
-    PayloadFieldSpec(
-        "recorded_utc_offset_seconds",
-        "recorded_utc_offset_seconds",
-        utc_offset_decoder("recorded_utc_offset_seconds"),
-        include=include_if_not_none,
-    ),
-    PayloadFieldSpec(
-        "start_time_unverified",
-        "start_time_unverified",
-        bool_decoder("start_time_unverified"),
-        include=bool,
-    ),
-    PayloadFieldSpec(
-        "start_time_corrected_by_s",
-        "start_time_corrected_by_s",
-        float_decoder("start_time_corrected_by_s"),
-        include=include_if_not_none,
-    ),
-    PayloadFieldSpec("interrupted", "interrupted", bool_decoder("interrupted"), include=bool),
+_RAW_CAPTURE_FINALIZE_STATUSES: frozenset[str] = frozenset(
+    {"completed", "not_configured", "enqueue_timeout", "timeout", "failed"}
 )
-_RUN_METADATA_SCALAR_STATE_FACTORY: Callable[..., _RunMetadataScalarState] = _RunMetadataScalarState
+_FINALIZATION_STAGE_STATUSES: frozenset[str] = frozenset({"ok", "skipped", "degraded", "failed"})
 
 
-def _run_metadata_scalar_state_from_mapping(data: Mapping[str, object]) -> _RunMetadataScalarState:
-    return _RUN_METADATA_SCALAR_STATE_FACTORY(
-        **decoded_values(data, _RUN_METADATA_SCALAR_FIELD_SPECS),
-    )
+def _text(data: Mapping[str, object], key: str) -> str:
+    """The stripped text at *key*, or ``""`` when it is missing or not text."""
+    return text_or_none(data.get(key)) or ""
 
 
 def run_metadata_from_json(data: str | bytes | bytearray) -> RunMetadata:
-    """Decode persisted metadata JSON through the canonical msgspec boundary."""
+    """Decode persisted metadata JSON text into the canonical typed object."""
 
-    try:
-        payload = msgspec.to_builtins(msgspec.json.decode(data, type=_RunMetadataRecord))
-    except msgspec.ValidationError:
-        payload = msgspec.json.decode(data)
+    payload = msgspec.json.decode(data)
     if not is_json_object(payload):
         raise TypeError("run metadata JSON must decode to an object")
     return run_metadata_from_mapping(payload)
@@ -270,29 +68,30 @@ def run_metadata_from_json(data: str | bytes | bytearray) -> RunMetadata:
 def run_metadata_from_mapping(data: Mapping[str, object]) -> RunMetadata:
     """Normalize a raw persisted metadata mapping into the canonical typed object."""
 
-    scalar_state = _run_metadata_scalar_state_from_mapping(data)
-    if not scalar_state.run_id:
+    run_id = _text(data, "run_id")
+    if not run_id:
         _LOGGER.warning("run_metadata_from_mapping: missing or empty run_id in record %r", data)
+    language = text_or_none(data.get("language"))
     return RunMetadata(
-        record_type=scalar_state.record_type,
-        schema_version=scalar_state.schema_version,
-        run_id=scalar_state.run_id,
-        start_time_utc=scalar_state.start_time_utc,
-        end_time_utc=scalar_state.end_time_utc,
-        sensor_model=scalar_state.sensor_model,
-        firmware_version=scalar_state.firmware_version,
-        strength_algorithm_version=scalar_state.strength_algorithm_version,
-        peak_detector_version=scalar_state.peak_detector_version,
-        calibration_profile_id=scalar_state.calibration_profile_id,
-        vehicle_baseline_profile_id=scalar_state.vehicle_baseline_profile_id,
-        raw_sample_rate_hz=scalar_state.raw_sample_rate_hz,
-        configured_raw_sample_rate_hz=scalar_state.configured_raw_sample_rate_hz,
-        feature_interval_s=scalar_state.feature_interval_s,
-        fft_window_size_samples=scalar_state.fft_window_size_samples,
-        fft_window_type=scalar_state.fft_window_type,
-        peak_picker_method=scalar_state.peak_picker_method,
-        accel_scale_g_per_lsb=scalar_state.accel_scale_g_per_lsb,
-        incomplete_for_order_analysis=scalar_state.incomplete_for_order_analysis,
+        record_type=_text(data, "record_type") or RUN_METADATA_TYPE,
+        schema_version=_text(data, "schema_version") or RUN_SCHEMA_VERSION,
+        run_id=run_id,
+        start_time_utc=_text(data, "start_time_utc"),
+        end_time_utc=text_or_none(data.get("end_time_utc")),
+        sensor_model=_text(data, "sensor_model") or "unknown",
+        firmware_version=text_or_none(data.get("firmware_version")),
+        strength_algorithm_version=text_or_none(data.get("strength_algorithm_version")),
+        peak_detector_version=text_or_none(data.get("peak_detector_version")),
+        calibration_profile_id=text_or_none(data.get("calibration_profile_id")),
+        vehicle_baseline_profile_id=text_or_none(data.get("vehicle_baseline_profile_id")),
+        raw_sample_rate_hz=as_int_or_none(data.get("raw_sample_rate_hz")),
+        configured_raw_sample_rate_hz=as_int_or_none(data.get("configured_raw_sample_rate_hz")),
+        feature_interval_s=as_float_or_none(data.get("feature_interval_s")),
+        fft_window_size_samples=as_int_or_none(data.get("fft_window_size_samples")),
+        fft_window_type=text_or_none(data.get("fft_window_type")),
+        peak_picker_method=_text(data, "peak_picker_method") or PEAK_PICKER_METHOD,
+        accel_scale_g_per_lsb=as_float_or_none(data.get("accel_scale_g_per_lsb")),
+        incomplete_for_order_analysis=bool(data.get("incomplete_for_order_analysis", False)),
         analysis_settings=analysis_settings_snapshot_from_mapping(
             data.get("analysis_settings_snapshot"),
         ),
@@ -303,25 +102,59 @@ def run_metadata_from_mapping(data: Mapping[str, object]) -> RunMetadata:
         ),
         finalization_stages=run_finalization_stages_from_payload(data.get("finalization_stages")),
         guided_phases=run_guided_phases_from_payload(data.get("guided_phases")),
-        case_id=scalar_state.case_id,
-        sensor_mac=scalar_state.sensor_mac,
+        case_id=_text(data, "case_id"),
+        sensor_mac=text_or_none(data.get("sensor_mac")),
         symptom=symptom_from_payload(data.get("symptom")),
-        report_date=scalar_state.report_date,
-        language=scalar_state.language,
+        report_date=text_or_none(data.get("report_date")),
+        language=language.lower() if language is not None else "en",
         wheel_circumference_m=reference_tire_circumference(data.get("reference_context")),
-        recorded_utc_offset_seconds=scalar_state.recorded_utc_offset_seconds,
-        start_time_unverified=scalar_state.start_time_unverified,
+        recorded_utc_offset_seconds=coerce_utc_offset_seconds(
+            data.get("recorded_utc_offset_seconds")
+        ),
+        start_time_unverified=bool(data.get("start_time_unverified", False)),
         start_clock=_run_start_clock_from_payload(data.get("start_clock")),
-        start_time_corrected_by_s=scalar_state.start_time_corrected_by_s,
+        start_time_corrected_by_s=as_float_or_none(data.get("start_time_corrected_by_s")),
         power_issues=_power_issues_from_payload(data.get("power_issues")),
-        interrupted=scalar_state.interrupted,
+        interrupted=bool(data.get("interrupted", False)),
     )
 
 
 def run_metadata_to_json_object(metadata: RunMetadata) -> JsonObject:
     """Project typed run metadata to the canonical JSON-safe storage payload."""
 
-    payload = project_payload_fields(metadata, _RUN_METADATA_SCALAR_FIELD_SPECS)
+    payload: JsonObject = {
+        "record_type": metadata.record_type,
+        "schema_version": metadata.schema_version,
+        "run_id": metadata.run_id,
+        "start_time_utc": metadata.start_time_utc,
+        "end_time_utc": metadata.end_time_utc,
+        "sensor_model": metadata.sensor_model,
+        "firmware_version": metadata.firmware_version,
+        "strength_algorithm_version": metadata.strength_algorithm_version,
+        "peak_detector_version": metadata.peak_detector_version,
+        "calibration_profile_id": metadata.calibration_profile_id,
+        "vehicle_baseline_profile_id": metadata.vehicle_baseline_profile_id,
+        "raw_sample_rate_hz": metadata.raw_sample_rate_hz,
+        "configured_raw_sample_rate_hz": metadata.configured_raw_sample_rate_hz,
+        "feature_interval_s": metadata.feature_interval_s,
+        "fft_window_size_samples": metadata.fft_window_size_samples,
+        "fft_window_type": metadata.fft_window_type,
+        "peak_picker_method": metadata.peak_picker_method,
+        "accel_scale_g_per_lsb": metadata.accel_scale_g_per_lsb,
+        "incomplete_for_order_analysis": metadata.incomplete_for_order_analysis,
+        "case_id": metadata.case_id,
+        "sensor_mac": metadata.sensor_mac,
+        "report_date": metadata.report_date,
+        "language": metadata.language,
+    }
+    if metadata.recorded_utc_offset_seconds is not None:
+        payload["recorded_utc_offset_seconds"] = metadata.recorded_utc_offset_seconds
+    if metadata.start_time_unverified:
+        payload["start_time_unverified"] = True
+    if metadata.start_time_corrected_by_s is not None:
+        payload["start_time_corrected_by_s"] = metadata.start_time_corrected_by_s
+    if metadata.interrupted:
+        payload["interrupted"] = True
     payload["analysis_settings_snapshot"] = analysis_settings_snapshot_to_metadata(
         metadata.analysis_settings,
     )
@@ -332,21 +165,17 @@ def run_metadata_to_json_object(metadata: RunMetadata) -> JsonObject:
             run_sensor_snapshot_to_json_object(snapshot) for snapshot in metadata.sensor_snapshots
         ]
     if metadata.raw_capture_finalize is not None:
-        payload["raw_capture_finalize"] = run_raw_capture_finalize_to_json_object(
-            metadata.raw_capture_finalize
-        )
+        payload["raw_capture_finalize"] = metadata.raw_capture_finalize.to_json_object()
     if metadata.guided_phases:
         payload["guided_phases"] = [phase.to_json_object() for phase in metadata.guided_phases]
     if metadata.finalization_stages:
         payload["finalization_stages"] = [
-            run_finalization_stage_to_json_object(stage) for stage in metadata.finalization_stages
+            stage.to_json_object() for stage in metadata.finalization_stages
         ]
     if (symptom := symptom_to_json_object(metadata.symptom)) is not None:
         payload["symptom"] = symptom
-    if (
-        reference_context := reference_context_to_json_object(metadata.wheel_circumference_m)
-    ) is not None:
-        payload["reference_context"] = reference_context
+    if metadata.wheel_circumference_m is not None:
+        payload["reference_context"] = {"tire_circumference_m": metadata.wheel_circumference_m}
     if (start_clock := metadata.start_clock) is not None:
         payload["start_clock"] = {
             "boot_id": start_clock.boot_id,
@@ -355,6 +184,159 @@ def run_metadata_to_json_object(metadata: RunMetadata) -> JsonObject:
     if metadata.power_issues:
         payload["power_issues"] = list(metadata.power_issues)
     return payload
+
+
+def reference_tire_circumference(payload: object) -> float | None:
+    """The tire circumference a stored ``reference_context`` carries."""
+    if not isinstance(payload, Mapping):
+        return None
+    return as_float_or_none(payload.get("tire_circumference_m"))
+
+
+def symptom_from_payload(payload: object) -> Symptom | None:
+    if not isinstance(payload, Mapping) or not (description := _text(payload, "description")):
+        return None
+    return Symptom(
+        description=description,
+        onset=_text(payload, "onset"),
+        context=_text(payload, "context"),
+    )
+
+
+def symptom_to_json_object(symptom: Symptom | None) -> JsonObject | None:
+    if symptom is None or symptom.is_unspecified:
+        return None
+    payload: JsonObject = {"description": symptom.description}
+    if symptom.onset.strip():
+        payload["onset"] = symptom.onset
+    if symptom.context.strip():
+        payload["context"] = symptom.context
+    return payload
+
+
+def run_sensor_snapshots_from_payload(payload: object) -> tuple[RunSensorMetadata, ...]:
+    """Decode stored sensor snapshots (a list, or a map keyed by sensor id), by sensor id."""
+    entries: list[tuple[object, object]]
+    if isinstance(payload, Mapping):
+        entries = [(sensor_id, entry) for sensor_id, entry in payload.items()]
+    elif isinstance(payload, list):
+        entries = [(None, entry) for entry in payload]
+    else:
+        return ()
+    records = [
+        snapshot
+        for fallback_sensor_id, entry in entries
+        if (snapshot := _run_sensor_snapshot_from_mapping(entry, fallback_sensor_id)) is not None
+    ]
+    records.sort(key=lambda snapshot: snapshot.sensor_id)
+    return tuple(records)
+
+
+def _run_sensor_snapshot_from_mapping(
+    payload: object, fallback_sensor_id: object
+) -> RunSensorMetadata | None:
+    if not isinstance(payload, Mapping):
+        return None
+    sensor_id = (
+        _text(payload, "sensor_id")
+        or _text(payload, "client_id")
+        or text_or_none(fallback_sensor_id)
+        or ""
+    )
+    if not sensor_id:
+        return None
+    return RunSensorMetadata(
+        sensor_id=sensor_id,
+        display_name=_text(payload, "display_name") or _text(payload, "client_name"),
+        location_code=_text(payload, "location_code"),
+        mount_orientation=text_or_none(payload.get("mount_orientation")),
+        sample_rate_hz=as_int_or_none(payload.get("sample_rate_hz")),
+        firmware_version=text_or_none(payload.get("firmware_version")),
+    )
+
+
+def run_sensor_snapshot_to_json_object(snapshot: RunSensorMetadata) -> JsonObject:
+    payload: JsonObject = {
+        "sensor_id": snapshot.sensor_id,
+        "display_name": snapshot.display_name,
+        "location_code": snapshot.location_code,
+    }
+    if snapshot.mount_orientation is not None:
+        payload["mount_orientation"] = snapshot.mount_orientation
+    if snapshot.sample_rate_hz is not None:
+        payload["sample_rate_hz"] = snapshot.sample_rate_hz
+    if snapshot.firmware_version is not None:
+        payload["firmware_version"] = snapshot.firmware_version
+    return payload
+
+
+def run_raw_capture_finalize_from_payload(payload: object) -> RunRawCaptureFinalize | None:
+    if not isinstance(payload, Mapping):
+        return None
+    status = text_or_none(payload.get("status"))
+    if status not in _RAW_CAPTURE_FINALIZE_STATUSES:
+        return None
+    return RunRawCaptureFinalize(
+        status=cast(RawCaptureFinalizeStatus, status),
+        queue_depth=as_int_or_none(payload.get("queue_depth")),
+        error_summary=text_or_none(payload.get("error_summary")),
+    )
+
+
+def run_finalization_stages_from_payload(
+    payload: object,
+) -> tuple[RunFinalizationStageResult, ...]:
+    if not isinstance(payload, list):
+        return ()
+    return tuple(
+        stage for entry in payload if (stage := _run_finalization_stage(entry)) is not None
+    )
+
+
+def _run_finalization_stage(payload: object) -> RunFinalizationStageResult | None:
+    if not isinstance(payload, Mapping):
+        return None
+    stage_name = _text(payload, "stage_name")
+    status = text_or_none(payload.get("status"))
+    if not stage_name or status not in _FINALIZATION_STAGE_STATUSES:
+        return None
+    diagnostic_context = payload.get("diagnostic_context")
+    return RunFinalizationStageResult(
+        stage_name=stage_name,
+        status=cast(RunFinalizationStageStatus, status),
+        duration_ms=max(0, as_int_or_none(payload.get("duration_ms")) or 0),
+        artifacts_created=_texts(payload.get("artifacts_created")),
+        warnings=_texts(payload.get("warnings")),
+        diagnostic_context=diagnostic_context if is_json_object(diagnostic_context) else {},
+    )
+
+
+def _texts(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(text for entry in value if (text := text_or_none(entry)) is not None)
+
+
+def run_guided_phases_from_payload(payload: object) -> tuple[RunGuidedPhase, ...]:
+    """Decode stored guided test-drive steps, skipping malformed entries."""
+    if not isinstance(payload, list):
+        return ()
+    phases: list[RunGuidedPhase] = []
+    for entry in payload:
+        if not isinstance(entry, Mapping):
+            continue
+        phase = entry.get("phase")
+        start = as_float_or_none(entry.get("start_t_s"))
+        if phase not in GUIDED_PHASES or start is None:
+            continue
+        phases.append(
+            RunGuidedPhase(
+                phase=phase,
+                start_t_s=start,
+                end_t_s=as_float_or_none(entry.get("end_t_s")),
+            )
+        )
+    return tuple(phases)
 
 
 def _power_issues_from_payload(payload: object) -> tuple[PowerIssue, ...]:
