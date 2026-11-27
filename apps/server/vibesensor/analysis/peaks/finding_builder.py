@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from vibesensor.analysis.peaks.scoring import PeakBin
-from vibesensor.analysis.phase_segmentation import DrivingPhase
 from vibesensor.analysis.speed_profile_helpers import speed_profile_from_points
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import FindingKind, VibrationSource

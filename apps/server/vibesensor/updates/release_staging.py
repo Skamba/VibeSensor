@@ -15,12 +15,10 @@ from typing import TYPE_CHECKING
 from vibesensor.common.exceptions import UpdateCleanupError, UpdateReleaseError
 from vibesensor.updates.artifact_validation import sha256_file
 from vibesensor.updates.models import UpdatePhase
+from vibesensor.updates.releases.models import ReleaseInfo
 
 if TYPE_CHECKING:
-    from vibesensor.updates.releases.release_fetcher import (
-        ReleaseInfo,
-        ServerReleaseFetcher,
-    )
+    from vibesensor.updates.releases.release_fetcher import ServerReleaseFetcher
     from vibesensor.updates.status.tracker import UpdateStatusTracker
 
 _DOWNLOADING = UpdatePhase.downloading.value

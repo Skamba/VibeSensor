@@ -19,8 +19,8 @@ from vibesensor.analysis.constants import (
 from vibesensor.analysis.math_utils import corr_abs_clamped, mean_or_zero, ramp
 from vibesensor.analysis.orders.matching import MatchedWindows
 from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
-from vibesensor.analysis.phase_segmentation import DrivingPhase
 from vibesensor.analysis.speed_profile_helpers import speed_profile_from_points
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import moving_speed_range
 
 # ═══════════════════════════════════════════════════════════════════════════

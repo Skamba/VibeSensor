@@ -15,13 +15,10 @@ from vibesensor.analysis._counters import counter_delta
 from vibesensor.analysis._sample_metrics import sensor_limit_g
 from vibesensor.analysis._types import AccelStatistics
 from vibesensor.analysis.constants import SPEED_COVERAGE_MIN_PCT, SPEED_MIN_POINTS
-from vibesensor.analysis.phase_segmentation import (
-    DrivingPhase,
-    PhaseSegment,
-    segment_run_phases,
-)
+from vibesensor.analysis.phase_segmentation import PhaseSegment, segment_run_phases
 from vibesensor.analysis.speed_profile_helpers import speed_stats
 from vibesensor.common.time_utils import parse_iso8601
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
 from vibesensor.dsp.statistics_utils import mean_variance
 from vibesensor.recording.run_schema import RunMetadata

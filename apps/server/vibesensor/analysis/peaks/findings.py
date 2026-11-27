@@ -18,11 +18,8 @@ from vibesensor.analysis.peaks.accumulation import (
 )
 from vibesensor.analysis.peaks.finding_builder import assemble_peak_finding
 from vibesensor.analysis.peaks.scoring import PeakBin
-from vibesensor.analysis.phase_segmentation import (
-    DrivingPhase,
-    diagnostic_sample_mask,
-    segment_run_phases,
-)
+from vibesensor.analysis.phase_segmentation import diagnostic_sample_mask, segment_run_phases
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.recording.sample_columns import SampleColumns
 

@@ -10,9 +10,9 @@ from vibesensor.analysis._sensor_locations import (
     location_labels,
     locations_connected_throughout_run,
 )
-from vibesensor.analysis.phase_segmentation import DrivingPhase, PhaseSegment
+from vibesensor.analysis.phase_segmentation import PhaseSegment
 from vibesensor.analysis.signal_aggregation import sensor_intensity_by_location
-from vibesensor.domain.driving_segment import DrivingPhaseInterval
+from vibesensor.domain.driving_segment import DrivingPhase, DrivingPhaseInterval
 from vibesensor.domain.driving_segment import DrivingSegment as DomainDrivingSegment
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.location_hotspot import LocationIntensitySummary

@@ -16,8 +16,8 @@ from vibesensor.analysis._view_types import (
     SpeedBreakdownRowData,
 )
 from vibesensor.analysis.math_utils import mean_or_zero
-from vibesensor.analysis.phase_segmentation import DrivingPhase
 from vibesensor.analysis.speed_profile_helpers import phase_to_str
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.finding import speed_band_sort_key
 from vibesensor.domain.location_hotspot import (
     LocationIntensitySummary,

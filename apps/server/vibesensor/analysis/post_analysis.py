@@ -19,7 +19,6 @@ from threading import Event, RLock, Thread
 from typing import TYPE_CHECKING
 
 from vibesensor.analysis.post_analysis_executor import (
-    PostAnalysisAttemptResult,
     PostAnalysisExecutionConfig,
     PostAnalysisRunner,
     abandon_unfinished_post_analysis,
@@ -29,6 +28,7 @@ from vibesensor.analysis.post_analysis_failures import (
     UnexpectedPostAnalysisBugRecorder,
 )
 from vibesensor.analysis.post_analysis_outcomes import (
+    PostAnalysisAttemptResult,
     PostAnalysisExecutionResult,
     PostAnalysisExecutionRetryableFailure,
     PostAnalysisExecutionSuccess,

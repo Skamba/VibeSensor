@@ -35,10 +35,8 @@ from vibesensor.updates.models import (
     UpdateValidationConfig,
 )
 from vibesensor.updates.release_staging import ServerReleaseStager
-from vibesensor.updates.releases.release_fetcher import (
-    ReleaseInfo,
-    ServerReleaseFetcher,
-)
+from vibesensor.updates.releases.models import ReleaseInfo
+from vibesensor.updates.releases.release_fetcher import ServerReleaseFetcher
 from vibesensor.updates.releases.version_policy import select_update_release
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.runtime_details import collect_runtime_details

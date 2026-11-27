@@ -12,7 +12,7 @@ from vibesensor.analysis._view_types import (
     SpeedBreakdownRowData,
 )
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
-from vibesensor.analysis.phase_segmentation import DrivingPhase, PhaseSegment
+from vibesensor.analysis.phase_segmentation import PhaseSegment
 from vibesensor.analysis.signal_aggregation import (
     phase_speed_breakdown,
     speed_breakdown,
@@ -29,6 +29,7 @@ from vibesensor.analysis.statistics import (
 from vibesensor.common.json_types import JsonObject
 from vibesensor.common.json_utils import i18n_ref
 from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.speed_profile import SpeedProfile
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
 from vibesensor.recording.run_schema import RunMetadata
