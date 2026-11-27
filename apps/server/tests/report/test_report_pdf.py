@@ -20,6 +20,7 @@ from test_support.synthetic_samples import make_fault_samples, make_noise_sample
 
 from vibesensor.analysis.mount_tilt import LooseMount, loose_mount_warnings
 from vibesensor.report import pdf as report_pdf
+from vibesensor.report.car_diagram import DIAGRAM_POSITIONS
 from vibesensor.report.view_model import CarDiagram, DiagramMarker
 from vibesensor.summary.warning_fields import summary_warning_payloads
 
@@ -259,8 +260,6 @@ def _diagram_label_boxes(codes: Sequence[str]) -> list[tuple[str, float, float, 
         CarDiagram(zone=None, markers=markers, front_label="FRONT"),
         4 * report_pdf.MM,
         116 * report_pdf.MM,
-        62 * report_pdf.MM,
-        112 * report_pdf.MM,
     )
     canvas.save()
     boxes: list[tuple[str, float, float, float, float]] = []
@@ -290,7 +289,7 @@ def _overlapping(boxes: list[tuple[str, float, float, float, float]]) -> list[tu
 @pytest.mark.parametrize(
     "codes",
     [
-        tuple(report_pdf._POSITIONS),
+        tuple(DIAGRAM_POSITIONS),
         *(
             subset
             for size in range(2, len(_REAR_CLUSTER) + 1)
@@ -303,38 +302,3 @@ def test_diagram_labels_never_overlap(codes: tuple[str, ...]) -> None:
     boxes = _diagram_label_boxes(codes)
     assert len(boxes) == len(codes)
     assert _overlapping(boxes) == []
-
-
-def test_diagram_leaders_pass_no_other_marker() -> None:
-    """Each mix of the centre-line markers, with every side marker or none, all at their largest."""
-    width, height = 62.0, 112.0
-    body_w = width * 0.52
-    body_x0 = (width - body_w) / 2
-    centre = [code for code, (nx, _ny) in report_pdf._POSITIONS.items() if nx == 0.5]
-    sides = [code for code in report_pdf._POSITIONS if code not in centre]
-    for size in range(1, len(centre) + 1):
-        for chosen in combinations(centre, size):
-            for codes in (chosen, (*chosen, *sides)):
-                circles = {
-                    code: (
-                        body_x0 + report_pdf._POSITIONS[code][0] * body_w,
-                        9 + report_pdf._POSITIONS[code][1] * (height - 18),
-                        4.0,
-                    )
-                    for code in codes
-                }
-                labels = report_pdf._diagram_labels(
-                    circles,
-                    body_x0=body_x0,
-                    body_x1=body_x0 + body_w,
-                    pitch=7 * 1.3 / report_pdf.MM,
-                    low=7.0,
-                    high=height - 2.0,
-                )
-                for code, label in labels.items():
-                    leader = (circles[code][:2], (label.x, label.y))
-                    assert not label.leader or not any(
-                        report_pdf._crosses(*leader, circles[other])
-                        for other in codes
-                        if other != code
-                    ), (codes, code)

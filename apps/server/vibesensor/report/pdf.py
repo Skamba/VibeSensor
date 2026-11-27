@@ -16,6 +16,7 @@ from reportlab.lib.units import mm as _mm
 from reportlab.lib.utils import simpleSplit
 from reportlab.pdfgen.canvas import Canvas
 
+from vibesensor.report.car_diagram import DiagramBox, car_diagram_layout
 from vibesensor.report.view_model import (
     CarDiagram,
     Fact,
@@ -367,7 +368,7 @@ def _owner_page(canvas: Canvas, owner: OwnerPage, y: float) -> None:
     y = _verdict_box(canvas, owner, y)
     diagram_w = 62 * MM
     text_w = CONTENT_W - diagram_w - GAP
-    _car_diagram(canvas, owner.diagram, MARGIN + text_w + GAP, y, diagram_w, 112 * MM)
+    _car_diagram(canvas, owner.diagram, MARGIN + text_w + GAP, y)
     x = MARGIN
     if owner.reasons_title and owner.reasons:
         y = _section_title(canvas, owner.reasons_title, x, y - 2 * MM)
@@ -430,256 +431,60 @@ def _step_box(
 
 # -- car diagram -----------------------------------------------------------------------
 
-# Normalized (x, y from the front) positions on a top-view car.
-_POSITIONS: dict[str, tuple[float, float]] = {
-    "front_left_wheel": (0.10, 0.20),
-    "front_right_wheel": (0.90, 0.20),
-    "rear_left_wheel": (0.10, 0.80),
-    "rear_right_wheel": (0.90, 0.80),
-    "engine_bay": (0.50, 0.13),
-    "front_subframe": (0.50, 0.25),
-    "transmission": (0.50, 0.34),
-    "driveshaft_tunnel": (0.50, 0.52),
-    "driver_seat": (0.32, 0.45),
-    "front_passenger_seat": (0.68, 0.45),
-    "rear_left_seat": (0.30, 0.64),
-    "rear_center_seat": (0.50, 0.66),
-    "rear_right_seat": (0.70, 0.64),
-    "rear_subframe": (0.50, 0.76),
-    "trunk": (0.50, 0.90),
-}
-_WHEEL_CODES = ("front_left_wheel", "front_right_wheel", "rear_left_wheel", "rear_right_wheel")
-# Zone rectangles (x0, y0, x1, y1) in the same normalized space.
-_ZONE_RECTS: dict[str, tuple[float, float, float, float]] = {
-    "engine_bay": (0.14, 0.04, 0.86, 0.27),
-    "driveshaft_tunnel": (0.42, 0.28, 0.58, 0.80),
-    "transmission": (0.36, 0.27, 0.64, 0.40),
-    "front_axle": (0.14, 0.16, 0.86, 0.24),
-    "rear_axle": (0.14, 0.76, 0.86, 0.84),
-}
+# The PDF draws the diagram's levels at 7 pt.
+_DIAGRAM_FONT_SIZE = 7
 
 
-@dataclass(frozen=True, slots=True)
-class _DiagramLabel:
-    """Where one marker's level label goes: ``x`` is its edge next to the car."""
+def _car_diagram(canvas: Canvas, diagram: CarDiagram, x: float, y_top: float) -> None:
+    """Draw *diagram* in its 62 x 112 mm box with its top-left corner at (*x*, *y_top*)."""
+    layout = car_diagram_layout(diagram, label_font_mm=_DIAGRAM_FONT_SIZE / MM)
 
-    x: float
-    y: float
-    side: str
-    leader: bool
+    def at(mx: float, my: float) -> tuple[float, float]:
+        # The layout is in millimetres from the box's top-left corner, y down.
+        return x + mx * MM, y_top - my * MM
 
-
-# Label columns start this far out from the body's sides, clear of a wheel
-# marker at its largest (it reaches 0.8 mm past the body).
-_LABEL_PAD_MM = 1.5
-# A leader that passes this close to another marker reads as pointing at it.
-_LEADER_CLEARANCE_MM = 0.4
-# A leader stops this short of its label's text.
-_LEADER_GAP_MM = 0.6
-
-
-def _stack(desired: Sequence[float], pitch: float, low: float, high: float) -> list[float]:
-    """Centres as close to the sorted *desired* ones as allowed with *pitch* between them."""
-    ys: list[float] = []
-    for want in desired:
-        ys.append(max(want, low, ys[-1] + pitch if ys else low))
-    if ys and ys[-1] > high:
-        ys[-1] = high
-        for index in range(len(ys) - 2, -1, -1):
-            ys[index] = min(ys[index], ys[index + 1] - pitch)
-    return ys
-
-
-def _crosses(
-    start: tuple[float, float], end: tuple[float, float], circle: tuple[float, float, float]
-) -> bool:
-    """Whether the segment *start*-*end* passes within the clearance of *circle*."""
-    (x0, y0), (x1, y1), (cx, cy, r) = start, end, circle
-    dx, dy = x1 - x0, y1 - y0
-    length2 = dx * dx + dy * dy
-    t = 0.0 if length2 == 0 else max(0.0, min(1.0, ((cx - x0) * dx + (cy - y0) * dy) / length2))
-    px, py = x0 + t * dx - cx, y0 + t * dy - cy
-    return px * px + py * py < (r + _LEADER_CLEARANCE_MM) ** 2
-
-
-def _segments_cross(
-    a: tuple[tuple[float, float], tuple[float, float]],
-    b: tuple[tuple[float, float], tuple[float, float]],
-) -> bool:
-    def turn(p: tuple[float, float], q: tuple[float, float], r: tuple[float, float]) -> float:
-        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-
-    (p1, p2), (p3, p4) = a, b
-    return (turn(p3, p4, p1) * turn(p3, p4, p2) < 0) and (turn(p1, p2, p3) * turn(p1, p2, p4) < 0)
-
-
-# How far (in label rows) a centre-line marker's label may move up or down to
-# find a leader that passes no other marker.
-_LABEL_SEARCH_ROWS = 6
-
-
-def _diagram_labels(
-    circles: dict[str, tuple[float, float, float]],
-    *,
-    body_x0: float,
-    body_x1: float,
-    pitch: float,
-    low: float,
-    high: float,
-) -> dict[str, _DiagramLabel]:
-    """Place each marker's label in a column beside the car, so no two overlap.
-
-    *circles* maps a location code to its marker ``(cx, cy, r)`` in millimetres,
-    y down. A marker on the left or right half gets its label on that side, at
-    its own height when that is free. A marker on the centre line gets its label
-    on the side, and as close to its own height, where its leader passes no
-    other marker and crosses no other leader (else the fewest), then on the side
-    with fewer labels. Labels stack top to bottom at least *pitch* apart. The
-    app's diagram places its labels the same way (``ownerDiagram`` in
-    apps/ui/src/pages/history/history_model.ts).
-    """
-    edge = {"left": body_x0 - _LABEL_PAD_MM, "right": body_x1 + _LABEL_PAD_MM}
-    mid = (body_x0 + body_x1) / 2
-    columns: dict[str, list[str]] = {"left": [], "right": []}
-    wanted = {code: cy for code, (_cx, cy, _r) in circles.items()}
-    centre: list[str] = []
-    for code, (cx, _cy, _r) in circles.items():
-        if abs(cx - mid) < 0.01:
-            centre.append(code)
-        else:
-            columns["left" if cx < mid else "right"].append(code)
-
-    def place(side: str, codes: list[str]) -> dict[str, _DiagramLabel]:
-        ordered = sorted(codes, key=lambda code: (wanted[code], code))
-        ys = _stack([wanted[code] for code in ordered], pitch, low, high)
-        return {
-            code: _DiagramLabel(
-                x=edge[side],
-                y=y,
-                side=side,
-                leader=not code.endswith("_wheel") or abs(y - circles[code][1]) > 0.3,
-            )
-            for code, y in zip(ordered, ys, strict=True)
-        }
-
-    def clashes(labels: dict[str, _DiagramLabel]) -> int:
-        leaders = {
-            code: (circles[code][:2], (label.x, label.y))
-            for code, label in labels.items()
-            if label.leader
-        }
-        passes = sum(
-            _crosses(*leader, circles[other])
-            for code, leader in leaders.items()
-            for other in circles
-            if other != code
+    def round_rect(box: DiagramBox, radius_mm: float, *, stroke: int) -> None:
+        left, bottom = at(box.x, box.y + box.height)
+        canvas.roundRect(
+            left, bottom, box.width * MM, box.height * MM, radius_mm * MM, stroke=stroke, fill=1
         )
-        segments = list(leaders.values())
-        crossings = sum(
-            _segments_cross(a, b) for index, a in enumerate(segments) for b in segments[index + 1 :]
-        )
-        return passes + crossings
 
-    for code in sorted(centre, key=lambda code: (circles[code][1], code)):
-        cy = circles[code][1]
-        options = []
-        for side in ("left", "right"):
-            for rows in range(-_LABEL_SEARCH_ROWS, _LABEL_SEARCH_ROWS + 1):
-                wanted[code] = cy + rows * pitch
-                cost = clashes(place(side, [*columns[side], code]))
-                options.append((cost, abs(rows), len(columns[side]), side, wanted[code]))
-        _cost, _rows, _count, side, wanted[code] = min(options)
-        columns[side].append(code)
-    return {**place("left", columns["left"]), **place("right", columns["right"])}
-
-
-def _car_diagram(
-    canvas: Canvas, diagram: CarDiagram, x: float, y_top: float, width: float, height: float
-) -> None:
-    _box(canvas, x, y_top, width, height, fill=SURFACE)
-    body_w = width * 0.52
-    body_h = height - 18 * MM
-    bx = x + (width - body_w) / 2
-    by_top = y_top - 9 * MM
-
-    def point(nx: float, ny: float) -> tuple[float, float]:
-        return bx + nx * body_w, by_top - ny * body_h
-
+    _box(canvas, x, y_top, layout.width * MM, layout.height * MM, fill=SURFACE)
     canvas.setFont(BOLD, 7)
     canvas.setFillColor(MUTED)
-    canvas.drawCentredString(x + width / 2, y_top - 5.5 * MM, diagram.front_label)
-    zone = diagram.zone
+    canvas.drawCentredString(*at(layout.width / 2, 5.5), layout.front_label)
     canvas.setStrokeColor(MUTED)
     canvas.setLineWidth(1)
     canvas.setFillColor(colors.white)
-    canvas.roundRect(bx, by_top - body_h, body_w, body_h, body_w * 0.28, stroke=1, fill=1)
-    # Windscreen and rear window.
+    round_rect(layout.body, layout.body_radius, stroke=1)
     canvas.setFillColor(GREY_SOFT)
-    wx0, wy0 = point(0.18, 0.30)
-    wx1, wy1 = point(0.82, 0.37)
-    canvas.roundRect(wx0, wy1, wx1 - wx0, wy0 - wy1, 1.5 * MM, stroke=0, fill=1)
-    rx0, ry0 = point(0.2, 0.74)
-    rx1, ry1 = point(0.8, 0.79)
-    canvas.roundRect(rx0, ry1, rx1 - rx0, ry0 - ry1, 1.5 * MM, stroke=0, fill=1)
-    if zone in _ZONE_RECTS:
-        x0, y0, x1, y1 = _ZONE_RECTS[zone]
-        (px0, py0), (px1, py1) = point(x0, y0), point(x1, y1)
+    for window in layout.windows:
+        round_rect(window, 1.5, stroke=0)
+    if layout.zone is not None:
         canvas.setFillColor(BRAND_SOFT)
         canvas.setStrokeColor(BRAND)
         canvas.setLineWidth(1)
-        canvas.roundRect(px0, py1, px1 - px0, py0 - py1, 2 * MM, stroke=1, fill=1)
-    highlighted_wheels = {
-        "front_axle": {"front_left_wheel", "front_right_wheel"},
-        "rear_axle": {"rear_left_wheel", "rear_right_wheel"},
-        "all_wheels": set(_WHEEL_CODES),
-    }.get(zone or "", {zone})
-    for code in _WHEEL_CODES:
-        cx, cy = point(*_POSITIONS[code])
-        canvas.setFillColor(BRAND if code in highlighted_wheels else colors.HexColor("#3a3d46"))
-        canvas.roundRect(cx - 2.2 * MM, cy - 5 * MM, 4.4 * MM, 10 * MM, 1.2 * MM, stroke=0, fill=1)
-    markers = {marker.code: marker for marker in diagram.markers if marker.code in _POSITIONS}
-    # A run that found no vibration shows where its sensors were, with no level beside them.
-    labelled = [code for code, marker in markers.items() if marker.value]
-    # The label layout works in millimetres from the box's top-left corner, y down.
-    circles: dict[str, tuple[float, float, float]] = {}
-    for code, marker in markers.items():
-        cx, cy = point(*_POSITIONS[code])
-        ratio = marker.ratio if marker.ratio is not None else 0.0
-        circles[code] = ((cx - x) / MM, (y_top - cy) / MM, 1.6 + 2.4 * max(0.0, min(1.0, ratio)))
-    font_size = 7
-    labels = _diagram_labels(
-        {code: circles[code] for code in labelled},
-        body_x0=(bx - x) / MM,
-        body_x1=(bx - x + body_w) / MM,
-        pitch=font_size * 1.3 / MM,
-        low=7.0,
-        high=height / MM - 2.0,
-    )
-
-    def at(mx: float, my: float) -> tuple[float, float]:
-        return x + mx * MM, y_top - my * MM
-
+        round_rect(layout.zone, 2, stroke=1)
+    for wheel in layout.wheels:
+        canvas.setFillColor(BRAND if wheel.highlighted else colors.HexColor("#3a3d46"))
+        round_rect(DiagramBox(wheel.x, wheel.y, wheel.width, wheel.height), 1.2, stroke=0)
     canvas.setStrokeColor(MUTED)
     canvas.setLineWidth(0.4)
-    for code, label in labels.items():
-        if label.leader:
-            # Up to just short of the text.
-            end_x = label.x + (_LEADER_GAP_MM if label.side == "left" else -_LEADER_GAP_MM)
-            canvas.line(*at(*circles[code][:2]), *at(end_x, label.y))
-    for code, marker in markers.items():
-        cx, cy, r = circles[code]
+    for marker in layout.markers:
+        if (leader := marker.leader) is not None:
+            canvas.line(*at(leader.x1, leader.y1), *at(leader.x2, leader.y2))
+    for marker in layout.markers:
         canvas.setStrokeColor(colors.white)
         canvas.setLineWidth(1)
         canvas.setFillColor(BRAND if marker.strongest else colors.HexColor("#9aa0ad"))
-        canvas.circle(*at(cx, cy), r * MM, stroke=1, fill=1)
+        canvas.circle(*at(marker.cx, marker.cy), marker.r * MM, stroke=1, fill=1)
     canvas.setFillColor(INK)
-    for code, label in labels.items():
-        marker = markers[code]
-        canvas.setFont(BOLD if marker.strongest else FONT, font_size)
-        # The digits' middle sits on the label's centre line.
-        tx, ty = at(label.x, label.y)
-        draw = canvas.drawRightString if label.side == "left" else canvas.drawString
-        draw(tx, ty - font_size * 0.35, marker.value)
+    for marker in layout.markers:
+        if (text := marker.text) is None:
+            continue
+        canvas.setFont(BOLD if marker.strongest else FONT, _DIAGRAM_FONT_SIZE)
+        draw = canvas.drawRightString if text.anchor == "end" else canvas.drawString
+        draw(*at(text.x, text.y), marker.value)
 
 
 # -- page 2 --------------------------------------------------------------------------

@@ -32,7 +32,8 @@ the run's result in a few words ("Front-left wheel", "No result"), which the
 History list titles each run with, and `owner.tone` is the verdict box color
 both draw: green only when the run checked something and found nothing, and
 amber (`caution`) instead when a sensor may be loosely mounted, because a loose
-sensor can hide a fault.
+sensor can hide a fault. `owner.diagram` is the PDF's car diagram already laid
+out (`car_diagram_layout` at `APP_LABEL_FONT_MM`), in the diagram's millimetres.
 
 The report language is the requested `lang`, falling back to the run's
 language. `vibesensor-report <history.db> <run_id> [--lang en|nl] [--output
@@ -44,6 +45,7 @@ file.pdf]` (`vibesensor.cli.report`) renders the same report from a stored run.
 |---|---|
 | `report/view_model.py` | Pure translation of the stored analysis + `RunMetadata` into a `ReportView`: every localized string, number format (decimal comma in Dutch), and chart series the PDF draws. Never re-derives the verdict, level, order labels, amplitudes, or zones. |
 | `report/run_quality.py` | Wording of each suitability check (plain sentence plus its specifics) and which run warnings a failing check already states. The quality page and the History run detail's warning banners both use it, so they say the same thing, with speeds in the user's speed unit setting (History reloads an open run when the unit changes). |
+| `report/car_diagram.py` | The car diagram's layout in millimetres: body, wheels, zone, a circle per sensor and each level's label in a column beside the car. `pdf.py` draws it at 7 pt; the History API sends it at the app's label size. |
 | `report/pdf.py` | ReportLab canvas renderer with built-in Helvetica: one function per page (`_owner_page`, `_mechanic_page`, and `_quality_section` on the data-quality page), the car diagram, and the spectrum and amplitude-vs-speed charts. Layout only. |
 | `report/service.py` | `HistoryReportService`: loads the run, picks the language, reads the user's time zone and speed unit settings, caches PDFs per language, zone and unit, and calls the injected renderer (composition imports ReportLab lazily on first use). |
 | `report/cache.py` | LRU PDF cache with per-key build coordination. |
@@ -68,8 +70,9 @@ file.pdf]` (`vibesensor.cli.report`) renders the same report from a stored run.
      where, and over which speeds.
    - Car diagram: sensor dots sized by ratio to the strongest location, with the
      corner or zone highlighted. Each dot's level sits in a column beside the
-     car, never overlapping another (`_diagram_labels`; the app's
-     `history_model.ts` places them the same way): a wheel's level beside its
+     car, never overlapping another (`report/car_diagram.py`, which lays the
+     diagram out once for the PDF and, at the app's label size, for the History
+     API, so the app draws it without placing anything): a wheel's level beside its
      wheel, any other with a leader line that avoids the other dots. A
      no-fault run that felt no vibration either (no `unexplained_vibration`)
      draws only where its sensors were, as small equal dots with no level:

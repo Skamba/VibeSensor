@@ -21,6 +21,7 @@ import {
   makeLocationIntensityRow,
   makeOwnerPage,
 } from "./history_payload_test_support";
+import { CAR_DIAGRAM_LAYOUTS } from "./generated/car_diagram_layouts";
 
 test.describe.configure({ timeout: 20_000 });
 
@@ -474,20 +475,8 @@ test("journey: a no-fault run, one with a loose sensor and one that could check 
     covered: "50 km/h (cruise) with a sensor at the front-left wheel.",
     not_covered_title: "Not covered",
     not_covered: ["Speeds below 50 km/h", "Coasting"],
-    diagram: {
-      zone: null,
-      front_label: "FRONT",
-      markers: [
-        // Nothing found: the server sends where the sensor was, no level.
-        {
-          code: "front_left_wheel",
-          label: "front-left wheel",
-          value: "",
-          ratio: null,
-          strongest: false,
-        },
-      ],
-    },
+    // Nothing found: the server sends where the sensor was, no level.
+    diagram: CAR_DIAGRAM_LAYOUTS.noVibration,
   };
   server.insights = (runId, lang) =>
     makeHistoryInsightsPayload({
@@ -608,23 +597,7 @@ test("journey: a no-fault run, one with a loose sensor and one that could check 
 test("journey: the car diagram's labels never overlap, with a sensor at every location", async ({
   page,
 }) => {
-  const codes = [
-    "front_left_wheel",
-    "front_right_wheel",
-    "rear_left_wheel",
-    "rear_right_wheel",
-    "engine_bay",
-    "front_subframe",
-    "transmission",
-    "driveshaft_tunnel",
-    "driver_seat",
-    "front_passenger_seat",
-    "rear_left_seat",
-    "rear_center_seat",
-    "rear_right_seat",
-    "rear_subframe",
-    "trunk",
-  ];
+  const diagram = CAR_DIAGRAM_LAYOUTS.everyLocation;
   const server = createServer();
   server.runs = [run("run-full")];
   server.insights = (runId, lang) =>
@@ -633,17 +606,7 @@ test("journey: the car diagram's labels never overlap, with a sensor at every lo
       lang,
       diagnosis: makeDiagnosis(),
       owner: makeOwnerPage({
-        diagram: {
-          zone: "rear_axle",
-          front_label: "FRONT",
-          markers: codes.map((code, index) => ({
-            code,
-            label: code,
-            value: `${(10 + index * 7.3).toFixed(1)} mg`,
-            ratio: (index % 3) / 2,
-            strongest: index === 12,
-          })),
-        },
+        diagram,
       }),
     });
   await bootWithHistory(page, server);
@@ -652,7 +615,9 @@ test("journey: the car diagram's labels never overlap, with a sensor at every lo
     .locator('[data-run-toggle="details"][data-run="run-full"]')
     .click();
   const car = page.locator(".history-owner .history-car");
-  await expect(car.locator(".history-car__marker")).toHaveCount(codes.length);
+  await expect(car.locator(".history-car__marker")).toHaveCount(
+    diagram.markers.length,
+  );
   // The rendered text's real boxes, in the diagram's own units.
   const problems = () =>
     car.evaluate((svg) => {

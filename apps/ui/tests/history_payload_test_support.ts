@@ -1,4 +1,5 @@
 import type { HistoryInsightsPayload } from "../src/api/types";
+import { CAR_DIAGRAM_LAYOUTS } from "./generated/car_diagram_layouts";
 
 type HistoryFinding = HistoryInsightsPayload["findings"][number];
 type LocationIntensityRow =
@@ -140,26 +141,7 @@ export function makeOwnerPage(
     recapture: [],
     verify_title: "Check the fix",
     verify: "After the repair, record the same test again.",
-    diagram: {
-      zone: "front_left_wheel",
-      front_label: "FRONT",
-      markers: [
-        {
-          code: "front_left_wheel",
-          label: "front-left wheel",
-          value: "118 mg",
-          ratio: 1,
-          strongest: true,
-        },
-        {
-          code: "trunk",
-          label: "boot",
-          value: "2.3 mg",
-          ratio: 0.02,
-          strongest: false,
-        },
-      ],
-    },
+    diagram: CAR_DIAGRAM_LAYOUTS.wheelFault,
     ...overrides,
   };
 }

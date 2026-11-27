@@ -17,6 +17,7 @@ from test_support.analysis import summarize_mappings
 
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.runs import HistoryRunService
+from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
 from vibesensor.report.view_model import build_owner_page
 from vibesensor.summary.contracts import AnalysisSummary
 from vibesensor.web.history_services import ProjectedHistoryRunService
@@ -305,5 +306,10 @@ def test_history_insights_open_with_the_pdfs_page_one(lang: str, speed_unit: str
         owner = client.get("/api/history/run-1/insights", params={"lang": lang}).json()["owner"]
 
     expected = build_owner_page(cast(AnalysisSummary, analysis), lang=lang, speed_unit=speed_unit)
-    assert owner == json.loads(json.dumps(dataclasses.asdict(expected)))
+    page = dataclasses.asdict(expected)
+    # The car diagram arrives laid out for the app, by the PDF's layout code.
+    page["diagram"] = dataclasses.asdict(
+        car_diagram_layout(expected.diagram, label_font_mm=APP_LABEL_FONT_MM)
+    )
+    assert owner == json.loads(json.dumps(page))
     assert owner["headline"] and owner["result"]

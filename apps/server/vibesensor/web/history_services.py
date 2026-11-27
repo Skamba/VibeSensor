@@ -28,6 +28,7 @@ from vibesensor.history.projection import (
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.recording.run_context import add_current_context_warnings
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
+from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
 from vibesensor.report.run_quality import (
     failing_suitability_warnings,
     warning_codes_stated_by_checks,
@@ -93,7 +94,12 @@ class ProjectedHistoryRunService:
             cast(AnalysisSummary, result), lang=lang, speed_unit=self._speed_unit()
         )
         projected = project_history_insights(result)
-        projected["owner"] = cast(JsonValue, dataclasses.asdict(owner))
+        owner_payload = dataclasses.asdict(owner)
+        # History draws the PDF's car diagram, laid out for the app's label size.
+        owner_payload["diagram"] = dataclasses.asdict(
+            car_diagram_layout(owner.diagram, label_font_mm=APP_LABEL_FONT_MM)
+        )
+        projected["owner"] = cast(JsonValue, owner_payload)
         raw_warnings = projected.get("warnings")
         warnings: RunContextWarningsInput = raw_warnings if is_json_array(raw_warnings) else None
         if self._current_car_reader is not None:

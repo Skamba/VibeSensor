@@ -146,23 +146,69 @@ class HistoryInsightsAnalyzingResponse(BaseModel):
 
 
 @with_config(ConfigDict(extra="forbid"))
-class HistoryOwnerDiagramMarkerResponse(TypedDict):
-    """One sensor on the car diagram; ``ratio`` 1.0 is the strongest location."""
+class HistoryDiagramBoxResponse(TypedDict):
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+@with_config(ConfigDict(extra="forbid"))
+class HistoryDiagramWheelResponse(HistoryDiagramBoxResponse):
+    code: str
+    highlighted: bool
+
+
+@with_config(ConfigDict(extra="forbid"))
+class HistoryDiagramTextResponse(TypedDict):
+    """Where a level is drawn: ``x`` is its edge next to the car, ``y`` its baseline."""
+
+    x: float
+    y: float
+    anchor: Literal["start", "end"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+class HistoryDiagramLeaderResponse(TypedDict):
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+
+@with_config(ConfigDict(extra="forbid"))
+class HistoryDiagramMarkerResponse(TypedDict):
+    """One sensor: a circle sized by its level, and the level beside the car."""
 
     code: str
     label: str
     value: str
-    ratio: float | None
+    cx: float
+    cy: float
+    r: float
     strongest: bool
+    text: HistoryDiagramTextResponse | None
+    leader: HistoryDiagramLeaderResponse | None
 
 
 @with_config(ConfigDict(extra="forbid"))
 class HistoryOwnerDiagramResponse(TypedDict):
-    """The report's top-view car diagram: the highlighted zone and a level per sensor."""
+    """The report's top-view car diagram, laid out in millimetres, y down.
 
-    zone: str | None
-    markers: list[HistoryOwnerDiagramMarkerResponse]
+    ``vibesensor.report.car_diagram.car_diagram_layout`` places it, as for the
+    PDF, with its levels ``label_font_mm`` tall; the app draws it as is.
+    """
+
+    width: float
+    height: float
     front_label: str
+    label_font_mm: float
+    body: HistoryDiagramBoxResponse
+    body_radius: float
+    windows: list[HistoryDiagramBoxResponse]
+    zone: HistoryDiagramBoxResponse | None
+    wheels: list[HistoryDiagramWheelResponse]
+    markers: list[HistoryDiagramMarkerResponse]
 
 
 @with_config(ConfigDict(extra="forbid"))

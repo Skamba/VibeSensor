@@ -739,6 +739,44 @@ export interface components {
         HistoryArtifactAvailabilityResponse: {
             raw_capture: "not_recorded" | "pending" | "available" | "missing" | "degraded";
         };
+        HistoryDiagramBoxResponse: {
+            height: number;
+            width: number;
+            x: number;
+            y: number;
+        };
+        HistoryDiagramLeaderResponse: {
+            x1: number;
+            x2: number;
+            y1: number;
+            y2: number;
+        };
+        /** One sensor: a circle sized by its level, and the level beside the car. */
+        HistoryDiagramMarkerResponse: {
+            code: string;
+            cx: number;
+            cy: number;
+            label: string;
+            leader: components["schemas"]["HistoryDiagramLeaderResponse"] | null;
+            r: number;
+            strongest: boolean;
+            text: components["schemas"]["HistoryDiagramTextResponse"] | null;
+            value: string;
+        };
+        /** Where a level is drawn: ``x`` is its edge next to the car, ``y`` its baseline. */
+        HistoryDiagramTextResponse: {
+            anchor: "start" | "end";
+            x: number;
+            y: number;
+        };
+        HistoryDiagramWheelResponse: {
+            code: string;
+            height: number;
+            highlighted: boolean;
+            width: number;
+            x: number;
+            y: number;
+        };
         /** Response body describing one persisted run-finalization stage outcome. */
         HistoryFinalizationStageResponse: {
             artifacts_created?: string[];
@@ -834,19 +872,23 @@ export interface components {
         HistoryListResponse: {
             runs: components["schemas"]["HistoryListEntryResponse"][];
         };
-        /** One sensor on the car diagram; ``ratio`` 1.0 is the strongest location. */
-        HistoryOwnerDiagramMarkerResponse: {
-            code: string;
-            label: string;
-            ratio: number | null;
-            strongest: boolean;
-            value: string;
-        };
-        /** The report's top-view car diagram: the highlighted zone and a level per sensor. */
+        /**
+         * The report's top-view car diagram, laid out in millimetres, y down.
+         *
+         * ``vibesensor.report.car_diagram.car_diagram_layout`` places it, as for the
+         * PDF, with its levels ``label_font_mm`` tall; the app draws it as is.
+         */
         HistoryOwnerDiagramResponse: {
+            body: components["schemas"]["HistoryDiagramBoxResponse"];
+            body_radius: number;
             front_label: string;
-            markers: components["schemas"]["HistoryOwnerDiagramMarkerResponse"][];
-            zone: string | null;
+            height: number;
+            label_font_mm: number;
+            markers: components["schemas"]["HistoryDiagramMarkerResponse"][];
+            wheels: components["schemas"]["HistoryDiagramWheelResponse"][];
+            width: number;
+            windows: components["schemas"]["HistoryDiagramBoxResponse"][];
+            zone: components["schemas"]["HistoryDiagramBoxResponse"] | null;
         };
         /**
          * Page 1 of the PDF report, localized: the owner's verdict and what to do next.

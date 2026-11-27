@@ -159,9 +159,8 @@
   background: var(--md-sys-color-surface-container-high);
 }
 
-/* In the diagram's millimetres: at its usual width the labels are 12-13 px. */
+/* The server sets the levels' size (label_font_mm) in the diagram's millimetres. */
 .history-car text {
-  font-size: 3.7px;
   fill: var(--md-sys-color-on-surface);
 }
 

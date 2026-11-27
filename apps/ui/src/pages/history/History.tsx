@@ -10,13 +10,11 @@ import {
   type CheckLine,
   type ChecksModel,
   type DetailsModel,
-  type DiagramModel,
   EMPTY_RUN_DETAIL,
   type FindingsModel,
   type Formatters,
   type HeatmapModel,
   type OwnerPage,
-  ownerDiagram,
   type RowModel,
   type SecondaryFinding,
 } from "./history_model";
@@ -139,8 +137,8 @@ function RunRow(props: { row: RowModel }) {
 /** Room beside the PDF's box for the wheel labels, drawn larger on screen. */
 const DIAGRAM_SIDE_ROOM = 5;
 
-/** The PDF's top-view car diagram: the suspected zone and each sensor's level. */
-function CarDiagram(props: { diagram: DiagramModel }) {
+/** The PDF's top-view car diagram, as the server lays it out: the suspected zone and each sensor's level. */
+function CarDiagram(props: { diagram: OwnerPage["diagram"] }) {
   const { diagram } = props;
   return (
     <svg
@@ -159,7 +157,7 @@ function CarDiagram(props: { diagram: DiagramModel }) {
         y={5.5}
         text-anchor="middle"
       >
-        {diagram.frontLabel}
+        {diagram.front_label}
       </text>
       <rect
         class="history-car__body"
@@ -167,7 +165,7 @@ function CarDiagram(props: { diagram: DiagramModel }) {
         y={diagram.body.y}
         width={diagram.body.width}
         height={diagram.body.height}
-        rx={diagram.body.radius}
+        rx={diagram.body_radius}
       />
       {diagram.windows.map((box, index) => (
         <rect
@@ -236,6 +234,7 @@ function CarDiagram(props: { diagram: DiagramModel }) {
               x={marker.text.x}
               y={marker.text.y}
               text-anchor={marker.text.anchor}
+              font-size={diagram.label_font_mm}
             >
               {marker.value}
             </text>
@@ -285,7 +284,7 @@ function OwnerSummary(props: { owner: OwnerPage }) {
         ) : null}
       </div>
       <div class="history-owner__body">
-        <CarDiagram diagram={ownerDiagram(owner.diagram)} />
+        <CarDiagram diagram={owner.diagram} />
         <div class="history-owner__steps">
           {owner.reasons_title && owner.reasons.length ? (
             <section>
