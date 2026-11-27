@@ -15,7 +15,6 @@ from _history_endpoint_helpers import (
 from fastapi.testclient import TestClient
 from test_support.analysis import summarize_mappings
 
-from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
 from vibesensor.report.view_model import build_owner_page
@@ -127,18 +126,20 @@ def test_history_insights_localizes_and_adds_run_context_warnings() -> None:
         analysis=analysis,
         samples=samples,
     )
-    state.settings_store.active_car_snapshot = lambda: CarSnapshot(
-        car_id="car-b",
-        name="Daily Car",
-        car_type="wagon",
-        aspects={
-            "tire_width_mm": 225.0,
-            "tire_aspect_pct": 45.0,
-            "rim_in": 18.0,
-            "final_drive_ratio": 2.91,
-            "current_gear_ratio": 0.72,
-        },
+    cars = state.settings.car_settings.add_car(
+        {
+            "name": "Daily Car",
+            "type": "wagon",
+            "aspects": {
+                "tire_width_mm": 225.0,
+                "tire_aspect_pct": 45.0,
+                "rim_in": 18.0,
+                "final_drive_ratio": 2.91,
+                "current_gear_ratio": 0.72,
+            },
+        }
     )
+    state.settings.car_settings.set_active_car(cars.cars[-1]["id"])
 
     with TestClient(app) as client:
         payload = client.get("/api/history/run-1/insights", params={"lang": "nl"}).json()

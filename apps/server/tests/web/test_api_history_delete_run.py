@@ -4,8 +4,7 @@ from dataclasses import dataclass
 
 from _history_endpoint_helpers import (
     FakeHistoryDB,
-    FakeLiveWs,
-    FakeState,
+    history_state,
     make_app_and_state,
     make_app_from_state,
     make_metadata,
@@ -39,7 +38,7 @@ def test_delete_active_run_returns_409() -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]
     analysis = summarize_mappings(metadata, samples, lang="en")
-    app = make_app_from_state(FakeState(ActiveDB(metadata, samples, analysis), FakeLiveWs()))
+    app = make_app_from_state(history_state(ActiveDB(metadata, samples, analysis)))
 
     with TestClient(app) as client:
         response = client.delete("/api/history/run-1")
@@ -61,7 +60,7 @@ def test_delete_analyzing_run_returns_409() -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]
     analysis = summarize_mappings(metadata, samples, lang="en")
-    app = make_app_from_state(FakeState(AnalyzingDB(metadata, samples, analysis), FakeLiveWs()))
+    app = make_app_from_state(history_state(AnalyzingDB(metadata, samples, analysis)))
 
     with TestClient(app) as client:
         response = client.delete("/api/history/run-1")
@@ -89,7 +88,7 @@ def test_delete_run_returns_generic_409_for_unknown_reason() -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]
     analysis = summarize_mappings(metadata, samples, lang="en")
-    app = make_app_from_state(FakeState(LockedDB(metadata, samples, analysis), FakeLiveWs()))
+    app = make_app_from_state(history_state(LockedDB(metadata, samples, analysis)))
 
     with TestClient(app) as client:
         response = client.delete("/api/history/run-1")

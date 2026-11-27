@@ -6,8 +6,7 @@ from io import BytesIO
 import pytest
 from _history_endpoint_helpers import (
     FakeHistoryDB,
-    FakeLiveWs,
-    FakeState,
+    history_state,
     make_app_and_state,
     make_metadata,
     make_status_app,
@@ -93,11 +92,7 @@ def test_report_pdf_cache_invalidates_when_analysis_completed_at_changes() -> No
         call_count += 1
         return b"%PDF-versioned"
 
-    state = FakeState(
-        TimestampFlipDB(metadata, samples, analysis),
-        FakeLiveWs(),
-        pdf_renderer=fake_renderer,
-    )
+    state = history_state(TimestampFlipDB(metadata, samples, analysis), pdf_renderer=fake_renderer)
     from fastapi import FastAPI
 
     app = FastAPI()

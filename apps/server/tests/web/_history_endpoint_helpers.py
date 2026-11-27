@@ -8,24 +8,19 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import MagicMock, create_autospec
 
 from fastapi import FastAPI
 from test_support.analysis import summarize_mappings, summarize_sensor_frames
 from test_support.persisted_analysis import make_persisted_analysis
-from test_support.power import sensorless_power_monitor
+from test_support.web_state import FakeState
 
-from vibesensor.clock.browser_clock import BrowserClockCorrector
 from vibesensor.domain.run_status import RunStatus
-from vibesensor.history.exports import HistoryExportService
 from vibesensor.history.records import (
     HistoryArtifactAvailability,
     HistoryRunListEntry,
     StoredHistoryRun,
 )
 from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
-from vibesensor.history.runs import HistoryRunService
-from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
 )
@@ -39,13 +34,6 @@ from vibesensor.report.service import HistoryReportService, PdfRendererFn
 from vibesensor.report.view_model import ReportView
 from vibesensor.summary.contracts import AnalysisSummary
 from vibesensor.summary.persisted_analysis import PersistedAnalysis
-from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
-from vibesensor.updates.manager import UpdateManager
-from vibesensor.web.health_state import RuntimeHealthState
-from vibesensor.web.history_services import (
-    ProjectedHistoryExportService,
-    ProjectedHistoryRunService,
-)
 from vibesensor.web.router import create_router
 
 _WINDOWS_CSV = "run-1_analysis_windows.csv"
@@ -245,166 +233,18 @@ class FakeLiveWs:
         self.selected_updates.append(client_id)
 
 
-class FakeState:
-    def __init__(
-        self,
-        history_db: FakeHistoryDB,
-        ws_broadcaster: FakeLiveWs,
-        *,
-        pdf_renderer: PdfRendererFn = _real_pdf_renderer,
-    ) -> None:
-        self.history_db = history_db
-        self.ws_broadcaster = ws_broadcaster
-        self.settings_store = type(
-            "S",
-            (),
-            {
-                "language": "en",
-                "set_language": lambda self, v: v,
-                "active_car_snapshot": lambda self: None,
-            },
-        )()
-        self.run_recorder = type(
-            "M",
-            (),
-            {
-                "status": lambda self: {},
-                "health_snapshot": lambda self: {
-                    "write_error": None,
-                    "analysis_in_progress": False,
-                    "analysis_queue_depth": 0,
-                    "analysis_queue_max_depth": 0,
-                    "analysis_active_run_id": None,
-                    "analysis_started_at": None,
-                    "analysis_elapsed_s": None,
-                    "analysis_queue_oldest_age_s": None,
-                    "analyzing_run_count": 0,
-                    "analyzing_oldest_age_s": None,
-                    "samples_written": 0,
-                    "samples_dropped": 0,
-                    "last_completed_run_id": None,
-                    "last_completed_run_error": None,
-                },
-                "persistence": type(
-                    "P",
-                    (),
-                    {
-                        "last_write_duration_s": 0.0,
-                        "max_write_duration_s": 0.0,
-                    },
-                )(),
-                "last_write_duration_s": 0.0,
-                "max_write_duration_s": 0.0,
-                "start_recording": lambda self: {},
-                "stop_recording": lambda self: {},
-            },
-        )()
-        self.registry = type(
-            "R",
-            (),
-            {
-                "snapshot_for_api": lambda self: [],
-                "client_snapshots": lambda self, now=None, now_mono=None: [],
-                "active_client_ids": lambda self, now=None, stale_after_s=None: [],
-                "data_loss_snapshot": lambda self: {
-                    "tracked_clients": 0,
-                    "affected_clients": 0,
-                    "frames_dropped": 0,
-                    "queue_overflow_drops": 0,
-                    "server_queue_drops": 0,
-                    "parse_errors": 0,
-                },
-                "get": lambda self, _cid: None,
-                "set_name": lambda self, cid, name: type(
-                    "U",
-                    (),
-                    {"client_id": cid, "name": name},
-                )(),
-                "remove_client": lambda self, _cid: True,
-            },
-        )()
-        self.control_plane = type(
-            "C",
-            (),
-            {"send_identify": lambda self, _id, _dur: (False, None)},
-        )()
-        self.gps_monitor = type(
-            "G",
-            (),
-            {
-                "effective_speed_mps": None,
-                "override_speed_mps": None,
-                "set_speed_override_kmh": lambda self, _v: None,
-            },
-        )()
-        self.processor = type(
-            "P",
-            (),
-            {
-                "intake_stats": lambda self: {
-                    "total_ingested_samples": 0,
-                    "total_compute_calls": 0,
-                    "last_compute_duration_s": 0.0,
-                    "last_compute_all_duration_s": 0.0,
-                    "last_ingest_duration_s": 0.0,
-                },
-                "buffer_overflow_drops": lambda self: 0,
-            },
-        )()
-        from vibesensor.live.processing_loop import ProcessingLoopState
-
-        self.processing_loop_state = ProcessingLoopState()
-        self.health_state = RuntimeHealthState()
-        self.ingest_diagnostics = IngestDiagnosticsCollector()
-        self.health_state.mark_ready()
-        self.update_manager = create_autospec(UpdateManager, instance=True)
-        self.esp_flash_manager = create_autospec(EspFlashManager, instance=True)
-        self.browser_clock = create_autospec(BrowserClockCorrector, instance=True)
-        self.power_monitor = sensorless_power_monitor()
-        self.run_service = ProjectedHistoryRunService(
-            HistoryRunService(
-                self.history_db,
-            ),
-            current_car_reader=self.settings_store,
-        )
-        self.report_service = HistoryReportService(
-            self.history_db,
-            pdf_renderer=pdf_renderer,
-        )
-        self.export_service = ProjectedHistoryExportService(
-            HistoryExportService(
-                self.history_db,
-            )
-        )
-
-    # Route-service names (see ``vibesensor.web.router.WebServices``).
-    @property
-    def sensor_metadata_store(self) -> MagicMock:
-        return self.settings_store
-
-    @property
-    def car_settings(self) -> MagicMock:
-        return self.settings_store
-
-    @property
-    def analysis_settings(self) -> MagicMock:
-        return self.settings_store
-
-    @property
-    def ui_preferences(self) -> MagicMock:
-        return self.settings_store
-
-    @property
-    def speed_source_service(self) -> MagicMock:
-        return self.settings_store
-
-    @property
-    def speed_status_service(self) -> object:
-        return self.gps_monitor
-
-    @property
-    def obd_admin_service(self) -> object:
-        return self.gps_monitor
+def history_state(
+    history_db: FakeHistoryDB,
+    ws_broadcaster: FakeLiveWs | None = None,
+    *,
+    pdf_renderer: PdfRendererFn = _real_pdf_renderer,
+) -> FakeState:
+    """The shared web state over *history_db*, rendering PDFs with *pdf_renderer*."""
+    return FakeState(
+        history_db=history_db,
+        ws_broadcaster=ws_broadcaster if ws_broadcaster is not None else FakeLiveWs(),
+        report_service=HistoryReportService(history_db, pdf_renderer=pdf_renderer),
+    )
 
 
 def make_app_from_state(state: FakeState) -> FastAPI:
@@ -429,9 +269,7 @@ def _build_app_router_and_state(
         samples,
         lang=language,
     )
-    state = FakeState(
-        FakeHistoryDB(metadata, samples, analysis), FakeLiveWs(), pdf_renderer=pdf_renderer
-    )
+    state = history_state(FakeHistoryDB(metadata, samples, analysis), pdf_renderer=pdf_renderer)
     app = FastAPI()
     router = create_router(state)
     app.include_router(router)
@@ -504,7 +342,7 @@ def make_status_app(
     samples = [sample(0)]
     db = StatusDB(metadata, samples, {}, run_status=status, run_analysis=analysis)
     app = FastAPI()
-    app.include_router(create_router(FakeState(db, FakeLiveWs())))
+    app.include_router(create_router(history_state(db)))
     return app
 
 

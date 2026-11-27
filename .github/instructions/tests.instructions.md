@@ -10,6 +10,6 @@ Backend test rules. Use `docs/testing.md` for the concise test map and command r
 - Replace helper re-exports with direct imports unless the helper adds real logic.
 - Prefer new focused test modules over adding to large omnibus regression files.
 - Test observable behavior, not source strings. Do not use `inspect.getsource` or `ast.parse` on production code in pytest (Ruff `TID251` enforces this); express import-direction rules as import-linter contracts in `apps/server/pyproject.toml`.
-- Do not create per-file fake runtime classes. Use shared `FakeState` from `conftest.py` (its attributes mirror `vibesensor.web.router.WebServices`) and customize it via constructor arguments. Prefer real objects (tmp_path / in-memory SQLite `HistoryDB`) over fakes where cheap.
+- Do not create per-file fake runtime classes. Use the shared `FakeState` from `test_support/web_state.py` (the `fake_state` fixture in `conftest.py` builds one; its attributes mirror `vibesensor.web.router.WebServices`) and customize it via constructor arguments. Prefer real objects (tmp_path / in-memory SQLite `HistoryDB`) over fakes where cheap.
 - Do not add private production bridge/shim methods solely for test access; test sub-components directly.
 - Focused validation: `pytest -q apps/server/tests/<module>/` from repo root, or `../.venv/bin/python -m pytest tests/<module>/ -q` from `apps/server` when the repo-managed backend environment must be pinned.
