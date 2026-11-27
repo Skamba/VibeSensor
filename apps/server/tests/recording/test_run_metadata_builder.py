@@ -22,7 +22,7 @@ from vibesensor.recording.run_metadata_builder import (
 )
 from vibesensor.recording.run_schema import RUN_METADATA_TYPE, RunCarMetadata
 from vibesensor.settings.car_config import car_from_persistence_dict
-from vibesensor.settings.settings_derivation import analysis_settings_snapshot_from_aspects
+from vibesensor.settings.car_settings import analysis_settings_snapshot_from_aspects
 
 
 def _default_run_metadata_kwargs(**overrides: object) -> dict[str, object]:

@@ -16,9 +16,7 @@ def analysis_client(fake_state):
     created = fake_state.car_settings.add_car({"name": "Active"})
     fake_state.car_settings.set_active_car(created.cars[0]["id"])
     app = FastAPI()
-    app.include_router(
-        create_analysis_settings_routes(analysis_settings=fake_state.analysis_settings)
-    )
+    app.include_router(create_analysis_settings_routes(fake_state.car_settings))
     with TestClient(app) as client:
         yield client
 

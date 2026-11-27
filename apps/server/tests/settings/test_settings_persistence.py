@@ -204,10 +204,10 @@ def test_settings_snapshot_drops_removed_band_width_aspects(tmp_path: Path) -> N
     assert removed_keys.isdisjoint(aspects)
     assert aspects["tire_width_mm"] == 225.0
     assert aspects["speed_uncertainty_pct"] == 2.5
-    analysis = services.analysis_settings.analysis_settings_snapshot()
+    analysis = services.car_settings.analysis_settings_snapshot()
     assert analysis.rim_in == 17.0
 
-    services.analysis_settings.update_active_car_aspects({"rim_in": 18.0})
+    services.car_settings.update_active_car_aspects({"rim_in": 18.0})
     persisted = db.get_settings_snapshot()
     assert persisted is not None
     assert removed_keys.isdisjoint(persisted["cars"][0]["aspects"])
@@ -264,7 +264,7 @@ def _settings_state(services) -> tuple[object, ...]:
     [
         pytest.param(lambda s: s.car_settings.add_car({"name": "Will Fail"}), id="add-car"),
         pytest.param(
-            lambda s: s.analysis_settings.update_active_car_aspects({"tire_width_mm": 255.0}),
+            lambda s: s.car_settings.update_active_car_aspects({"tire_width_mm": 255.0}),
             id="car-aspects",
         ),
         pytest.param(

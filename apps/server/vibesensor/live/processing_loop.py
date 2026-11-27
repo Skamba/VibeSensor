@@ -417,11 +417,10 @@ class ProcessingLoop:
         registry: ClientRegistry,
         processor: SignalProcessor,
         control_plane: UDPControlPlane | None = None,
-        failure_policy: ProcessingFailurePolicy | None = None,
     ) -> None:
         self.state = state
         self._fft_update_hz = fft_update_hz
-        self._failure_policy = failure_policy or ProcessingFailurePolicy(logger=LOGGER)
+        self._failure_policy = ProcessingFailurePolicy(logger=LOGGER)
         self._tick_runner = ProcessingTickRunner(
             state=state,
             sample_rate_hz=sample_rate_hz,

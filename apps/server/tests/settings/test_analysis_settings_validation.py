@@ -30,5 +30,5 @@ def test_update_rejects_invalid_and_keeps_old(tmp_path: Path) -> None:
     services = build_settings_services(db=db)
     initial = services.car_settings.add_car({"name": "Test"})
     services.car_settings.set_active_car(initial.cars[0]["id"])
-    services.analysis_settings.update_active_car_aspects({"tire_width_mm": -5.0})
-    assert services.analysis_settings.analysis_settings_snapshot().tire_width_mm == 0.0
+    services.car_settings.update_active_car_aspects({"tire_width_mm": -5.0})
+    assert services.car_settings.analysis_settings_snapshot().tire_width_mm == 0.0

@@ -20,7 +20,7 @@ from vibesensor.web.models.settings import (
 )
 
 if TYPE_CHECKING:
-    from vibesensor.settings.analysis_settings import ActiveCarAnalysisSettingsService
+    from vibesensor.settings.car_settings import CarSettingsService
 
 _SET_ANALYSIS_SETTINGS_RESPONSES: OpenAPIResponses = {
     400: {"description": "Analysis settings are invalid or no active car is configured."},
@@ -28,7 +28,7 @@ _SET_ANALYSIS_SETTINGS_RESPONSES: OpenAPIResponses = {
 
 
 def create_analysis_settings_routes(
-    analysis_settings: ActiveCarAnalysisSettingsService,
+    analysis_settings: CarSettingsService,
 ) -> APIRouter:
     """Create routes for active-car analysis settings."""
 

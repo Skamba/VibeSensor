@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from threading import RLock
+from typing import TYPE_CHECKING
 
-from vibesensor.settings.car_settings import UpdateWithRollback
 from vibesensor.settings.settings_transaction import log_settings_change
 from vibesensor.speed.speed_source_config import (
     SpeedSourceConfig,
     SpeedSourcePayload,
     SpeedSourceUpdatePayload,
 )
+
+if TYPE_CHECKING:
+    from vibesensor.settings.settings_persistence import SettingsPersistenceCoordinator
 
 __all__ = ["PersistedSpeedSourceSettingsService", "SpeedSourceSettingsState"]
 
@@ -31,16 +33,10 @@ class PersistedSpeedSourceSettingsService:
 
     __slots__ = ("_lock", "_state", "_update_with_rollback")
 
-    def __init__(
-        self,
-        *,
-        lock: RLock,
-        state: SpeedSourceSettingsState,
-        update_with_rollback: UpdateWithRollback,
-    ) -> None:
-        self._lock = lock
-        self._state = state
-        self._update_with_rollback = update_with_rollback
+    def __init__(self, persistence: SettingsPersistenceCoordinator) -> None:
+        self._lock = persistence.lock
+        self._state = persistence.speed_source_state
+        self._update_with_rollback = persistence.update_with_rollback
 
     def speed_source_config(self) -> SpeedSourceConfig:
         with self._lock:

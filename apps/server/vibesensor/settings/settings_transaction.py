@@ -44,7 +44,6 @@ def update_with_rollback[SnapshotT, ResultT](
     apply: Callable[[SnapshotT], bool],
     restore: Callable[[SnapshotT], None],
     audit_log: Callable[[SnapshotT], None] | None = None,
-    after_persist: Callable[[], None] | None = None,
     result: Callable[[], ResultT],
 ) -> ResultT:
     """Execute an atomic settings update with rollback on persistence failure.
@@ -56,8 +55,7 @@ def update_with_rollback[SnapshotT, ResultT](
     4. *persist* the updated state.
     5. On ``PersistenceError``, *restore* the previous snapshot and re-raise.
     6. Call *audit_log* (if supplied) after successful persistence.
-    7. Call *after_persist* (if supplied) for post-commit side effects.
-    8. Return *result*.
+    7. Return *result*.
     """
     with lock:
         previous = snapshot()
@@ -74,6 +72,4 @@ def update_with_rollback[SnapshotT, ResultT](
             raise
         if audit_log is not None:
             audit_log(previous)
-        if after_persist is not None:
-            after_persist()
         return result()

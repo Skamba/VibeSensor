@@ -173,9 +173,7 @@ class FakeState:
     gps_monitor: GPSSpeedMonitor = field(default_factory=_gps_monitor_mock)
     run_recorder: RunRecorder = field(default_factory=_run_recorder_mock)
     settings: SettingsServices = field(default_factory=build_settings_services)
-    settings_reader: object | None = None
     car_settings: object | None = None
-    analysis_settings: object | None = None
     sensor_metadata_store: object | None = None
     ui_preferences: object | None = None
     speed_source_service: object | None = None
@@ -200,12 +198,8 @@ class FakeState:
 
     def __post_init__(self) -> None:
         self.health_state.mark_ready()
-        if self.settings_reader is None:
-            self.settings_reader = self.settings.settings_reader
         if self.car_settings is None:
             self.car_settings = self.settings.car_settings
-        if self.analysis_settings is None:
-            self.analysis_settings = self.settings.analysis_settings
         if self.sensor_metadata_store is None:
             self.sensor_metadata_store = self.settings.sensor_settings
         if self.ui_preferences is None:
@@ -219,7 +213,7 @@ class FakeState:
                 HistoryRunService(
                     self.history_db,
                 ),
-                current_car_reader=self.settings_reader,
+                current_car_reader=self.car_settings,
             )
         if self.report_service is None:
             self.report_service = HistoryReportService(

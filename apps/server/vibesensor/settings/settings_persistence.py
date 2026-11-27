@@ -144,7 +144,6 @@ class SettingsPersistenceCoordinator:
         apply: Callable[[_SettingsSnapshotT], bool],
         restore: Callable[[_SettingsSnapshotT], None],
         audit_log: Callable[[_SettingsSnapshotT], None] | None = None,
-        after_persist: Callable[[], None] | None = None,
         result: Callable[[], _SettingsResultT],
     ) -> _SettingsResultT:
         return update_with_rollback(
@@ -154,7 +153,6 @@ class SettingsPersistenceCoordinator:
             apply=apply,
             restore=restore,
             audit_log=audit_log,
-            after_persist=after_persist,
             result=result,
         )
 

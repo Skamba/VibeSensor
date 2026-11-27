@@ -21,8 +21,8 @@ from vibesensor.live.rotational_speeds import (
 if TYPE_CHECKING:
     from vibesensor.ingest.registry import ClientRegistry
     from vibesensor.live.processor import SignalProcessor
+    from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
-    from vibesensor.settings.settings_derivation import SettingsDerivationService
     from vibesensor.settings.speed_source_settings import PersistedSpeedSourceSettingsService
     from vibesensor.speed.source_coordinator import SpeedSourceObservationService
 
@@ -49,7 +49,7 @@ class LiveWsPayloadProjector:
         processor: SignalProcessor,
         gps_monitor: SpeedSourceObservationService,
         gps_enabled: bool,
-        settings_reader: SettingsDerivationService,
+        settings_reader: CarSettingsService,
         speed_source_reader: PersistedSpeedSourceSettingsService,
         bundled_firmware_version: Callable[[], str],
         sensor_metadata_reader: SensorSettingsService | None = None,

@@ -45,7 +45,7 @@ from vibesensor.web.models.history import (
 )
 
 if TYPE_CHECKING:
-    from vibesensor.settings.settings_derivation import SettingsDerivationService
+    from vibesensor.settings.car_settings import CarSettingsService
 
 _HISTORY_INSIGHTS_ADAPTER = TypeAdapter(HistoryInsightsResponse)
 
@@ -60,7 +60,7 @@ class ProjectedHistoryRunService:
     def __init__(
         self,
         service: HistoryRunService,
-        current_car_reader: SettingsDerivationService | None = None,
+        current_car_reader: CarSettingsService | None = None,
         *,
         speed_unit: Callable[[], str] = lambda: "kmh",
     ) -> None:

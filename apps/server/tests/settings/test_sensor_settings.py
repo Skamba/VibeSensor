@@ -2,40 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from threading import RLock
+import sqlite3
 
 import pytest
 
 from vibesensor.common.exceptions import PersistenceError
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.settings.sensor_settings import (
-    SensorSettingsService,
-    SensorSettingsState,
-)
+from vibesensor.settings.sensor_settings import SensorSettingsService
 from vibesensor.settings.services import build_settings_services
-from vibesensor.settings.settings_transaction import update_with_rollback
 
 
-def _sensor_settings_service(
-    *,
-    persist: Callable[[], None] | None = None,
-) -> SensorSettingsService:
-    lock = RLock()
-    state = SensorSettingsState()
-
-    def _persist() -> None:
-        if persist is not None:
-            persist()
-
-    def _update_with_rollback(**kwargs: object):
-        return update_with_rollback(lock=lock, persist=_persist, **kwargs)
-
-    return SensorSettingsService(
-        lock=lock,
-        state=state,
-        update_with_rollback=_update_with_rollback,
-    )
+def _sensor_settings_service() -> SensorSettingsService:
+    return build_settings_services().sensor_settings
 
 
 def test_assign_sensor_location_sets_and_gets_sensor() -> None:
@@ -75,17 +53,21 @@ def test_assign_sensor_location_can_clear_back_to_sensor_defaults() -> None:
     }
 
 
-def _raise_persistence_error() -> None:
-    raise PersistenceError("disk full")
+def test_assign_sensor_location_rolls_back_new_sensor_on_persist_error(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = HistoryDB(tmp_path / "history.db")
+    settings = build_settings_services(db=db).sensor_settings
 
+    def disk_full(_db: HistoryDB, _payload: object) -> None:
+        raise sqlite3.OperationalError("disk full")
 
-def test_assign_sensor_location_rolls_back_new_sensor_on_persist_error() -> None:
-    settings = _sensor_settings_service(persist=_raise_persistence_error)
-
-    with pytest.raises(PersistenceError, match="disk full"):
+    monkeypatch.setattr(HistoryDB, "set_settings_snapshot", disk_full)
+    with pytest.raises(PersistenceError, match="Failed to persist settings"):
         settings.assign_sensor_location("aa:bb:cc:dd:ee:ff", "front_left_wheel")
 
     assert settings.get_sensors() == {}
+    db.close()
 
 
 def test_sensor_settings_round_trip_through_shared_snapshot(tmp_path) -> None:

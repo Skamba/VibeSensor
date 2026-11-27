@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from vibesensor.ingest.registry import ClientRegistry
     from vibesensor.recording.lifecycle_state import AutoStopReason
     from vibesensor.recording.recorder import RunRecorder
-    from vibesensor.settings.settings_derivation import SettingsDerivationService
+    from vibesensor.settings.car_settings import CarSettingsService
 
 __all__ = [
     "active_frames_total",
@@ -41,7 +41,7 @@ def normalize_accel_scale_g_per_lsb(value: object) -> float | None:
 
 
 def analysis_settings_snapshot(
-    settings_reader: SettingsDerivationService | None,
+    settings_reader: CarSettingsService | None,
 ) -> AnalysisSettingsSnapshot:
     """Load the current analysis settings snapshot (tuning defaults only without a reader)."""
     if settings_reader is not None:

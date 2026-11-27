@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import socket
 import time
-from collections.abc import Callable
 
 from vibesensor.speed.obd.common import bluetooth_mac_address
 
@@ -34,9 +33,6 @@ _BTPROTO_RFCOMM = getattr(socket, "BTPROTO_RFCOMM", 3)
 
 class ObdTransportError(RuntimeError):
     """Raised when the RFCOMM/ELM transport fails."""
-
-
-SocketFactory = Callable[[int, int, int], socket.socket]
 
 
 def normalize_elm_response(command: str, raw_response: bytes | str) -> str:
@@ -94,20 +90,18 @@ def parse_pid_010c_rpm(response_text: str) -> float | None:
 class Elm327Session:
     """Blocking RFCOMM session for a paired ELM/STN adapter."""
 
-    __slots__ = ("_read_timeout_s", "_socket", "_socket_factory")
+    __slots__ = ("_read_timeout_s", "_socket")
 
     def __init__(
         self,
         *,
         read_timeout_s: float = 2.0,
-        socket_factory: SocketFactory | None = None,
     ) -> None:
         self._read_timeout_s = max(0.2, float(read_timeout_s))
-        self._socket_factory = socket.socket if socket_factory is None else socket_factory
         self._socket: socket.socket | None = None
 
     def connect(self, mac_address: str, channel: int) -> None:
-        sock = self._socket_factory(_AF_BLUETOOTH, socket.SOCK_STREAM, _BTPROTO_RFCOMM)
+        sock = socket.socket(_AF_BLUETOOTH, socket.SOCK_STREAM, _BTPROTO_RFCOMM)
         sock.settimeout(self._read_timeout_s)
         try:
             sock.connect((bluetooth_mac_address(mac_address), int(channel)))

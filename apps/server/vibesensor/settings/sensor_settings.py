@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from threading import RLock
+from typing import TYPE_CHECKING
 
 from vibesensor.domain.locations import label_for_code
 from vibesensor.domain.sensor import normalize_sensor_id
-from vibesensor.settings.car_settings import UpdateWithRollback, clamp_str
+from vibesensor.settings.car_settings import clamp_str
 from vibesensor.settings.location_assignment_validator import (
     AssignedLocation,
     LocationAssignmentValidator,
@@ -18,6 +18,9 @@ from vibesensor.settings.sensor_config import (
     SensorsByMacPayload,
 )
 from vibesensor.settings.settings_transaction import log_settings_change
+
+if TYPE_CHECKING:
+    from vibesensor.settings.settings_persistence import SettingsPersistenceCoordinator
 
 LOGGER = logging.getLogger(__name__)
 _LOCATION_VALIDATOR = LocationAssignmentValidator()
@@ -35,16 +38,10 @@ class SensorSettingsService:
 
     __slots__ = ("_lock", "_state", "_update_with_rollback")
 
-    def __init__(
-        self,
-        *,
-        lock: RLock,
-        state: SensorSettingsState,
-        update_with_rollback: UpdateWithRollback,
-    ) -> None:
-        self._lock = lock
-        self._state = state
-        self._update_with_rollback = update_with_rollback
+    def __init__(self, persistence: SettingsPersistenceCoordinator) -> None:
+        self._lock = persistence.lock
+        self._state = persistence.sensor_state
+        self._update_with_rollback = persistence.update_with_rollback
 
     def sensors_payload_unlocked(self) -> SensorsByMacPayload:
         return {sensor_id: cfg.to_dict() for sensor_id, cfg in self._state.sensors.items()}

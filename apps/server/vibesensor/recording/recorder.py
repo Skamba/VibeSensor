@@ -56,8 +56,8 @@ if TYPE_CHECKING:
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.power.monitor import PowerIssue
     from vibesensor.recording.status_reporting import RunRecorderHealthSnapshot
+    from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
-    from vibesensor.settings.settings_derivation import SettingsDerivationService
     from vibesensor.settings.ui_preferences import UiPreferencesService
     from vibesensor.speed.source_coordinator import SpeedSourceObservationService
 
@@ -84,7 +84,7 @@ class RunRecorder:
         gps_monitor: SpeedSourceObservationService,
         processor: SignalProcessor,
         history_db: HistoryDB | None = None,
-        settings_reader: SettingsDerivationService | None = None,
+        settings_reader: CarSettingsService | None = None,
         sensor_metadata_reader: SensorSettingsService | None = None,
         ui_preferences: UiPreferencesService | None = None,
         ingest_diagnostics: IngestDiagnosticsCollector | None = None,

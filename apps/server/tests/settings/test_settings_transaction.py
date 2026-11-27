@@ -75,37 +75,6 @@ class TestUpdateWithRollback:
 
         assert state == {"value": 1}, "state must be restored after failure"
 
-    def test_after_persist_called(self) -> None:
-        side_effects: list[str] = []
-
-        update_with_rollback(
-            lock=RLock(),
-            persist=lambda: None,
-            snapshot=lambda: {},
-            apply=lambda _prev: True,
-            restore=lambda _prev: None,
-            after_persist=lambda: side_effects.append("done"),
-            result=lambda: None,
-        )
-
-        assert side_effects == ["done"]
-
-    def test_after_persist_not_called_on_failure(self) -> None:
-        side_effects: list[str] = []
-
-        with pytest.raises(PersistenceError):
-            update_with_rollback(
-                lock=RLock(),
-                persist=_raise_persistence_error,
-                snapshot=lambda: {},
-                apply=lambda _prev: True,
-                restore=lambda _prev: None,
-                after_persist=lambda: side_effects.append("should not happen"),
-                result=lambda: None,
-            )
-
-        assert side_effects == []
-
     def test_audit_log_not_called_on_failure(self) -> None:
         audit_calls: list[object] = []
 

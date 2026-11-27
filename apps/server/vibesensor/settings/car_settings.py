@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from threading import RLock
-from typing import Protocol, TypeVar
+from typing import TYPE_CHECKING
 
+from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import Car, CarOrderReferenceStatus, CarSnapshot
+from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_from_mapping
 from vibesensor.settings.analysis_settings_schema import sanitize_analysis_settings
 from vibesensor.settings.car_config import (
     CarConfigUpdatePayload,
@@ -28,9 +29,10 @@ from vibesensor.settings.settings_types import (
     analysis_settings_payload_from_mapping,
 )
 
+if TYPE_CHECKING:
+    from vibesensor.settings.settings_persistence import SettingsPersistenceCoordinator
+
 LOGGER = logging.getLogger(__name__)
-_CarSettingsSnapshotT = TypeVar("_CarSettingsSnapshotT")
-_CarSettingsResultT = TypeVar("_CarSettingsResultT")
 _ORDER_REFERENCE_ASPECT_KEYS = frozenset({"current_gear_ratio", "final_drive_ratio"})
 _FLAT_TIRE_ASPECT_KEYS = frozenset({"tire_width_mm", "tire_aspect_pct", "rim_in"})
 _AXLE_TIRE_ASPECT_KEYS = frozenset(
@@ -47,17 +49,14 @@ _AXLE_TIRE_ASPECT_KEYS = frozenset(
 _TIRE_REFERENCE_ASPECT_KEYS = _FLAT_TIRE_ASPECT_KEYS | _AXLE_TIRE_ASPECT_KEYS
 
 
-class UpdateWithRollback(Protocol):
-    def __call__(
-        self,
-        *,
-        snapshot: Callable[[], _CarSettingsSnapshotT],
-        apply: Callable[[_CarSettingsSnapshotT], bool],
-        restore: Callable[[_CarSettingsSnapshotT], None],
-        audit_log: Callable[[_CarSettingsSnapshotT], None] | None = None,
-        after_persist: Callable[[], None] | None = None,
-        result: Callable[[], _CarSettingsResultT],
-    ) -> _CarSettingsResultT: ...
+def analysis_settings_snapshot_from_aspects(
+    aspects: Mapping[str, object] | None,
+) -> AnalysisSettingsSnapshot:
+    """A car's analysis settings over the defaults (all defaults without aspects)."""
+    values: dict[str, object] = dict(AnalysisSettingsSnapshot.DEFAULTS)
+    if aspects:
+        values.update(sanitize_analysis_settings(aspects))
+    return analysis_settings_snapshot_from_mapping(values)
 
 
 @dataclass(slots=True)
@@ -84,16 +83,10 @@ class CarSettingsService:
 
     __slots__ = ("_lock", "_state", "_update_with_rollback")
 
-    def __init__(
-        self,
-        *,
-        lock: RLock,
-        state: CarSettingsState,
-        update_with_rollback: UpdateWithRollback,
-    ) -> None:
-        self._lock = lock
-        self._state = state
-        self._update_with_rollback = update_with_rollback
+    def __init__(self, persistence: SettingsPersistenceCoordinator) -> None:
+        self._lock = persistence.lock
+        self._state = persistence.car_state
+        self._update_with_rollback = persistence.update_with_rollback
 
     def cars_snapshot_unlocked(self) -> CarsSnapshot:
         return CarsSnapshot(
@@ -112,6 +105,10 @@ class CarSettingsService:
             if car is None:
                 return None
             return analysis_settings_payload_from_mapping(car.aspects)
+
+    def analysis_settings_snapshot(self) -> AnalysisSettingsSnapshot:
+        """The active car's analysis settings over the defaults (all defaults without one)."""
+        return analysis_settings_snapshot_from_aspects(self.active_car_aspects())
 
     def active_car_snapshot(self) -> CarSnapshot | None:
         """Return the active car profile as a typed domain snapshot."""

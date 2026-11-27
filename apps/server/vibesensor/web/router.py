@@ -32,7 +32,6 @@ if TYPE_CHECKING:
     from vibesensor.power.monitor import PowerMonitor
     from vibesensor.recording.recorder import RunRecorder
     from vibesensor.report.service import HistoryReportService
-    from vibesensor.settings.analysis_settings import ActiveCarAnalysisSettingsService
     from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
     from vibesensor.settings.speed_source_runtime import SpeedSourceSettingsService
@@ -64,7 +63,6 @@ class WebServices:
     ws_broadcaster: LiveBroadcaster
     sensor_metadata_store: SensorSettingsService
     car_settings: CarSettingsService
-    analysis_settings: ActiveCarAnalysisSettingsService
     ui_preferences: UiPreferencesService
     speed_source_service: SpeedSourceSettingsService
     speed_status_service: SpeedSourceObservationService
@@ -109,7 +107,7 @@ def create_router(services: WebServices) -> APIRouter:
     )
     router.include_router(create_ui_preferences_routes(s.ui_preferences))
     router.include_router(create_browser_clock_routes(s.browser_clock, s.ui_preferences))
-    router.include_router(create_analysis_settings_routes(s.analysis_settings))
+    router.include_router(create_analysis_settings_routes(s.car_settings))
     router.include_router(create_car_library_routes())
     router.include_router(
         create_client_routes(

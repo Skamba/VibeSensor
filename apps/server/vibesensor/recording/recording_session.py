@@ -35,8 +35,8 @@ from vibesensor.settings.sensor_config import SensorConfigPayload
 if TYPE_CHECKING:
     from vibesensor.ingest.registry import ClientRegistry
     from vibesensor.live.processor import SignalProcessor
+    from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
-    from vibesensor.settings.settings_derivation import SettingsDerivationService
 
 __all__ = ["RunRecordingSessionService", "snapshot_server_queue_drops"]
 
@@ -50,7 +50,7 @@ class RunRecordingSessionService:
         lock: RLock,
         registry: ClientRegistry,
         processor: SignalProcessor,
-        settings_reader: SettingsDerivationService | None,
+        settings_reader: CarSettingsService | None,
         sensor_metadata_reader: SensorSettingsService | None,
         lifecycle: RunLifecycleState,
         persistence: RunPersistenceWriter,
@@ -58,7 +58,6 @@ class RunRecordingSessionService:
         analysis_settings_snapshot: Callable[[], AnalysisSettingsSnapshot],
         active_frames_total: Callable[[], int],
         monotonic: Callable[[], float],
-        uuid_factory: Callable[[], str] | None = None,
         clock_trusted: Callable[[], bool] | None = None,
         power_issues_since: Callable[[float], tuple[PowerIssue, ...]] | None = None,
     ) -> None:
@@ -73,7 +72,6 @@ class RunRecordingSessionService:
         self._analysis_settings_snapshot = analysis_settings_snapshot
         self._active_frames_total = active_frames_total
         self._monotonic = monotonic
-        self._uuid_factory = uuid_factory or (lambda: uuid4().hex)
         self._clock_trusted = clock_trusted or (lambda: True)
         self._power_issues_since = power_issues_since or (lambda _start_mono_s: ())
         self._start_time_trusted = True
@@ -249,7 +247,7 @@ class RunRecordingSessionService:
         self._start_boot_id = None if self._start_time_trusted else current_boot_id()
         start_mono_s = self._monotonic()
         snapshot = self._lifecycle.start_new_run(
-            run_id=self._uuid_factory(),
+            run_id=uuid4().hex,
             analysis_settings_snapshot=run_context.analysis_settings,
             start_time_utc=utc_now_iso(),
             start_mono_s=start_mono_s,

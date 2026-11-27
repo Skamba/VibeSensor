@@ -119,7 +119,7 @@ def test_analysis_settings_update_marks_manual_ratio_overrides_user_confirmed() 
     car_id = created.cars[0]["id"]
     services.car_settings.set_active_car(car_id)
 
-    services.analysis_settings.update_active_car_aspects(
+    services.car_settings.update_active_car_aspects(
         {"final_drive_ratio": 3.91, "current_gear_ratio": 0.82}
     )
 
@@ -152,7 +152,7 @@ def test_analysis_settings_update_marks_manual_tire_overrides_user_confirmed() -
     car_id = created.cars[0]["id"]
     services.car_settings.set_active_car(car_id)
 
-    services.analysis_settings.update_active_car_aspects({"tire_width_mm": 245.0})
+    services.car_settings.update_active_car_aspects({"tire_width_mm": 245.0})
 
     snapshot = services.car_settings.active_car_snapshot()
     assert snapshot is not None
@@ -187,7 +187,7 @@ def test_analysis_settings_tire_override_clears_staggered_axle_setup() -> None:
     car_id = created.cars[0]["id"]
     services.car_settings.set_active_car(car_id)
 
-    updated = services.analysis_settings.update_active_car_aspects(
+    updated = services.car_settings.update_active_car_aspects(
         {"tire_width_mm": 285.0, "tire_aspect_pct": 35.0, "rim_in": 21.0}
     )
 
@@ -203,7 +203,7 @@ def test_analysis_settings_update_active_car_aspects() -> None:
     services = build_settings_services()
     created = services.car_settings.add_car({"name": "Editable"})
     services.car_settings.set_active_car(created.cars[0]["id"])
-    updated = services.analysis_settings.update_active_car_aspects(
+    updated = services.car_settings.update_active_car_aspects(
         {"tire_width_mm": 255.0, "rim_in": 19.0}
     )
     assert updated["tire_width_mm"] == 255.0
@@ -214,7 +214,7 @@ def test_analysis_settings_update_active_car_aspects() -> None:
 def test_analysis_settings_update_without_selection_raises() -> None:
     services = build_settings_services()
     with pytest.raises(ValueError, match="No active car configured"):
-        services.analysis_settings.update_active_car_aspects({"tire_width_mm": 255.0})
+        services.car_settings.update_active_car_aspects({"tire_width_mm": 255.0})
 
 
 def test_car_settings_set_active_car() -> None:
