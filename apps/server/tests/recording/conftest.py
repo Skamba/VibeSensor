@@ -59,6 +59,11 @@ class _FakeRecord:
     timing_guard: SensorTimingGuard = field(default_factory=SensorTimingGuard)
 
 
+@dataclass(frozen=True, slots=True)
+class _FakeSnapshot:
+    client_id: str
+
+
 class _FakeRegistry:
     """Registry with one active and one stale client."""
 
@@ -124,6 +129,9 @@ class _FakeRegistry:
 
     def active_client_ids(self) -> list[str]:
         return ["active"]
+
+    def client_snapshots(self) -> list[_FakeSnapshot]:
+        return [_FakeSnapshot(client_id) for client_id in self.active_client_ids()]
 
     def get(self, client_id: str) -> _FakeRecord | None:
         return self._records.get(client_id)

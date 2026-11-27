@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from typing import Literal
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Literal
 
 from vibesensor.common.scalars import text_or_none
 from vibesensor.summary.analysis_metadata import ReportAnalysisMetadata
+
+if TYPE_CHECKING:
+    from vibesensor.recording.run_schema import RunFinalizationStageResult
 
 __all__ = [
     "REPORT_FALLBACK_REASONS_METADATA_KEY",
@@ -62,23 +65,19 @@ def dedupe_report_fallback_reasons(
 
 
 def finalization_stage_fallback_reasons(
-    finalization_stages: Iterable[object],
+    finalization_stages: Iterable[RunFinalizationStageResult],
 ) -> tuple[ReportFallbackReason, ...]:
-    stages = {str(getattr(stage, "stage_name", "")): stage for stage in finalization_stages}
+    stages = {stage.stage_name: stage for stage in finalization_stages}
     raw_stage = stages.get("FinalizeRawCaptureStage")
     resolve_stage = stages.get("ResolvePostAnalysisCandidateStage")
-    raw_context = getattr(raw_stage, "diagnostic_context", {}) if raw_stage is not None else {}
-    resolve_context = (
-        getattr(resolve_stage, "diagnostic_context", {}) if resolve_stage is not None else {}
-    )
     raw_status = (
-        text_or_none(raw_context.get("raw_capture_status"))
-        if isinstance(raw_context, Mapping)
+        text_or_none(raw_stage.diagnostic_context.get("raw_capture_status"))
+        if raw_stage is not None
         else None
     )
     resolve_reason = (
-        text_or_none(resolve_context.get("reason"))
-        if isinstance(resolve_context, Mapping)
+        text_or_none(resolve_stage.diagnostic_context.get("reason"))
+        if resolve_stage is not None
         else None
     )
     reasons: list[str] = []
@@ -87,7 +86,7 @@ def finalization_stage_fallback_reasons(
     if raw_status == "not_configured":
         reasons.append("raw_capture_not_configured")
     if resolve_reason == "raw_capture_finalize_unsettled" or (
-        raw_stage is not None and getattr(raw_stage, "status", "") == "degraded"
+        raw_stage is not None and raw_stage.status == "degraded"
     ):
         if raw_status in {"timeout", "enqueue_timeout"}:
             reasons.append("raw_capture_finalize_timeout")

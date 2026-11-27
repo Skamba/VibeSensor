@@ -684,7 +684,7 @@ def match_samples_for_hypothesis(
     chance to hear the order, like a window whose order lies under the analysis
     floor.
     """
-    compliance = getattr(hypothesis, "path_compliance", 1.0)
+    compliance = hypothesis.path_compliance
     windows, verdicts, cells, heard_cells = _match(
         peaks, tones, hypothesis, context, references, drive, compliance
     )
@@ -793,7 +793,7 @@ def matched_peaks_for_hypothesis(
         context,
         references,
         drive,
-        getattr(hypothesis, "path_compliance", 1.0),
+        hypothesis.path_compliance,
     )
     matched = verdicts.matched
     return windows.sample[verdicts.kept][matched], verdicts.matched_hz[matched]

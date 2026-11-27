@@ -66,36 +66,14 @@ def capture_run_sensor_snapshots(
         if record is None:
             continue
         snapshots[client_id] = build_run_sensor_snapshot(
-            sensor_id=str(getattr(record, "client_id", client_id) or client_id),
-            fallback_name=str(getattr(record, "name", "") or ""),
-            fallback_location_code=str(getattr(record, "location_code", "") or ""),
-            sample_rate_hz=_sample_rate_hz_or_none(getattr(record, "sample_rate_hz", None)),
-            firmware_version=_text_or_none(getattr(record, "firmware_version", None)),
+            sensor_id=record.client_id or client_id,
+            fallback_name=record.name,
+            fallback_location_code=record.location_code,
+            sample_rate_hz=record.sample_rate_hz if record.sample_rate_hz > 0 else None,
+            firmware_version=record.firmware_version.strip() or None,
             sensors_by_mac=sensors_by_mac,
         )
     return snapshots
-
-
-def _sample_rate_hz_or_none(value: object) -> int | None:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        sample_rate_hz = value
-    elif isinstance(value, float):
-        sample_rate_hz = int(value)
-    elif isinstance(value, str):
-        try:
-            sample_rate_hz = int(value)
-        except ValueError:
-            return None
-    else:
-        return None
-    return sample_rate_hz if sample_rate_hz > 0 else None
-
-
-def _text_or_none(value: object) -> str | None:
-    text = str(value or "").strip()
-    return text or None
 
 
 def _mount_orientation_or_none(

@@ -105,8 +105,8 @@ def _sensor_observation(
     _, location_code = resolve_sensor_presentation(
         sensor_id=client.client_id,
         sensors_by_mac=sensors_by_mac,
-        fallback_name=str(getattr(client, "name", "") or ""),
-        fallback_location_code=str(client.location_code),
+        fallback_name=client.name,
+        fallback_location_code=client.location_code,
     )
     return CaptureReadinessSensorObservation(
         client_id=client.client_id,
@@ -115,8 +115,8 @@ def _sensor_observation(
         # first seconds after a server restart) is no reason to wait.
         frames_dropped=client.frames_dropped - client.expected_frames_dropped,
         queue_overflow_drops=client.queue_overflow_drops - client.expected_queue_overflow_drops,
-        server_queue_drops=int(getattr(client, "server_queue_drops", 0)),
-        parse_errors=int(getattr(client, "parse_errors", 0)),
+        server_queue_drops=client.server_queue_drops,
+        parse_errors=client.parse_errors,
         timing_degraded=client.timing_guard.degraded,
         frames_received=client.frames_total,
     )

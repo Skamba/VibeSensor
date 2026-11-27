@@ -288,21 +288,14 @@ class RunRecordingSessionService:
 
 
 def snapshot_server_queue_drops(registry: ClientRegistry) -> dict[str, int]:
-    client_ids: set[str] = set()
-    client_snapshots = getattr(registry, "client_snapshots", None)
-    if callable(client_snapshots):
-        for client_snapshot in client_snapshots():
-            client_id = str(getattr(client_snapshot, "client_id", "") or "").strip()
-            if client_id:
-                client_ids.add(client_id)
-    else:
-        client_ids.update(str(client_id) for client_id in registry.active_client_ids())
+    """Each known sensor's server-side queue drops so far."""
     queue_drop_snapshot: dict[str, int] = {}
-    for client_id in sorted(client_ids):
-        record = registry.get(client_id)
-        if record is None:
-            continue
-        queue_drop_snapshot[client_id] = _int_attr(record, "server_queue_drops") or 0
+    for client_id in sorted(
+        {snapshot.client_id.strip() for snapshot in registry.client_snapshots()}
+    ):
+        record = registry.get(client_id) if client_id else None
+        if record is not None:
+            queue_drop_snapshot[client_id] = record.server_queue_drops
     return queue_drop_snapshot
 
 
@@ -322,8 +315,3 @@ def udp_ingest_drop_sensor_losses(
             continue
         losses[client_id] = RawCaptureLossStats(udp_ingest_queue_drop_count=delta)
     return losses or None
-
-
-def _int_attr(value: object, name: str) -> int | None:
-    raw_value = getattr(value, name, None)
-    return int(raw_value) if isinstance(raw_value, int) else None

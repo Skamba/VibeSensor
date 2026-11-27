@@ -138,9 +138,7 @@ def _sensors_check(
             details=(("live_sensor_count", 0),),
         )
 
-    unassigned_count = sum(
-        1 for sensor in active_sensors if not str(getattr(sensor, "location_code", "")).strip()
-    )
+    unassigned_count = sum(1 for sensor in active_sensors if not sensor.location_code.strip())
     if unassigned_count > 0:
         return CaptureReadinessCheck(
             check_key="sensors_ready",
