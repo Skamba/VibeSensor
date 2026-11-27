@@ -36,6 +36,8 @@ dev = [
   "deptry>=0.25,<0.26",
   # Flasher tests build the sensor Wi-Fi NVS image (runtime dependency is in `esp`).
   "esp-idf-nvs-partition-gen>=0.3,<0.4",
+  # Starlette's TestClient (FastAPI `TestClient`) runs on httpx2; plain httpx is deprecated there.
+  "httpx2>=2.16,<3",
   "hypothesis>=6.131,<7",
   "import-linter>=2.11,<3",
   "mypy>=2.2,<3",
@@ -78,6 +80,7 @@ include = ["vibesensor*"]
 [tool.pytest.ini_options]
 addopts = "-n auto --dist worksteal"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 timeout = 120
 # Keep tests/ importable so shared helpers use `from test_support...` short imports;
 # tools/car_library holds the vehicle-library data validator the tests gate on.
