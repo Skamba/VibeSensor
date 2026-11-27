@@ -6,20 +6,15 @@ import contextlib
 import os
 import tempfile
 from pathlib import Path
-from typing import Protocol
 
 from vibesensor.updates.http_client import stream_http_response
 
 __all__ = ["download_release_asset"]
 
 
-class GitHubAssetHeadersClient(Protocol):
-    def api_headers(self, *, accept: str = "") -> dict[str, str]: ...
-
-
 def download_release_asset(
     *,
-    client: GitHubAssetHeadersClient,
+    headers: dict[str, str],
     url: str,
     dest: Path,
     timeout_s: float,
@@ -33,7 +28,7 @@ def download_release_asset(
     dest.parent.mkdir(parents=True, exist_ok=True)
     with stream_http_response(
         url,
-        headers=client.api_headers(accept="application/octet-stream"),
+        headers=headers,
         timeout_s=timeout_s,
         context="release asset",
         require_https=True,

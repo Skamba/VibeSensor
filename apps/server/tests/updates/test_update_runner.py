@@ -13,7 +13,6 @@ from vibesensor.updates.runner import (
     CommandExecutionResult,
     CommandRunner,
     UpdateCommandExecutor,
-    UpdateStatusCommandReporter,
 )
 
 
@@ -122,7 +121,7 @@ async def test_privileged_command_runs_directly_when_already_root(
 
 
 @pytest.mark.asyncio
-async def test_status_command_reporter_logs_redacted_command_output_and_exit_code(
+async def test_the_executor_logs_the_redacted_command_its_output_and_exit_code(
     tmp_path: Path,
 ) -> None:
     status = build_update_status_harness(tmp_path / "state.json")
@@ -135,7 +134,7 @@ async def test_status_command_reporter_logs_redacted_command_output_and_exit_cod
     )
     executor = UpdateCommandExecutor(
         runner=runner,
-        reporter=UpdateStatusCommandReporter(status=status),
+        status=status,
     )
 
     result = await executor.run(

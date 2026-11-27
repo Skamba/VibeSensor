@@ -19,7 +19,6 @@ from vibesensor.updates.releases.release_fetcher import ServerReleaseFetcher
 from vibesensor.updates.runner import (
     CommandRunner,
     UpdateCommandExecutor,
-    UpdateStatusCommandReporter,
 )
 from vibesensor.updates.status.payload_codec import UpdateStateStore
 from vibesensor.updates.status.runtime_details import collect_runtime_details
@@ -73,7 +72,7 @@ def build_update_manager(
     status.set_runtime(collect_runtime_details(repo))
     commands = UpdateCommandExecutor(
         runner=active_runner,
-        reporter=UpdateStatusCommandReporter(status=status),
+        status=status,
     )
 
     usb_status_service = usb_internet_service or UsbInternetStatusService(runner=active_runner)

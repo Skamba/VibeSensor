@@ -8,7 +8,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 from vibesensor.common.privileged_helper import (
     UPDATE_HELPER,
@@ -17,17 +17,18 @@ from vibesensor.common.privileged_helper import (
 )
 
 LOGGER = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from vibesensor.updates.status.tracker import UpdateStatusTracker
+
 COMMAND_KILL_WAIT_S = 5.0
 COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES = 64 * 1024
 
 __all__ = [
     "COMMAND_KILL_WAIT_S",
     "COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES",
-    "CommandExecutionReporter",
     "CommandExecutionResult",
     "CommandRunner",
     "UpdateCommandExecutor",
-    "UpdateStatusCommandReporter",
     "sanitize_log_line",
 ]
 
@@ -57,19 +58,6 @@ class CommandExecutionResult:
     returncode: int
     stdout: str
     stderr: str
-
-
-class CommandExecutionReporter(Protocol):
-    """Observe one updater command before and after execution."""
-
-    def command_started(self, *, phase: str, args: list[str]) -> None: ...
-
-    def command_finished(
-        self,
-        *,
-        phase: str,
-        result: CommandExecutionResult,
-    ) -> None: ...
 
 
 async def _kill_process(
@@ -236,50 +224,23 @@ _SENSITIVE_KEYS: frozenset[str] = frozenset(
 )
 
 
-class _UpdateCommandStatusSink(Protocol):
-    def log(self, message: str) -> None: ...
-
-    def redacted_args(self, args: list[str], sensitive_keys: set[str]) -> list[str]: ...
-
-
-class UpdateStatusCommandReporter:
-    """Render updater command telemetry through the canonical status sink."""
-
-    __slots__ = ("_status",)
-
-    def __init__(self, *, status: _UpdateCommandStatusSink) -> None:
-        self._status = status
-
-    def command_started(self, *, phase: str, args: list[str]) -> None:
-        command = " ".join(self._status.redacted_args(args, set(_SENSITIVE_KEYS)))
-        if len(command) > 500:
-            command = f"{command[:497]}..."
-        self._status.log(f"[{phase}] $ {command or '<empty>'}")
-
-    def command_finished(self, *, phase: str, result: CommandExecutionResult) -> None:
-        stdout_s = result.stdout.strip()
-        stderr_s = result.stderr.strip()
-        if stdout_s:
-            self._status.log(f"[{phase}] stdout: {stdout_s[:500]}")
-        if stderr_s:
-            self._status.log(f"[{phase}] stderr: {stderr_s[:500]}")
-        if result.returncode != 0:
-            self._status.log(f"[{phase}] exit code: {result.returncode}")
-
-
 class UpdateCommandExecutor:
-    """Execute updater commands and optionally report telemetry through a separate reporter."""
+    """Execute updater commands, logging each command and its output to *status*.
 
-    __slots__ = ("_reporter", "_runner")
+    The logged command line is redacted; output and the command are capped at 500
+    characters. Without *status* nothing is logged.
+    """
+
+    __slots__ = ("_runner", "_status")
 
     def __init__(
         self,
         *,
         runner: CommandRunner,
-        reporter: CommandExecutionReporter | None = None,
+        status: UpdateStatusTracker | None = None,
     ) -> None:
         self._runner = runner
-        self._reporter = reporter
+        self._status = status
 
     async def run(
         self,
@@ -290,12 +251,20 @@ class UpdateCommandExecutor:
         privileged: bool = False,
         env: dict[str, str] | None = None,
     ) -> CommandExecutionResult:
-        if self._reporter is not None:
-            self._reporter.command_started(phase=phase, args=args)
+        if (status := self._status) is not None:
+            command = " ".join(status.redacted_args(args, set(_SENSITIVE_KEYS)))
+            if len(command) > 500:
+                command = f"{command[:497]}..."
+            status.log(f"[{phase}] $ {command or '<empty>'}")
         rc, stdout, stderr = await self._runner.run(
             args, timeout=timeout, env=env, privileged=privileged
         )
         result = CommandExecutionResult(returncode=rc, stdout=stdout, stderr=stderr)
-        if self._reporter is not None:
-            self._reporter.command_finished(phase=phase, result=result)
+        if status is not None:
+            if stdout_s := stdout.strip():
+                status.log(f"[{phase}] stdout: {stdout_s[:500]}")
+            if stderr_s := stderr.strip():
+                status.log(f"[{phase}] stderr: {stderr_s[:500]}")
+            if rc != 0:
+                status.log(f"[{phase}] exit code: {rc}")
         return result

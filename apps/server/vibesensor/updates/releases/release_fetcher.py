@@ -48,7 +48,7 @@ class ServerReleaseFetcher:
         """Stream a release asset to disk with an upper size bound."""
 
         download_release_asset(
-            client=self._client,
+            headers=self._client.api_headers(accept="application/octet-stream"),
             url=url,
             dest=dest,
             timeout_s=300,

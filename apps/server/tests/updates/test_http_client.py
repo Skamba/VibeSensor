@@ -229,7 +229,7 @@ def test_download_release_asset_streams_response_to_disk(
     dest = tmp_path / "artifact.whl"
 
     download_release_asset(
-        client=GitHubApiClient(),
+        headers=GitHubApiClient().api_headers(accept="application/octet-stream"),
         url=url,
         dest=dest,
         timeout_s=30.0,
@@ -261,7 +261,7 @@ def test_download_release_asset_closes_fd_when_fdopen_fails(tmp_path: Path) -> N
     ):
         with pytest.raises(OSError, match="fdopen failed"):
             download_release_asset(
-                client=GitHubApiClient(),
+                headers=GitHubApiClient().api_headers(accept="application/octet-stream"),
                 url="https://api.github.com/repos/owner/repo/releases/assets/1",
                 dest=tmp_path / "artifact.whl",
                 timeout_s=30.0,
@@ -318,7 +318,7 @@ def test_download_release_asset_maps_failures(
 
     with pytest.raises(expected_error, match=match):
         download_release_asset(
-            client=GitHubApiClient(),
+            headers=GitHubApiClient().api_headers(accept="application/octet-stream"),
             url=_ASSET_URL,
             dest=tmp_path / "artifact.whl",
             timeout_s=30.0,
