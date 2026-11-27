@@ -8,12 +8,7 @@ from vibesensor.recording.capture_readiness_observation import (
     CaptureReadinessSensorObservation,
     CaptureReadinessSpeedObservation,
 )
-from vibesensor.recording.capture_readiness_state import (
-    CaptureReadinessState,
-    CaptureReadinessStateConfig,
-    CaptureReadinessStateInput,
-    build_capture_readiness_state_input,
-)
+from vibesensor.recording.capture_readiness_state import CaptureReadinessState
 
 
 def _sensor(
@@ -33,21 +28,40 @@ def _sensor(
     )
 
 
+def _observation(
+    at: float,
+    sensor: CaptureReadinessSensorObservation,
+    *,
+    speed_kmh: float | None = None,
+    source: str = "gps",
+) -> CaptureReadinessObservation:
+    return CaptureReadinessObservation(
+        observed_at_mono_s=at,
+        active_sensors=(sensor,),
+        run_context=RunContextSnapshot(analysis_settings=AnalysisSettingsSnapshot(), car=None),
+        speed=(
+            None
+            if speed_kmh is None
+            else CaptureReadinessSpeedObservation(
+                source=source,
+                speed_kmh=speed_kmh,
+                age_s=0.1,
+                fallback_active=False,
+                live_source_selected=source != "manual",
+            )
+        ),
+        obd=None,
+    )
+
+
 def test_capture_readiness_state_sums_frame_counts_over_the_integrity_window() -> None:
     state = CaptureReadinessState(
-        config=CaptureReadinessStateConfig(
-            integrity_window_s=10.0,
-            stable_speed_dwell_s=8.0,
-        ),
+        CaptureReadinessPolicy(integrity_window_s=10.0, stable_speed_dwell_s=8.0)
     )
 
     def observe(at: float, *, received: int, dropped: int):
         return state.observe(
-            CaptureReadinessStateInput(
-                observed_at_mono_s=at,
-                active_sensors=(_sensor(frames_received=received, frames_dropped=dropped),),
-                speed_sample_kmh=None,
-            )
+            _observation(at, _sensor(frames_received=received, frames_dropped=dropped))
         ).integrity
 
     assert not observe(100.0, received=1000, dropped=5).any_events
@@ -66,61 +80,22 @@ def test_capture_readiness_state_sums_frame_counts_over_the_integrity_window() -
 
 def test_capture_readiness_state_clears_speed_history_when_sample_is_invalid() -> None:
     state = CaptureReadinessState(
-        config=CaptureReadinessStateConfig(
-            integrity_window_s=10.0,
-            stable_speed_dwell_s=8.0,
-        ),
+        CaptureReadinessPolicy(integrity_window_s=10.0, stable_speed_dwell_s=8.0)
     )
     client = _sensor()
 
-    first = state.observe(
-        CaptureReadinessStateInput(
-            observed_at_mono_s=100.0,
-            active_sensors=(client,),
-            speed_sample_kmh=80.0,
-        )
-    )
-    second = state.observe(
-        CaptureReadinessStateInput(
-            observed_at_mono_s=104.0,
-            active_sensors=(client,),
-            speed_sample_kmh=82.0,
-        )
-    )
-    reset = state.observe(
-        CaptureReadinessStateInput(
-            observed_at_mono_s=108.0,
-            active_sensors=(client,),
-            speed_sample_kmh=None,
-        )
-    )
+    first = state.observe(_observation(100.0, client, speed_kmh=80.0))
+    second = state.observe(_observation(104.0, client, speed_kmh=82.0))
+    reset = state.observe(_observation(108.0, client, speed_kmh=None))
 
     assert len(first.speed_history) == 1
     assert len(second.speed_history) == 2
     assert reset.speed_history == ()
 
 
-def test_build_capture_readiness_state_input_filters_non_live_speed_samples() -> None:
-    observation = CaptureReadinessObservation(
-        observed_at_mono_s=100.0,
-        active_sensors=(_sensor(),),
-        run_context=RunContextSnapshot(
-            analysis_settings=AnalysisSettingsSnapshot(),
-            car=None,
-        ),
-        speed=CaptureReadinessSpeedObservation(
-            source="manual",
-            speed_kmh=80.0,
-            age_s=0.1,
-            fallback_active=False,
-            live_source_selected=False,
-        ),
-        obd=None,
-    )
+def test_capture_readiness_state_keeps_no_speed_history_from_a_typed_in_speed() -> None:
+    state = CaptureReadinessState(CaptureReadinessPolicy())
 
-    state_input = build_capture_readiness_state_input(
-        policy=CaptureReadinessPolicy(),
-        observation=observation,
-    )
+    snapshot = state.observe(_observation(100.0, _sensor(), speed_kmh=80.0, source="manual"))
 
-    assert state_input.speed_sample_kmh is None
+    assert snapshot.speed_history == ()

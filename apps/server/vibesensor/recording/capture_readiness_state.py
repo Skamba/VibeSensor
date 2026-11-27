@@ -14,10 +14,7 @@ from vibesensor.recording.capture_readiness_observation import (
 )
 
 __all__ = [
-    "build_capture_readiness_state_input",
     "CaptureReadinessState",
-    "CaptureReadinessStateConfig",
-    "CaptureReadinessStateInput",
     "CaptureReadinessStateSnapshot",
     "IntegrityState",
     "SpeedObservation",
@@ -28,12 +25,6 @@ __all__ = [
 class SpeedObservation:
     observed_at_mono_s: float
     speed_kmh: float
-
-
-@dataclass(frozen=True, slots=True)
-class CaptureReadinessStateConfig:
-    integrity_window_s: float
-    stable_speed_dwell_s: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,32 +66,10 @@ class CaptureReadinessStateSnapshot:
     speed_history: tuple[SpeedObservation, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class CaptureReadinessStateInput:
-    observed_at_mono_s: float
-    active_sensors: tuple[CaptureReadinessSensorObservation, ...]
-    speed_sample_kmh: float | None
-
-
-def build_capture_readiness_state_input(
-    *,
-    policy: CaptureReadinessPolicy,
-    observation: CaptureReadinessObservation,
-) -> CaptureReadinessStateInput:
-    """Project one observation into the canonical rolling-state input shape."""
-
-    return CaptureReadinessStateInput(
-        observed_at_mono_s=observation.observed_at_mono_s,
-        active_sensors=observation.active_sensors,
-        speed_sample_kmh=_state_speed_sample_kmh(policy=policy, observation=observation),
-    )
-
-
-def _state_speed_sample_kmh(
-    *,
-    policy: CaptureReadinessPolicy,
-    observation: CaptureReadinessObservation,
+def _live_speed_kmh(
+    policy: CaptureReadinessPolicy, observation: CaptureReadinessObservation
 ) -> float | None:
+    """The observation's speed when it is a fresh, live reading fast enough to count."""
     speed = observation.speed
     if speed is None:
         return None
@@ -120,19 +89,21 @@ def _state_speed_sample_kmh(
 class CaptureReadinessState:
     """Keep only the rolling state needed to interpret readiness."""
 
-    def __init__(self, *, config: CaptureReadinessStateConfig) -> None:
-        self._config = config
+    def __init__(self, policy: CaptureReadinessPolicy) -> None:
+        self._policy = policy
         self._speed_history: deque[SpeedObservation] = deque()
         self._last_client_counters: dict[str, CaptureReadinessSensorObservation] = {}
         self._integrity_events: deque[tuple[float, IntegrityState]] = deque()
 
-    def observe(self, state_input: CaptureReadinessStateInput) -> CaptureReadinessStateSnapshot:
+    def observe(self, observation: CaptureReadinessObservation) -> CaptureReadinessStateSnapshot:
         return CaptureReadinessStateSnapshot(
             integrity=self._update_integrity_window(
-                active_sensors=state_input.active_sensors,
-                now_mono=state_input.observed_at_mono_s,
+                active_sensors=observation.active_sensors,
+                now_mono=observation.observed_at_mono_s,
             ),
-            speed_history=self._refresh_speed_history(state_input),
+            speed_history=self._refresh_speed_history(
+                _live_speed_kmh(self._policy, observation), observation.observed_at_mono_s
+            ),
         )
 
     def _update_integrity_window(
@@ -167,7 +138,7 @@ class CaptureReadinessState:
 
         events = self._integrity_events
         events.append((now_mono, delta))
-        while events and now_mono - events[0][0] >= self._config.integrity_window_s:
+        while events and now_mono - events[0][0] >= self._policy.integrity_window_s:
             events.popleft()
         return IntegrityState(
             frames_received=sum(event.frames_received for _, event in events),
@@ -178,15 +149,12 @@ class CaptureReadinessState:
         )
 
     def _refresh_speed_history(
-        self,
-        state_input: CaptureReadinessStateInput,
+        self, speed_kmh: float | None, now_mono: float
     ) -> tuple[SpeedObservation, ...]:
-        speed_kmh = state_input.speed_sample_kmh
         if speed_kmh is None:
             self._speed_history.clear()
             return ()
 
-        now_mono = state_input.observed_at_mono_s
         if self._speed_history and math.isclose(
             self._speed_history[-1].observed_at_mono_s,
             now_mono,
@@ -204,7 +172,7 @@ class CaptureReadinessState:
                 )
             )
         while self._speed_history and (
-            now_mono - self._speed_history[0].observed_at_mono_s > self._config.stable_speed_dwell_s
+            now_mono - self._speed_history[0].observed_at_mono_s > self._policy.stable_speed_dwell_s
         ):
             self._speed_history.popleft()
         return tuple(self._speed_history)
