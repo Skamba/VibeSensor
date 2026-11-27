@@ -125,23 +125,6 @@ class TestLocationHotspotValueObject:
         assert hotspot.has_clear_separation is expected
 
     @pytest.mark.parametrize(
-        ("confidence", "expected"),
-        [
-            pytest.param(0.85, "high", id="high"),
-            pytest.param(0.8, "high", id="high-threshold"),
-            pytest.param(0.55, "medium", id="medium"),
-            pytest.param(0.2, "low", id="low"),
-            pytest.param(None, "low", id="missing-defaults-low"),
-        ],
-    )
-    def test_confidence_band_uses_domain_thresholds(
-        self,
-        confidence: float | None,
-        expected: str,
-    ) -> None:
-        assert LocationHotspot(localization_confidence=confidence).confidence_band == expected
-
-    @pytest.mark.parametrize(
         ("alternatives", "expected"),
         [
             pytest.param(

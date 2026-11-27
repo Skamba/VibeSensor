@@ -148,12 +148,6 @@ class OrderReferenceSpec:
         driveshaft_hz = wheel_hz * self.final_drive_ratio
         return driveshaft_hz if math.isfinite(driveshaft_hz) else None
 
-    def driveshaft_hz_from_speed_kmh(self, speed_kmh: float) -> float | None:
-        wheel_hz = self.wheel_hz_from_speed_kmh(speed_kmh)
-        if wheel_hz is None:
-            return None
-        return self.driveshaft_hz_from_wheel_hz(wheel_hz)
-
     def engine_hz_from_wheel_hz(self, wheel_hz: float) -> float | None:
         driveshaft_hz = self.driveshaft_hz_from_wheel_hz(wheel_hz)
         if driveshaft_hz is None or not self.supports_engine_reference:

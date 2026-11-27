@@ -93,8 +93,14 @@ def test_a_half_order_has_a_code_key_and_label_of_its_own() -> None:
         "engine_1x",
         "engine_3x",
     ]
-    assert EngineProfile("inline", 6).firing_order.code == "E3"
-    assert EngineProfile("inline", 2).firing_order.roles == ("rotating", "firing")
+    assert [
+        order.code for order in engine_orders(EngineProfile("inline", 6)) if "firing" in order.roles
+    ] == ["E3"]
+    assert [
+        order.roles
+        for order in engine_orders(EngineProfile("inline", 2))
+        if "firing" in order.roles
+    ] == [("rotating", "firing")]
 
 
 @pytest.mark.parametrize(

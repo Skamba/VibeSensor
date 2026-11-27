@@ -36,8 +36,6 @@ class LocationHotspot:
         {"", "unknown", "not available", "n/a"},
     )
     WEAK_SPATIAL_BASELINE: ClassVar[float] = 1.2
-    _HIGH_CONFIDENCE_THRESHOLD: ClassVar[float] = 0.7
-    _MEDIUM_CONFIDENCE_THRESHOLD: ClassVar[float] = 0.4
     _NEAR_TIE_CONFIDENCE_RATIO: ClassVar[float] = 0.7
 
     @staticmethod
@@ -75,16 +73,6 @@ class LocationHotspot:
             self.strongest_location.strip().lower() not in self._UNKNOWN_LOCATIONS
             and not self.ambiguous
         )
-
-    @property
-    def confidence_band(self) -> str:
-        """Bucket localization confidence into high/medium/low bands."""
-        confidence = self.localization_confidence or 0.0
-        if confidence >= self._HIGH_CONFIDENCE_THRESHOLD:
-            return "high"
-        if confidence >= self._MEDIUM_CONFIDENCE_THRESHOLD:
-            return "medium"
-        return "low"
 
     @property
     def supporting_locations(self) -> tuple[str, ...]:

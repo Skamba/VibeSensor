@@ -116,11 +116,6 @@ class EngineProfile:
     def orders(self) -> tuple[EngineOrder, ...]:
         return engine_orders(self)
 
-    @property
-    def firing_order(self) -> EngineOrder:
-        """The order of the engine's firing rhythm."""
-        return next(order for order in self.orders if "firing" in order.roles)
-
 
 class EngineProfilePayload(TypedDict):
     """The engine's layout and cylinder count (rotors for a rotary)."""
