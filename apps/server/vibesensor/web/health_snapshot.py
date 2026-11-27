@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 from vibesensor.common.root_side import RootSideState, inspect_root_side
 from vibesensor.domain.sensor_firmware import FirmwareStatus, firmware_status
 from vibesensor.ingest.diagnostics import (
+    ClientIngestRuntimeSnapshot,
     IngestDiagnosticsCollector,
     RawCaptureRuntimeSnapshot,
 )
-from vibesensor.ingest.registry import ExpectedFrameLoss
+from vibesensor.ingest.registry import ClientRecord, ExpectedFrameLoss
 from vibesensor.ingest.sensor_timing import SensorTimingState
 from vibesensor.live.payload_types import IntakeStatsPayload
 from vibesensor.live.processing_loop import ProcessingHealth, ProcessingLoopState
@@ -236,82 +238,7 @@ def build_system_health_snapshot(
     status: Literal["ok", "warn", "degraded"] = "ok"
     if degradation_reasons:
         status = "degraded" if has_error else "warn"
-    ingest_clients: list[IngestClientHealthSnapshot] = []
-    seen_client_ids: set[str] = set()
-    for client_id in registry.active_client_ids():
-        record = registry.get(client_id)
-        if record is None:
-            continue
-        runtime_client = runtime_clients.get(client_id)
-        ingest_clients.append(
-            {
-                "client_id": client_id,
-                "firmware_version": record.firmware_version,
-                "firmware_status": firmware_status(
-                    record.firmware_version, bundled_firmware_version
-                ),
-                "advertised_sample_rate_hz": record.sample_rate_hz,
-                "estimated_ingest_hz": (
-                    runtime_client.estimated_ingest_hz if runtime_client is not None else 0.0
-                ),
-                "processed_packets": (
-                    runtime_client.processed_packets if runtime_client is not None else 0
-                ),
-                "processed_samples": (
-                    runtime_client.processed_samples if runtime_client is not None else 0
-                ),
-                "late_packets": runtime_client.late_packets if runtime_client is not None else 0,
-                "last_packet_queue_age_ms": (
-                    runtime_client.last_packet_queue_age_ms if runtime_client is not None else 0.0
-                ),
-                "last_ack_latency_ms": (
-                    runtime_client.last_ack_latency_ms if runtime_client is not None else 0.0
-                ),
-                "frames_dropped": record.frames_dropped,
-                "expected_frames_dropped": record.expected_frames_dropped,
-                "last_expected_loss_reason": record.last_expected_loss_reason,
-                "queue_overflow_drops": record.queue_overflow_drops,
-                "server_queue_drops": record.server_queue_drops,
-                "parse_errors": record.parse_errors,
-                "duplicates_received": record.duplicates_received,
-                "timing_state": record.timing_guard.state,
-                "timing_min_lag_ms": (
-                    None
-                    if record.timing_guard.min_lag_us is None
-                    else record.timing_guard.min_lag_us / 1000.0
-                ),
-                "effective_sample_rate_hz": record.timing_guard.effective_rate_hz,
-            }
-        )
-        seen_client_ids.add(client_id)
-    for client_id, runtime_client in runtime_clients.items():
-        if client_id in seen_client_ids:
-            continue
-        ingest_clients.append(
-            {
-                "client_id": client_id,
-                "firmware_version": "",
-                "firmware_status": "unknown",
-                "advertised_sample_rate_hz": 0,
-                "estimated_ingest_hz": runtime_client.estimated_ingest_hz,
-                "processed_packets": runtime_client.processed_packets,
-                "processed_samples": runtime_client.processed_samples,
-                "late_packets": runtime_client.late_packets,
-                "last_packet_queue_age_ms": runtime_client.last_packet_queue_age_ms,
-                "last_ack_latency_ms": runtime_client.last_ack_latency_ms,
-                "frames_dropped": 0,
-                "expected_frames_dropped": 0,
-                "last_expected_loss_reason": None,
-                "queue_overflow_drops": 0,
-                "server_queue_drops": 0,
-                "parse_errors": 0,
-                "duplicates_received": 0,
-                "timing_state": "unknown",
-                "timing_min_lag_ms": None,
-                "effective_sample_rate_hz": None,
-            }
-        )
-    ingest_clients.sort(key=lambda row: str(row["client_id"]))
+    ingest_clients = _ingest_clients(registry, runtime_clients, bundled_firmware_version)
     if any(row["firmware_status"] == "outdated" for row in ingest_clients):
         subsystems["firmware"] = _subsystem(degraded=["sensor_firmware_outdated"])
     subsystems["power"] = _subsystem(
@@ -491,4 +418,64 @@ def _build_subsystem_health(
         "firmware": _subsystem(),
         "hotspot_network": _subsystem(),
         "root_side": _subsystem(degraded=["root_side_outdated"] if root_side_outdated else []),
+    }
+
+
+def _ingest_clients(
+    registry: ClientRegistry,
+    runtime_clients: Mapping[str, ClientIngestRuntimeSnapshot],
+    bundled_firmware_version: str,
+) -> list[IngestClientHealthSnapshot]:
+    """One row per active sensor and per sensor only the ingest path has seen, by id."""
+    records = {
+        client_id: record
+        for client_id in registry.active_client_ids()
+        if (record := registry.get(client_id)) is not None
+    }
+    rows = [
+        _ingest_client_row(
+            client_id,
+            records.get(client_id),
+            runtime_clients.get(client_id),
+            bundled_firmware_version,
+        )
+        for client_id in [*records, *(cid for cid in runtime_clients if cid not in records)]
+    ]
+    rows.sort(key=lambda row: row["client_id"])
+    return rows
+
+
+def _ingest_client_row(
+    client_id: str,
+    record: ClientRecord | None,
+    runtime: ClientIngestRuntimeSnapshot | None,
+    bundled_firmware_version: str,
+) -> IngestClientHealthSnapshot:
+    """A sensor's ingest health; a fresh record's zeros and unknowns for what is not known."""
+    if record is None:
+        record = ClientRecord(client_id=client_id, name="")
+    if runtime is None:
+        runtime = ClientIngestRuntimeSnapshot()
+    timing = record.timing_guard
+    return {
+        "client_id": client_id,
+        "firmware_version": record.firmware_version,
+        "firmware_status": firmware_status(record.firmware_version, bundled_firmware_version),
+        "advertised_sample_rate_hz": record.sample_rate_hz,
+        "estimated_ingest_hz": runtime.estimated_ingest_hz,
+        "processed_packets": runtime.processed_packets,
+        "processed_samples": runtime.processed_samples,
+        "late_packets": runtime.late_packets,
+        "last_packet_queue_age_ms": runtime.last_packet_queue_age_ms,
+        "last_ack_latency_ms": runtime.last_ack_latency_ms,
+        "frames_dropped": record.frames_dropped,
+        "expected_frames_dropped": record.expected_frames_dropped,
+        "last_expected_loss_reason": record.last_expected_loss_reason,
+        "queue_overflow_drops": record.queue_overflow_drops,
+        "server_queue_drops": record.server_queue_drops,
+        "parse_errors": record.parse_errors,
+        "duplicates_received": record.duplicates_received,
+        "timing_state": timing.state,
+        "timing_min_lag_ms": None if timing.min_lag_us is None else timing.min_lag_us / 1000.0,
+        "effective_sample_rate_hz": timing.effective_rate_hz,
     }
