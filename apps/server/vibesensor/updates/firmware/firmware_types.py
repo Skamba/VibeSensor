@@ -14,7 +14,6 @@ from vibesensor.common.process_settings import (
 
 __all__ = [
     "BundleMeta",
-    "BundleMetaRecord",
     "FirmwareCacheConfig",
     "FirmwareCacheInfoPayload",
     "FlashManifest",
@@ -36,14 +35,6 @@ class FirmwareCacheInfoPayload(TypedDict, total=False):
     sha256: str
     cache_dir: str
     bundle_path: str
-
-
-class BundleMetaRecord(msgspec.Struct, kw_only=True, frozen=True):
-    tag: str = ""
-    asset: str = ""
-    timestamp: str = ""
-    sha256: str = ""
-    source: str = ""
 
 
 class ManifestSegmentRecord(msgspec.Struct, kw_only=True, frozen=True):
@@ -88,9 +79,8 @@ class FirmwareCacheConfig:
             self.github_token = env_settings.github_token
 
 
-@dataclass
-class BundleMeta:
-    """Metadata about a downloaded firmware bundle (tag, asset, hash, source)."""
+class BundleMeta(msgspec.Struct, kw_only=True, frozen=True):
+    """Metadata about a downloaded firmware bundle (tag, asset, hash, source); ``_meta.json``."""
 
     tag: str = ""
     asset: str = ""

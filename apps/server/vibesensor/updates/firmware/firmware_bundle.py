@@ -14,7 +14,6 @@ import msgspec
 from vibesensor.common.json_types import is_json_array, is_json_object
 from vibesensor.updates.firmware.firmware_types import (
     BundleMeta,
-    BundleMetaRecord,
     FlashManifest,
     FlashManifestRecord,
     ManifestEnvironment,
@@ -25,8 +24,8 @@ from vibesensor.updates.firmware.firmware_types import (
 
 __all__ = [
     "MANIFEST_FILE",
-    "bundle_meta_record_from_json",
-    "bundle_meta_record_to_json",
+    "bundle_meta_from_json",
+    "bundle_meta_to_json",
     "dir_sha256",
     "extract_bundle_archive",
     "flash_manifest_record_from_json",
@@ -53,18 +52,18 @@ def flash_manifest_record_from_json(raw: bytes | str) -> FlashManifestRecord:
         return _flash_manifest_record_from_object(decoded)
 
 
-def bundle_meta_record_from_json(raw: bytes | str) -> BundleMetaRecord:
+def bundle_meta_from_json(raw: bytes | str) -> BundleMeta:
     try:
-        return msgspec.json.decode(raw, type=BundleMetaRecord)
+        return msgspec.json.decode(raw, type=BundleMeta)
     except msgspec.ValidationError as exc:
         decoded = msgspec.json.decode(raw)
         if not is_json_object(decoded):
             raise ValueError("Firmware bundle metadata root must be a JSON object") from exc
-        return _bundle_meta_record_from_object(decoded)
+        return _bundle_meta_from_object(decoded)
 
 
-def bundle_meta_record_to_json(record: BundleMetaRecord) -> bytes:
-    return msgspec.json.encode(record) + b"\n"
+def bundle_meta_to_json(meta: BundleMeta) -> bytes:
+    return msgspec.json.encode(meta) + b"\n"
 
 
 def safe_extractall(zf: zipfile.ZipFile, dest: Path) -> None:
@@ -188,16 +187,9 @@ def read_meta(bundle_dir: Path) -> BundleMeta | None:
     if not meta_path.is_file():
         return None
     try:
-        record = bundle_meta_record_from_json(meta_path.read_bytes())
+        return bundle_meta_from_json(meta_path.read_bytes())
     except (msgspec.DecodeError, OSError, ValueError) as exc:
         raise ValueError(f"Firmware bundle metadata is corrupt in {bundle_dir}: {exc}") from exc
-    return BundleMeta(
-        tag=record.tag,
-        asset=record.asset,
-        timestamp=record.timestamp,
-        sha256=record.sha256,
-        source=record.source,
-    )
 
 
 def write_meta(bundle_dir: Path, meta: BundleMeta) -> None:
@@ -207,15 +199,7 @@ def write_meta(bundle_dir: Path, meta: BundleMeta) -> None:
     a truncated ``_meta.json``.
     """
     meta_path = bundle_dir / _META_FILE
-    payload = bundle_meta_record_to_json(
-        BundleMetaRecord(
-            tag=meta.tag,
-            asset=meta.asset,
-            timestamp=meta.timestamp,
-            sha256=meta.sha256,
-            source=meta.source,
-        )
-    )
+    payload = bundle_meta_to_json(meta)
     fd, tmp = tempfile.mkstemp(
         dir=str(bundle_dir),
         prefix="._meta_",
@@ -285,8 +269,8 @@ def _manifest_segment_record_from_object(payload: Mapping[str, object]) -> Manif
     )
 
 
-def _bundle_meta_record_from_object(payload: Mapping[str, object]) -> BundleMetaRecord:
-    return BundleMetaRecord(
+def _bundle_meta_from_object(payload: Mapping[str, object]) -> BundleMeta:
+    return BundleMeta(
         tag=str(payload.get("tag", "")),
         asset=str(payload.get("asset", "")),
         timestamp=str(payload.get("timestamp", "")),
