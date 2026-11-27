@@ -16,7 +16,7 @@ from test_support.history_db_lifecycle import create_recording_run
 
 from vibesensor.history.history_db import INTERRUPTED_WITHOUT_DATA_ERROR, HistoryDB
 from vibesensor.recording.raw_capture import RawCaptureChunk, RawCaptureSensorClockSync
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 _START = "2026-01-01T00:00:00+00:00"
 _RUN_START_MONOTONIC_US = 5_000_000

@@ -12,6 +12,7 @@ import numpy.typing as npt
 
 from vibesensor.analysis._sample_metrics import (
     effective_baseline_floor,
+    noise_baseline_db,
     run_noise_baseline_g_from_table,
 )
 from vibesensor.analysis._view_types import PeakTableRowData
@@ -26,7 +27,7 @@ from vibesensor.analysis.peaks.statistics import (
 )
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.finding import speed_band_sort_key
-from vibesensor.dsp.vibration_strength import compute_db, compute_db_or_none
+from vibesensor.dsp.vibration_strength import compute_db_or_none
 
 
 @dataclass(slots=True)
@@ -67,9 +68,7 @@ def top_peaks_table_rows(
     if run_noise_baseline_g is None:
         run_noise_baseline_g = run_noise_baseline_g_from_table(table)
     baseline_floor = effective_baseline_floor(run_noise_baseline_g)
-    run_noise_baseline_db: float | None = (
-        compute_db(baseline_floor, MEMS_NOISE_FLOOR_G) if run_noise_baseline_g is not None else None
-    )
+    run_noise_baseline_db = noise_baseline_db(run_noise_baseline_g)
     n_samples = table.size
     located = table.located
     total_locations = int(np.count_nonzero(located))

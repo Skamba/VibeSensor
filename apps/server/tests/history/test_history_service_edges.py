@@ -25,7 +25,7 @@ from vibesensor.history.records import StoredHistoryRun
 from vibesensor.history.run_lifecycle import RunArtifactLifecycle
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.report.cache import (
     REPORT_PDF_CACHE_MAX_BYTES,
     REPORT_PDF_CACHE_MAX_ENTRIES,

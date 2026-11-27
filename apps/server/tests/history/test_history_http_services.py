@@ -22,7 +22,7 @@ from vibesensor.history.records import HistoryRunListEntry, StoredHistoryRun
 from vibesensor.history.runs import HistoryRunService, raise_delete_run_error
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.report.cache import HistoryReportPdfCache
 from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView

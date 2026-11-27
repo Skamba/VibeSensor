@@ -12,7 +12,7 @@ from test_support.history_db_sql import execute_statements, fetch_all, fetch_one
 from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.recording.sensor_frame_mapping import (
+from vibesensor.recording.sensor_frame_fields import (
     sensor_frame_from_mapping,
     sensor_frame_to_json_object,
 )

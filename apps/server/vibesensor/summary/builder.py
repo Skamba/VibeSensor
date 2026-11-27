@@ -6,7 +6,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vibesensor.analysis.constants import MEMS_NOISE_FLOOR_G
+from vibesensor.analysis._sample_metrics import noise_baseline_db
 from vibesensor.common.json_types import JsonObject, JsonValue
 from vibesensor.common.json_utils import as_float_or_none as _as_float
 from vibesensor.common.json_utils import (
@@ -22,7 +22,6 @@ from vibesensor.domain.location_hotspot import LocationIntensitySummary
 from vibesensor.domain.run_suitability import RunSuitability
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
 from vibesensor.domain.vibration_origin import VibrationOrigin
-from vibesensor.dsp.vibration_strength import compute_db
 from vibesensor.recording.run_suitability_codec import run_suitability_payload
 from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.summary.contracts import (
@@ -182,17 +181,6 @@ def _json_str(value: JsonValue | None) -> str | None:
 
 def _json_int(value: JsonValue | None) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def noise_baseline_db(run_noise_baseline_g: float | None) -> float | None:
-    """Convert a run noise baseline amplitude in g to dB, or return None."""
-    if run_noise_baseline_g is None:
-        return None
-    result: float = compute_db(
-        max(MEMS_NOISE_FLOOR_G, run_noise_baseline_g),
-        MEMS_NOISE_FLOOR_G,
-    )
-    return result
 
 
 def _speed_stats_payload(speed_stats: SpeedProfileSummary) -> SpeedStatsPayload:

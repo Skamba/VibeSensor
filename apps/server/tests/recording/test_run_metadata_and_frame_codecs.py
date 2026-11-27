@@ -11,7 +11,7 @@ from vibesensor.recording.run_metadata import (
 )
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import (
+from vibesensor.recording.sensor_frame_fields import (
     sensor_frame_from_mapping,
     sensor_frame_to_json_object,
 )

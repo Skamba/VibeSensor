@@ -19,7 +19,7 @@ from vibesensor.recording.persistence_writer import (
     RunPersistenceWriter,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 _START = "2026-01-01T00:00:00Z"
 

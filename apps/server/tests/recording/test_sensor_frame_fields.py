@@ -5,10 +5,10 @@ from test_support.synthetic_samples import make_sample
 
 from vibesensor.recording.sensor_frame_fields import (
     SENSOR_FRAME_FIELD_NAMES,
-    sensor_frame_from_mapping_payload,
-    sensor_frame_from_row_payload,
-    sensor_frame_to_mapping_payload,
-    sensor_frame_to_row_payload,
+    sensor_frame_from_mapping,
+    sensor_frame_from_row,
+    sensor_frame_to_json_object,
+    sensor_frame_to_row,
 )
 from vibesensor.recording.sensor_frame_values import SensorFrameDecodeError
 
@@ -27,12 +27,12 @@ def test_sensor_frame_field_codecs_keep_mapping_and_row_paths_aligned() -> None:
         location="front_left",
     )
 
-    frame = sensor_frame_from_mapping_payload(payload)
-    row = sensor_frame_to_row_payload(frame)
+    frame = sensor_frame_from_mapping(payload)
+    row = sensor_frame_to_row(frame)
 
     assert len(row) == len(SENSOR_FRAME_FIELD_NAMES)
-    assert sensor_frame_from_row_payload(row) == frame
-    assert sensor_frame_to_mapping_payload(frame)["top_peaks"] == payload["top_peaks"]
+    assert sensor_frame_from_row(row) == frame
+    assert sensor_frame_to_json_object(frame)["top_peaks"] == payload["top_peaks"]
 
 
 def test_sensor_frame_mapping_payload_keeps_strict_and_lenient_scalar_decode_modes() -> None:
@@ -44,14 +44,14 @@ def test_sensor_frame_mapping_payload_keeps_strict_and_lenient_scalar_decode_mod
     )
     payload["sample_rate_hz"] = "fast"
 
-    assert sensor_frame_from_mapping_payload(payload, strict=False).sample_rate_hz is None
+    assert sensor_frame_from_mapping(payload, strict=False).sample_rate_hz is None
 
     with pytest.raises(SensorFrameDecodeError, match="sample_rate_hz"):
-        sensor_frame_from_mapping_payload(payload, strict=True)
+        sensor_frame_from_mapping(payload, strict=True)
 
 
 def test_sensor_frame_row_payload_reports_invalid_scalar_field_names() -> None:
-    frame = sensor_frame_from_mapping_payload(
+    frame = sensor_frame_from_mapping(
         make_sample(
             t_s=1.5,
             speed_kmh=72.0,
@@ -59,8 +59,8 @@ def test_sensor_frame_row_payload_reports_invalid_scalar_field_names() -> None:
             top_peaks=[{"hz": 31.0, "amp": 0.11}],
         )
     )
-    row = list(sensor_frame_to_row_payload(frame))
+    row = list(sensor_frame_to_row(frame))
     row[SENSOR_FRAME_FIELD_NAMES.index("sample_rate_hz")] = "fast"
 
     with pytest.raises(SensorFrameDecodeError, match="sample_rate_hz"):
-        sensor_frame_from_row_payload(tuple(row))
+        sensor_frame_from_row(tuple(row))

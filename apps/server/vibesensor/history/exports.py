@@ -19,7 +19,7 @@ from vibesensor.common.json_utils import json_text_dumps, sanitize_for_json
 from vibesensor.common.time_utils import parse_iso8601
 from vibesensor.history.helpers import async_require_run
 from vibesensor.history.records import StoredHistoryRun
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_to_json_object
+from vibesensor.recording.sensor_frame_fields import sensor_frame_to_json_object
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB

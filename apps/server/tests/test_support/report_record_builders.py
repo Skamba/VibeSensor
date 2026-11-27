@@ -12,7 +12,7 @@ from vibesensor.recording.run_metadata import (
     run_metadata_to_json_object,
 )
 from vibesensor.recording.run_metadata_builder import create_run_metadata
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.summary.contracts import AnalysisSummary
 
 RUN_END = {"record_type": "run_end", "schema_version": "v2-jsonl", "run_id": "run-01"}

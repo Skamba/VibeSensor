@@ -37,7 +37,7 @@ from vibesensor.recording.raw_capture import (
     RawRunCapture,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import sensor_frames_from_mappings
+from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_LOSS_POLICY,
     WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,

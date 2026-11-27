@@ -35,7 +35,7 @@ from vibesensor.recording.run_suitability_codec import (
     run_suitability_from_payload,
     run_suitability_payload,
 )
-from vibesensor.recording.sensor_frame_mapping import sensor_frames_from_mappings
+from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.report.i18n import tr
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_FINALIZE_DEGRADED,

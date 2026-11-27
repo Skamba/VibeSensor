@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from vibesensor.analysis.constants import MEMS_NOISE_FLOOR_G
-from vibesensor.dsp.vibration_strength import percentile
+from vibesensor.dsp.vibration_strength import percentile, vibration_strength_db_scalar
 
 if TYPE_CHECKING:
     from vibesensor.analysis.drive_table import DriveTable
@@ -49,3 +49,13 @@ def effective_baseline_floor(
         else (extra_fallback if extra_fallback is not None else 0.0)
     )
     return float(max(float(MEMS_NOISE_FLOOR_G), float(val)))
+
+
+def noise_baseline_db(run_noise_baseline_g: float | None) -> float | None:
+    """The run's noise baseline in dB above the sensor's own noise floor, or None."""
+    if run_noise_baseline_g is None:
+        return None
+    return vibration_strength_db_scalar(
+        peak_band_rms_amp_g=effective_baseline_floor(run_noise_baseline_g),
+        floor_amp_g=MEMS_NOISE_FLOOR_G,
+    )

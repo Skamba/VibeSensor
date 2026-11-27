@@ -13,7 +13,7 @@ from vibesensor.live.processor import SignalProcessor
 from vibesensor.recording.sample_builder import build_sample_records
 from vibesensor.recording.sample_speed_context import SpeedContext
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_to_json_object
+from vibesensor.recording.sensor_frame_fields import sensor_frame_to_json_object
 
 
 class TestBuildSampleRecords:

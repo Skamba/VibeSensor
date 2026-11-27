@@ -20,7 +20,7 @@ from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.dsp.vibration_strength import percentile
-from vibesensor.recording.sensor_frame_mapping import sensor_frames_from_mappings
+from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 
 
 def _table(samples: list[dict]) -> DriveTable:

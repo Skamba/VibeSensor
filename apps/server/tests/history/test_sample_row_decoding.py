@@ -22,7 +22,7 @@ from vibesensor.history.sample_store import (
     v2_rows_to_sensor_frames,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.recording.sensor_frame_values import SensorFrameDecodeError
 
 

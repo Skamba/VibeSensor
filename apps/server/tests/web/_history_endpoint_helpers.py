@@ -26,9 +26,7 @@ from vibesensor.recording.run_metadata import (
 )
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import (
-    sensor_frame_from_mapping,
-)
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.service import HistoryReportService, PdfRendererFn
 from vibesensor.report.view_model import ReportView

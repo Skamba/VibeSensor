@@ -16,7 +16,7 @@ from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
 from vibesensor.history.projection import (
     project_analysis_summary,
 )
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.summary.analysis_metadata import report_analysis_metadata_from_mapping
 from vibesensor.summary.builder import build_analysis_summary
 from vibesensor.summary.fallback_reasons import derive_report_fallback_reasons

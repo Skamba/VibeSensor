@@ -35,14 +35,15 @@ __all__ = [
     "sample_column_values_from_rows",
     "sensor_frame_peaks_from_row_value",
     "sensor_frame_top_peak_amp_from_row_value",
-    "sensor_frame_from_mapping_payload",
-    "sensor_frame_from_row_payload",
+    "sensor_frame_from_mapping",
+    "sensor_frames_from_mappings",
+    "sensor_frame_from_row",
     "sensor_frames_from_canonical_rows",
     "storage_float_column",
     "storage_peak_columns",
     "storage_top_peak_amp_column",
-    "sensor_frame_to_mapping_payload",
-    "sensor_frame_to_row_payload",
+    "sensor_frame_to_json_object",
+    "sensor_frame_to_row",
 ]
 
 # A row keeps at most this many of its stored peaks.
@@ -340,7 +341,7 @@ def sample_column_values_from_rows(
     """Each ``SAMPLE_COLUMN_FIELDS`` field of storage rows that hold just those, or None.
 
     The rows hold the fields in that order after *row_offset* columns; each
-    field's values as ``sensor_frame_from_row_payload`` decodes them, a column
+    field's values as ``sensor_frame_from_row`` decodes them, a column
     at a time. None when a value is not of its column's stored type: decode
     those rows one at a time (``sample_column_values_from_row``).
     """
@@ -382,7 +383,7 @@ def sample_column_values_from_row(
     ]
 
 
-def sensor_frame_from_mapping_payload(
+def sensor_frame_from_mapping(
     record: Mapping[str, object],
     *,
     strict: bool = False,
@@ -404,7 +405,7 @@ def sensor_frame_from_mapping_payload(
     )
 
 
-def sensor_frame_to_mapping_payload(frame: SensorFrame) -> JsonObject:
+def sensor_frame_to_json_object(frame: SensorFrame) -> JsonObject:
     payload = cast(
         JsonObject,
         {field.name: getattr(frame, field.name) for field in _SENSOR_FRAME_SCALAR_FIELDS},
@@ -413,7 +414,7 @@ def sensor_frame_to_mapping_payload(frame: SensorFrame) -> JsonObject:
     return payload
 
 
-def sensor_frame_from_row_payload(
+def sensor_frame_from_row(
     row: Sequence[object],
     *,
     row_offset: int = 0,
@@ -442,7 +443,7 @@ def sensor_frames_from_canonical_rows(
 ) -> list[SensorFrame] | None:
     """Decode a batch of storage rows column by column, or None.
 
-    The frames ``sensor_frame_from_row_payload`` decodes from each row, built a
+    The frames ``sensor_frame_from_row`` decodes from each row, built a
     column at a time. None when a value is not of its column's stored type or a
     ``top_peaks`` value is not a well-formed peak list: decode those rows one
     at a time, which coerces or rejects such values.
@@ -469,7 +470,7 @@ def sensor_frames_from_canonical_rows(
     ]
 
 
-def sensor_frame_to_row_payload(frame: SensorFrame) -> tuple[object, ...]:
+def sensor_frame_to_row(frame: SensorFrame) -> tuple[object, ...]:
     top_peaks_payload = strength_peak_payloads(frame.top_peaks)
     scalar_row_values = tuple(
         field.project_row(getattr(frame, field.name)) for field in _SENSOR_FRAME_SCALAR_FIELDS
@@ -710,3 +711,8 @@ def _finite_or_none(value: float | None) -> float | None:
     if value is None:
         return None
     return value if _ISFINITE(value) else None
+
+
+def sensor_frames_from_mappings(rows: Sequence[Mapping[str, object]]) -> list[SensorFrame]:
+    """Decode raw object payloads into canonical typed sample objects."""
+    return [sensor_frame_from_mapping(row) for row in rows]

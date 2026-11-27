@@ -29,7 +29,7 @@ from vibesensor.analysis.post_analysis_failures import UnexpectedPostAnalysisBug
 from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.sample_store import SampleSelectionColumns
-from vibesensor.recording.sensor_frame_mapping import sensor_frames_from_mappings
+from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 
 _ROWS = [{"t_s": 1.0, "vibration_strength_db": 10.0}, {"t_s": 2.0, "vibration_strength_db": 11.0}]
 

@@ -11,7 +11,7 @@ from test_support.history_db_lifecycle import make_run_metadata as _metadata
 from test_support.history_db_sql import fetch_all, fetch_one
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 
 class _AbortTxn(BaseException):

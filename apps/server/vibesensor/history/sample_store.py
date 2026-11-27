@@ -24,9 +24,9 @@ from vibesensor.recording.sensor_frame_fields import (
     SENSOR_FRAME_FIELD_NAMES,
     sample_column_values_from_row,
     sample_column_values_from_rows,
-    sensor_frame_from_row_payload,
+    sensor_frame_from_row,
     sensor_frame_peaks_from_row_value,
-    sensor_frame_to_row_payload,
+    sensor_frame_to_row,
     sensor_frame_top_peak_amp_from_row_value,
     sensor_frames_from_canonical_rows,
     storage_float_column,
@@ -63,7 +63,7 @@ _V2_COL_OFFSET: int = 1
 
 def sample_to_v2_row(run_id: str, item: SensorFrame) -> tuple[object, ...]:
     """Convert a typed SensorFrame to a row tuple for ``samples_v2``."""
-    row = sensor_frame_to_row_values(item)
+    row = sensor_frame_to_row(item)
     return (run_id, *row[1:])
 
 
@@ -156,23 +156,6 @@ def v2_row_to_sensor_frame(row: tuple[object, ...]) -> SensorFrame:
         row_offset=_V2_COL_OFFSET,
         source=f"samples_v2 row id={row_id}",
     )
-
-
-def sensor_frame_from_row(
-    row: Sequence[object],
-    *,
-    row_offset: int = 0,
-    source: str = "sample row",
-) -> SensorFrame:
-    """Decode one ordered storage row into the canonical typed sample object."""
-
-    return sensor_frame_from_row_payload(row, row_offset=row_offset, source=source)
-
-
-def sensor_frame_to_row_values(frame: SensorFrame) -> tuple[object, ...]:
-    """Encode one typed sample into flat ordered row values for storage."""
-
-    return sensor_frame_to_row_payload(frame)
 
 
 # -- Light per-row projection ---------------------------------------------------

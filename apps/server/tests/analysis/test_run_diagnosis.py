@@ -24,7 +24,7 @@ from vibesensor.dsp.vibration_strength import vibration_strength_db_scalar
 from vibesensor.dsp.window_spectrum import tone_line_level_g
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.sample_peaks import SamplePeaks
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 SENSORS = ["front-left", "front-right", "rear-left", "rear-right"]
 

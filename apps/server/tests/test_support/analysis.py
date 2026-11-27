@@ -25,7 +25,7 @@ from vibesensor.recording.sample_columns import (
 )
 from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import sensor_frames_from_mappings
+from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.summary.contracts import AnalysisSummary
 
 

@@ -16,7 +16,7 @@ from vibesensor.domain.run_capture import RunCapture, RunSetup
 from vibesensor.domain.sensor import Sensor
 from vibesensor.domain.test_run import TestRun
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
-from vibesensor.recording.sensor_frame_mapping import sensor_frames_from_mappings
+from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.summary.reconstruction import (
     test_run_from_summary as reconstruct_test_run_from_summary,
 )

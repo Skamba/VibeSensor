@@ -43,7 +43,7 @@ from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.dsp.constants import FFT_N, SAMPLE_RATE_HZ
 from vibesensor.dsp.order_bands import WHEEL_ORDER_PATH_COMPLIANCE
 from vibesensor.dsp.window_spectrum import WindowSpectrum
-from vibesensor.recording.sensor_frame_mapping import sensor_frame_from_mapping
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 # E1 at 2.72 x T1 in top gear (ratio 0.8): engine orders fall between wheel orders.
 _E1_PER_T1 = 2.72

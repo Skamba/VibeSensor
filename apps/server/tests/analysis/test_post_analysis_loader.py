@@ -33,7 +33,7 @@ from vibesensor.analysis.post_analysis_loader import (
 )
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_mapping import sensor_frames_from_mappings
+from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 
 
 def _store_run(

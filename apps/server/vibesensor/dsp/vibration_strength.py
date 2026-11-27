@@ -33,7 +33,6 @@ from vibesensor.dsp.strength_bands import bucket_for_strength, buckets_for_stren
 
 __all__ = [
     "CALIBRATION_PROFILE_ID",
-    "compute_db",
     "compute_db_or_none",
     "empty_vibration_strength_metrics",
     "PEAK_BANDWIDTH_HZ",
@@ -920,24 +919,11 @@ def compute_vibration_strength_rows(
 # ---------------------------------------------------------------------------
 
 
-def compute_db(peak_amplitude_g: float, noise_floor_g: float) -> float:
-    """Compute vibration strength in dB from an amplitude pair.
-
-    Uses the canonical formula:
-    ``20 × log₁₀((peak + ε) / (floor + ε))``
-    where ``ε = max(1e-9, floor × 0.05)``.
-    """
-    return vibration_strength_db_scalar(
-        peak_band_rms_amp_g=peak_amplitude_g,
-        floor_amp_g=noise_floor_g,
-    )
-
-
 def compute_db_or_none(
     peak_amplitude_g: float | None,
     noise_floor_g: float | None,
 ) -> float | None:
-    """Like :func:`compute_db` but returns ``None`` when either input is ``None``."""
+    """:func:`vibration_strength_db_scalar` of a peak and floor, or ``None`` without both."""
     if peak_amplitude_g is None or noise_floor_g is None:
         return None
     return vibration_strength_db_scalar(
