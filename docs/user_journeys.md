@@ -651,11 +651,12 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
 - Under it, "More details" (collapsed) holds the findings (a T2 harmonic at
   the primary finding's location is folded into it as "Also at T2 …", not
   listed as a second cause), a "Checked / Couldn't check" block in the PDF's
-  words (`history.checks.*`) with each matched, ruled-out, estimate-only and
-  not-testable source, "Car references" (powertrain, drive layout, tire
-  circumference, final drive, top gear ratio, engine layout and firing order,
-  engine RPM source, as on PDF page 2, `history.references.*`) and the
-  heatmap. Run facts, reload, export and delete sit in a small footer; delete
+  words with each matched, ruled-out, estimate-only and not-testable source,
+  "Car references" (powertrain, drive layout, tire circumference, final drive,
+  top gear ratio, engine layout and firing order, engine RPM source, as on PDF
+  page 2) and the heatmap. The server words the checks and references
+  (`checks` in the insights response, `build_history_checks` in
+  `report/view_model.py`). Run facts, reload, export and delete sit in a small footer; delete
   all runs is a quiet action at the end of the list and asks for
   confirmation.
 - Each failing run-suitability check (speed variation, sensor coverage, frame
@@ -938,5 +939,5 @@ capability line state the current layout's consequence.
   was not provided. An EV keeps its motor wording whatever its layout; a
   dual-motor EV is AWD and only the motor whose reduction ratio is entered
   (the library's rear one) is analysed. History shows the same layout line,
-  parts and wording (page 1 from the server; the layout in "Car references",
-  `driveLayoutKey` in `history_model.ts`).
+  parts and wording (page 1 and the layout in "Car references" both from the
+  server's view model).

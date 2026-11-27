@@ -1,9 +1,10 @@
-// Generated from vibesensor.report.car_diagram (tools/config/generate_car_diagram_fixtures.py)
+// Generated from vibesensor.report (tools/config/generate_history_fixtures.py)
 // Do not edit manually; run make sync-contracts
 
 import type { components } from "../../src/generated/http_api_contracts";
 
 type Diagram = components["schemas"]["HistoryOwnerDiagramResponse"];
+type Checks = components["schemas"]["HistoryChecksResponse"];
 
 /** History's car diagrams, as the History API sends them. */
 export const CAR_DIAGRAM_LAYOUTS = {
@@ -536,3 +537,113 @@ export const CAR_DIAGRAM_LAYOUTS = {
     ]
   }
 } satisfies Record<string, Diagram>;
+
+/** The workshop checks of a front-left wheel fault, per language. */
+export const WHEEL_FAULT_CHECKS = {
+  "en": {
+    "checked_title": "Checked",
+    "checked": [
+      {
+        "label": "Wheels/tires",
+        "value": "a matching vibration was found"
+      },
+      {
+        "label": "Driveline",
+        "value": "no propshaft-order vibration found"
+      }
+    ],
+    "not_checked_title": "Couldn't check",
+    "not_checked": [
+      {
+        "label": "Engine",
+        "value": "no engine RPM — connect an OBD-II adapter, or add the top-gear ratio to the car (optional)."
+      }
+    ],
+    "not_applicable_title": "Not applicable",
+    "not_applicable": [],
+    "references_title": "Car references",
+    "references": [
+      {
+        "label": "Powertrain",
+        "value": "not provided; analyzed as a car with a combustion engine"
+      },
+      {
+        "label": "Drive layout",
+        "value": "not provided; driveline advice assumes a propshaft to the rear axle"
+      },
+      {
+        "label": "Tire size",
+        "value": "circumference 1.984 m (entered by you)"
+      },
+      {
+        "label": "Final drive",
+        "value": "not provided"
+      },
+      {
+        "label": "Top gear ratio",
+        "value": "not provided"
+      },
+      {
+        "label": "Engine",
+        "value": "not known: E1 and E2 tested"
+      },
+      {
+        "label": "Engine RPM",
+        "value": "not available"
+      }
+    ]
+  },
+  "nl": {
+    "checked_title": "Gecontroleerd",
+    "checked": [
+      {
+        "label": "Wielen/banden",
+        "value": "een passende trilling gevonden"
+      },
+      {
+        "label": "Aandrijflijn",
+        "value": "geen trilling op cardanasorde gevonden"
+      }
+    ],
+    "not_checked_title": "Niet te controleren",
+    "not_checked": [
+      {
+        "label": "Motor",
+        "value": "geen motortoerental — sluit een OBD-II-adapter aan, of voeg de hoogste versnelling toe aan de auto (optioneel)."
+      }
+    ],
+    "not_applicable_title": "Niet van toepassing",
+    "not_applicable": [],
+    "references_title": "Autogegevens",
+    "references": [
+      {
+        "label": "Aandrijving",
+        "value": "niet opgegeven; geanalyseerd als auto met verbrandingsmotor"
+      },
+      {
+        "label": "Aangedreven wielen",
+        "value": "niet opgegeven; het advies voor de aandrijflijn gaat uit van een cardanas naar de achteras"
+      },
+      {
+        "label": "Bandenmaat",
+        "value": "omtrek 1,984 m (door jou ingevoerd)"
+      },
+      {
+        "label": "Eindoverbrenging",
+        "value": "niet opgegeven"
+      },
+      {
+        "label": "Hoogste versnelling",
+        "value": "niet opgegeven"
+      },
+      {
+        "label": "Motor",
+        "value": "onbekend: E1 en E2 getest"
+      },
+      {
+        "label": "Motortoerental",
+        "value": "niet beschikbaar"
+      }
+    ]
+  }
+} satisfies Record<"en" | "nl", Checks>;

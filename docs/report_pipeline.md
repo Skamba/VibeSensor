@@ -110,7 +110,7 @@ file.pdf]` (`vibesensor.cli.report`) renders the same report from a stored run.
        vibration is still felt. A run that checked nothing is "No result",
        with a grey verdict box. History shows this same page, and a
        "Checked / Couldn't check" block in the same words under "More
-       details".
+       details" (`build_history_checks`, sent as `checks` with the insights).
      - No fault with `unexplained_vibration` (a sensor felt a vibration in
        the elevated strength band, 26 dB and up, that no checked order explains,
        such as a body resonance or an EV run with no motor ratio): the

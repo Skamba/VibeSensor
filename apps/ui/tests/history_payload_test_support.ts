@@ -1,5 +1,8 @@
 import type { HistoryInsightsPayload } from "../src/api/types";
-import { CAR_DIAGRAM_LAYOUTS } from "./generated/car_diagram_layouts";
+import {
+  CAR_DIAGRAM_LAYOUTS,
+  WHEEL_FAULT_CHECKS,
+} from "./generated/history_fixtures";
 
 type HistoryFinding = HistoryInsightsPayload["findings"][number];
 type LocationIntensityRow =
@@ -204,6 +207,7 @@ export function makeHistoryInsightsPayload(
     metadata: {},
     most_likely_origin: {},
     owner: makeOwnerPage(),
+    checks: WHEEL_FAULT_CHECKS.en,
     phase_info: {
       cruise_pct: 0,
       has_acceleration: false,

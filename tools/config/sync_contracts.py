@@ -6,7 +6,7 @@ Run through ``make sync-contracts``. Writes:
 - ``apps/ui/src/contracts/ws_payload_types.ts`` (WS JSON Schema -> TypeScript)
 - ``apps/ui/src/constants.ts`` (backend-owned shared constants)
 - ``docs/protocol.md`` (protocol/ports reference)
-- ``apps/ui/tests/generated/car_diagram_layouts.ts`` (the UI tests' car diagrams, laid out by the server)
+- ``apps/ui/tests/generated/history_fixtures.ts`` (the UI tests' History car diagrams and checks, built by the server)
 
 Both TypeScript files expose ``components["schemas"][Name]`` types rendered by
 ``render_schema_types`` below; it covers the JSON Schema subset Pydantic emits
@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from generate_car_diagram_fixtures import render_car_diagram_fixtures_module  # noqa: E402
+from generate_history_fixtures import render_history_fixtures_module  # noqa: E402
 from generate_contract_reference_doc import render_contract_reference_markdown  # noqa: E402
 from generate_ui_shared_constants import render_ui_shared_constants_module  # noqa: E402
 
@@ -37,7 +37,7 @@ HTTP_TYPES_PATH = UI_DIR / "src" / "generated" / "http_api_contracts.ts"
 WS_TYPES_PATH = UI_DIR / "src" / "contracts" / "ws_payload_types.ts"
 CONSTANTS_PATH = UI_DIR / "src" / "constants.ts"
 PROTOCOL_DOC_PATH = ROOT / "docs" / "protocol.md"
-CAR_DIAGRAM_FIXTURES_PATH = UI_DIR / "tests" / "generated" / "car_diagram_layouts.ts"
+HISTORY_FIXTURES_PATH = UI_DIR / "tests" / "generated" / "history_fixtures.ts"
 
 _GENERATED_HEADER = (
     "// Generated from {source}\n// Do not edit manually; run make sync-contracts\n\n"
@@ -238,7 +238,7 @@ def main() -> None:
         WS_TYPES_PATH: _render_ws_types(),
         CONSTANTS_PATH: render_ui_shared_constants_module(),
         PROTOCOL_DOC_PATH: render_contract_reference_markdown(),
-        CAR_DIAGRAM_FIXTURES_PATH: render_car_diagram_fixtures_module(),
+        HISTORY_FIXTURES_PATH: render_history_fixtures_module(),
     }
     for path, text in outputs.items():
         path.parent.mkdir(parents=True, exist_ok=True)

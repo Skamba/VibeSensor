@@ -17,7 +17,7 @@ from test_support.analysis import summarize_mappings
 
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
-from vibesensor.report.view_model import build_owner_page
+from vibesensor.report.view_model import build_history_checks, build_owner_page
 from vibesensor.summary.contracts import AnalysisSummary
 from vibesensor.web.history_services import ProjectedHistoryRunService
 
@@ -304,7 +304,8 @@ def test_history_insights_open_with_the_pdfs_page_one(lang: str, speed_unit: str
     )
 
     with TestClient(make_app_from_state(state)) as client:
-        owner = client.get("/api/history/run-1/insights", params={"lang": lang}).json()["owner"]
+        insights = client.get("/api/history/run-1/insights", params={"lang": lang}).json()
+    owner = insights["owner"]
 
     expected = build_owner_page(cast(AnalysisSummary, analysis), lang=lang, speed_unit=speed_unit)
     page = dataclasses.asdict(expected)
@@ -314,3 +315,6 @@ def test_history_insights_open_with_the_pdfs_page_one(lang: str, speed_unit: str
     )
     assert owner == json.loads(json.dumps(page))
     assert owner["headline"] and owner["result"]
+    # The workshop checks under it are worded by the same view model as the PDF.
+    checks = build_history_checks(cast(AnalysisSummary, analysis), lang=lang, speed_unit=speed_unit)
+    assert insights["checks"] == json.loads(json.dumps(dataclasses.asdict(checks)))

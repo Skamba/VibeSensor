@@ -51,6 +51,7 @@ __all__ = [
     "CarDiagram",
     "DiagramMarker",
     "Fact",
+    "HistoryChecks",
     "MechanicPage",
     "OwnerPage",
     "QualityCheck",
@@ -61,6 +62,7 @@ __all__ = [
     "SpeedChart",
     "SpeedSeries",
     "WorksheetRow",
+    "build_history_checks",
     "build_owner_page",
     "build_report_view",
 ]
@@ -228,6 +230,7 @@ _COULDNT_TEST_KEYS = {
     "speed_missing": "COULDNT_TEST_SPEED_MISSING",
     "engine_not_running": "COULDNT_TEST_ENGINE_NOT_RUNNING",
     "no_braking": "COULDNT_TEST_NO_BRAKING",
+    "same_rhythm_as_candidate": "COULDNT_TEST_SAME_RHYTHM",
 }
 _CHECKED_LIMITED_KEYS = {
     "estimated_final_drive": "CHECKED_LIMITED_FINAL_DRIVE",
@@ -262,7 +265,10 @@ _MOTOR_CHECK_KEYS = {
 }
 # A wheel or propshaft order not told apart from the diagnosed engine order: the
 # engine order turns at its rhythm in top gear.
-_ROAD_CHECK_KEYS = {"NOT_TESTABLE_SAME_RHYTHM": "NOT_TESTABLE_SAME_RHYTHM_ROAD"}
+_ROAD_CHECK_KEYS = {
+    "NOT_TESTABLE_SAME_RHYTHM": "NOT_TESTABLE_SAME_RHYTHM_ROAD",
+    "COULDNT_TEST_SAME_RHYTHM": "COULDNT_TEST_SAME_RHYTHM_ROAD",
+}
 _SOURCE_CHECK_KEYS = {
     "ENGINE": _ENGINE_CHECK_KEYS,
     "MOTOR": _MOTOR_CHECK_KEYS,
@@ -283,6 +289,21 @@ _ENGINE_ROLE_ORDER = ("firing", "imbalance")
 class Fact:
     label: str
     value: str
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryChecks:
+    """History's lists of the sources the run checked, could not check, or that the
+    car does not have, each with why, and the car references the checks used."""
+
+    checked_title: str
+    checked: tuple[Fact, ...]
+    not_checked_title: str
+    not_checked: tuple[Fact, ...]
+    not_applicable_title: str
+    not_applicable: tuple[Fact, ...]
+    references_title: str
+    references: tuple[Fact, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,6 +539,104 @@ def build_report_view(
 def build_owner_page(analysis: AnalysisSummary, *, lang: str, speed_unit: str = "kmh") -> OwnerPage:
     """Page 1 of the report alone: what History opens a run's diagnosis with."""
     return _owner_page(_context(analysis, lang, speed_unit), analysis, analysis["diagnosis"])
+
+
+def build_history_checks(
+    analysis: AnalysisSummary, *, lang: str, speed_unit: str = "kmh"
+) -> HistoryChecks:
+    """What History lists under a diagnosis: each source check and the car references.
+
+    Worded with the PDF's own texts for the same checks.
+    """
+    ctx = _context(analysis, lang, speed_unit)
+    diagnosis = analysis["diagnosis"]
+    checked: list[Fact] = []
+    not_checked: list[Fact] = []
+    not_applicable: list[Fact] = []
+    for check in diagnosis["source_checks"]:
+        key = ctx.source_key(check["source"])
+        if key is None:
+            continue
+        # The engine an EV lacks is named the combustion engine.
+        label = ctx.t(
+            "SOURCE_COMBUSTION_ENGINE" if ctx.electric and key == "ENGINE" else f"SOURCE_{key}"
+        )
+        status, reason = check["status"], check["reason"]
+        if status == "not_applicable":
+            not_applicable.append(Fact(label, ctx.t("CHECK_NOT_APPLICABLE_ELECTRIC")))
+        elif status == "not_testable" and reason:
+            not_checked.append(Fact(label, _check_text(ctx, _COULDNT_TEST_KEYS, key, reason)))
+        elif status == "candidate":
+            checked.append(Fact(label, ctx.t("CHECK_CANDIDATE")))
+        elif status == "ruled_out_estimated" and reason:
+            checked.append(Fact(label, _check_text(ctx, _CHECKED_LIMITED_KEYS, key, reason)))
+        elif reason in (
+            "stayed_in_neutral",
+            "stopped_in_neutral",
+            "only_while_braking",
+            "faint_only",
+        ):
+            checked.append(Fact(label, ctx.t(f"RULED_OUT_{reason.upper()}")))
+        else:
+            checked.append(Fact(label, ctx.t(ctx.driveline_key(_RULED_OUT_KEYS[key]))))
+    return HistoryChecks(
+        checked_title=ctx.t("CHECKS_CHECKED_TITLE"),
+        checked=tuple(checked),
+        not_checked_title=ctx.t("CHECKS_NOT_CHECKED_TITLE"),
+        not_checked=tuple(not_checked),
+        not_applicable_title=ctx.t("CHECKS_NOT_APPLICABLE_TITLE"),
+        not_applicable=tuple(not_applicable),
+        references_title=ctx.t("CHECKS_REFERENCES_TITLE"),
+        references=_check_references(ctx, diagnosis["conditions"]),
+    )
+
+
+def _check_references(ctx: _Ctx, conditions: TestConditions) -> tuple[Fact, ...]:
+    """The car references the checks used, each with where it came from (as on page 2)."""
+    final_drive, gear = conditions["final_drive_ratio"], conditions["gear_ratio"]
+    circumference = conditions["tire_circumference_m"]
+    references = [Fact(ctx.t("COND_POWERTRAIN"), ctx.t(_powertrain_key(conditions)))]
+    layout_key = _drive_layout_key(conditions)
+    if layout_key is not None:
+        references.append(Fact(ctx.t("COND_DRIVE_LAYOUT"), ctx.t(layout_key)))
+    references += [
+        Fact(
+            ctx.t("COND_TIRE"),
+            _with_provenance(
+                ctx,
+                (
+                    ctx.t("COND_CIRCUMFERENCE", circumference=ctx.num(circumference, 3))
+                    if circumference is not None
+                    else None
+                ),
+                conditions["tire_provenance"],
+            ),
+        ),
+        Fact(
+            ctx.t("COND_FINAL_DRIVE_EV" if ctx.electric else "COND_FINAL_DRIVE"),
+            _with_provenance(
+                ctx,
+                ctx.num(final_drive, 2) if final_drive is not None else None,
+                conditions["final_drive_provenance"],
+            ),
+        ),
+    ]
+    # An EV has one fixed reduction and no engine: no top gear and no engine RPM.
+    if ctx.electric:
+        return tuple(references)
+    return (
+        *references,
+        Fact(
+            ctx.t("COND_TOP_GEAR"),
+            _with_provenance(
+                ctx,
+                ctx.num(gear, 2) if gear is not None else None,
+                conditions["gear_ratio_provenance"],
+            ),
+        ),
+        Fact(ctx.t("COND_ENGINE"), _engine_fact(ctx)),
+        Fact(ctx.t("COND_RPM"), ctx.t(_RPM_KEYS[conditions["rpm_source"]])),
+    )
 
 
 def _context(analysis: AnalysisSummary, lang: str | None, speed_unit: str) -> _Ctx:

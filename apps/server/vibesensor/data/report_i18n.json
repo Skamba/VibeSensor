@@ -2182,5 +2182,37 @@
   "ZONE_TRANSMISSION": {
     "en": "the transmission",
     "nl": "de versnellingsbak"
+  },
+  "CHECKS_CHECKED_TITLE": {
+    "en": "Checked",
+    "nl": "Gecontroleerd"
+  },
+  "CHECKS_NOT_CHECKED_TITLE": {
+    "en": "Couldn't check",
+    "nl": "Niet te controleren"
+  },
+  "CHECKS_NOT_APPLICABLE_TITLE": {
+    "en": "Not applicable",
+    "nl": "Niet van toepassing"
+  },
+  "CHECKS_REFERENCES_TITLE": {
+    "en": "Car references",
+    "nl": "Autogegevens"
+  },
+  "CHECK_CANDIDATE": {
+    "en": "a matching vibration was found",
+    "nl": "een passende trilling gevonden"
+  },
+  "CHECK_NOT_APPLICABLE_ELECTRIC": {
+    "en": "an electric car has no combustion engine",
+    "nl": "een elektrische auto heeft geen verbrandingsmotor"
+  },
+  "COULDNT_TEST_SAME_RHYTHM": {
+    "en": "not told apart: without measured RPM, in some gear the engine turns at the diagnosed vibration's rhythm — connect an OBD-II adapter, or coast in neutral at that speed.",
+    "nl": "niet te onderscheiden: zonder gemeten toerental draait de motor in een van de versnellingen op het ritme van de gevonden trilling — sluit een OBD-II-adapter aan, of rol bij die snelheid uit in neutraal."
+  },
+  "COULDNT_TEST_SAME_RHYTHM_ROAD": {
+    "en": "not told apart: without measured RPM, the engine's order turns at this rhythm in top gear — connect an OBD-II adapter, or coast in neutral at that speed.",
+    "nl": "niet te onderscheiden: zonder gemeten toerental draait de motororde in de hoogste versnelling op dit ritme — sluit een OBD-II-adapter aan, of rol bij die snelheid uit in neutraal."
   }
 }

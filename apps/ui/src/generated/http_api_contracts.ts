@@ -739,6 +739,26 @@ export interface components {
         HistoryArtifactAvailabilityResponse: {
             raw_capture: "not_recorded" | "pending" | "available" | "missing" | "degraded";
         };
+        HistoryCheckLineResponse: {
+            label: string;
+            value: string;
+        };
+        /**
+         * What the run checked, could not check, or the car does not have, and the car
+         * references behind the checks, worded as in the PDF.
+         *
+         * Built by ``vibesensor.report.view_model.build_history_checks``.
+         */
+        HistoryChecksResponse: {
+            checked: components["schemas"]["HistoryCheckLineResponse"][];
+            checked_title: string;
+            not_applicable: components["schemas"]["HistoryCheckLineResponse"][];
+            not_applicable_title: string;
+            not_checked: components["schemas"]["HistoryCheckLineResponse"][];
+            not_checked_title: string;
+            references: components["schemas"]["HistoryCheckLineResponse"][];
+            references_title: string;
+        };
         HistoryDiagramBoxResponse: {
             height: number;
             width: number;
@@ -804,6 +824,7 @@ export interface components {
             accel_scale_g_per_lsb: number | null;
             analysis_metadata?: components["schemas"]["PayloadObject"];
             case_id?: string | null;
+            checks: components["schemas"]["HistoryChecksResponse"];
             data_quality: components["schemas"]["DataQualityResponse"];
             diagnosis: components["schemas"]["DiagnosisPayload"];
             duration_s: number;

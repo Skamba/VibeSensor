@@ -250,12 +250,37 @@ class HistoryOwnerPageResponse(TypedDict):
 
 
 @with_config(ConfigDict(extra="forbid"))
+class HistoryCheckLineResponse(TypedDict):
+    label: str
+    value: str
+
+
+@with_config(ConfigDict(extra="forbid"))
+class HistoryChecksResponse(TypedDict):
+    """What the run checked, could not check, or the car does not have, and the car
+    references behind the checks, worded as in the PDF.
+
+    Built by ``vibesensor.report.view_model.build_history_checks``.
+    """
+
+    checked_title: str
+    checked: list[HistoryCheckLineResponse]
+    not_checked_title: str
+    not_checked: list[HistoryCheckLineResponse]
+    not_applicable_title: str
+    not_applicable: list[HistoryCheckLineResponse]
+    references_title: str
+    references: list[HistoryCheckLineResponse]
+
+
+@with_config(ConfigDict(extra="forbid"))
 class HistoryInsightsResponse(AnalysisSummaryCoreResponse, total=False):
     """Response body for the localized history insights endpoint payload."""
 
     status: Annotated[Literal["complete"], Field(default="complete")]
     warnings: list[HistoryInsightWarningResponse]
     owner: Required[HistoryOwnerPageResponse]
+    checks: Required[HistoryChecksResponse]
 
 
 class DeleteHistoryRunResponse(BaseModel):

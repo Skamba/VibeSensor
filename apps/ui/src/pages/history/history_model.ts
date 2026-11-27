@@ -3,7 +3,6 @@ import type {
   HistoryInsightWarningPayload,
   HistoryInsightsPayload,
 } from "../../api/types";
-import { engineLabel } from "../../car_references";
 import { HISTORY_HEATMAP_POSITIONS } from "../../config";
 import { formatSpeed, formatSpeedRange, type SpeedUnit } from "../../format";
 import { locationLabel } from "../../sensor_locations";
@@ -87,24 +86,10 @@ export interface PrimaryFinding {
   evidence: string;
 }
 
-export interface CheckLine {
-  label: string;
-  detail: string;
-}
-
 /** What this run could check, what it couldn't, and the car references it
- * used with their provenance, in the PDF's wording. */
-export interface ChecksModel {
-  checkedTitle: string;
-  checked: CheckLine[];
-  notCheckedTitle: string;
-  notChecked: CheckLine[];
-  /** Sources this car does not have (an EV's engine): neither checked nor missed. */
-  notApplicableTitle: string;
-  notApplicable: CheckLine[];
-  referencesTitle: string;
-  references: CheckLine[];
-}
+ * used with their provenance, as the server words them for the PDF. */
+export type ChecksModel = HistoryInsightsPayload["checks"];
+export type CheckLine = ChecksModel["checked"][number];
 
 export interface FindingsModel {
   primary: PrimaryFinding | null;
@@ -160,8 +145,6 @@ type Diagnosis = HistoryInsightsPayload["diagnosis"];
 type ConfidenceLevel = NonNullable<Diagnosis["confidence_level"]>;
 
 const NON_FAULT_SOURCES = new Set(["baseline_noise", "transient_impact"]);
-// Brake judder shows when braking firmly from speed (the report's recapture step).
-const BRAKE_TEST_FROM_KMH = 100;
 
 function findings(summary: HistoryInsightsPayload | null): Finding[] {
   return summary?.findings?.slice(0, VISIBLE_FINDING_LIMIT) ?? [];
@@ -243,11 +226,6 @@ function diagnosisSignature(
 
 function electric(diagnosis: Diagnosis): boolean {
   return diagnosis.conditions.fuel_type === "EV";
-}
-
-/** An engined car without a propshaft (front-wheel drive, e-AWD hybrid). */
-function noPropshaft(diagnosis: Diagnosis): boolean {
-  return !electric(diagnosis) && diagnosis.conditions.propshaft === false;
 }
 
 function speedRangeText(
@@ -378,262 +356,6 @@ function secondaryFinding(
     location: locationText(finding, summary, f.t),
     speedBand: speedBandText(finding, summary, f),
     evidence: String(finding.evidence_summary ?? ""),
-  };
-}
-
-type SourceCheck = Diagnosis["source_checks"][number];
-type CheckReason = NonNullable<SourceCheck["reason"]>;
-
-/** Source families in the analysis' `source_checks`, keyed for catalog lookups. */
-const CHECK_SOURCE_KEYS: Record<string, string> = {
-  "wheel/tire": "wheel_tire",
-  driveline: "driveline",
-  engine: "engine",
-  brakes: "brakes",
-};
-
-const EV_CHECK_SOURCE_KEYS: Record<string, string> = {
-  driveline: "motor",
-  engine: "combustion_engine",
-};
-
-/** The catalog key of a checked source: an EV's driveline is its motor, and
- * the engine it lacks is named the combustion engine. */
-function checkSourceKey(check: SourceCheck, diagnosis: Diagnosis): string {
-  const source = CHECK_SOURCE_KEYS[check.source];
-  return (electric(diagnosis) && EV_CHECK_SOURCE_KEYS[source]) || source;
-}
-/** The engine's own wording (measured RPM needs no tire size or ratios; an
- * estimated RPM always assumes top gear), as on page 1 of the PDF. */
-const ENGINE_CHECK_REASONS = new Set<CheckReason>([
-  "no_tire_reference",
-  "no_drive_reference",
-  "estimated_final_drive",
-]);
-
-/** An EV's motor wording names its reduction ratio instead of the final drive. */
-const MOTOR_CHECK_REASONS = new Set<CheckReason>([
-  "no_drive_reference",
-  "estimated_final_drive",
-]);
-
-function checkReasonKey(source: string, reason: CheckReason): string {
-  if (source === "engine" && ENGINE_CHECK_REASONS.has(reason)) {
-    return `engine_${reason}`;
-  }
-  // A wheel or propshaft order the diagnosed engine order turns with in top gear.
-  if (reason === "same_rhythm_as_candidate" && source !== "engine") {
-    return `road_${reason}`;
-  }
-  return source === "motor" && MOTOR_CHECK_REASONS.has(reason)
-    ? `motor_${reason}`
-    : reason;
-}
-
-function checkedDetail(
-  check: SourceCheck,
-  source: string,
-  diagnosis: Diagnosis,
-  t: Translate,
-  brakeTestSpeed: string,
-): string {
-  if (check.status === "candidate") {
-    return t("history.checks.candidate");
-  }
-  if (check.status === "ruled_out_estimated" && check.reason) {
-    return t(`history.checks.limited.${checkReasonKey(source, check.reason)}`, {
-      speed: brakeTestSpeed,
-    });
-  }
-  if (
-    check.reason === "stayed_in_neutral" ||
-    check.reason === "stopped_in_neutral" ||
-    check.reason === "only_while_braking" ||
-    check.reason === "faint_only"
-  ) {
-    return t(`history.checks.${check.reason}`);
-  }
-  return source === "driveline" && noPropshaft(diagnosis)
-    ? t("history.checks.ruled_out.driveline_no_propshaft")
-    : t(`history.checks.ruled_out.${source}`);
-}
-
-/** One car reference as on PDF page 2: the value and where it came from. */
-function referenceText(
-  value: string | null,
-  provenance: Diagnosis["conditions"]["tire_provenance"],
-  t: Translate,
-): string {
-  return value === null || provenance === "missing"
-    ? t("history.provenance.missing")
-    : t("history.references.with_provenance", {
-        value,
-        provenance: t(`history.provenance.${provenance}`),
-      });
-}
-
-/** The powertrain line: what the run assumed and what that means for the engine. */
-function powertrainKey(conditions: Diagnosis["conditions"]): string {
-  switch (conditions.fuel_type) {
-    case "EV":
-      return "history.references.powertrain_ev";
-    case "PHEV":
-      return conditions.rpm_source === "measured"
-        ? "history.references.powertrain_phev_measured"
-        : "history.references.powertrain_phev_estimated";
-    case "ICE":
-      return "history.references.powertrain_ice";
-    default:
-      return "history.references.powertrain_unknown";
-  }
-}
-
-/** The drive layout line, as on PDF page 2; an EV without one has none. */
-function driveLayoutKey(conditions: Diagnosis["conditions"]): string | null {
-  const layout = conditions.drive_layout ?? null;
-  if (conditions.fuel_type === "EV") {
-    return layout ? `history.references.drive_layout_ev_${layout}` : null;
-  }
-  if (layout === null) {
-    return "history.references.drive_layout_unknown";
-  }
-  return layout === "AWD" && conditions.propshaft === false
-    ? "history.references.drive_layout_AWD_no_propshaft"
-    : `history.references.drive_layout_${layout}`;
-}
-
-/** The engine line, as on PDF page 2: the engine and the firing order the run
- * tested, or that only E1/E2 were. */
-function engineText(conditions: Diagnosis["conditions"], t: Translate): string {
-  const profile = conditions.engine_profile ?? null;
-  const firing = conditions.engine_orders?.find((row) =>
-    row.roles.includes("firing"),
-  )?.code;
-  return profile && firing
-    ? t("history.references.engine_profile", {
-        engine: engineLabel(profile, t),
-        firing,
-      })
-    : t("history.references.engine_unknown");
-}
-
-function referenceLines(
-  conditions: Diagnosis["conditions"],
-  f: Pick<Formatters, "fmt" | "t">,
-): CheckLine[] {
-  const { t, fmt } = f;
-  const ratio = (value: number | null) =>
-    value === null ? null : fmt(value, 2);
-  const tire = conditions.tire_circumference_m;
-  const ev = conditions.fuel_type === "EV";
-  const layoutKey = driveLayoutKey(conditions);
-  const powertrain = [
-    {
-      label: t("history.references.powertrain"),
-      detail: t(powertrainKey(conditions)),
-    },
-    ...(layoutKey
-      ? [{ label: t("history.references.drive_layout"), detail: t(layoutKey) }]
-      : []),
-  ];
-  const finalDrive = {
-    label: t(
-      ev
-        ? "history.references.reduction_ratio"
-        : "history.references.final_drive",
-    ),
-    detail: referenceText(
-      ratio(conditions.final_drive_ratio),
-      conditions.final_drive_provenance,
-      t,
-    ),
-  };
-  const tireLine = {
-    label: t("history.references.tire"),
-    detail: referenceText(
-      tire === null
-        ? null
-        : t("history.references.circumference", {
-            circumference: fmt(tire, 3),
-          }),
-      conditions.tire_provenance,
-      t,
-    ),
-  };
-  if (ev) {
-    // No gearbox ratio and no engine RPM: an EV has neither.
-    return [...powertrain, tireLine, finalDrive];
-  }
-  return [
-    ...powertrain,
-    tireLine,
-    finalDrive,
-    {
-      label: t("history.references.top_gear"),
-      detail: referenceText(
-        ratio(conditions.gear_ratio),
-        conditions.gear_ratio_provenance,
-        t,
-      ),
-    },
-    {
-      label: t("history.references.engine"),
-      detail: engineText(conditions, t),
-    },
-    {
-      label: t("history.references.rpm"),
-      detail: t(`history.references.rpm_${conditions.rpm_source}`),
-    },
-  ];
-}
-
-/** The run's checked / couldn't-check lists, built only from `source_checks`,
- * and the references behind them. */
-function checksModel(
-  diagnosis: Diagnosis,
-  f: Pick<Formatters, "fmt" | "t" | "speedUnit">,
-): ChecksModel {
-  const { t } = f;
-  // The brake tips name the speed to brake from in the display unit.
-  const brakeTestSpeed = formatSpeed(BRAKE_TEST_FROM_KMH, f.speedUnit, t, 0);
-  const checked: CheckLine[] = [];
-  const notChecked: CheckLine[] = [];
-  const notApplicable: CheckLine[] = [];
-  for (const check of diagnosis.source_checks) {
-    if (!CHECK_SOURCE_KEYS[check.source]) {
-      continue;
-    }
-    const source = checkSourceKey(check, diagnosis);
-    const label = t(`history.source.${source}`);
-    if (check.status === "not_applicable") {
-      notApplicable.push({
-        label,
-        detail: t(`history.checks.not_applicable.${check.reason}`),
-      });
-    } else if (check.status === "not_testable" && check.reason) {
-      notChecked.push({
-        label,
-        detail: t(
-          `history.checks.couldnt.${checkReasonKey(source, check.reason)}`,
-          { speed: brakeTestSpeed },
-        ),
-      });
-    } else {
-      checked.push({
-        label,
-        detail: checkedDetail(check, source, diagnosis, t, brakeTestSpeed),
-      });
-    }
-  }
-  return {
-    checkedTitle: t("history.checks.checked_title"),
-    checked,
-    notCheckedTitle: t("history.checks.not_checked_title"),
-    notChecked,
-    notApplicableTitle: t("history.checks.not_applicable_title"),
-    notApplicable,
-    referencesTitle: t("history.references.title"),
-    references: referenceLines(diagnosis.conditions, f),
   };
 }
 
@@ -959,7 +681,7 @@ function findingsModel(
     showMoreLabel: hidden.length
       ? t("history.show_more_findings", { count: hidden.length })
       : null,
-    checks: checksModel(diagnosis, f),
+    checks: summary.checks,
   };
 }
 

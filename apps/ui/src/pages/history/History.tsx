@@ -392,7 +392,7 @@ function CheckList(props: { title: string; lines: CheckLine[]; tone: string }) {
       <ul class="history-checks__list">
         {lines.map((line) => (
           <li key={line.label} class="history-checks__item">
-            <strong>{line.label}</strong>: {line.detail}
+            <strong>{line.label}</strong>: {line.value}
           </li>
         ))}
       </ul>
@@ -405,22 +405,22 @@ function Checks(props: { checks: ChecksModel }) {
   return (
     <div class="history-checks">
       <CheckList
-        title={checks.checkedTitle}
+        title={checks.checked_title}
         lines={checks.checked}
         tone="checked"
       />
       <CheckList
-        title={checks.notCheckedTitle}
-        lines={checks.notChecked}
+        title={checks.not_checked_title}
+        lines={checks.not_checked}
         tone="not-checked"
       />
       <CheckList
-        title={checks.notApplicableTitle}
-        lines={checks.notApplicable}
+        title={checks.not_applicable_title}
+        lines={checks.not_applicable}
         tone="not-applicable"
       />
       <CheckList
-        title={checks.referencesTitle}
+        title={checks.references_title}
         lines={checks.references}
         tone="references"
       />

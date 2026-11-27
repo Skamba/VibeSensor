@@ -33,7 +33,7 @@ from vibesensor.report.run_quality import (
     failing_suitability_warnings,
     warning_codes_stated_by_checks,
 )
-from vibesensor.report.view_model import build_owner_page
+from vibesensor.report.view_model import build_history_checks, build_owner_page
 from vibesensor.summary.contracts import AnalysisSummary
 from vibesensor.summary.run_context_warning import RunContextWarningsInput
 from vibesensor.summary.warning_fields import localize_warning_list
@@ -100,6 +100,14 @@ class ProjectedHistoryRunService:
             car_diagram_layout(owner.diagram, label_font_mm=APP_LABEL_FONT_MM)
         )
         projected["owner"] = cast(JsonValue, owner_payload)
+        projected["checks"] = cast(
+            JsonValue,
+            dataclasses.asdict(
+                build_history_checks(
+                    cast(AnalysisSummary, result), lang=lang, speed_unit=self._speed_unit()
+                )
+            ),
+        )
         raw_warnings = projected.get("warnings")
         warnings: RunContextWarningsInput = raw_warnings if is_json_array(raw_warnings) else None
         if self._current_car_reader is not None:

@@ -21,7 +21,10 @@ import {
   makeLocationIntensityRow,
   makeOwnerPage,
 } from "./history_payload_test_support";
-import { CAR_DIAGRAM_LAYOUTS } from "./generated/car_diagram_layouts";
+import {
+  CAR_DIAGRAM_LAYOUTS,
+  WHEEL_FAULT_CHECKS,
+} from "./generated/history_fixtures";
 
 test.describe.configure({ timeout: 20_000 });
 
@@ -71,6 +74,7 @@ function insights(runId: string, lang: string): HistoryInsightsPayload {
     lang,
     // The server words page 1 of the report in the requested language.
     owner: makeOwnerPage(lang === "nl" ? DUTCH_OWNER : {}),
+    checks: WHEEL_FAULT_CHECKS[lang === "nl" ? "nl" : "en"],
     duration_s: 12.3,
     sensor_count_used: 2,
     metadata: {

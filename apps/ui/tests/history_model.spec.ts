@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { HistoryEntry, HistoryInsightsPayload } from "../src/api/types";
-import { type Lang, setLanguage, translate } from "../src/i18n";
+import { type Lang, translate } from "../src/i18n";
 import {
   buildDetails,
   buildHeatmap,
@@ -499,237 +499,20 @@ function checkedInsights(
   });
 }
 
-test("lists what the run checked and couldn't, and the car references, as the PDF does", async () => {
-  const sourceChecks: SourceChecks = [
-    { source: "wheel/tire", status: "ruled_out", reason: "no_matching_order" },
-    {
-      source: "driveline",
-      status: "ruled_out_estimated",
-      reason: "estimated_final_drive",
-    },
-    { source: "engine", status: "not_testable", reason: "no_engine_reference" },
-  ];
-  const insights = checkedInsights("no_fault", sourceChecks, "en", {
-    tire_circumference_m: 1.984,
-    tire_provenance: "user_confirmed",
-    final_drive_ratio: 3.15,
-    final_drive_provenance: "family_default",
-  });
-  // A run without a fault has no candidates: page 1 says what it means.
-  expect(insights.primary).toBeNull();
-  expect(insights.secondaryTitle).toBeNull();
-  expect(insights.checks).toEqual({
-    checkedTitle: "Checked",
-    checked: [
-      {
-        label: "Wheel / Tire",
-        detail: "no once- or twice-per-wheel-turn vibration found",
-      },
-      {
-        label: "Driveline",
-        detail:
-          "checked only against a car-library estimate of the final drive, so not conclusive — enter the exact ratio if you know it.",
-      },
-    ],
-    notCheckedTitle: "Couldn't check",
-    notChecked: [
-      {
-        label: "Engine",
-        detail:
-          "no engine RPM — connect an OBD-II adapter, or add the top-gear ratio to the car (optional).",
-      },
-    ],
-    notApplicableTitle: "Not applicable",
-    notApplicable: [],
-    referencesTitle: "Car references",
-    references: [
-      {
-        label: "Powertrain",
-        detail: "not provided; analyzed as a car with a combustion engine",
-      },
-      {
-        label: "Drive layout",
-        detail:
-          "not provided; driveline advice assumes a propshaft to the rear axle",
-      },
-      {
-        label: "Tire size",
-        detail: "circumference 1.984 m (entered by you)",
-      },
-      {
-        label: "Final drive",
-        detail: "3.15 (car library, model-family estimate)",
-      },
-      { label: "Top gear ratio", detail: "not provided" },
-      { label: "Engine", detail: "not known: E1 and E2 tested" },
-      { label: "Engine RPM", detail: "not available" },
-    ],
-  });
-
-  await setLanguage("nl");
-  try {
-    const dutch = checkedInsights("no_fault", sourceChecks, "nl", {
-      final_drive_ratio: 3.15,
-      final_drive_provenance: "family_default",
-    });
-    expect(dutch.checks.notCheckedTitle).toBe("Niet te controleren");
-    expect(dutch.checks.references[3]).toEqual({
-      label: "Eindoverbrenging",
-      detail: "3.15 (autobibliotheek, schatting voor de modelreeks)",
-    });
-  } finally {
-    await setLanguage("en");
-  }
-});
-
-test("a run without a tire size or live speed lists every source as couldn't check", () => {
-  const noTire = checkedInsights(
-    "no_fault",
-    ["wheel/tire", "driveline", "engine"].map((source) => ({
-      source,
-      status: "not_testable" as const,
-      reason: "no_tire_reference" as const,
-    })),
-  );
-  expect(noTire.checks.checked).toEqual([]);
-  expect(noTire.checks.notChecked.map((line) => line.detail)).toEqual([
-    "no tire size — add it to the car in Settings.",
-    "no tire size — add it to the car in Settings.",
-    "no tire size — connect an OBD-II adapter to measure RPM, or add the tire size to the car.",
-  ]);
-
-  const noSpeed = checkedInsights(
-    "no_fault",
-    ["wheel/tire", "driveline", "brakes"].map((source) => ({
-      source,
-      status: "not_testable" as const,
-      reason: "speed_missing" as const,
-    })),
-  );
-  expect(noSpeed.checks.checked).toEqual([]);
-  expect(noSpeed.checks.notChecked[0]?.detail).toBe(
-    "the live speed (GPS or OBD-II) was missing for most of the drive, so finding no match proves nothing — record again once the GPS receiver has a fix (or the OBD-II adapter reads speed).",
-  );
-});
-
-test("a fault run lists the matching source as checked and states the top-gear assumption", () => {
-  const insights = checkedInsights(
-    "fault",
-    [
-      { source: "wheel/tire", status: "candidate", reason: null },
-      {
-        source: "driveline",
-        status: "not_testable",
-        reason: "no_drive_reference",
-      },
-      {
-        source: "engine",
-        status: "ruled_out_estimated",
-        reason: "top_gear_assumed",
-      },
-    ],
-    "en",
-    { rpm_source: "estimated_top_gear" },
-  );
-  expect(insights.checks.checked).toEqual([
-    { label: "Wheel / Tire", detail: "a matching vibration was found" },
-    {
-      label: "Engine",
-      detail:
-        "checked in top gear only: engine RPM was estimated from speed assuming top gear, so lower gears were not checked — an OBD-II adapter measures RPM in every gear.",
-    },
-  ]);
-  expect(insights.checks.references[6]).toEqual({
-    label: "Engine RPM",
-    detail: "not measured; estimated from speed assuming top gear",
-  });
-  expect(insights.checks.notChecked).toEqual([
-    {
-      label: "Driveline",
-      detail:
-        "no final-drive ratio — add it to the car in Settings if you know it (optional).",
-    },
-  ]);
-});
-
-test("the car references name the engine and its firing order, as the PDF does", async () => {
-  const sourceChecks: SourceChecks = [
-    { source: "engine", status: "ruled_out", reason: "no_matching_order" },
-  ];
-  const engine: Partial<HistoryInsightsPayload["diagnosis"]["conditions"]> = {
-    fuel_type: "ICE",
-    engine_profile: { layout: "inline", cylinders: 6 },
-    engine_orders: [
-      { code: "E1", roles: ["rotating"] },
-      { code: "E3", roles: ["firing"] },
-    ],
-  };
-  const engineLine = (lang: Lang) =>
-    checkedInsights(
-      "no_fault",
-      sourceChecks,
-      lang,
-      engine,
-    ).checks.references.find(
-      (line) => line.label === (lang === "en" ? "Engine" : "Motor"),
-    );
-  expect(engineLine("en")).toEqual({
-    label: "Engine",
-    detail: "Inline-6, fires at E3",
-  });
-  await setLanguage("nl");
-  try {
-    expect(engineLine("nl")).toEqual({
-      label: "Motor",
-      detail: "6-in-lijn, ontsteking op E3",
-    });
-  } finally {
-    await setLanguage("en");
-  }
-});
-
-test("an EV run names its motor, calls the engine not applicable and skips gearbox rows", async () => {
+test("an EV motor fault is named for the motor, not the driveline", () => {
   const sourceChecks: SourceChecks = [
     { source: "wheel/tire", status: "ruled_out", reason: "no_matching_order" },
     { source: "driveline", status: "ruled_out", reason: "no_matching_order" },
     { source: "engine", status: "not_applicable", reason: "electric_car" },
   ];
-  const ev = { fuel_type: "EV", final_drive_ratio: 9.05 } as const;
-  const insights = checkedInsights("no_fault", sourceChecks, "en", ev);
-  expect(insights.checks.checked[1]).toEqual({
-    label: "Electric motor",
-    detail: "no vibration found at once or twice per motor revolution",
-  });
-  expect(insights.checks.notChecked).toEqual([]);
-  expect(insights.checks.notApplicable).toEqual([
-    {
-      label: "Combustion engine",
-      detail: "an electric car has no combustion engine",
-    },
-  ]);
-  expect(insights.checks.references.map((line) => line.label)).toEqual([
-    "Powertrain",
-    "Tire size",
-    "Reduction ratio (final drive)",
-  ]);
-  expect(insights.checks.references[0].detail).toContain(
-    "electrical and gear-mesh orders are not analyzed",
+  const motor = checkedInsights(
+    "fault",
+    sourceChecks,
+    "en",
+    { fuel_type: "EV", final_drive_ratio: 9.05 },
+    { source: "driveline", order_code: "P1" },
   );
-  // An EV motor fault is named for the motor, not the driveline.
-  const motor = checkedInsights("fault", sourceChecks, "en", ev, {
-    source: "driveline",
-    order_code: "P1",
-  });
   expect(motor.primary?.source).toBe("Electric motor");
-
-  await setLanguage("nl");
-  try {
-    const dutch = checkedInsights("no_fault", sourceChecks, "nl", ev);
-    expect(dutch.checks.checked[1].label).toBe("Elektromotor");
-    expect(dutch.checks.notApplicable[0].label).toBe("Verbrandingsmotor");
-  } finally {
-    await setLanguage("en");
-  }
 });
 
 /** A driveline (P1) diagnosis in real catalog text, for a car with `conditions`. */
@@ -755,41 +538,7 @@ function drivelineInsights(
   );
 }
 
-test("the drive layout reference names what turns at the driveline order", () => {
-  const fwd = drivelineInsights(
-    "no_fault",
-    {},
-    {
-      drive_layout: "FWD",
-      final_drive_axle: "front",
-      propshaft: false,
-    },
-  );
-  expect(fwd.checks.checked).toEqual([
-    { label: "Driveline", detail: "no driveline-order vibration found" },
-  ]);
-  expect(fwd.checks.references[1]).toEqual({
-    label: "Drive layout",
-    detail:
-      "front-wheel drive: the gearbox output shaft turns at the driveline order",
-  });
-  const layout = (
-    conditions: Partial<HistoryInsightsPayload["diagnosis"]["conditions"]>,
-  ) => drivelineInsights("fault", {}, conditions).checks.references[1].detail;
-  expect(
-    layout({ drive_layout: "AWD", final_drive_axle: "rear", propshaft: true }),
-  ).toBe(
-    "all-wheel drive: a propshaft to the rear axle and a drive to the front differential",
-  );
-  expect(
-    layout({ drive_layout: "RWD", final_drive_axle: "rear", propshaft: true }),
-  ).toBe("rear-wheel drive: propshaft to the rear axle");
-  expect(layout({})).toBe(
-    "not provided; driveline advice assumes a propshaft to the rear axle",
-  );
-});
-
-test("an engine order on the propshaft's rhythm without measured RPM names both", () => {
+test("an engine order on the propshaft's rhythm without measured RPM names both causes", () => {
   const insights = drivelineInsights(
     "fault",
     {
@@ -810,132 +559,6 @@ test("an engine order on the propshaft's rhythm without measured RPM names both"
   );
   expect(insights.primary?.source).toBe("Engine or driveline");
   expect(insights.primary?.signature.startsWith("E3 / P2")).toBe(true);
-  expect(JSON.stringify(insights.checks)).toContain(
-    "without measured RPM, the engine's order turns at this rhythm in top gear",
-  );
-});
-
-test("a plug-in hybrid's engine check is hedged without OBD and untested while it was off", () => {
-  const phev = checkedInsights(
-    "no_fault",
-    [
-      {
-        source: "wheel/tire",
-        status: "ruled_out",
-        reason: "no_matching_order",
-      },
-      {
-        source: "engine",
-        status: "ruled_out_estimated",
-        reason: "engine_may_be_off",
-      },
-    ],
-    "en",
-    { fuel_type: "PHEV", rpm_source: "estimated_top_gear" },
-  );
-  expect(phev.checks.checked[1].detail).toContain(
-    "a plug-in hybrid's engine may have been off",
-  );
-  expect(phev.checks.references[0].detail).toContain(
-    "without OBD-II RPM the engine check is not conclusive",
-  );
-  const off = checkedInsights(
-    "no_fault",
-    [
-      {
-        source: "engine",
-        status: "not_testable",
-        reason: "engine_not_running",
-      },
-    ],
-    "en",
-    { fuel_type: "PHEV", rpm_source: "measured" },
-  );
-  expect(off.checks.notChecked[0].detail).toContain(
-    "the engine was off for most of the drive",
-  );
-  expect(off.checks.references[0].detail).toContain(
-    "checked only while OBD-II RPM showed it running",
-  );
-});
-
-test("brake checks say when the drive did not brake and what came only while braking", () => {
-  const noBraking = checkedInsights("no_fault", [
-    { source: "wheel/tire", status: "ruled_out", reason: "no_matching_order" },
-    { source: "brakes", status: "not_testable", reason: "no_braking" },
-  ]);
-  expect(noBraking.checks.notChecked).toEqual([
-    {
-      label: "Brakes",
-      detail:
-        "brake judder shows only while braking, and this drive did not brake firmly (coasting does not count) — do the guided test's firm stops, or brake firmly from about 100 km/h a few times during the drive.",
-    },
-  ]);
-  const judder = checkedInsights("fault", [
-    { source: "wheel/tire", status: "ruled_out", reason: "only_while_braking" },
-    { source: "brakes", status: "candidate", reason: null },
-  ]);
-  expect(judder.checks.checked[0]).toEqual({
-    label: "Wheel / Tire",
-    detail:
-      "ruled out: the vibration at the wheel's rhythm came only while braking (the brakes, not a wheel or tire)",
-  });
-});
-
-test("the brake tips name the speed to brake from in the display unit", () => {
-  const wheels = {
-    source: "wheel/tire",
-    status: "ruled_out",
-    reason: "no_matching_order",
-  } as const;
-  const noBraking = checkedInsights(
-    "no_fault",
-    [
-      wheels,
-      { source: "brakes", status: "not_testable", reason: "no_braking" },
-    ],
-    "en",
-    {},
-    {},
-    "mps",
-  );
-  expect(noBraking.checks.notChecked[0].detail).toContain(
-    "brake firmly from about 28 m/s a few times",
-  );
-  // An EV may have stopped on regeneration alone: its brakes are checked only
-  // with a hedge, and the tip asks for firm stops on the brake pedal.
-  const ev = checkedInsights(
-    "no_fault",
-    [
-      wheels,
-      {
-        source: "brakes",
-        status: "ruled_out_estimated",
-        reason: "regen_braking",
-      },
-    ],
-    "nl",
-    { fuel_type: "EV" },
-    {},
-    "mps",
-  );
-  expect(ev.checks.checked[1].detail).toContain(
-    "doe de stap stevig afremmen van de begeleide test met regeneratie op het laagste niveau",
-  );
-  expect(ev.checks.checked[1].detail).toContain(
-    "harder dan regeneratie alleen, vanaf ongeveer 28 m/s.",
-  );
-});
-
-test("a no-fault run with only a faint residual rules it out as faint, not as a candidate", () => {
-  const insights = checkedInsights("no_fault", [
-    { source: "wheel/tire", status: "ruled_out", reason: "faint_only" },
-    { source: "driveline", status: "ruled_out", reason: "no_matching_order" },
-  ]);
-  expect(insights.checks.checked[0]).toEqual({
-    label: "Wheel / Tire",
-    detail: "ruled out: found only faintly, at a level a healthy car also has",
-  });
 });
 
 test("shows every History speed in the m/s setting", () => {

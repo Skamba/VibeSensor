@@ -60,7 +60,7 @@ The UI's backend contracts are generated TypeScript, committed to the repo:
 - `src/generated/http_api_contracts.ts` (from the FastAPI OpenAPI schema)
 - `src/contracts/ws_payload_types.ts` (from the `LiveWsPayload` JSON Schema)
 - `src/constants.ts` (from backend-owned shared constants)
-- `tests/generated/car_diagram_layouts.ts` (the History car diagrams the UI tests mock, laid out by `vibesensor.report.car_diagram`)
+- `tests/generated/history_fixtures.ts` (the History car diagrams and workshop checks the UI tests mock, built by `vibesensor.report`)
 
 `make sync-contracts` (repo root) is the only regeneration entrypoint. It
 exports the OpenAPI/JSON Schema documents, renders their schemas as
