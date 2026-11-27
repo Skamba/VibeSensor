@@ -6,7 +6,7 @@ import re
 import socket
 import time
 
-from vibesensor.speed.obd.common import bluetooth_mac_address
+from vibesensor.domain.sensor import normalize_sensor_id
 
 __all__ = [
     "Elm327Session",
@@ -178,3 +178,9 @@ class Elm327Session:
             chunks.append(chunk)
             if b">" in chunk:
                 return b"".join(chunks)
+
+
+def bluetooth_mac_address(value: str) -> str:
+    """Return *value* as an upper-case colon-separated Bluetooth MAC string."""
+    normalized = normalize_sensor_id(value)
+    return ":".join(normalized[index : index + 2].upper() for index in range(0, len(normalized), 2))

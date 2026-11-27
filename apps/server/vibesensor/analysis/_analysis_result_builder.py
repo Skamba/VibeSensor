@@ -8,7 +8,6 @@ from vibesensor.analysis._analysis_models import (
 )
 from vibesensor.analysis._analysis_result import AnalysisResult
 from vibesensor.analysis.felt_ranking import rank_by_felt
-from vibesensor.analysis.metadata_projection import metadata_analysis_settings_items
 from vibesensor.analysis.peaks.table import (
     annotate_peak_rows_with_order_labels,
     top_peaks_table_rows,
@@ -16,17 +15,15 @@ from vibesensor.analysis.peaks.table import (
 from vibesensor.analysis.run_analysis_projection import build_domain_driving_segments
 from vibesensor.analysis.run_data_preparation import build_phase_summary
 from vibesensor.analysis.speed_profile_helpers import speed_stats
-from vibesensor.domain.diagnostic_case import DiagnosticCase
+from vibesensor.domain.diagnostic_case import DiagnosticCase, Symptom
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.run_capture import RunCapture, RunSetup
 from vibesensor.domain.sensor import Sensor
 from vibesensor.domain.speed_source import SpeedSource
 from vibesensor.domain.test_run import TestRun
 from vibesensor.recording.run_capture_codec import configuration_snapshot_from_run_metadata
-from vibesensor.recording.run_projection import (
-    car_from_run_metadata,
-    symptom_from_run_metadata,
-)
+from vibesensor.recording.run_projection import car_from_run_metadata
+from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_items
 
 __all__ = ["AnalysisResult", "build_analysis_result", "_final_top_causes"]
 
@@ -79,7 +76,7 @@ def build_analysis_result(
                 speed_source=SpeedSource(),
                 configuration_snapshot=configuration_snapshot_from_run_metadata(context.context),
             ),
-            analysis_settings=metadata_analysis_settings_items(context.context),
+            analysis_settings=analysis_settings_snapshot_items(context.context.analysis_settings),
             sample_count=len(context.samples),
             duration_s=context.prepared.duration_s,
         ),
@@ -95,7 +92,7 @@ def build_analysis_result(
     )
     diagnostic_case = DiagnosticCase.start(
         car=car_from_run_metadata(context.context),
-        symptoms=(symptom_from_run_metadata(context.context),),
+        symptoms=(context.context.symptom or Symptom.unspecified(),),
     ).add_run(test_run)
     return AnalysisResult(
         file_name=context.file_name,

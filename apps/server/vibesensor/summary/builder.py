@@ -42,7 +42,7 @@ from vibesensor.summary.data_quality_payload import (
     build_data_quality_dict,
 )
 from vibesensor.summary.diagnosis_contracts import DiagnosisPayload
-from vibesensor.summary.findings_payload import serialize_findings
+from vibesensor.summary.finding_fields import finding_payload_from_domain
 from vibesensor.summary.location_intensity_payload import (
     serialize_location_intensity_rows,
 )
@@ -286,8 +286,8 @@ def build_summary_payload(context: AnalysisSummaryBuildContext) -> AnalysisSumma
         "speed_breakdown_skipped_reason": _json_object_or_none(
             context.speed_breakdown_skipped_reason
         ),
-        "findings": serialize_findings(context.findings),
-        "top_causes": serialize_findings(context.top_causes),
+        "findings": [finding_payload_from_domain(finding) for finding in context.findings],
+        "top_causes": [finding_payload_from_domain(finding) for finding in context.top_causes],
         "most_likely_origin": serialize_origin_summary(context.most_likely_origin),
         "diagnosis": context.diagnosis,
         "phase_timeline": phase_timeline_payload,

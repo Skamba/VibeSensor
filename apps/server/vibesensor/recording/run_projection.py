@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from vibesensor.domain.car import Car
-from vibesensor.domain.diagnostic_case import Symptom
 from vibesensor.recording.run_schema import RunMetadata
 
 __all__ = [
     "car_from_run_metadata",
-    "symptom_from_run_metadata",
 ]
 
 
@@ -26,9 +24,3 @@ def car_from_run_metadata(metadata: RunMetadata) -> Car | None:
         variant=run_car.variant if run_car is not None else None,
         order_reference_spec=order_reference_spec,
     )
-
-
-def symptom_from_run_metadata(metadata: RunMetadata) -> Symptom:
-    """Build case symptom context from canonical run metadata."""
-
-    return metadata.symptom if metadata.symptom is not None else Symptom.unspecified()
