@@ -22,11 +22,11 @@ def _active_car_snapshot() -> CarSnapshot:
 
 
 def _run_context(mutable_fake_settings):
-    from vibesensor.recording.run_context import build_run_context_snapshot
+    from vibesensor.domain.run_context import RunContextSnapshot
 
-    return build_run_context_snapshot(
-        analysis_settings_snapshot=mutable_fake_settings.analysis_settings_snapshot(),
-        active_car_snapshot=mutable_fake_settings.active_car_snapshot(),
+    return RunContextSnapshot(
+        analysis_settings=mutable_fake_settings.analysis_settings_snapshot(),
+        car=mutable_fake_settings.active_car_snapshot(),
     )
 
 

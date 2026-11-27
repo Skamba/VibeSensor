@@ -89,7 +89,7 @@ def _resolve_run_id(payload: Mapping[str, object], meta: Mapping[str, object]) -
     return "unknown"
 
 
-def _test_run_from_payload(payload: Mapping[str, object]) -> TestRun:
+def test_run_from_summary(payload: Mapping[str, object]) -> TestRun:
     metadata = payload.get("metadata")
     meta = metadata if isinstance(metadata, Mapping) else {}
     findings = _findings_from_payloads(payload.get("findings"))
@@ -159,16 +159,11 @@ def _test_run_from_payload(payload: Mapping[str, object]) -> TestRun:
     )
 
 
-def test_run_from_summary(summary: Mapping[str, object]) -> TestRun:
-    """Reconstruct a TestRun from an outward analysis-summary payload."""
-    return _test_run_from_payload(summary)
-
-
 def test_run_from_persisted_analysis(
     analysis: PersistedAnalysis,
 ) -> TestRun:
     """Reconstruct a TestRun from a storage-owned persisted-analysis payload."""
-    return _test_run_from_payload(analysis.payload)
+    return test_run_from_summary(analysis.payload)
 
 
 def _matches_finding(candidate: Finding, target: Finding) -> bool:

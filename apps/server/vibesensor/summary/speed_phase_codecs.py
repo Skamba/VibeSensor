@@ -45,7 +45,7 @@ def driving_phase_summary_from_mapping(payload: object) -> DrivingPhaseSummary:
     raw_pcts = payload.get("phase_pcts")
     if isinstance(raw_pcts, Mapping):
         for key, value in raw_pcts.items():
-            if isinstance(key, str) and (parsed_pct := _float_from(value)) is not None:
+            if isinstance(key, str) and (parsed_pct := optional_float(value)) is not None:
                 phase_pcts[key] = parsed_pct
 
     return DrivingPhaseSummary(
@@ -59,10 +59,6 @@ def driving_phase_summary_from_mapping(payload: object) -> DrivingPhaseSummary:
         idle_pct=phase_pcts.get("idle", 0.0),
         speed_unknown_pct=phase_pcts.get("speed_unknown", 0.0),
     )
-
-
-def _float_from(value: object) -> float | None:
-    return optional_float(value)
 
 
 def _int_from(value: object) -> int | None:

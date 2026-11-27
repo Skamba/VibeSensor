@@ -20,7 +20,6 @@ from vibesensor.recording.lifecycle_state import ActiveRunSnapshot, RunLifecycle
 from vibesensor.recording.persistence_writer import RunPersistenceWriter
 from vibesensor.recording.raw_capture import RawCaptureLossStats
 from vibesensor.recording.raw_capture_writer import RunRawCaptureWriter
-from vibesensor.recording.run_context import build_run_context_snapshot
 from vibesensor.recording.run_schema import (
     GuidedPhaseName,
     RunGuidedPhase,
@@ -96,9 +95,9 @@ class RunRecordingSessionService:
             if self._settings_reader is not None
             else None
         )
-        return build_run_context_snapshot(
-            analysis_settings_snapshot=self._analysis_settings_snapshot(),
-            active_car_snapshot=active_car_snapshot,
+        return RunContextSnapshot(
+            analysis_settings=self._analysis_settings_snapshot(),
+            car=active_car_snapshot,
         )
 
     def run_context_snapshot(self, run_id: str | None = None) -> RunContextSnapshot:

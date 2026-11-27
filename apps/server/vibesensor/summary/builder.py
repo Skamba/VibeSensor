@@ -27,7 +27,6 @@ from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.summary.contracts import (
     AnalysisSummary,
     PayloadObject,
-    PayloadValue,
 )
 from vibesensor.summary.contracts import (
     PhaseInfoResponse as PhaseInfoPayload,
@@ -163,16 +162,8 @@ def build_analysis_summary(
     )
 
 
-def _json_object(value: JsonObject) -> PayloadObject:
-    return payload_object_from_json(value)
-
-
 def _json_object_or_none(value: JsonObject | None) -> PayloadObject | None:
-    return None if value is None else _json_object(value)
-
-
-def _json_value(value: JsonValue | None) -> PayloadValue:
-    return payload_value_from_json(value)
+    return None if value is None else payload_object_from_json(value)
 
 
 def _json_str(value: JsonValue | None) -> str | None:
@@ -220,7 +211,7 @@ def serialize_origin_summary(
             "suspected_source": "unknown",
             "dominance_ratio": None,
             "weak_spatial_separation": True,
-            "explanation": _json_value(i18n_ref("ORIGIN_NO_RANKED_FINDING_AVAILABLE")),
+            "explanation": payload_value_from_json(i18n_ref("ORIGIN_NO_RANKED_FINDING_AVAILABLE")),
         }
 
     location = origin.summary_location
@@ -238,7 +229,7 @@ def serialize_origin_summary(
         "weak_spatial_separation": weak,
         "speed_band": speed_band or None,
         "dominant_phase": dominant_phase or None,
-        "explanation": _json_value(
+        "explanation": payload_value_from_json(
             build_origin_explanation(
                 source=source,
                 speed_band=speed_band,
@@ -286,7 +277,7 @@ def build_summary_payload(context: AnalysisSummaryBuildContext) -> AnalysisSumma
         "incomplete_for_order_analysis": bool(
             context.metadata.get("incomplete_for_order_analysis")
         ),
-        "metadata": _json_object(context.metadata),
+        "metadata": payload_object_from_json(context.metadata),
         "warnings": [],
         "speed_breakdown": serialize_speed_breakdown(context.speed_breakdown),
         "phase_speed_breakdown": serialize_phase_speed_breakdown(context.phase_speed_breakdown),

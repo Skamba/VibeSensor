@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
-from vibesensor.domain.run_context import RunContextSnapshot
 from vibesensor.recording.run_context import (
     add_current_context_warnings,
-    build_run_context_snapshot,
     order_reference_context_complete,
 )
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
@@ -18,19 +15,6 @@ from vibesensor.summary.run_context_warning import (
     WARNING_CODE_REFERENCE_CONTEXT_INCOMPLETE,
     RunContextWarning,
 )
-
-
-class TestBuildRunContextSnapshot:
-    def test_returns_typed_run_context_snapshot(self) -> None:
-        settings = AnalysisSettingsSnapshot(tire_width_mm=255.0, rim_in=19.0)
-        car = CarSnapshot(car_id="car-1", name="Primary", car_type="sedan")
-
-        snapshot = build_run_context_snapshot(
-            analysis_settings_snapshot=settings,
-            active_car_snapshot=car,
-        )
-
-        assert snapshot == RunContextSnapshot(analysis_settings=settings, car=car)
 
 
 class TestOrderReferenceContextComplete:
@@ -152,13 +136,3 @@ class TestCurrentContextWarnings:
         )
 
         assert [warning.code for warning in warnings] == [WARNING_CODE_CAR_SETTINGS_CHANGED]
-
-
-def test_build_run_context_snapshot_keeps_missing_car_optional() -> None:
-    snapshot = build_run_context_snapshot(
-        analysis_settings_snapshot=AnalysisSettingsSnapshot(tire_width_mm=205.0),
-        active_car_snapshot=None,
-    )
-
-    assert snapshot.analysis_settings == AnalysisSettingsSnapshot(tire_width_mm=205.0)
-    assert snapshot.car is None

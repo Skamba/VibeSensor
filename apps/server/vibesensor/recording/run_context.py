@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
-from vibesensor.domain.run_context import RunContextSnapshot
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.settings.order_reference_settings import (
     order_reference_mapping_from_spec,
@@ -16,18 +14,6 @@ from vibesensor.summary.run_context_warning import (
     RunContextWarningsInput,
     normalize_run_context_warnings,
 )
-
-
-def build_run_context_snapshot(
-    *,
-    analysis_settings_snapshot: AnalysisSettingsSnapshot,
-    active_car_snapshot: CarSnapshot | None,
-) -> RunContextSnapshot:
-    """Build the canonical typed run-context snapshot for the current run."""
-    return RunContextSnapshot(
-        analysis_settings=analysis_settings_snapshot,
-        car=active_car_snapshot,
-    )
 
 
 def order_reference_context_complete(metadata: RunMetadata) -> bool:

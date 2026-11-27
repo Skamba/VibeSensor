@@ -139,9 +139,6 @@ class OrderReferenceSpec:
         circumference_m = self.tire_setup.axle_tire_circumference_m(axle)
         return wheel_hz_from_speed_kmh(speed_kmh, circumference_m)
 
-    def wheel_hz_from_speed_mps(self, speed_mps: float) -> float | None:
-        return self.wheel_hz(speed_mps)
-
     def driveshaft_hz_from_wheel_hz(self, wheel_hz: float) -> float | None:
         if not math.isfinite(wheel_hz) or wheel_hz <= 0 or not self.supports_driveshaft_reference:
             return None
@@ -178,7 +175,7 @@ class OrderReferenceSpec:
         orders: OrderFrequencies = {}
         if speed_mps is None or not math.isfinite(speed_mps) or speed_mps <= 0:
             return orders
-        wheel_hz = self.wheel_hz_from_speed_mps(speed_mps)
+        wheel_hz = self.wheel_hz(speed_mps)
         if wheel_hz is None:
             return orders
         orders["wheel_hz"] = wheel_hz

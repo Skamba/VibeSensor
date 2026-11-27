@@ -73,7 +73,7 @@ def _project_persisted_history_analysis(
     return projected
 
 
-def _project_summary_analysis(analysis: Mapping[str, object]) -> JsonObject:
+def project_history_insights(analysis: Mapping[str, object]) -> JsonObject:
     projected = _project_analysis_mapping(
         analysis,
         project_projectable=lambda: project_analysis_summary(cast(JsonObject, dict(analysis)))[0],
@@ -144,11 +144,6 @@ def project_history_run_record(run: StoredHistoryRun) -> JsonObject:
         analysis=run.analysis,
         strip_internal_analysis=True,
     )
-
-
-def project_history_insights(analysis: Mapping[str, object]) -> JsonObject:
-    """Project persisted insights payloads for HTTP responses."""
-    return _project_summary_analysis(analysis)
 
 
 def _apply_projected_analysis_fallback_reasons(payload: JsonObject) -> None:
