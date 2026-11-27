@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from vibesensor.settings.speed_source_runtime import (
-    SpeedSourceRuntimeApplier,
     SpeedSourceSettingsService,
 )
 from vibesensor.speed.speed_source_config import (
@@ -63,7 +62,7 @@ class _FakeSpeedSourceStore:
         return self.persist_speed_source(self.preview_speed_source_update(data)).to_dict()
 
 
-def test_runtime_applier_pushes_current_speed_source_to_monitor() -> None:
+def test_sync_all_pushes_current_speed_source_to_monitor() -> None:
     store = _FakeSpeedSourceStore()
     monitor = _FakeSpeedSourceSync()
     store.update_speed_source(
@@ -74,7 +73,7 @@ def test_runtime_applier_pushes_current_speed_source_to_monitor() -> None:
         }
     )
 
-    SpeedSourceRuntimeApplier(speed_control=monitor).apply(store.speed_source_config())
+    SpeedSourceSettingsService(settings_store=store, speed_control=monitor).sync_all()
 
     assert monitor.calls == [
         {
@@ -88,7 +87,7 @@ def test_runtime_applier_pushes_current_speed_source_to_monitor() -> None:
     ]
 
 
-def test_runtime_applier_keeps_live_source_manual_fallback_and_obd_device() -> None:
+def test_sync_all_keeps_live_source_manual_fallback_and_obd_device() -> None:
     store = _FakeSpeedSourceStore()
     monitor = _FakeSpeedSourceSync()
     store.update_speed_source(
@@ -101,7 +100,7 @@ def test_runtime_applier_keeps_live_source_manual_fallback_and_obd_device() -> N
         }
     )
 
-    SpeedSourceRuntimeApplier(speed_control=monitor).apply(store.speed_source_config())
+    SpeedSourceSettingsService(settings_store=store, speed_control=monitor).sync_all()
 
     assert monitor.calls == [
         {
@@ -120,7 +119,7 @@ def test_speed_source_service_updates_store_and_runtime() -> None:
     monitor = _FakeSpeedSourceSync()
     service = SpeedSourceSettingsService(
         settings_store=store,
-        runtime_applier=SpeedSourceRuntimeApplier(speed_control=monitor),
+        speed_control=monitor,
     )
 
     result = service.update_speed_source({"speedSource": "manual", "manualSpeedKph": 42})

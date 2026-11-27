@@ -9,7 +9,6 @@ from vibesensor.settings.car_settings import CarSettingsService
 from vibesensor.settings.sensor_settings import SensorSettingsService
 from vibesensor.settings.settings_persistence import SettingsPersistenceCoordinator
 from vibesensor.settings.speed_source_runtime import (
-    SpeedSourceRuntimeApplier,
     SpeedSourceSettingsService,
 )
 from vibesensor.settings.speed_source_settings import PersistedSpeedSourceSettingsService
@@ -50,6 +49,6 @@ def build_settings_services(
         ui_preferences=UiPreferencesService(coordinator),
         speed_source_service=SpeedSourceSettingsService(
             settings_store=speed_source_settings,
-            runtime_applier=SpeedSourceRuntimeApplier(speed_control=speed_control),
+            speed_control=speed_control,
         ),
     )
