@@ -29,9 +29,7 @@ def _build_manager(db_path: Path) -> tuple[ClientMetadataManager, dict[str, Clie
     manager = ClientMetadataManager(
         lock=RLock(),
         get_or_create=_get_or_create,
-        list_client_names=db.list_client_names,
-        persist_client_name=db.upsert_client_name,
-        delete_client_name=db.delete_client_name,
+        db=db,
     )
     return manager, records
 

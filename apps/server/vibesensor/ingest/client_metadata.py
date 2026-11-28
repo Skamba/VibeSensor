@@ -11,14 +11,12 @@ from typing import TYPE_CHECKING
 from vibesensor.domain.sensor import normalize_sensor_id
 
 if TYPE_CHECKING:
+    from vibesensor.history.history_db import HistoryDB
     from vibesensor.ingest.registry import ClientRecord
 
 LOGGER = logging.getLogger(__name__)
 
 GetOrCreateRecord = Callable[[str], "ClientRecord"]
-ListClientNames = Callable[[], dict[str, str]]
-PersistClientName = Callable[[str, str], None]
-DeleteClientName = Callable[[str], bool | None]
 
 __all__ = ["ClientMetadataManager", "sanitize_client_name"]
 
@@ -45,23 +43,19 @@ class ClientMetadataManager:
         *,
         lock: RLock,
         get_or_create: GetOrCreateRecord,
-        list_client_names: ListClientNames | None = None,
-        persist_client_name: PersistClientName | None = None,
-        delete_client_name: DeleteClientName | None = None,
+        db: HistoryDB | None = None,
     ) -> None:
         self._lock = lock
         self._get_or_create = get_or_create
-        self._list_client_names = list_client_names
-        self._persist_client_name = persist_client_name
-        self._delete_client_name = delete_client_name
+        self._db = db
         self._user_names: dict[str, str] = {}
         self._load_persisted_names()
 
     def _load_persisted_names(self) -> None:
-        if self._list_client_names is None:
+        if self._db is None:
             return
         try:
-            rows = self._list_client_names()
+            rows = self._db.list_client_names()
         except (sqlite3.Error, OSError) as exc:
             LOGGER.warning("Could not load persisted client names from DB: %s", exc)
             return
@@ -73,18 +67,18 @@ class ClientMetadataManager:
                     self._user_names[client_id] = clean
 
     def _persist_name(self, client_id: str, name: str) -> None:
-        if self._persist_client_name is None:
+        if self._db is None:
             return
         try:
-            self._persist_client_name(client_id, name)
+            self._db.upsert_client_name(client_id, name)
         except (sqlite3.Error, OSError):
             LOGGER.warning("Failed to persist client name to DB", exc_info=True)
 
     def _delete_persisted_name(self, client_id: str) -> None:
-        if self._delete_client_name is None:
+        if self._db is None:
             return
         try:
-            self._delete_client_name(client_id)
+            self._db.delete_client_name(client_id)
         except (sqlite3.Error, OSError):
             LOGGER.warning("Failed to delete client name from DB", exc_info=True)
 

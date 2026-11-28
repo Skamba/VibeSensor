@@ -717,9 +717,7 @@ class ClientRegistry:
         self._metadata = ClientMetadataManager(
             lock=self._lock,
             get_or_create=self._get_or_create,
-            list_client_names=db.list_client_names if db is not None else None,
-            persist_client_name=db.upsert_client_name if db is not None else None,
-            delete_client_name=db.delete_client_name if db is not None else None,
+            db=db,
         )
 
     @staticmethod
