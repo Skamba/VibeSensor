@@ -142,6 +142,7 @@ function insights(runId: string, lang: string): HistoryInsightsPayload {
     sensor_intensity_by_location: [
       makeLocationIntensityRow({
         location: "Front Left Wheel",
+        location_code: "front_left_wheel",
         p50_intensity_db: 10,
         p95_intensity_db: 24,
         max_intensity_db: 30,

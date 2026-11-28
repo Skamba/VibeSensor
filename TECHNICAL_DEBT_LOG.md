@@ -41,6 +41,13 @@ ui-typecheck` and `make ui-test`.
 - Verified: a new endpoint test checks the codes, including that the stored
   analysis has none. The analysis summaries of the ten synthetic runs are
   byte-identical, and `make ci` passed (4070 backend tests, 282 UI tests).
+- Follow-up: GitHub's UI smoke job (`npm run test:smoke`, not part of
+  `make ci`) failed on two History journeys. Their mocked insights rows had
+  no `location_code`, so the heatmap no longer placed them. The mocks, and the
+  shared `makeLocationIntensityRow` default, now carry the code the server
+  sends. The smoke suite passes locally apart from the phone dashboard
+  journey, which waits for video playback the container's browser lacks. It
+  fails the same way without this change and passes on GitHub.
 
 ### Two consecutive reviews with nothing substantial left
 

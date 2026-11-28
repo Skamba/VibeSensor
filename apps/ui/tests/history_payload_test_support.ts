@@ -47,6 +47,7 @@ export function makeLocationIntensityRow(
   return {
     dropped_frames_delta: 0,
     location: "Front Right Wheel",
+    location_code: "front_right_wheel",
     max_intensity_db: 32,
     mean_intensity_db: 16,
     p50_intensity_db: 8,

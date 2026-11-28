@@ -393,6 +393,7 @@ test("critical journey: History run expands into dB diagnosis", async ({
         sensor_intensity_by_location: [
           makeLocationIntensityRow({
             location: "Front Left Wheel",
+            location_code: "front_left_wheel",
             p50_intensity_db: 10,
             p95_intensity_db: 20,
             max_intensity_db: 30,
