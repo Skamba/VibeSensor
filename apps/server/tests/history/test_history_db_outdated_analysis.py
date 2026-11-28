@@ -8,11 +8,11 @@ from pathlib import Path
 
 from test_support.analysis import run_analysis
 from test_support.history_db_lifecycle import create_recording_run
+from test_support.persisted_analysis import make_persisted_analysis
 from test_support.report_helpers import report_sample
 
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.summary.persisted_analysis import PersistedAnalysis
 
 _OLD_RUN = "legacy-run"
 _CURRENT_RUN = "current-run"
@@ -28,7 +28,7 @@ def _store_complete_run(db: HistoryDB, run_id: str) -> None:
         ],
         language="en",
     )
-    db.store_analysis(run_id, PersistedAnalysis.from_json_object(summary))
+    db.store_analysis(run_id, make_persisted_analysis(dict(summary)))
 
 
 def _write_db_with_outdated_run(tmp_path: Path) -> Path:

@@ -1,4 +1,4 @@
-"""Pure readiness interpretation over observation and rolling state."""
+"""Capture readiness: the tracker that keeps rolling state, and the pure evaluation."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from vibesensor.recording.capture_readiness_observation import (
     CaptureReadinessSensorObservation,
 )
 from vibesensor.recording.capture_readiness_state import (
+    CaptureReadinessState,
     CaptureReadinessStateSnapshot,
     IntegrityState,
     SpeedObservation,
@@ -29,9 +30,24 @@ from vibesensor.recording.capture_readiness_state import (
 )
 from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 
-__all__ = ["evaluate_capture_readiness"]
+__all__ = ["CaptureReadinessTracker", "evaluate_capture_readiness"]
 
 type CaptureReadinessCheckTuple = tuple[CaptureReadinessCheck, ...]
+
+
+class CaptureReadinessTracker:
+    """Accumulate readiness state across observations and evaluate each one."""
+
+    def __init__(self) -> None:
+        self._policy = CaptureReadinessPolicy()
+        self._state = CaptureReadinessState(self._policy)
+
+    def evaluate(self, observation: CaptureReadinessObservation) -> CaptureReadiness:
+        return evaluate_capture_readiness(
+            policy=self._policy,
+            observation=observation,
+            state=self._state.observe(observation),
+        )
 
 
 def evaluate_capture_readiness(

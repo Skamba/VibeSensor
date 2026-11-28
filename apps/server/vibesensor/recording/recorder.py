@@ -17,7 +17,7 @@ from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.common.type_checks import NUMERIC_TYPES
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.recording.capture_readiness import CaptureReadinessTracker
+from vibesensor.recording.capture_readiness_evaluator import CaptureReadinessTracker
 from vibesensor.recording.capture_readiness_observation import observe_capture_readiness
 from vibesensor.recording.finalize_stages import ActiveRunFinalizeResult, finalize_active_run
 from vibesensor.recording.lifecycle_state import (

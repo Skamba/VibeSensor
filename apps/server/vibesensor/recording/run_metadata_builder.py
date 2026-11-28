@@ -122,7 +122,6 @@ def build_run_metadata(
         raw_capture_manifest,
         fallback_sample_rate_hz=configured_raw_sample_rate_hz,
     )
-    incomplete = raw_sample_rate_hz is None
     run_car_metadata = _run_car_metadata_for_run(
         active_car_snapshot=active_car_snapshot,
         firmware_version=firmware_version,
@@ -138,7 +137,6 @@ def build_run_metadata(
         feature_interval_s=feature_interval_s,
         fft_window_size_samples=(fft_window_size_samples if fft_window_size_samples > 0 else None),
         accel_scale_g_per_lsb=accel_scale_g_per_lsb,
-        incomplete_for_order_analysis=incomplete,
         recorded_utc_offset_seconds=utc_offset_seconds_in(
             ui_preferences.time_zone if ui_preferences is not None else None,
             start_time_utc,

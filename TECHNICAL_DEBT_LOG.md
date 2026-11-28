@@ -22,6 +22,24 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Readiness tracker module, a test-only constructor and a dead argument
+
+- `recording/capture_readiness.py` held only `CaptureReadinessTracker`, a
+  two-method class that feeds observations to `CaptureReadinessState` and
+  calls `evaluate_capture_readiness`. It moved into
+  `recording/capture_readiness_evaluator.py` next to that function, and its
+  `policy` parameter, which no caller passed, is gone. `docs/run_lifecycle.md`
+  points at the new location.
+- `PersistedAnalysis.from_json_object` had no production caller. The test
+  helper `make_persisted_analysis` now builds the object, and the one test that
+  called the classmethod uses the helper.
+- `build_run_metadata` passed `incomplete_for_order_analysis=raw_sample_rate_hz
+  is None` to `create_run_metadata` and then overwrote the field with
+  `not order_reference_context_complete(metadata)`, which already requires a
+  sample rate. The first value is no longer computed; stored metadata is
+  unchanged.
+- Verified: `make ci` passed.
+
 ### Recorder status built where it is read
 
 - `build_run_recorder_status` in `recording/status_reporting.py` took 15

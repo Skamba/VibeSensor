@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from copy import deepcopy
 from dataclasses import dataclass
 from typing import cast
 
@@ -33,14 +32,6 @@ class PersistedAnalysis(Mapping[str, object]):
 
     def __len__(self) -> int:
         return len(self.payload)
-
-    @classmethod
-    def from_json_object(cls, payload: Mapping[str, object]) -> PersistedAnalysis:
-        """Create a persisted-analysis value object from an in-memory JSON mapping."""
-
-        return cls(
-            payload=deepcopy(cast(AnalysisSummary, dict(payload))),
-        )
 
     @property
     def language(self) -> str:

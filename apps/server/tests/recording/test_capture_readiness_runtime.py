@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from vibesensor.domain.car import CarSnapshot
-from vibesensor.recording.capture_readiness import CaptureReadinessTracker
+from vibesensor.recording.capture_readiness_evaluator import CaptureReadinessTracker
 from vibesensor.recording.capture_readiness_observation import observe_capture_readiness
 from vibesensor.settings.services import build_settings_services
 
