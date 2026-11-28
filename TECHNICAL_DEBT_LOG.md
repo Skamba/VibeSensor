@@ -18,9 +18,23 @@ ui-typecheck` and `make ui-test`.
   would not remove the cycle.
 - Decisions for the owner, not taken here: speed bands stored as text;
   heatmap location matching (the UI's fuzzy `heatmapLocationKey` versus the
-  server's `location_code_for_label`); three possibly unused i18n keys.
+  server's `location_code_for_label`); three possibly unused i18n keys;
+  whether `scipy` and `websockets` move from the runtime dependencies to an
+  optional extra. Only the simulator tools (`vibesensor-sim`,
+  `vibesensor-ws-smoke`) import them, and the Pi image does not run those, but
+  moving them changes what a plain install provides.
 
 ## 2026-11-28
+
+### Review: nothing further found
+
+- Two consecutive reviews after the worker-bug change found no substantial,
+  safely actionable item. They covered small modules with a single production
+  importer (all cohesive units: route groups, request models, analysis
+  stages), runtime dependencies (each one used; `scipy` and `websockets` are
+  listed under Open items), docs pointing at files removed today (none), and
+  the earlier scans for wrappers, chains, dead private names, Protocols and
+  test-only seams.
 
 ### Worker-bug recording inlined into the post-analysis worker
 
