@@ -37,18 +37,16 @@ def create_health_routes(
     @router.get("/api/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
         """Return the current runtime health snapshot for the server and sensor pipeline."""
-        return HealthResponse.model_validate(
-            await asyncio.to_thread(
-                build_system_health_snapshot,
-                loop_state,
-                health_state,
-                processor,
-                registry,
-                run_recorder,
-                ingest_diagnostics,
-                esp_flash_manager.bundled_firmware_version(),
-                power_monitor.snapshot(),
-            )
+        return await asyncio.to_thread(
+            build_system_health_snapshot,
+            loop_state,
+            health_state,
+            processor,
+            registry,
+            run_recorder,
+            ingest_diagnostics,
+            esp_flash_manager.bundled_firmware_version(),
+            power_monitor.snapshot(),
         )
 
     return router

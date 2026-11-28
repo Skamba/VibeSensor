@@ -613,46 +613,13 @@ export interface components {
             queue_overflow_drops: number;
             server_queue_drops: number;
             timing_min_lag_ms: number | null;
-            timing_state: "unknown" | "ok" | "timestamp_lag" | "rate_mismatch";
+            timing_state: components["schemas"]["SensorTimingState"];
         };
         HealthIngestResponse: {
             clients: components["schemas"]["HealthIngestClientResponse"][];
             raw_capture: components["schemas"]["HealthRawCaptureResponse"];
             udp: components["schemas"]["HealthUdpIngestResponse"];
             ws_publish: components["schemas"]["HealthWsPublishResponse"];
-        };
-        /** Response body for processing intake timing and throughput counters. */
-        HealthIntakeStatsResponse: {
-            last_compute_all_duration_s: number;
-            last_compute_duration_s: number;
-            last_ingest_duration_s: number;
-            total_compute_calls: number;
-            total_ingested_samples: number;
-        };
-        /** Response body for persistence health details. */
-        HealthPersistenceResponse: {
-            analysis_active_run_id?: string | null;
-            analysis_elapsed_s?: number | null;
-            analysis_in_progress: boolean;
-            analysis_queue_depth: number;
-            analysis_queue_max_depth: number;
-            analysis_queue_oldest_age_s?: number | null;
-            analysis_started_at?: number | null;
-            analyzing_oldest_age_s?: number | null;
-            analyzing_run_count: number;
-            last_completed_run_error?: string | null;
-            last_completed_run_id?: string | null;
-            samples_dropped: number;
-            samples_written: number;
-            write_error: string | null;
-        };
-        /** The Pi's supply voltage and SoC temperature (``vibesensor/power/monitor.py``). */
-        HealthPowerResponse: {
-            hottest_state_seen: "unknown" | "normal" | "warm" | "hot";
-            temperature_c: number | null;
-            temperature_state: "unknown" | "normal" | "warm" | "hot";
-            undervoltage_now: boolean | null;
-            undervoltage_seen: boolean;
         };
         HealthRawCaptureResponse: {
             dropped_chunks: number;
@@ -684,10 +651,10 @@ export interface components {
             degradation_reasons: string[];
             frame_size_mismatch_count: number;
             ingest: components["schemas"]["HealthIngestResponse"];
-            intake_stats: components["schemas"]["HealthIntakeStatsResponse"];
+            intake_stats: components["schemas"]["IntakeStatsPayload"];
             max_tick_duration_s: number;
-            persistence: components["schemas"]["HealthPersistenceResponse"];
-            power: components["schemas"]["HealthPowerResponse"];
+            persistence: components["schemas"]["RunRecorderHealthSnapshot"];
+            power: components["schemas"]["PowerSnapshot"];
             processing_failure_categories: {
                 [key: string]: number;
             };
@@ -997,6 +964,13 @@ export interface components {
             cmd_seq?: number | null;
             status: string;
         };
+        IntakeStatsPayload: {
+            last_compute_all_duration_s: number;
+            last_compute_duration_s: number;
+            last_ingest_duration_s: number;
+            total_compute_calls: number;
+            total_ingested_samples: number;
+        };
         JsonSchemaLeafObject: {
             [key: string]: components["schemas"]["JsonSchemaScalar"];
         };
@@ -1243,6 +1217,14 @@ export interface components {
         PlotDataResult: {
             peaks_table: components["schemas"]["PeakTableRow"][];
         };
+        /** The Pi's supply voltage and SoC temperature, as ``/api/health`` reports them. */
+        PowerSnapshot: {
+            hottest_state_seen: "unknown" | "normal" | "warm" | "hot";
+            temperature_c: number | null;
+            temperature_state: "unknown" | "normal" | "warm" | "hot";
+            undervoltage_now: boolean | null;
+            undervoltage_seen: boolean;
+        };
         /** Which order families the active car can test; informational, never blocks capture. */
         RecordingCaptureCapabilitiesResponse: {
             driveline: components["schemas"]["DrivelineCapability"];
@@ -1305,6 +1287,23 @@ export interface components {
         };
         ResolvedSpeedSource: "gps" | "obd2" | "manual" | "fallback_manual" | "none";
         RpmSourceValue: "measured" | "estimated_top_gear" | "none";
+        /** Health snapshot dict returned by ``RunRecorder.health_snapshot()``. */
+        RunRecorderHealthSnapshot: {
+            analysis_active_run_id: string | null;
+            analysis_elapsed_s: number | null;
+            analysis_in_progress: boolean;
+            analysis_queue_depth: number;
+            analysis_queue_max_depth: number;
+            analysis_queue_oldest_age_s: number | null;
+            analysis_started_at: number | null;
+            analyzing_oldest_age_s: number | null;
+            analyzing_run_count: number;
+            last_completed_run_error: string | null;
+            last_completed_run_id: string | null;
+            samples_dropped: number;
+            samples_written: number;
+            write_error: string | null;
+        };
         /** Typed HTTP contract for one run-suitability diagnostic check. */
         RunSuitabilityCheck: {
             check_key: string;
@@ -1324,6 +1323,7 @@ export interface components {
             location: string;
             windows: number;
         };
+        SensorTimingState: "unknown" | "ok" | "timestamp_lag" | "rate_mismatch";
         /** Response body confirming the new location assignment for a client. */
         SetClientLocationResponse: {
             id: string;

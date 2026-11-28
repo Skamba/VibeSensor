@@ -24,8 +24,9 @@ from vibesensor.web.health_state import RuntimeHealthState
 
 def _clean_data_loss() -> dict:
     return {
+        "tracked_clients": 0,
+        "affected_clients": 0,
         "frames_dropped": 0,
-        "buffer_overflow_drops": 0,
         "queue_overflow_drops": 0,
         "server_queue_drops": 0,
         "parse_errors": 0,
@@ -453,8 +454,8 @@ class TestBuildSystemHealthSnapshotSingleCondition:
     def test_old_data_loss_keeps_totals_but_not_the_warning(self) -> None:
         # The totals never reset; only loss in the recent window warns.
         totals = {
+            **_clean_data_loss(),
             "frames_dropped": 40,
-            "buffer_overflow_drops": 0,
             "queue_overflow_drops": 2,
             "server_queue_drops": 1,
             "parse_errors": 3,

@@ -3,129 +3,34 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Literal, TypedDict
+from typing import TYPE_CHECKING, Literal
 
-from vibesensor.common.root_side import RootSideState, inspect_root_side
-from vibesensor.domain.sensor_firmware import FirmwareStatus, firmware_status
+from vibesensor.common.root_side import inspect_root_side
+from vibesensor.domain.sensor_firmware import firmware_status
 from vibesensor.ingest.diagnostics import (
     ClientIngestRuntimeSnapshot,
     IngestDiagnosticsCollector,
     RawCaptureRuntimeSnapshot,
 )
-from vibesensor.ingest.registry import ClientRecord, ExpectedFrameLoss
-from vibesensor.ingest.sensor_timing import SensorTimingState
-from vibesensor.live.payload_types import IntakeStatsPayload
+from vibesensor.ingest.registry import ClientRecord
 from vibesensor.live.processing_loop import ProcessingHealth, ProcessingLoopState
 from vibesensor.power.monitor import PowerSnapshot
 from vibesensor.recording.status_reporting import RunRecorderHealthSnapshot
 from vibesensor.web.health_state import RuntimeHealthState
+from vibesensor.web.models.health import (
+    HealthDataLossResponse,
+    HealthIngestClientResponse,
+    HealthRecentDataLossResponse,
+    HealthResponse,
+    HealthSubsystemResponse,
+)
 
 if TYPE_CHECKING:
     from vibesensor.ingest.registry import ClientRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.recording.recorder import RunRecorder
 
-__all__ = ["HealthSnapshotData", "build_system_health_snapshot"]
-
-
-class UdpIngestHealthSnapshot(TypedDict):
-    queue_depth: int
-    queue_max_depth: int
-    enqueued_datagrams: int
-    dropped_datagrams: int
-    processed_datagrams: int
-    last_packet_queue_age_ms: float
-    max_packet_queue_age_ms: float
-    last_ack_latency_ms: float
-    max_ack_latency_ms: float
-
-
-class RawCaptureQueueHealthSnapshot(TypedDict):
-    queue_depth: int
-    queue_max_depth: int
-    dropped_chunks: int
-    write_error_chunks: int
-    pressure_state: Literal["ok", "warn", "degraded"]
-
-
-class WsPublishHealthSnapshot(TypedDict):
-    active_connections: int
-    total_publish_ticks: int
-    last_publish_duration_ms: float
-    max_publish_duration_ms: float
-
-
-class SubsystemHealthSnapshot(TypedDict):
-    status: Literal["ready", "degraded", "unhealthy"]
-    reason_codes: list[str]
-
-
-class IngestClientHealthSnapshot(TypedDict):
-    client_id: str
-    firmware_version: str
-    firmware_status: FirmwareStatus
-    advertised_sample_rate_hz: int
-    estimated_ingest_hz: float
-    processed_packets: int
-    processed_samples: int
-    late_packets: int
-    last_packet_queue_age_ms: float
-    last_ack_latency_ms: float
-    frames_dropped: int
-    expected_frames_dropped: int
-    last_expected_loss_reason: ExpectedFrameLoss | None
-    queue_overflow_drops: int
-    server_queue_drops: int
-    parse_errors: int
-    duplicates_received: int
-    timing_state: SensorTimingState
-    timing_min_lag_ms: float | None
-    effective_sample_rate_hz: float | None
-
-
-class RootSideHealthSnapshot(TypedDict):
-    state: RootSideState
-    installed_digest: str | None
-    expected_digest: str
-
-
-class IngestHealthSnapshot(TypedDict):
-    udp: UdpIngestHealthSnapshot
-    raw_capture: RawCaptureQueueHealthSnapshot
-    ws_publish: WsPublishHealthSnapshot
-    clients: list[IngestClientHealthSnapshot]
-
-
-class HealthSnapshotData(TypedDict):
-    """Typed snapshot returned by the health-snapshot builder."""
-
-    status: Literal["ok", "warn", "degraded"]
-    startup_state: str
-    startup_phase: str
-    startup_error: str | None
-    startup_warnings: list[str]
-    background_task_failures: dict[str, str]
-    db_corruption_detected: bool
-    processing_state: str
-    processing_failures: int
-    processing_failure_categories: dict[str, int]
-    processing_last_failure: str | None
-    sample_rate_mismatch_count: int
-    frame_size_mismatch_count: int
-    degradation_reasons: list[str]
-    subsystems: dict[str, SubsystemHealthSnapshot]
-    data_loss: dict[str, int]
-    recent_data_loss: dict[str, int]
-    persistence: RunRecorderHealthSnapshot
-    intake_stats: IntakeStatsPayload
-    ingest: IngestHealthSnapshot
-    root_side: RootSideHealthSnapshot
-    power: PowerSnapshot
-    tick_duration_s: float | None
-    max_tick_duration_s: float | None
-    tick_count: int
-    db_last_write_duration_s: float | None
-    db_max_write_duration_s: float | None
+__all__ = ["build_system_health_snapshot"]
 
 
 def build_system_health_snapshot(
@@ -137,7 +42,7 @@ def build_system_health_snapshot(
     ingest_diagnostics: IngestDiagnosticsCollector,
     bundled_firmware_version: str,
     power: PowerSnapshot,
-) -> HealthSnapshotData:
+) -> HealthResponse:
     """Build the app-level health snapshot from runtime collaborators.
 
     ``bundled_firmware_version`` is the sensor firmware this Pi flashes ("" when
@@ -156,10 +61,27 @@ def build_system_health_snapshot(
         return value if value is not None else 0.0
 
     failures = loop_state.processing_failure_count
-    data_loss = dict(registry.data_loss_snapshot())
-    data_loss["buffer_overflow_drops"] = int(processor.buffer_overflow_drops())
-    recent_data_loss = dict(registry.recent_data_loss_snapshot())
-    recent_data_loss["buffer_overflow_drops"] = int(processor.recent_buffer_overflow_drops())
+    loss = registry.data_loss_snapshot()
+    data_loss: HealthDataLossResponse = {
+        "tracked_clients": loss["tracked_clients"],
+        "affected_clients": loss["affected_clients"],
+        "frames_dropped": loss["frames_dropped"],
+        "buffer_overflow_drops": int(processor.buffer_overflow_drops()),
+        "queue_overflow_drops": loss["queue_overflow_drops"],
+        "server_queue_drops": loss["server_queue_drops"],
+        "parse_errors": loss["parse_errors"],
+    }
+    recent = registry.recent_data_loss_snapshot()
+    recent_data_loss: HealthRecentDataLossResponse = {
+        "window_s": recent["window_s"],
+        "frame_loss_clients": recent["frame_loss_clients"],
+        "frames_dropped": recent["frames_dropped"],
+        "expected_frames_dropped": recent["expected_frames_dropped"],
+        "buffer_overflow_drops": int(processor.recent_buffer_overflow_drops()),
+        "queue_overflow_drops": recent["queue_overflow_drops"],
+        "server_queue_drops": recent["server_queue_drops"],
+        "parse_errors": recent["parse_errors"],
+    }
     data_loss_reasons = _recent_data_loss_reasons(recent_data_loss)
     persistence = run_recorder.health_snapshot()
     failure_categories = dict(loop_state.processing_failure_categories)
@@ -312,7 +234,7 @@ def build_system_health_snapshot(
     }
 
 
-def _recent_data_loss_reasons(recent_data_loss: dict[str, int]) -> list[str]:
+def _recent_data_loss_reasons(recent_data_loss: HealthRecentDataLossResponse) -> list[str]:
     """Data-loss reasons from the recent window only.
 
     The cumulative totals in ``data_loss`` never reset, so warning on them kept
@@ -336,7 +258,7 @@ def _subsystem(
     *,
     unhealthy: list[str] | None = None,
     degraded: list[str] | None = None,
-) -> SubsystemHealthSnapshot:
+) -> HealthSubsystemResponse:
     unhealthy_reasons = unhealthy or []
     degraded_reasons = degraded or []
     if unhealthy_reasons:
@@ -357,7 +279,7 @@ def _build_subsystem_health(
     persistence: RunRecorderHealthSnapshot,
     raw_capture_snapshot: RawCaptureRuntimeSnapshot,
     root_side_outdated: bool,
-) -> dict[str, SubsystemHealthSnapshot]:
+) -> dict[str, HealthSubsystemResponse]:
     raw_capture_degraded: list[str] = []
     if raw_capture_snapshot.dropped_chunks > 0:
         raw_capture_degraded.append("raw_capture_dropped_chunks")
@@ -425,7 +347,7 @@ def _ingest_clients(
     registry: ClientRegistry,
     runtime_clients: Mapping[str, ClientIngestRuntimeSnapshot],
     bundled_firmware_version: str,
-) -> list[IngestClientHealthSnapshot]:
+) -> list[HealthIngestClientResponse]:
     """One row per active sensor and per sensor only the ingest path has seen, by id."""
     records = {
         client_id: record
@@ -450,7 +372,7 @@ def _ingest_client_row(
     record: ClientRecord | None,
     runtime: ClientIngestRuntimeSnapshot | None,
     bundled_firmware_version: str,
-) -> IngestClientHealthSnapshot:
+) -> HealthIngestClientResponse:
     """A sensor's ingest health; a fresh record's zeros and unknowns for what is not known."""
     if record is None:
         record = ClientRecord(client_id=client_id, name="")

@@ -136,7 +136,7 @@ def test_health_endpoint_validates_through_fastapi_response_field(_health_client
     assert payload["startup_state"] == "ready"
     assert payload["data_loss"]["tracked_clients"] == 0
     assert payload["persistence"]["analysis_in_progress"] is False
-    assert validated.status == "ok"
+    assert validated["status"] == "ok"
 
 
 def test_health_reports_a_supply_dip_seen_this_boot_without_failing_the_server(

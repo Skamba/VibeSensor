@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, TypedDict
 
-from pydantic import BaseModel
+from pydantic import ConfigDict, with_config
 
 from vibesensor.common.root_side import RootSideState
 from vibesensor.domain.sensor_firmware import FirmwareStatus
 from vibesensor.ingest.registry import ExpectedFrameLoss
-from vibesensor.power.monitor import TemperatureState
+from vibesensor.ingest.sensor_timing import SensorTimingState
+from vibesensor.live.payload_types import IntakeStatsPayload
+from vibesensor.power.monitor import PowerSnapshot
+from vibesensor.recording.status_reporting import RunRecorderHealthSnapshot
 
 
-class HealthDataLossResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthDataLossResponse(TypedDict):
     """Response body for aggregated client data-loss counters."""
 
     tracked_clients: int
@@ -24,7 +28,8 @@ class HealthDataLossResponse(BaseModel):
     parse_errors: int
 
 
-class HealthRecentDataLossResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthRecentDataLossResponse(TypedDict):
     """Data loss in the last ``window_s`` seconds; health warnings use only these."""
 
     window_s: int
@@ -41,36 +46,8 @@ class HealthRecentDataLossResponse(BaseModel):
     parse_errors: int
 
 
-class HealthPersistenceResponse(BaseModel):
-    """Response body for persistence health details."""
-
-    write_error: str | None
-    analysis_in_progress: bool
-    analysis_queue_depth: int = 0
-    analysis_queue_max_depth: int = 0
-    analysis_active_run_id: str | None = None
-    analysis_started_at: float | None = None
-    analysis_elapsed_s: float | None = None
-    analysis_queue_oldest_age_s: float | None = None
-    analyzing_run_count: int = 0
-    analyzing_oldest_age_s: float | None = None
-    samples_written: int = 0
-    samples_dropped: int = 0
-    last_completed_run_id: str | None = None
-    last_completed_run_error: str | None = None
-
-
-class HealthIntakeStatsResponse(BaseModel):
-    """Response body for processing intake timing and throughput counters."""
-
-    total_ingested_samples: int
-    total_compute_calls: int
-    last_compute_duration_s: float
-    last_compute_all_duration_s: float
-    last_ingest_duration_s: float
-
-
-class HealthUdpIngestResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthUdpIngestResponse(TypedDict):
     queue_depth: int
     queue_max_depth: int
     enqueued_datagrams: int
@@ -82,22 +59,25 @@ class HealthUdpIngestResponse(BaseModel):
     max_ack_latency_ms: float
 
 
-class HealthRawCaptureResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthRawCaptureResponse(TypedDict):
     queue_depth: int
     queue_max_depth: int
     dropped_chunks: int
     write_error_chunks: int
-    pressure_state: Literal["ok", "warn", "degraded"] = "ok"
+    pressure_state: Literal["ok", "warn", "degraded"]
 
 
-class HealthWsPublishResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthWsPublishResponse(TypedDict):
     active_connections: int
     total_publish_ticks: int
     last_publish_duration_ms: float
     max_publish_duration_ms: float
 
 
-class HealthIngestClientResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthIngestClientResponse(TypedDict):
     client_id: str
     firmware_version: str
     firmware_status: FirmwareStatus
@@ -117,24 +97,27 @@ class HealthIngestClientResponse(BaseModel):
     server_queue_drops: int
     parse_errors: int
     duplicates_received: int
-    timing_state: Literal["unknown", "ok", "timestamp_lag", "rate_mismatch"]
+    timing_state: SensorTimingState
     timing_min_lag_ms: float | None
     effective_sample_rate_hz: float | None
 
 
-class HealthIngestResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthIngestResponse(TypedDict):
     udp: HealthUdpIngestResponse
     raw_capture: HealthRawCaptureResponse
     ws_publish: HealthWsPublishResponse
-    clients: list[HealthIngestClientResponse] = []
+    clients: list[HealthIngestClientResponse]
 
 
-class HealthSubsystemResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthSubsystemResponse(TypedDict):
     status: Literal["ready", "degraded", "unhealthy"]
-    reason_codes: list[str] = []
+    reason_codes: list[str]
 
 
-class HealthRootSideResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthRootSideResponse(TypedDict):
     """Whether the installed root-side helpers and units match this release."""
 
     state: RootSideState
@@ -144,31 +127,17 @@ class HealthRootSideResponse(BaseModel):
     expected_digest: str
 
 
-class HealthPowerResponse(BaseModel):
-    """The Pi's supply voltage and SoC temperature (``vibesensor/power/monitor.py``)."""
-
-    undervoltage_now: bool | None
-    """``null`` when the device has no ``rpi_volt`` sensor (not a Pi)."""
-    undervoltage_seen: bool
-    """The supply dropped below about 4.63 V since boot."""
-    temperature_c: float | None
-    temperature_state: TemperatureState
-    """``warm``: at the 60 °C soft limit (CPU clock lowered); ``hot``: above 80 °C
-    (CPU throttled)."""
-    hottest_state_seen: TemperatureState
-    """The hottest ``temperature_state`` since boot."""
-
-
-class HealthResponse(BaseModel):
+@with_config(ConfigDict(extra="forbid"))
+class HealthResponse(TypedDict):
     """Response body for the server health check endpoint."""
 
     status: Literal["ok", "warn", "degraded"]
     startup_state: str
     startup_phase: str
     startup_error: str | None
-    startup_warnings: list[str] = []
+    startup_warnings: list[str]
     background_task_failures: dict[str, str]
-    db_corruption_detected: bool = False
+    db_corruption_detected: bool
     processing_state: str
     processing_failures: int
     processing_failure_categories: dict[str, int]
@@ -177,17 +146,17 @@ class HealthResponse(BaseModel):
     frame_size_mismatch_count: int
 
     degradation_reasons: list[str]
-    subsystems: dict[str, HealthSubsystemResponse] = {}
+    subsystems: dict[str, HealthSubsystemResponse]
     data_loss: HealthDataLossResponse
     recent_data_loss: HealthRecentDataLossResponse
-    persistence: HealthPersistenceResponse
-    intake_stats: HealthIntakeStatsResponse
+    persistence: RunRecorderHealthSnapshot
+    intake_stats: IntakeStatsPayload
     ingest: HealthIngestResponse
     root_side: HealthRootSideResponse
-    power: HealthPowerResponse
+    power: PowerSnapshot
 
-    tick_duration_s: float = 0.0
-    max_tick_duration_s: float = 0.0
-    tick_count: int = 0
-    db_last_write_duration_s: float = 0.0
-    db_max_write_duration_s: float = 0.0
+    tick_duration_s: float
+    max_tick_duration_s: float
+    tick_count: int
+    db_last_write_duration_s: float
+    db_max_write_duration_s: float

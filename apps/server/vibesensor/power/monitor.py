@@ -80,14 +80,18 @@ _TEMPERATURE_MEANING: Final[dict[TemperatureState, str]] = {
 
 
 class PowerSnapshot(TypedDict):
+    """The Pi's supply voltage and SoC temperature, as ``/api/health`` reports them."""
+
     undervoltage_now: bool | None
     """``None`` when there is no ``rpi_volt`` sensor (not a Pi)."""
     undervoltage_seen: bool
-    """Since boot."""
+    """The supply dropped below about 4.63 V since boot."""
     temperature_c: float | None
     temperature_state: TemperatureState
+    """``warm``: at the 60 °C soft limit (CPU clock lowered); ``hot``: above 80 °C
+    (CPU throttled)."""
     hottest_state_seen: TemperatureState
-    """Since boot."""
+    """The hottest ``temperature_state`` since boot."""
 
 
 def find_undervoltage_alarm(hwmon_dir: Path = HWMON_DIR) -> Path | None:
