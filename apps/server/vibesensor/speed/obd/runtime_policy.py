@@ -130,16 +130,3 @@ class ObdRuntimePolicy:
             speed_snapshot=speed_snapshot,
             reference_time_s=reference_time_s,
         )
-
-    def set_manual_source_selected(self, selected: bool) -> None:
-        self._speed_policy.set_manual_source_selected(selected)
-
-    def set_speed_override_kmh(self, speed_kmh: float | None) -> float | None:
-        return self._speed_policy.set_speed_override_kmh(speed_kmh)
-
-    def set_fallback_settings(
-        self,
-        stale_timeout_s: float | None = None,
-        **kwargs: object,
-    ) -> None:
-        self._speed_policy.set_fallback_settings(stale_timeout_s=stale_timeout_s, **kwargs)

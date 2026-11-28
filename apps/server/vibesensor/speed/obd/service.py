@@ -255,22 +255,6 @@ class ObdService:
                 self._state.set_connection_state(reset_state, error=None)
             return update.applied_speed_kmh
 
-    def set_manual_source_selected(self, selected: bool) -> None:
-        with self._lock:
-            self._policy.set_manual_source_selected(selected)
-
-    def set_speed_override_kmh(self, speed_kmh: float | None) -> float | None:
-        with self._lock:
-            return self._policy.set_speed_override_kmh(speed_kmh)
-
-    def set_fallback_settings(
-        self,
-        stale_timeout_s: float | None = None,
-        **kwargs: object,
-    ) -> None:
-        with self._lock:
-            self._policy.set_fallback_settings(stale_timeout_s=stale_timeout_s, **kwargs)
-
     # -- Bluetooth admin ---------------------------------------------------------
 
     def scan_obd_devices(self, *, timeout_s: int = 8) -> list[ObdDeviceSnapshot]:

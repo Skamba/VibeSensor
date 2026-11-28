@@ -85,6 +85,12 @@ def test_resolve_speed_source_contract(
     assert resolved.fallback_active is expected_fallback_active
 
 
+def _apply_override(monitor: GPSSpeedMonitor, speed_kmh: float | None) -> float | None:
+    return monitor.apply_speed_source_settings(
+        effective_speed_kmh=speed_kmh, manual_source_selected=True
+    )
+
+
 @pytest.mark.parametrize(
     ("speed_kmh", "expected_applied_kmh", "expected_override_mps"),
     [
@@ -96,25 +102,25 @@ def test_resolve_speed_source_contract(
         pytest.param(math.nan, None, None, id="nan-rejected"),
     ],
 )
-def test_set_speed_override_kmh_contract(
+def test_speed_override_kmh_contract(
     speed_kmh: float | None,
     expected_applied_kmh: float | None,
     expected_override_mps: float | None,
 ) -> None:
     monitor = GPSSpeedMonitor(gps_enabled=False)
-    monitor.set_speed_override_kmh(90.0)
+    _apply_override(monitor, 90.0)
 
-    assert monitor.set_speed_override_kmh(speed_kmh) == expected_applied_kmh
+    assert _apply_override(monitor, speed_kmh) == expected_applied_kmh
     assert monitor.override_speed_mps == expected_override_mps
 
 
-def test_set_speed_override_kmh_clamps_above_manual_limit(
+def test_speed_override_kmh_clamps_above_manual_limit(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monitor = GPSSpeedMonitor(gps_enabled=False)
 
     with caplog.at_level(logging.WARNING, logger="vibesensor.speed.speed_resolution"):
-        applied_kmh = monitor.set_speed_override_kmh(MAX_MANUAL_SPEED_KMH + 100.0)
+        applied_kmh = _apply_override(monitor, MAX_MANUAL_SPEED_KMH + 100.0)
 
     assert applied_kmh == MAX_MANUAL_SPEED_KMH
     assert monitor.override_speed_mps == MAX_MANUAL_SPEED_KMH * KMH_TO_MPS
@@ -122,7 +128,7 @@ def test_set_speed_override_kmh_clamps_above_manual_limit(
 
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="vibesensor.speed.speed_resolution"):
-        applied_kmh = monitor.set_speed_override_kmh(MAX_MANUAL_SPEED_KMH)
+        applied_kmh = _apply_override(monitor, MAX_MANUAL_SPEED_KMH)
 
     assert applied_kmh == MAX_MANUAL_SPEED_KMH
     assert monitor.override_speed_mps == MAX_MANUAL_SPEED_KMH * KMH_TO_MPS

@@ -25,9 +25,9 @@ from __future__ import annotations
 import logging
 import sqlite3
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from vibesensor.analysis._validation import MissingStrengthMetricsError
 from vibesensor.analysis.post_analysis_input import (
@@ -59,15 +59,12 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
+# Builds the stored analysis of one run; the worker tests inject their own.
+PostAnalysisRunner = Callable[[PostAnalysisRunInput], PersistedAnalysis]
+
 # MissingStrengthMetricsError is a data outcome (recording shorter than one
 # analysis window), so it fails the run instead of halting the worker.
 _STEP_ERRORS = (sqlite3.Error, OSError, MemoryError, MissingStrengthMetricsError)
-
-
-class PostAnalysisRunner(Protocol):
-    """Injected boundary for building the stored post-stop analysis summary."""
-
-    def __call__(self, run: PostAnalysisRunInput) -> PersistedAnalysis | Mapping[str, object]: ...
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +120,7 @@ def execute_post_analysis(
             )
 
         with _step(run_id, "analyze"):
-            summary = _analyze(run_input, analysis_runner)
+            summary = analysis_runner(run_input)
         with _step(run_id, "persist_analysis"):
             db.store_analysis(run_id, summary)
     except _STEP_ERRORS as exc:
@@ -230,16 +227,6 @@ def _step(run_id: str, step_name: str) -> Iterator[JsonObject]:
                 details=details,
             ),
         )
-
-
-def _analyze(
-    run_input: PostAnalysisRunInput,
-    analysis_runner: PostAnalysisRunner,
-) -> PersistedAnalysis:
-    raw_summary = analysis_runner(run_input)
-    if isinstance(raw_summary, PersistedAnalysis):
-        return raw_summary
-    return PersistedAnalysis.from_json_object(raw_summary)
 
 
 # ---------------------------------------------------------------------------

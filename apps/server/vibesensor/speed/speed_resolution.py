@@ -239,19 +239,3 @@ class SpeedResolutionPolicy:
             if override_speed is not None:
                 return float(override_speed)
         return None
-
-    def set_speed_override_kmh(self, speed_kmh: float | None) -> float | None:
-        override_speed_mps, applied_speed_kmh = self._normalized_override_speed_kmh(speed_kmh)
-        self._replace_snapshot(override_speed_mps=override_speed_mps)
-        return applied_speed_kmh
-
-    def set_manual_source_selected(self, selected: bool) -> None:
-        self._replace_snapshot(manual_source_selected=bool(selected))
-
-    def set_fallback_settings(
-        self,
-        stale_timeout_s: float | None = None,
-        **_kwargs: object,
-    ) -> None:
-        if stale_timeout_s is not None:
-            self._replace_snapshot(stale_timeout_s=self._normalized_stale_timeout(stale_timeout_s))

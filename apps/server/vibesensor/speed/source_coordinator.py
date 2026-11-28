@@ -160,20 +160,3 @@ class SpeedSourceService:
             obd_device_name=obd_device_name,
         )
         return applied
-
-    def set_manual_source_selected(self, selected: bool) -> None:
-        self._gps_monitor.set_manual_source_selected(selected)
-        self._obd.set_manual_source_selected(selected)
-
-    def set_speed_override_kmh(self, speed_kmh: float | None) -> float | None:
-        applied = self._gps_monitor.set_speed_override_kmh(speed_kmh)
-        self._obd.set_speed_override_kmh(speed_kmh)
-        return applied
-
-    def set_fallback_settings(
-        self,
-        stale_timeout_s: float | None = None,
-        **kwargs: object,
-    ) -> None:
-        self._gps_monitor.set_fallback_settings(stale_timeout_s=stale_timeout_s, **kwargs)
-        self._obd.set_fallback_settings(stale_timeout_s=stale_timeout_s, **kwargs)

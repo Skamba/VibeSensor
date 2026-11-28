@@ -217,7 +217,11 @@ def test_stale_timeout_settings_contract(
     if initial_timeout_s is not None:
         monitor.stale_timeout_s = initial_timeout_s
 
-    monitor.set_fallback_settings(stale_timeout_s=update_timeout_s)
+    monitor.apply_speed_source_settings(
+        effective_speed_kmh=None,
+        manual_source_selected=True,
+        stale_timeout_s=update_timeout_s,
+    )
 
     assert monitor.stale_timeout_s == expected_timeout_s
 

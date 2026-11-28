@@ -226,7 +226,9 @@ def _run_pipeline(
             speed_kmh = 20.0 + (80.0 * step / 34.0)
         else:
             speed_kmh = 100.0 - (60.0 * (step - 35) / 34.0)
-        gps_monitor.set_speed_override_kmh(speed_kmh)
+        gps_monitor.apply_speed_source_settings(
+            effective_speed_kmh=speed_kmh, manual_source_selected=True
+        )
         wheel_hz = speed_kmh * KMH_TO_MPS / tire_circ
         assert wheel_hz > 0
 

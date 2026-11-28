@@ -280,7 +280,9 @@ async def _drive_bounded_sensor_burst(
     expected_processed_datagrams = 0
     for step in range(18):
         speed_kmh = 35.0 + (step % 9) * 4.0
-        ctx.gps_monitor.set_speed_override_kmh(speed_kmh)
+        ctx.gps_monitor.apply_speed_source_settings(
+            effective_speed_kmh=speed_kmh, manual_source_selected=True
+        )
         wheel_hz = speed_kmh * KMH_TO_MPS / tire_circumference_m
         assert wheel_hz > 0.0
         for index, sensor in enumerate(ctx.sensors):

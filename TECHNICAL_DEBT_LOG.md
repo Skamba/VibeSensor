@@ -22,6 +22,24 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Test-only speed-setting chains removed
+
+- `set_speed_override_kmh`, `set_manual_source_selected` and
+  `set_fallback_settings` were defined on `SpeedResolutionPolicy` and
+  forwarded through `ObdRuntimePolicy`, `ObdService`, `GPSSpeedMonitor` and
+  `SpeedSourceService`: 15 methods. Production only ever calls
+  `apply_speed_source_settings`, which sets all three values through the same
+  normalization; the setters were reached only by tests.
+  `set_fallback_settings` also accepted and ignored arbitrary `**kwargs`.
+  All 15 are deleted; their tests (clamping, NaN/negative rejection, the
+  500 km/h cap) now go through `apply_speed_source_settings`.
+- `post_analysis_executor.PostAnalysisRunner` was a single-implementation
+  Protocol whose return type also allowed a plain mapping, converted by a
+  `_analyze` helper; no runner returns one. It is now a `Callable` alias
+  returning `PersistedAnalysis`, and the helper is gone. The injected runner
+  stays: the worker tests drive the worker through it.
+- Verified: make ci.
+
 ### One speed-source settings service
 
 - `settings/speed_source_runtime.py:SpeedSourceSettingsService` wrapped
