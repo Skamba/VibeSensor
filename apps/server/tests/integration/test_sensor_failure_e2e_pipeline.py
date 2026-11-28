@@ -28,8 +28,7 @@ from vibesensor.ingest.registry import STREAM_START_GRACE_S, ClientRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.live.processing_loop import ProcessingLoopState, ProcessingTickRunner
 from vibesensor.live.processor import SignalProcessor
-from vibesensor.recording._recorder_types import RunRecorderConfig
-from vibesensor.recording.recorder import RunRecorder
+from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.view_model import QualityCheck, ReportView, build_report_view
 from vibesensor.speed.gps_speed import GPSSpeedMonitor

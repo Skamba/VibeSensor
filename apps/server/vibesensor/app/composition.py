@@ -42,8 +42,7 @@ from vibesensor.live.processor import SignalProcessor
 from vibesensor.live.ui_constants import UI_HEAVY_PUSH_HZ, UI_PUSH_HZ
 from vibesensor.live.ws_payload_projection import LiveWsPayloadProjector
 from vibesensor.power.monitor import PowerMonitor
-from vibesensor.recording._recorder_types import RunRecorderConfig
-from vibesensor.recording.recorder import RunRecorder
+from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
 from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView
 from vibesensor.settings.services import build_settings_services

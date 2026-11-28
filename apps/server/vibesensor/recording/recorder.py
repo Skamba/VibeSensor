@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from threading import RLock
 from typing import TYPE_CHECKING
 
 from vibesensor.analysis.post_analysis import PostAnalysisWorker
 from vibesensor.analysis.post_analysis_summary import build_post_analysis_summary
 from vibesensor.common.structured_logging import log_extra
+from vibesensor.common.time_utils import utc_now_iso
+from vibesensor.common.type_checks import NUMERIC_TYPES
+from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.recording import _recorder_runtime, _recorder_types
 from vibesensor.recording.capture_readiness import CaptureReadinessTracker
 from vibesensor.recording.capture_readiness_observation import observe_capture_readiness
 from vibesensor.recording.finalize_stages import (
@@ -20,6 +24,7 @@ from vibesensor.recording.finalize_stages import (
     finalize_active_run,
 )
 from vibesensor.recording.lifecycle_state import (
+    MAX_RECORDING_DURATION_S,
     AutoStopReason,
     RecordingStopReason,
     RunLifecycleState,
@@ -41,16 +46,17 @@ from vibesensor.recording.raw_capture_writer import (
     RunRawCaptureWriter,
 )
 from vibesensor.recording.recording_session import RunRecordingSessionService
-from vibesensor.recording.run_schema import GuidedPhaseName
+from vibesensor.recording.run_metadata_builder import build_run_metadata, firmware_version_for_run
+from vibesensor.recording.run_schema import GuidedPhaseName, RunMetadata
 from vibesensor.recording.sample_flush import SampleFlushOrchestrator
 from vibesensor.recording.status_reporting import (
     RunRecorderStatusSnapshot,
     build_run_recorder_health_snapshot,
     build_run_recorder_status,
 )
+from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_from_mapping
 
 if TYPE_CHECKING:
-    from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
     from vibesensor.history.history_db import HistoryDB
     from vibesensor.ingest.registry import ClientRegistry
     from vibesensor.live.processor import SignalProcessor
@@ -64,9 +70,13 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 _RAW_CAPTURE_MAX_SYNC_AGE_US = 15_000_000
 _RAW_CAPTURE_MAX_SYNC_RTT_US = 50_000
+_DB_THREAD_TIMEOUT_S = 10.0
+_DB_TIMEOUT_ERROR = "metrics logger DB call timed out"
 
 __all__ = [
+    "RecorderShutdownReport",
     "RunRecorder",
+    "RunRecorderConfig",
     "APPEND_RETRY_DELAYS_S",
     "MAX_APPEND_RETRIES",
     "MAX_HISTORY_CREATE_RETRIES",
@@ -74,12 +84,41 @@ __all__ = [
 ]
 
 
+@dataclass(kw_only=True)
+class RunRecorderConfig:
+    """Static configuration bundle for :class:`RunRecorder`."""
+
+    sensor_model: str
+    default_sample_rate_hz: int
+    fft_window_size_samples: int
+    metrics_log_hz: int = 4
+    accel_scale_g_per_lsb: float | None = None
+    persist_history_db: bool = True
+    no_data_timeout_s: float = 60.0
+    """Sensor silence that stops a run. A sensor's Wi-Fi reconnect (15 s connect
+    timeout, then retries at most 10 s apart) can take 25 s or more, and the raw
+    capture records the gap, so a run waits a minute before giving up."""
+    max_recording_duration_s: float = MAX_RECORDING_DURATION_S
+
+
+@dataclass(frozen=True, slots=True)
+class RecorderShutdownReport:
+    completed: bool
+    active_run_id_before_stop: str | None
+    analysis_queue_depth: int
+    analysis_active_run_id: str | None
+    analysis_queue_oldest_age_s: float | None
+    analysis_in_progress: bool
+    write_error: str | None
+    final_status: RunRecorderStatusSnapshot
+
+
 class RunRecorder:
     """Manages recording of runs, post-analysis, and history persistence."""
 
     def __init__(
         self,
-        config: _recorder_types.RunRecorderConfig,
+        config: RunRecorderConfig,
         registry: ClientRegistry,
         gps_monitor: SpeedSourceObservationService,
         processor: SignalProcessor,
@@ -101,8 +140,9 @@ class RunRecorder:
         self.sensor_model = config.sensor_model.strip() or "unknown"
         self.default_sample_rate_hz = int(config.default_sample_rate_hz)
         self.fft_window_size_samples = int(config.fft_window_size_samples)
-        self.accel_scale_g_per_lsb = _recorder_runtime.normalize_accel_scale_g_per_lsb(
-            config.accel_scale_g_per_lsb,
+        scale = config.accel_scale_g_per_lsb
+        self.accel_scale_g_per_lsb = (
+            float(scale) if isinstance(scale, NUMERIC_TYPES) and scale > 0 else None
         )
         self._lock = RLock()
         self._history_db = history_db
@@ -119,13 +159,7 @@ class RunRecorder:
             history_db=history_db,
             persist_history_db_enabled=config.persist_history_db,
             run_id_matches=self._run_id_matches,
-            metadata_builder=lambda run_id, start_time_utc: (
-                _recorder_types._build_run_metadata_record(
-                    self,
-                    run_id,
-                    start_time_utc,
-                )
-            ),
+            metadata_builder=self._run_metadata,
             monotonic=lambda: time.monotonic(),
             sleep=lambda seconds: time.sleep(seconds),
             logger_provider=lambda: LOGGER,
@@ -159,7 +193,7 @@ class RunRecorder:
             persistence=self._persistence,
             raw_capture=self.raw_capture,
             analysis_settings_snapshot=self._analysis_settings_snapshot,
-            active_frames_total=lambda: _recorder_runtime.active_frames_total(self.registry),
+            active_frames_total=lambda: _active_frames_total(self.registry),
             monotonic=lambda: time.monotonic(),
             clock_trusted=clock_trusted,
             power_issues_since=power_issues_since,
@@ -177,7 +211,7 @@ class RunRecorder:
             ),
             lifecycle=self._lifecycle,
             persistence=self._persistence,
-            active_frames_total=lambda: _recorder_runtime.active_frames_total(self.registry),
+            active_frames_total=lambda: _active_frames_total(self.registry),
             current_run_id=lambda: self._run_id,
             monotonic=lambda: time.monotonic(),
         )
@@ -206,7 +240,34 @@ class RunRecorder:
         return current is not None and current.run_id == run_id
 
     def _analysis_settings_snapshot(self) -> AnalysisSettingsSnapshot:
-        return _recorder_runtime.analysis_settings_snapshot(self._settings_reader)
+        if self._settings_reader is not None:
+            return self._settings_reader.analysis_settings_snapshot()
+        return analysis_settings_snapshot_from_mapping(AnalysisSettingsSnapshot.DEFAULTS)
+
+    def _run_metadata(self, run_id: str, start_time_utc: str) -> RunMetadata:
+        session = self._recording_session
+        finalize_registry = self._raw_capture_finalize_registry
+        run_context = session.run_context_snapshot(run_id)
+        return build_run_metadata(
+            run_id=run_id,
+            start_time_utc=start_time_utc,
+            analysis_settings_snapshot=run_context.analysis_settings,
+            sensor_model=self.sensor_model,
+            firmware_version=firmware_version_for_run(self.registry),
+            default_sample_rate_hz=self.default_sample_rate_hz,
+            metrics_log_hz=self.metrics_log_hz,
+            fft_window_size_samples=self.fft_window_size_samples,
+            accel_scale_g_per_lsb=self.accel_scale_g_per_lsb,
+            active_car_snapshot=run_context.car,
+            raw_capture_manifest=finalize_registry.manifest_for_run(run_id),
+            raw_capture_finalize=finalize_registry.finalize_for_run(run_id),
+            ui_preferences=self._ui_preferences,
+            sensor_snapshots=session.run_sensor_snapshots_for_run(run_id),
+            guided_phases=session.guided_phases_for_run(run_id),
+            start_time_unverified=session.start_time_unverified(run_id),
+            start_clock=session.unverified_start_clock(run_id),
+            power_issues=session.power_issues(run_id),
+        )
 
     def status(self) -> RunRecorderStatusSnapshot:
         with self._lock:
@@ -426,8 +487,29 @@ class RunRecorder:
         # completed run the response would otherwise read as idle.
         return self.status()
 
-    def shutdown_report(self, timeout_s: float = 30.0) -> _recorder_types.RecorderShutdownReport:
-        return _recorder_types._shutdown_report(self, timeout_s)
+    def shutdown_report(self, timeout_s: float = 30.0) -> RecorderShutdownReport:
+        with self._lock:
+            active_run_id_before_stop = self._run_id
+        self._lifecycle.shutdown_requested = True
+        try:
+            final_status = self.stop_recording(reason="shutdown")
+            analysis_completed = self.post_analysis.wait(timeout_s)
+            health = self.health_snapshot()
+            if not analysis_completed:
+                self.post_analysis.shutdown(timeout_s=1.0)
+            self.raw_capture.shutdown(timeout_s=1.0)
+            return RecorderShutdownReport(
+                completed=analysis_completed,
+                active_run_id_before_stop=active_run_id_before_stop,
+                analysis_queue_depth=health["analysis_queue_depth"],
+                analysis_active_run_id=health["analysis_active_run_id"],
+                analysis_queue_oldest_age_s=health["analysis_queue_oldest_age_s"],
+                analysis_in_progress=health["analysis_in_progress"],
+                write_error=health["write_error"],
+                final_status=final_status,
+            )
+        finally:
+            self._lifecycle.shutdown_requested = False
 
     def _handle_late_raw_capture_finalize_result(
         self,
@@ -465,11 +547,86 @@ class RunRecorder:
 
         Returns the active run id (``None`` when idle) and why the run should
         auto-stop now, if it should; ``run()`` calls this at ``metrics_log_hz``.
+        The recorder lock is not held during the I/O-heavy work.
         """
-        return _recorder_runtime.flush_active_run_tick(self, logger=LOGGER)
+        with self._lock:
+            snapshot = self._lifecycle.snapshot()
+            if snapshot is None:
+                return None, None
+            live_start_mono_s = self._recording_session.live_start_mono_s
+        timestamp_utc = utc_now_iso()
+        t_s = max(0.0, time.monotonic() - live_start_mono_s)
+        live_rows = self._sample_flush.build_sample_records(
+            run_id=snapshot.run_id,
+            t_s=t_s,
+            timestamp_utc=timestamp_utc,
+            run_start_mono_s=live_start_mono_s,
+        )
+        speeds = [row.speed_kmh for row in live_rows if row.speed_kmh is not None]
+        if speeds:
+            # Rows of one tick share a timestamp; their mean speed stands for it, as
+            # in the analysis's speed series.
+            self._recording_session.observe_speed(t_s, sum(speeds) / len(speeds))
+        auto_stop_reason = self._sample_flush.append_records(
+            snapshot.run_id,
+            snapshot.start_time_utc,
+            live_start_mono_s,
+            prebuilt_rows=live_rows,
+        )
+        return snapshot.run_id, auto_stop_reason
 
-    async def run(self) -> None:
-        await _recorder_runtime.run_loop(self, logger=LOGGER)
+    async def run(
+        self,
+        *,
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+    ) -> None:
+        """Drive the periodic live-sample flush loop at ``metrics_log_hz``."""
+        interval = 1.0 / self.metrics_log_hz
+        deadline = monotonic()
+        while True:
+            await self._run_tick()
+            now = monotonic()
+            deadline = next_tick_deadline(deadline, interval, now)
+            await sleep(max(0.0, deadline - now))
+
+    async def _run_tick(self) -> None:
+        """Flush one tick, auto-stop the run if it should stop, and track tick errors."""
+        try:
+            run_id, auto_stop_reason = await asyncio.wait_for(
+                asyncio.to_thread(self.flush_tick),
+                timeout=_DB_THREAD_TIMEOUT_S,
+            )
+            if run_id is not None and auto_stop_reason is not None:
+                if auto_stop_reason == "max_duration":
+                    LOGGER.info(
+                        "Auto-stopping run %s at the %.0f s recording limit",
+                        run_id,
+                        self._lifecycle.max_duration_s,
+                    )
+                else:
+                    LOGGER.info(
+                        "Auto-stopping run %s: no sensor data for %.0f s",
+                        run_id,
+                        self._lifecycle.no_data_timeout_s,
+                    )
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self.stop_recording,
+                        _only_if_run_id=run_id,
+                        reason=auto_stop_reason,
+                    ),
+                    timeout=_DB_THREAD_TIMEOUT_S,
+                )
+            # A good tick clears the last tick's timeout, not a write error.
+            if self._persistence.last_write_error == _DB_TIMEOUT_ERROR:
+                self._persistence.clear_last_write_error()
+        except TimeoutError:
+            self._persistence.set_last_write_error(_DB_TIMEOUT_ERROR)
+            LOGGER.warning(
+                "Metrics logger DB call exceeded %.1fs timeout; skipping tick.",
+                _DB_THREAD_TIMEOUT_S,
+            )
 
 
 def _snapshot_raw_capture_sensor_sync(
@@ -538,3 +695,25 @@ def _raw_capture_clock_proof_state(
 def _int_attr(value: object, name: str) -> int | None:
     raw_value = getattr(value, name, None)
     return int(raw_value) if isinstance(raw_value, int) else None
+
+
+def _active_frames_total(registry: ClientRegistry) -> int:
+    """The total frame count across the connected clients."""
+    _get = registry.get
+    return sum(
+        int(record.frames_total)
+        for client_id in registry.active_client_ids()
+        if (record := _get(client_id)) is not None
+    )
+
+
+def next_tick_deadline(deadline: float, interval: float, now: float) -> float:
+    """When the tick after the one due at *deadline* is due, on the monotonic clock.
+
+    One interval after the previous deadline, so a tick's own work does not
+    stretch the period: rows come at ``metrics_log_hz``, not slower. A tick that
+    overran the next deadline by more than an interval resyncs to *now* instead
+    of bursting through the ticks it missed.
+    """
+    next_deadline = deadline + interval
+    return now if now - next_deadline > interval else next_deadline

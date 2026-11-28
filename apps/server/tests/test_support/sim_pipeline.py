@@ -874,7 +874,7 @@ def _processing_ticker(
 
 
 def _flush_tick(recorder: RunRecorder) -> None:
-    """One pass of ``_recorder_runtime.run_loop``: flush, and stop at the recording cap."""
+    """One pass of ``RunRecorder.run``: flush, and stop at the recording cap."""
     run_id, auto_stop_reason = recorder.flush_tick()
     if auto_stop_reason is None:
         return

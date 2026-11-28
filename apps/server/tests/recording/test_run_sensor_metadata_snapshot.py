@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import create_autospec
@@ -10,7 +9,6 @@ import pytest
 from test_support.history_db_lifecycle import run_samples
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.recording import _recorder_runtime
 from vibesensor.settings.sensor_settings import SensorSettingsService
 
 
@@ -72,9 +70,7 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
         raise _StopLoop
 
     with pytest.raises(_StopLoop):
-        asyncio.run(
-            _recorder_runtime.run_loop(logger, logger=logging.getLogger(__name__), sleep=fake_sleep)
-        )
+        asyncio.run(logger.run(sleep=fake_sleep))
 
     logger.stop_recording()
     assert logger.post_analysis.wait(timeout_s=3.0)
@@ -169,9 +165,7 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
         raise _StopLoop
 
     with pytest.raises(_StopLoop):
-        asyncio.run(
-            _recorder_runtime.run_loop(logger, logger=logging.getLogger(__name__), sleep=fake_sleep)
-        )
+        asyncio.run(logger.run(sleep=fake_sleep))
 
     logger.stop_recording()
     assert logger.post_analysis.wait(timeout_s=3.0)

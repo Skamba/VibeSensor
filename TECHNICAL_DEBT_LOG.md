@@ -1,0 +1,91 @@
+# Technical debt log
+
+What was removed or moved to pay down technical debt, why, and how each change
+was verified. Newest first. "make ci" means `make lint`, `make typecheck-backend`,
+`make test` (backend suite without the opt-in diagnostic matrix), `make
+ui-typecheck` and `make ui-test`.
+
+## Open items
+
+- `recording` -> `analysis` is the one remaining package cycle, listed in the
+  import-linter contract's `ignore_imports`. `RunRecorder` builds the
+  `PostAnalysisWorker` and shares its write-error slot with it: post-analysis
+  errors and their clearing go to the same `write_error` the status API shows.
+  Injecting the worker from `app/composition.py` needs either a setter for that
+  slot or two separate error slots, and the second changes what `write_error`
+  reports. Left as is until that behaviour is decided. The guided-test braking
+  and steady-speed checks also reuse analysis rules; moving those down alone
+  would not remove the cycle.
+- Decisions for the owner, not taken here: speed bands stored as text;
+  heatmap location matching (the UI's fuzzy `heatmapLocationKey` versus the
+  server's `location_code_for_label`); three possibly unused i18n keys.
+
+## 2026-11-28
+
+### Fold the recorder's private helper modules back into RunRecorder
+
+- `recording/_recorder_runtime.py` (168 lines) and `recording/_recorder_types.py`
+  (108 lines) were RunRecorder methods written as free functions taking the
+  recorder and reaching into its private fields (about 25 `recorder._x`
+  reads). The tick loop, tick flush, run-metadata record and shutdown report
+  are now methods; `RunRecorderConfig` and `RecorderShutdownReport` live in
+  `recorder.py`; three one-line helpers were inlined. Both modules are deleted.
+- Dead code removed: the tick loop cleared write errors starting with
+  "metrics logger tick failed: ", which nothing ever wrote; it now clears only
+  its own timeout message, as before in practice.
+- Tests call `RunRecorder.run(sleep=...)` and `recorder._run_metadata(...)`
+  instead of the module functions; the tick-rate tests drive a real recorder
+  with a replaced `flush_tick` instead of a `SimpleNamespace` stand-in.
+- 20 files, 384 lines removed, 264 added.
+- Verified: make ci.
+
+### One layered import-linter contract instead of three
+
+- Replaced the three contracts (entrypoints on top; live path off post-run
+  packages; report off analysis) with one layers contract that orders every
+  feature package. The two forbidden contracts follow from the order and were
+  deleted. The remaining cycle is named in `ignore_imports`, so any new
+  package cycle fails `make lint`.
+- `recording/status_reporting.py` imports `PostAnalysisWorker` for annotations
+  only.
+- `make lint` no longer passes lint-imports the deprecated `--config` flag.
+- Docs updated: `.github/copilot-instructions.md`,
+  `.github/instructions/backend.instructions.md`, `apps/server/README.md`,
+  `apps/server/AGENTS.md`.
+- Verified: `lint-imports` reports 1 contract kept with 5 ignored imports;
+  make ci.
+
+### Package cycles cut (commits d1fe290, 21c794b, f626a52)
+
+Runtime package 2-cycles went from 6 (analysis/recording, analysis/summary,
+dsp/live, ingest/live, recording/summary, report/summary) to 1
+(analysis/recording).
+
+- dsp <-> live: `AxisPeak` and `OrderBandPayload` moved to the dsp modules
+  that build them.
+- ingest <-> live: `ClientApiRow` moved to `ingest/client_payloads.py`, which
+  builds it; `udp_data_rx` annotates the injected `SignalProcessor` only.
+- report <-> summary: `localize_warning_list` moved to
+  `report/run_quality.py`, next to the other run-quality wording.
+- analysis <-> summary: analysis hands `run_noise_baseline_db` to the summary
+  builder in dB. The 60-line kwargs-only `build_analysis_summary` wrapper was
+  deleted; callers pass `AnalysisSummaryBuildContext`.
+- recording <-> summary: the "car settings changed" warning builder moved into
+  `summary/run_context_warning.py`; `order_reference_context_complete` moved
+  into its only user; `recording/run_context.py` was deleted;
+  `run_suitability_codec` moved from recording to summary, since no recording
+  module used it.
+- Verified: make ci (4073 backend tests passed); `make sync-contracts` gave no
+  change to the generated UI contracts.
+
+## Earlier iterations (c9291f3..a52052d)
+
+30 commits, 258 files changed, about 1,470 lines removed net across the
+session. Among them: mypy `--strict` and `warn_unreachable` switched on;
+`tsc` set to reject unused locals and parameters and implicit returns; a Ruff
+rule against importing other modules' private names; run-metadata codec layers
+collapsed into direct typed codecs; the car diagram laid out once on the
+server for the PDF and History; History's workshop checks worded on the
+server; alias layers, single-implementation Protocols, single-caller modules,
+dict mirrors of typed records and unused UI exports removed. See
+`git log c9291f3..a52052d` for the full list.

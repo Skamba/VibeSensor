@@ -23,8 +23,7 @@ from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
 from vibesensor.live.payload_types import ClientMetrics
-from vibesensor.recording._recorder_types import RunRecorderConfig
-from vibesensor.recording.recorder import RunRecorder
+from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.speed.gps_speed import GPSSpeedMonitor

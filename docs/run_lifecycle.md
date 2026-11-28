@@ -87,7 +87,7 @@ During recording:
 - `current_run.is_recording` is true
 - `SampleFlushOrchestrator` builds `SensorFrame` rows from the registry,
   processor metrics, and resolved speed context at `metrics_log_hz` (4 Hz).
-  The recorder's loop (`_recorder_runtime.run_loop`) schedules each tick one
+  The recorder's loop (`RunRecorder.run`) schedules each tick one
   interval after the previous tick's deadline on the monotonic clock, so a
   tick's own work does not slow the row rate; a tick that overran the next
   deadline by more than an interval resyncs to now instead of bursting

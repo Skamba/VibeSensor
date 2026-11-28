@@ -16,7 +16,6 @@ from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.power.monitor import PowerMonitor
 from vibesensor.recording import finalize_stages
-from vibesensor.recording._recorder_types import _build_run_metadata_record
 from vibesensor.recording.run_schema import RunStartClock
 
 
@@ -48,7 +47,7 @@ def test_run_metadata_captures_active_car_snapshot(make_logger) -> None:
     )()
     logger = make_logger(settings_reader=settings_reader)
 
-    metadata = _build_run_metadata_record(logger, "run-1", "2026-01-01T00:00:00Z")
+    metadata = logger._run_metadata("run-1", "2026-01-01T00:00:00Z")
 
     assert metadata.incomplete_for_order_analysis is False
     assert metadata.car is not None
@@ -76,7 +75,7 @@ def test_run_metadata_records_the_users_time_zone_offset_not_the_servers(
         ui_preferences=SimpleNamespace(language="en", time_zone=time_zone),
     )
 
-    metadata = _build_run_metadata_record(logger, "run-1", start_time_utc)
+    metadata = logger._run_metadata("run-1", start_time_utc)
 
     assert metadata.recorded_utc_offset_seconds == expected_offset_s
 

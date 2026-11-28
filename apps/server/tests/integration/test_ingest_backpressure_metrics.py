@@ -37,8 +37,7 @@ from vibesensor.live.broadcaster import LiveBroadcaster
 from vibesensor.live.payload_types import LiveWsPayload
 from vibesensor.live.processing_loop import ProcessingLoopState
 from vibesensor.live.processor import SignalProcessor
-from vibesensor.recording._recorder_types import RunRecorderConfig
-from vibesensor.recording.recorder import RunRecorder
+from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.web.health_snapshot import build_system_health_snapshot
 from vibesensor.web.health_state import RuntimeHealthState

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import logging
 from types import SimpleNamespace
 
 import pytest
 
-from vibesensor.recording import _recorder_runtime
 from vibesensor.recording import recorder as recorder_module
+from vibesensor.recording.recorder import RunRecorder
 
 
 class _StopLoop(BaseException):
@@ -28,9 +27,7 @@ async def test_idle_runtime_tick_does_not_create_phantom_run(
     active.frames_total = 5
 
     with pytest.raises(_StopLoop):
-        await _recorder_runtime.run_loop(
-            logger, logger=logging.getLogger(__name__), sleep=_raise_stop_loop
-        )
+        await logger.run(sleep=_raise_stop_loop)
 
     status = logger.status()
     assert status.enabled is False
@@ -66,17 +63,13 @@ async def test_a_quiet_sensor_shows_while_recording_and_stops_the_run_after_a_mi
 
     now_s = snapshot.start_mono_s + 59.5
     with pytest.raises(_StopLoop):
-        await _recorder_runtime.run_loop(
-            logger, logger=logging.getLogger(__name__), sleep=_raise_stop_loop
-        )
+        await logger.run(sleep=_raise_stop_loop)
     assert logger.status().enabled is True
     assert logger.status().no_data_s == 59.5
 
     now_s = snapshot.start_mono_s + 60.5
     with pytest.raises(_StopLoop):
-        await _recorder_runtime.run_loop(
-            logger, logger=logging.getLogger(__name__), sleep=_raise_stop_loop
-        )
+        await logger.run(sleep=_raise_stop_loop)
     stopped = logger.status()
     assert stopped.enabled is False
     assert stopped.no_data_s is None
@@ -97,9 +90,7 @@ async def test_runtime_auto_stops_a_run_at_the_thirty_minute_limit(
     logger._sample_flush._monotonic = lambda: snapshot.start_mono_s + 30 * 60 + 1.0
 
     with pytest.raises(_StopLoop):
-        await _recorder_runtime.run_loop(
-            logger, logger=logging.getLogger(__name__), sleep=_raise_stop_loop
-        )
+        await logger.run(sleep=_raise_stop_loop)
 
     status = logger.status()
     assert started.enabled is True
@@ -124,7 +115,9 @@ class _VirtualClock:
             raise _StopLoop
 
 
-async def _tick_starts(clock: _VirtualClock, work_s: list[float]) -> list[float]:
+async def _tick_starts(
+    recorder: RunRecorder, clock: _VirtualClock, work_s: list[float]
+) -> list[float]:
     """When each idle tick of a 4 Hz loop started; tick *i*'s work takes ``work_s[i]``."""
     starts: list[float] = []
 
@@ -133,35 +126,27 @@ async def _tick_starts(clock: _VirtualClock, work_s: list[float]) -> list[float]
         clock.now_s += work_s[min(len(starts), len(work_s)) - 1]
         return None, None
 
-    recorder = SimpleNamespace(
-        metrics_log_hz=4,
-        flush_tick=flush_tick,
-        _persistence=SimpleNamespace(last_write_error=None),
-    )
+    recorder.flush_tick = flush_tick  # type: ignore[method-assign]
     with pytest.raises(_StopLoop):
-        await _recorder_runtime.run_loop(
-            recorder,  # type: ignore[arg-type]
-            logger=logging.getLogger(__name__),
-            monotonic=clock.monotonic,
-            sleep=clock.sleep,
-        )
+        await recorder.run(monotonic=clock.monotonic, sleep=clock.sleep)
     return starts
 
 
 @pytest.mark.asyncio
-async def test_ticks_keep_the_configured_rate_whatever_their_own_work_takes() -> None:
+async def test_ticks_keep_the_configured_rate_whatever_their_own_work_takes(make_logger) -> None:
     # Sleeping a whole interval after 20 ms of work ticked at 3.7 Hz, not 4 Hz.
-    starts = await _tick_starts(_VirtualClock(stop_at_s=60.0), [0.02])
+    recorder = make_logger(metrics_log_hz=4)
+    starts = await _tick_starts(recorder, _VirtualClock(stop_at_s=60.0), [0.02])
 
     assert len(starts) == 240
     assert starts[1:] == pytest.approx([0.25 * n for n in range(1, 240)])
 
 
 @pytest.mark.asyncio
-async def test_an_overrunning_tick_resyncs_instead_of_bursting() -> None:
+async def test_an_overrunning_tick_resyncs_instead_of_bursting(make_logger) -> None:
     # Tick 2 runs 0.3 s (past the next deadline, by under an interval); tick 5 runs 1 s.
     work = [0.02, 0.3, 0.02, 0.02, 1.0, 0.02]
-    starts = await _tick_starts(_VirtualClock(stop_at_s=3.0), work)
+    starts = await _tick_starts(make_logger(metrics_log_hz=4), _VirtualClock(stop_at_s=3.0), work)
 
     # A short overrun keeps the deadlines: the late tick runs at once, then on time.
     assert starts[:5] == pytest.approx([0.0, 0.25, 0.55, 0.75, 1.0])
@@ -170,7 +155,7 @@ async def test_an_overrunning_tick_resyncs_instead_of_bursting() -> None:
 
 
 def test_next_tick_deadline() -> None:
-    deadline = _recorder_runtime.next_tick_deadline
+    deadline = recorder_module.next_tick_deadline
     assert deadline(10.0, 0.25, 10.02) == 10.25
     assert deadline(10.0, 0.25, 10.4) == 10.25
     assert deadline(10.0, 0.25, 10.5) == 10.25
