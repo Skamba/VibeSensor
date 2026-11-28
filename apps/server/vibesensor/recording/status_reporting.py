@@ -8,13 +8,13 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypedDict
 
-from vibesensor.analysis.post_analysis import PostAnalysisWorker
 from vibesensor.domain.capture_readiness import CaptureReadiness
 from vibesensor.recording.lifecycle_state import RecordingStopReason
 from vibesensor.recording.persistence_writer import RunPersistenceWriter
 from vibesensor.recording.run_schema import GuidedPhaseName
 
 if TYPE_CHECKING:
+    from vibesensor.analysis.post_analysis import PostAnalysisWorker
     from vibesensor.history.history_db import HistoryDB
 
 __all__ = [

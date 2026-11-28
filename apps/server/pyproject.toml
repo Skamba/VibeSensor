@@ -155,33 +155,38 @@ root_package = "vibesensor"
 exclude_type_checking_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Entrypoints sit on top: features never import web, app, or the CLIs"
+# Each layer may import only the layers below it; "|" siblings never import
+# each other, ":" siblings may. This orders every feature package, so no
+# package import cycle can come back. It also keeps the live path (ingest,
+# live, dsp) off recording, summary, history, report and analysis, and report
+# off analysis.
+name = "Packages form one layer order with no import cycles"
 type = "layers"
 layers = [
   "vibesensor.cli | vibesensor.simulator",
   "vibesensor.app",
   "vibesensor.web",
-  "vibesensor.analysis : vibesensor.dsp : vibesensor.history : vibesensor.ingest : vibesensor.live : vibesensor.recording : vibesensor.report : vibesensor.settings : vibesensor.speed : vibesensor.summary : vibesensor.updates : vibesensor.hotspot : vibesensor.clock : vibesensor.power",
+  "vibesensor.analysis",
+  "vibesensor.report",
+  "vibesensor.history",
+  "vibesensor.summary",
+  "vibesensor.recording",
+  "vibesensor.live",
+  "vibesensor.ingest | vibesensor.dsp",
+  "vibesensor.power | vibesensor.settings | vibesensor.updates | vibesensor.hotspot",
+  "vibesensor.clock | vibesensor.speed",
   "vibesensor.domain : vibesensor.common",
 ]
-
-[[tool.importlinter.contracts]]
-name = "Live telemetry path stays off post-run analysis, history and reporting"
-type = "forbidden"
-source_modules = ["vibesensor.ingest", "vibesensor.live", "vibesensor.dsp"]
-forbidden_modules = [
-  "vibesensor.analysis",
-  "vibesensor.history",
-  "vibesensor.recording",
-  "vibesensor.report",
-  "vibesensor.summary",
+# The one known cycle: the recorder starts post-analysis when a run stops, and
+# the live guided-test and readiness checks reuse analysis's braking and
+# steady-speed rules, while analysis reads recording's run data model.
+ignore_imports = [
+  "vibesensor.recording.recorder -> vibesensor.analysis.post_analysis",
+  "vibesensor.recording.recorder -> vibesensor.analysis.post_analysis_summary",
+  "vibesensor.recording.guided_brake_stops -> vibesensor.analysis.phase_segmentation",
+  "vibesensor.recording.capture_readiness_evaluator -> vibesensor.analysis.constants",
+  "vibesensor.recording.capture_readiness_evaluator -> vibesensor.analysis.speed_profile_helpers",
 ]
-
-[[tool.importlinter.contracts]]
-name = "Reports render stored summaries; they never run analysis"
-type = "forbidden"
-source_modules = ["vibesensor.report"]
-forbidden_modules = ["vibesensor.analysis"]
 
 [tool.deptry]
 known_first_party = ["test_support", "car_library_validation"]

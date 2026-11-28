@@ -32,12 +32,14 @@ defines them (no package-level re-exports), annotate collaborators with their
 concrete classes, and wire services with plain constructor calls in
 `app/composition.py`.
 
-`apps/server/pyproject.toml` (`[tool.importlinter]`) enforces three contracts:
-the layer order `cli`/`simulator` > `app` > `web` > feature packages >
-`domain`/`common`; the live telemetry path (`ingest`, `live`, `dsp`) never
-importing `analysis`, `history`, `recording`, `report`, or `summary`; and
-`report` never importing `analysis`. Annotation-only (`TYPE_CHECKING`) imports
-are exempt. When a contract fails, move the code to the package that owns it
+`apps/server/pyproject.toml` (`[tool.importlinter]`) enforces one layer order,
+top to bottom: `cli`/`simulator` > `app` > `web` > `analysis` > `report` >
+`history` > `summary` > `recording` > `live` > `ingest`/`dsp` > `power`/
+`settings`/`updates`/`hotspot` > `clock`/`speed` > `domain`/`common`. A
+package imports only packages below it, so no package import cycle can return;
+the contract's `ignore_imports` names the one known exception (recording
+reusing analysis). Annotation-only (`TYPE_CHECKING`) imports
+are exempt. When the contract fails, move the code to the package that owns it
 instead of widening the import.
 
 ## State and configuration scopes
