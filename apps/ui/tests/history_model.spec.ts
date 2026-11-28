@@ -8,7 +8,6 @@ import {
   EMPTY_RUN_DETAIL,
   type Formatters,
   heatColor,
-  heatmapLocationKey,
   normalizeUnit,
   type RunDetail,
   sourceLabel,
@@ -133,14 +132,17 @@ function populatedInsights(runId: string): HistoryInsightsPayload {
     sensor_intensity_by_location: [
       makeLocationIntensityRow({
         location: "Front Right Wheel",
+        location_code: "front_right_wheel",
         p95_intensity_db: 32,
       }),
       makeLocationIntensityRow({
         location: "Driveshaft Tunnel",
+        location_code: "driveshaft_tunnel",
         p95_intensity_db: 25.5,
       }),
       makeLocationIntensityRow({
         location: "custom bracket",
+        location_code: null,
         p95_intensity_db: 21.1,
       }),
     ],
@@ -603,10 +605,7 @@ test("labels sources, folding unknown keys into title case", () => {
   expect(sourceLabel("", testTranslation)).toBe("report.missing");
 });
 
-test("maps location names onto heatmap positions and scales the colour", () => {
-  expect(heatmapLocationKey("Front_Left Wheel")).toBe("front_left_wheel");
-  expect(heatmapLocationKey("Drive shaft tunnel")).toBe("driveshaft_tunnel");
-  expect(heatmapLocationKey("roof")).toBe("roof");
+test("places heatmap rows by location code and scales the colour", () => {
   expect(normalizeUnit(5, 0, 10)).toBe(0.5);
   expect(normalizeUnit(15, 10, 20)).toBe(0.5);
   expect(normalizeUnit(7, 7, 7)).toBe(0.5);
@@ -616,7 +615,11 @@ test("maps location names onto heatmap positions and scales the colour", () => {
   const single = buildHeatmap(
     makeHistoryInsightsPayload({
       sensor_intensity_by_location: [
-        makeLocationIntensityRow({ location: "Trunk", p95_intensity_db: 10 }),
+        makeLocationIntensityRow({
+          location: "Trunk",
+          location_code: "trunk",
+          p95_intensity_db: 10,
+        }),
       ],
     }),
     f,
@@ -640,6 +643,7 @@ test("heatmap says 'no sensor' where none was assigned, 'missing' where one sent
       sensor_intensity_by_location: [
         makeLocationIntensityRow({
           location: "Front Left Wheel",
+          location_code: "front_left_wheel",
           p95_intensity_db: 7.5,
         }),
       ],

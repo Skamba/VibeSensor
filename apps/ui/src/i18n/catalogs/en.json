@@ -216,7 +216,6 @@
   "dashboard.capabilities.fix.manual_speed": "Change speed source",
   "dashboard.capabilities.manual_note": "Speed is typed in (fixed {speed}): order matching only holds if you drive at exactly that speed.",
   "dashboard.capabilities.fallback_note": "{reason}: Start waits for live speed. Until then the live view uses the typed-in fallback speed ({speed}); a recording never stores it.",
-  "dashboard.rotational.source.obd2": "OBD2",
   "history.refresh": "Refresh",
   "history.car_missing": "Not recorded",
   "history.time_unknown": "Not verified (Pi clock was not set)",

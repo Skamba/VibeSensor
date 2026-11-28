@@ -399,25 +399,6 @@ function rawCaptureWarnings(
   ];
 }
 
-/** Folds free-text location names onto location codes (the car-diagram positions use codes). */
-export function heatmapLocationKey(location: unknown): string {
-  const raw = String(location || "")
-    .toLowerCase()
-    .replace(/[_-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  const has = (...words: string[]) => words.every((word) => raw.includes(word));
-  if (has("front left", "wheel")) return "front_left_wheel";
-  if (has("front right", "wheel")) return "front_right_wheel";
-  if (has("rear left", "wheel")) return "rear_left_wheel";
-  if (has("rear right", "wheel")) return "rear_right_wheel";
-  if (has("engine")) return "engine_bay";
-  if (has("drive", "tunnel")) return "driveshaft_tunnel";
-  if (has("driver", "seat")) return "driver_seat";
-  if (has("trunk")) return "trunk";
-  return raw.replaceAll(" ", "_");
-}
-
 /** 0..1 within [min, max]; a single value sits mid-range (or at 0 when zero). */
 export function normalizeUnit(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -446,7 +427,7 @@ function assignedLocationKeys(
     }
     const { location_code: code } = snapshot;
     if (typeof code === "string" && code.trim()) {
-      keys.add(heatmapLocationKey(code));
+      keys.add(code);
     }
   }
   return keys;
@@ -460,7 +441,9 @@ export function buildHeatmap(
   const metric = new Map<string, number>();
   const labels = new Map<string, string>();
   for (const row of summary.sensor_intensity_by_location ?? []) {
-    const key = heatmapLocationKey(row.location);
+    // The server's location code places the row; a location it has no code
+    // for is listed under the diagram by its name.
+    const key = row.location_code || String(row.location ?? "").trim();
     const value = Number(
       row.p95_intensity_db ?? row.mean_intensity_db ?? row.max_intensity_db,
     );

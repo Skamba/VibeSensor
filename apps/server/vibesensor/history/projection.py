@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from typing import cast
 
 from vibesensor.common.json_types import JsonObject
+from vibesensor.domain.locations import location_code_for_label
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.domain.test_run import TestRun
 from vibesensor.history.exports import serialize_run_details_json
@@ -81,7 +82,21 @@ def project_history_insights(analysis: Mapping[str, object]) -> JsonObject:
     projected = strip_internal_fields(projected)
     _apply_projected_analysis_fallback_reasons(projected)
     _remove_history_metadata_only_fields(projected)
+    _add_intensity_location_codes(projected)
     return projected
+
+
+def _add_intensity_location_codes(payload: JsonObject) -> None:
+    """Give each intensity row the location code History's heatmap places it by."""
+    rows = payload.get("sensor_intensity_by_location")
+    if not isinstance(rows, list):
+        return
+    payload["sensor_intensity_by_location"] = [
+        {**row, "location_code": location_code_for_label(str(row.get("location") or ""))}
+        if isinstance(row, dict)
+        else row
+        for row in rows
+    ]
 
 
 def _remove_history_metadata_only_fields(payload: JsonObject) -> None:

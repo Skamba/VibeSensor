@@ -151,6 +151,8 @@ class LocationIntensitySummaryResponse(TypedDict, total=False):
     """Response body for one sensor-location intensity summary row."""
 
     location: Required[str]
+    # Set only in the history insights response, for its heatmap; not stored.
+    location_code: str | None
     partial_coverage: Required[bool]
     sample_count: Required[int]
     sample_coverage_ratio: Required[float]

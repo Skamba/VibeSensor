@@ -95,6 +95,31 @@ def test_history_insights_preserves_analysis_case_id() -> None:
     assert payload["case_id"] == "case-123"
 
 
+def test_history_insights_give_each_intensity_row_its_location_code() -> None:
+    metadata = make_metadata()
+    samples = [sample(i) for i in range(5)]
+    analysis = summarize_mappings(metadata, samples, lang="en")
+    stored_row = dict(analysis["sensor_intensity_by_location"][0])
+    analysis["sensor_intensity_by_location"] = [
+        {**stored_row, "location": "Front Left Wheel"},
+        {**stored_row, "location": "custom bracket"},
+    ]
+    app, state = make_app_and_state(
+        language="en", metadata=metadata, samples=samples, analysis=analysis
+    )
+
+    with TestClient(app) as client:
+        rows = client.get("/api/history/run-1/insights").json()["sensor_intensity_by_location"]
+
+    assert [(row["location"], row["location_code"]) for row in rows] == [
+        ("Front Left Wheel", "front_left_wheel"),
+        ("custom bracket", None),
+    ]
+    # The code is added to the response only, not to the stored analysis.
+    stored_rows = state.history_db.analysis["sensor_intensity_by_location"]
+    assert all("location_code" not in row for row in stored_rows)
+
+
 def test_history_insights_localizes_and_adds_run_context_warnings() -> None:
     metadata = make_metadata(
         analysis_settings_snapshot={

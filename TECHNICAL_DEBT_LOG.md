@@ -5,26 +5,42 @@ was verified. Newest first. "make ci" means `make lint`, `make typecheck-backend
 `make test` (backend suite without the opt-in diagnostic matrix), `make
 ui-typecheck` and `make ui-test`.
 
-## Open items
+## Owner decisions
 
-- `recording` -> `analysis` is the one remaining package cycle, listed in the
-  import-linter contract's `ignore_imports`. `RunRecorder` builds the
-  `PostAnalysisWorker` and shares its write-error slot with it: post-analysis
-  errors and their clearing go to the same `write_error` the status API shows.
-  Injecting the worker from `app/composition.py` needs either a setter for that
-  slot or two separate error slots, and the second changes what `write_error`
-  reports. Left as is until that behaviour is decided. The guided-test braking
-  and steady-speed checks also reuse analysis rules; moving those down alone
-  would not remove the cycle.
-- Decisions for the owner, not taken here: speed bands stored as text;
-  heatmap location matching (the UI's fuzzy `heatmapLocationKey` versus the
-  server's `location_code_for_label`); three possibly unused i18n keys;
-  whether `scipy` and `websockets` move from the runtime dependencies to an
-  optional extra. Only the simulator tools (`vibesensor-sim`,
-  `vibesensor-ws-smoke`) import them, and the Pi image does not run those, but
-  moving them changes what a plain install provides.
+- Decided on 2026-11-28; not to be raised again:
+  - The `recording` -> `analysis` cycle stays. It is the one exception in
+    the import-linter contract's `ignore_imports`. `RunRecorder` builds the
+    `PostAnalysisWorker` and shares its `write_error` slot with it, so
+    post-analysis errors show in the status API's `write_error`.
+  - Speed bands stay stored as text ("80-90 km/h").
+  - `scipy` and `websockets` stay runtime dependencies.
+  - The four report keys no code references stay in
+    `data/report_i18n.json`: `COLLECT_A_LONGER_RUN_WITH_STABLE_DRIVING_CONDITIONS`,
+    `CONFIRM_CONCRETE_MECHANICAL_ISSUE_IDENTIFIED`,
+    `FALSIFY_NO_ABNORMAL_PLAY_WEAR_OR_LOOSENESS` and
+    `NO_ACTIONABLE_FINDINGS_WERE_GENERATED_FROM_CURRENT_DATA`. Analyses
+    saved by older versions may still refer to them by key.
 
 ## 2026-11-28
+
+### Heatmap placed by the server's location codes; one unused UI key
+
+- History's heatmap matched location names to car-diagram positions with
+  its own loose word rule (`heatmapLocationKey`), next to the server's exact
+  `domain.locations.location_code_for_label`, which the PDF's car diagram
+  uses. The two could disagree on an unusual name. The owner chose one rule:
+  `history/projection.py` now adds a `location_code` to each
+  `sensor_intensity_by_location` row of the insights response, and the UI
+  places rows by it. `heatmapLocationKey` is gone. A row without a code is
+  listed under the diagram by name, as before.
+- The code is added to the response only. Stored analyses are unchanged;
+  `LocationIntensitySummaryResponse` gains an optional `location_code`, and
+  the generated UI contract follows (`make sync-contracts`).
+- `dashboard.rotational.source.obd2` is removed from the en and nl UI
+  catalogues. No code referred to it, and nothing stored can.
+- Verified: a new endpoint test checks the codes, including that the stored
+  analysis has none. The analysis summaries of the ten synthetic runs are
+  byte-identical, and `make ci` passed (4070 backend tests, 282 UI tests).
 
 ### Two consecutive reviews with nothing substantial left
 

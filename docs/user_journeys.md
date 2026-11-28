@@ -656,7 +656,9 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
   top gear ratio, engine layout and firing order, engine RPM source, as on PDF
   page 2) and the heatmap. The server words the checks and references
   (`checks` in the insights response, `build_history_checks` in
-  `report/view_model.py`). Run facts, reload, export and delete sit in a small footer; delete
+  `report/view_model.py`). The heatmap places each sensor by the
+  `location_code` the server adds to its `sensor_intensity_by_location` row;
+  a location without a code is listed under the diagram by name. Run facts, reload, export and delete sit in a small footer; delete
   all runs is a quiet action at the end of the list and asks for
   confirmation.
 - Each failing run-suitability check (speed variation, sensor coverage, frame

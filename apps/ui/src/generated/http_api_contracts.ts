@@ -1020,6 +1020,7 @@ export interface components {
         LocationIntensitySummaryResponse: {
             dropped_frames_delta: number | null;
             location: string;
+            location_code?: string | null;
             max_intensity_db: number | null;
             mean_intensity_db: number | null;
             p50_intensity_db: number | null;

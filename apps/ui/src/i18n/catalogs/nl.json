@@ -216,7 +216,6 @@
   "dashboard.capabilities.fix.manual_speed": "Snelheidsbron wijzigen",
   "dashboard.capabilities.manual_note": "De snelheid is ingevoerd (vast {speed}): ordes kloppen alleen als je precies die snelheid rijdt.",
   "dashboard.capabilities.fallback_note": "{reason}: Start wacht op live snelheid. Tot dan gebruikt het live beeld de ingevoerde terugvalsnelheid ({speed}); een opname slaat die nooit op.",
-  "dashboard.rotational.source.obd2": "OBD2",
   "history.refresh": "Vernieuwen",
   "history.car_missing": "Niet vastgelegd",
   "history.time_unknown": "Niet geverifieerd (klok van de Pi was niet gezet)",
