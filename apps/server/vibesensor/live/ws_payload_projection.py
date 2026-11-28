@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
     from vibesensor.settings.speed_source_settings import PersistedSpeedSourceSettingsService
-    from vibesensor.speed.source_coordinator import SpeedSourceObservationService
+    from vibesensor.speed.source_coordinator import SpeedSourceService
 
 
 class LiveWsPayloadProjector:
@@ -47,7 +47,7 @@ class LiveWsPayloadProjector:
         *,
         registry: ClientRegistry,
         processor: SignalProcessor,
-        gps_monitor: SpeedSourceObservationService,
+        gps_monitor: SpeedSourceService,
         gps_enabled: bool,
         settings_reader: CarSettingsService,
         speed_source_reader: PersistedSpeedSourceSettingsService,

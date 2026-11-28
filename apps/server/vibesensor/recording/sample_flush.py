@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from vibesensor.ingest.registry import ClientRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.settings.sensor_settings import SensorSettingsService
-    from vibesensor.speed.source_coordinator import SpeedSourceObservationService
+    from vibesensor.speed.source_coordinator import SpeedSourceService
 
 AnalysisSettingsProvider = Callable[[], AnalysisSettingsSnapshot]
 CurrentTotalProvider = Callable[[], int]
@@ -41,7 +41,7 @@ class SampleFlushOrchestrator:
         self,
         *,
         registry: ClientRegistry,
-        gps_monitor: SpeedSourceObservationService,
+        gps_monitor: SpeedSourceService,
         processor: SignalProcessor,
         analysis_settings_snapshot: AnalysisSettingsProvider,
         default_sample_rate_hz: int,

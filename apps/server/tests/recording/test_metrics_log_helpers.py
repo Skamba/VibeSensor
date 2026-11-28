@@ -97,7 +97,7 @@ def test_speed_source_reports(
 ) -> None:
     """speed_source should reflect manual override, GPS, fallback, or missing speed."""
     configure(speed_rig)
-    logger = make_logger(gps_monitor=speed_rig.observation)
+    logger = make_logger(gps_monitor=speed_rig.service)
 
     rows = logger._sample_flush.build_sample_records(
         run_id="run-1",

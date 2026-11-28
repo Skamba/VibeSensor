@@ -45,7 +45,7 @@ def test_recording_keeps_run_start_context_when_settings_change_mid_run(
 
     logger = make_logger(
         settings_reader=mutable_fake_settings,
-        gps_monitor=speed_rig.observation,
+        gps_monitor=speed_rig.service,
         history_db=history_db,
     )
     status = logger.start_recording()

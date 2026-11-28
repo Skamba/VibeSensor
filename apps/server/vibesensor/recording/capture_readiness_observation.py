@@ -15,7 +15,7 @@ from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 if TYPE_CHECKING:
     from vibesensor.ingest.registry import ClientRecord, ClientRegistry
     from vibesensor.settings.sensor_settings import SensorSettingsService
-    from vibesensor.speed.source_coordinator import SpeedSourceObservationService
+    from vibesensor.speed.source_coordinator import SpeedSourceService
 
 __all__ = [
     "CaptureReadinessObservation",
@@ -68,7 +68,7 @@ def observe_capture_readiness(
     *,
     registry: ClientRegistry,
     run_context: RunContextSnapshot,
-    speed_provider: SpeedSourceObservationService,
+    speed_provider: SpeedSourceService,
     sensor_metadata_reader: SensorSettingsService | None = None,
     now_mono: float | None = None,
 ) -> CaptureReadinessObservation:
@@ -123,7 +123,7 @@ def _sensor_observation(
 
 
 def _speed_observation(
-    speed_provider: SpeedSourceObservationService,
+    speed_provider: SpeedSourceService,
 ) -> CaptureReadinessSpeedObservation:
     speed_status = speed_provider.status_snapshot()
     selected_source = speed_provider.selected_source
@@ -138,7 +138,7 @@ def _speed_observation(
 
 
 def _obd_observation(
-    speed_provider: SpeedSourceObservationService,
+    speed_provider: SpeedSourceService,
 ) -> CaptureReadinessObdObservation:
     obd_status = speed_provider.obd_status()
     return CaptureReadinessObdObservation(

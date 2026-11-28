@@ -6,7 +6,7 @@ import pytest
 from test_support.obd_runtime import build_obd_runtime_parts
 
 from vibesensor.speed.obd.models import ObdDeviceSnapshot, ObdStatusSnapshot
-from vibesensor.speed.source_coordinator import build_speed_source_services
+from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.speed.speed_resolution import SpeedResolution
 from vibesensor.speed.speed_status import SpeedSourceStatusSnapshot
 
@@ -73,9 +73,9 @@ def test_observation_service_switches_to_obd_status_and_resolution() -> None:
     obd.resolve_speed.return_value = SpeedResolution(12.0, "obd2")
     obd.status_snapshot.return_value = _obd_status_snapshot()
     obd.stale_timeout_s = 8.0
-    services = build_speed_source_services(gps_monitor=gps_monitor, obd=obd)
+    service = SpeedSourceService(gps_monitor=gps_monitor, obd=obd)
 
-    services.control.apply_speed_source_settings(
+    service.apply_speed_source_settings(
         effective_speed_kmh=None,
         manual_source_selected=False,
         stale_timeout_s=8.0,
@@ -84,10 +84,10 @@ def test_observation_service_switches_to_obd_status_and_resolution() -> None:
         obd_device_name="OBDLink MX+",
     )
 
-    status = services.observation.status_snapshot()
+    status = service.status_snapshot()
 
-    assert services.observation.resolve_speed().source == "obd2"
-    assert services.observation.gps_speed_mps == pytest.approx(5.0)
+    assert service.resolve_speed().source == "obd2"
+    assert service.gps_speed_mps == pytest.approx(5.0)
     assert status.device == "OBDLink MX+ (02000000004d)"
     assert status.raw_speed_kmh == pytest.approx(43.2)
     assert status.speed_source == "obd2"
@@ -97,9 +97,9 @@ def test_observation_service_obd_status_is_side_effect_free() -> None:
     gps_monitor = MagicMock()
     gps_monitor.apply_speed_source_settings.return_value = None
     parts = build_obd_runtime_parts(clock=lambda: 100.0)
-    services = build_speed_source_services(gps_monitor=gps_monitor, obd=parts.obd)
+    service = SpeedSourceService(gps_monitor=gps_monitor, obd=parts.obd)
 
-    services.control.apply_speed_source_settings(
+    service.apply_speed_source_settings(
         effective_speed_kmh=None,
         manual_source_selected=False,
         stale_timeout_s=8.0,
@@ -108,7 +108,7 @@ def test_observation_service_obd_status_is_side_effect_free() -> None:
         obd_device_name="OBDLink MX+",
     )
 
-    status = services.observation.obd_status()
+    status = service.obd_status()
 
     assert status.device_mac == "02000000004d"
     assert status.paired is False
@@ -119,9 +119,9 @@ def test_obd_service_refreshes_obd_status_explicitly() -> None:
     gps_monitor = MagicMock()
     gps_monitor.apply_speed_source_settings.return_value = None
     parts = build_obd_runtime_parts(clock=lambda: 100.0)
-    services = build_speed_source_services(gps_monitor=gps_monitor, obd=parts.obd)
+    service = SpeedSourceService(gps_monitor=gps_monitor, obd=parts.obd)
 
-    services.control.apply_speed_source_settings(
+    service.apply_speed_source_settings(
         effective_speed_kmh=None,
         manual_source_selected=False,
         stale_timeout_s=8.0,
@@ -130,10 +130,10 @@ def test_obd_service_refreshes_obd_status_explicitly() -> None:
         obd_device_name="OBDLink MX+",
     )
 
-    before = services.observation.obd_status()
+    before = service.obd_status()
     parts.obd.refresh_obd_status()
 
-    after = services.observation.obd_status()
+    after = service.obd_status()
 
     assert before.paired is False
     assert before.trusted is False

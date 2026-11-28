@@ -41,7 +41,7 @@ def _observation(
     return observe_capture_readiness(
         registry=fake_registry,
         run_context=_run_context(mutable_fake_settings),
-        speed_provider=speed_rig.observation,
+        speed_provider=speed_rig.service,
         sensor_metadata_reader=sensor_metadata_reader,
         now_mono=now_mono,
     )
@@ -321,14 +321,14 @@ def test_gps_without_fix_or_manual_speed_waits_for_a_reading_without_claiming_fa
     tracker = CaptureReadinessTracker()
     mutable_fake_settings.active_car = _active_car_snapshot()
     # GPS selected and enabled but it has no fix; no manual speed is configured.
-    speed_rig.services.control.apply_speed_source_settings(
+    speed_rig.service.apply_speed_source_settings(
         effective_speed_kmh=None,
         manual_source_selected=False,
         selected_source="gps",
     )
     speed_rig.gps_speed(None)
 
-    status = speed_rig.observation.status_snapshot()
+    status = speed_rig.service.status_snapshot()
     readiness = tracker.evaluate(
         _observation(
             fake_registry=fake_registry,
@@ -359,7 +359,7 @@ def test_run_recorder_status_includes_capture_readiness(
     speed_rig.obd_reading(speed_kmh=82.8, rpm=2500.0)
     logger = make_logger(
         registry=fake_registry,
-        gps_monitor=speed_rig.observation,
+        gps_monitor=speed_rig.service,
         settings_reader=mutable_fake_settings,
     )
 

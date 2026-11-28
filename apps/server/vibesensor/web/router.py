@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from vibesensor.settings.speed_source_runtime import SpeedSourceSettingsService
     from vibesensor.settings.ui_preferences import UiPreferencesService
     from vibesensor.speed.obd.service import ObdService
-    from vibesensor.speed.source_coordinator import SpeedSourceObservationService
+    from vibesensor.speed.source_coordinator import SpeedSourceService
     from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
     from vibesensor.updates.manager import UpdateManager
     from vibesensor.web.health_state import RuntimeHealthState
@@ -65,7 +65,7 @@ class WebServices:
     car_settings: CarSettingsService
     ui_preferences: UiPreferencesService
     speed_source_service: SpeedSourceSettingsService
-    speed_status_service: SpeedSourceObservationService
+    speed_status_service: SpeedSourceService
     obd_admin_service: ObdService
     run_service: ProjectedHistoryRunService
     report_service: HistoryReportService

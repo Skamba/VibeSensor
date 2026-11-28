@@ -9,7 +9,7 @@ def test_build_sample_records_uses_obd_speed_and_measured_engine_rpm(
 ) -> None:
     speed_rig.obd_reading(speed_kmh=43.2, rpm=2150.0)
 
-    logger = make_logger(gps_monitor=speed_rig.observation)
+    logger = make_logger(gps_monitor=speed_rig.service)
 
     rows = logger._sample_flush.build_sample_records(
         run_id="run-obd",

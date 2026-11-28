@@ -48,7 +48,7 @@ from vibesensor.report.view_model import ReportView
 from vibesensor.settings.services import build_settings_services
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.speed.obd.service import ObdService
-from vibesensor.speed.source_coordinator import build_speed_source_services
+from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.runtime import build_update_manager
 from vibesensor.web.health_state import RuntimeHealthState
@@ -152,9 +152,9 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     gps_monitor = GPSSpeedMonitor(gps_enabled=config.gps.gps_enabled)
     # Read the clock per call, like the recorder, so one clock times speed and samples.
     obd = ObdService(monotonic=lambda: time.monotonic())
-    speed_services = build_speed_source_services(gps_monitor=gps_monitor, obd=obd)
+    speed_source = SpeedSourceService(gps_monitor=gps_monitor, obd=obd)
 
-    settings = build_settings_services(history, speed_control=speed_services.control)
+    settings = build_settings_services(history, speed_control=speed_source)
 
     # Live ingest, processing, broadcast, and recording.
     registry = ClientRegistry(db=history)
@@ -188,7 +188,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         payload_source=LiveWsPayloadProjector(
             registry=registry,
             processor=processor,
-            gps_monitor=speed_services.observation,
+            gps_monitor=speed_source,
             gps_enabled=config.gps.gps_enabled,
             settings_reader=settings.car_settings,
             speed_source_reader=settings.speed_source_settings,
@@ -219,7 +219,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
             max_recording_duration_s=config.recording.max_duration_s,
         ),
         registry=registry,
-        gps_monitor=speed_services.observation,
+        gps_monitor=speed_source,
         processor=processor,
         history_db=history,
         settings_reader=settings.car_settings,
@@ -280,7 +280,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         car_settings=settings.car_settings,
         ui_preferences=settings.ui_preferences,
         speed_source_service=settings.speed_source_service,
-        speed_status_service=speed_services.observation,
+        speed_status_service=speed_source,
         obd_admin_service=obd,
         run_service=ProjectedHistoryRunService(
             HistoryRunService(history),

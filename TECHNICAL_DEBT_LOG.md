@@ -22,6 +22,17 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### One speed-source service instead of read and write views
+
+- `speed/source_coordinator.py` split one service into
+  `SpeedSourceObservationService` and `SpeedSourceControlService`. Both held
+  the same GPS monitor and OBD service and shared the selected source
+  through a separate `_SelectedSourceState` holder; a `SpeedSourceServices`
+  bundle and `build_speed_source_services()` wired them together. It is now
+  one `SpeedSourceService` that owns the selected source under its own lock.
+  The holder, the bundle and the builder are deleted.
+- Verified: make ci.
+
 ### Post-analysis input stops copying its own replay summary
 
 - `PostAnalysisRunInput.raw_capture_available` and

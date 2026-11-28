@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from vibesensor.recording.recorder import RunRecorder
     from vibesensor.settings.speed_source_runtime import SpeedSourceSettingsService
     from vibesensor.speed.obd.service import ObdService
-    from vibesensor.speed.source_coordinator import SpeedSourceObservationService
+    from vibesensor.speed.source_coordinator import SpeedSourceService
 
 
 _OBD_ADMIN_RESPONSES: OpenAPIResponses = {
@@ -54,7 +54,7 @@ _RECORDING_ACTIVE_DETAIL = {
 
 def create_obd_admin_routes(
     speed_source_service: SpeedSourceSettingsService,
-    speed_status_service: SpeedSourceObservationService,
+    speed_status_service: SpeedSourceService,
     obd_admin_service: ObdService,
     registry: ClientRegistry,
     run_recorder: RunRecorder,

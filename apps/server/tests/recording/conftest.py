@@ -29,11 +29,7 @@ from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.speed.obd.polling import ObdPidPollResult, ObdPollResult
 from vibesensor.speed.obd.service import ObdService
-from vibesensor.speed.source_coordinator import (
-    SpeedSourceObservationService,
-    SpeedSourceServices,
-    build_speed_source_services,
-)
+from vibesensor.speed.source_coordinator import SpeedSourceService
 
 # ---------------------------------------------------------------------------
 # Fake collaborators
@@ -163,17 +159,13 @@ class SpeedRig:
 
     gps: GPSSpeedMonitor
     obd: ObdService
-    services: SpeedSourceServices
-
-    @property
-    def observation(self) -> SpeedSourceObservationService:
-        return self.services.observation
+    service: SpeedSourceService
 
     def gps_speed(self, speed_mps: float | None) -> None:
         self.gps.speed_mps = speed_mps
 
     def manual(self, speed_kmh: float) -> None:
-        self.services.control.apply_speed_source_settings(
+        self.service.apply_speed_source_settings(
             effective_speed_kmh=speed_kmh,
             manual_source_selected=True,
             selected_source="gps",
@@ -181,7 +173,7 @@ class SpeedRig:
 
     def manual_fallback(self, speed_kmh: float) -> None:
         """GPS selected but silent, so the configured manual speed takes over."""
-        self.services.control.apply_speed_source_settings(
+        self.service.apply_speed_source_settings(
             effective_speed_kmh=speed_kmh,
             manual_source_selected=False,
             selected_source="gps",
@@ -189,7 +181,7 @@ class SpeedRig:
         self.gps.speed_mps = None
 
     def obd_reading(self, *, speed_kmh: float, rpm: float | None) -> None:
-        self.services.control.apply_speed_source_settings(
+        self.service.apply_speed_source_settings(
             effective_speed_kmh=None,
             manual_source_selected=False,
             selected_source="obd2",
@@ -225,7 +217,7 @@ def build_speed_rig() -> SpeedRig:
     return SpeedRig(
         gps=gps,
         obd=obd,
-        services=build_speed_source_services(gps_monitor=gps, obd=obd),
+        service=SpeedSourceService(gps_monitor=gps, obd=obd),
     )
 
 
@@ -364,7 +356,7 @@ def _make_logger(
     return RunRecorder(
         config,
         registry=reg,
-        gps_monitor=gps_monitor or build_speed_rig().observation,
+        gps_monitor=gps_monitor or build_speed_rig().service,
         processor=processor or _FakeProcessor(registry=reg),
         settings_reader=settings_reader or _FakeAnalysisSettings(),
         history_db=history_db,

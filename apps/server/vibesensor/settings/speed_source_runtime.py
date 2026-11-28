@@ -12,7 +12,7 @@ from vibesensor.speed.speed_source_config import (
 
 if TYPE_CHECKING:
     from vibesensor.settings.speed_source_settings import PersistedSpeedSourceSettingsService
-    from vibesensor.speed.source_coordinator import SpeedSourceControlService
+    from vibesensor.speed.source_coordinator import SpeedSourceService
 
 __all__ = [
     "SpeedSourceSettingsService",
@@ -28,7 +28,7 @@ class SpeedSourceSettingsService:
         self,
         *,
         settings_store: PersistedSpeedSourceSettingsService,
-        speed_control: SpeedSourceControlService | None,
+        speed_control: SpeedSourceService | None,
     ) -> None:
         self._settings_store = settings_store
         self._speed_control = speed_control

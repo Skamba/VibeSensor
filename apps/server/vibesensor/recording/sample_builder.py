@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from vibesensor.ingest.registry import ClientRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.settings.sensor_settings import SensorSettingsService
-    from vibesensor.speed.source_coordinator import SpeedSourceObservationService
+    from vibesensor.speed.source_coordinator import SpeedSourceService
 
     pass
 
@@ -41,7 +41,7 @@ def build_sample_records(
     registry: ClientRegistry,
     processor: SignalProcessor,
     speed_context: SpeedContext,
-    speed_provider: SpeedSourceObservationService | None = None,
+    speed_provider: SpeedSourceService | None = None,
     analysis_settings_snapshot: AnalysisSettingsSnapshot,
     default_sample_rate_hz: int,
     sensor_metadata_reader: SensorSettingsService | None = None,
@@ -218,7 +218,7 @@ def _analysis_window_fields(
 def _speed_context_for_record(
     *,
     fallback_speed_context: SpeedContext,
-    speed_provider: SpeedSourceObservationService | None,
+    speed_provider: SpeedSourceService | None,
     analysis_settings_snapshot: AnalysisSettingsSnapshot,
     analysis_time_range: AnalysisTimeRange | None,
     run_start_mono_s: float | None,

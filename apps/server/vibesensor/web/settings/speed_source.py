@@ -21,7 +21,7 @@ from vibesensor.web.settings.presentation import speed_source_status_response
 
 if TYPE_CHECKING:
     from vibesensor.settings.speed_source_runtime import SpeedSourceSettingsService
-    from vibesensor.speed.source_coordinator import SpeedSourceObservationService
+    from vibesensor.speed.source_coordinator import SpeedSourceService
 
 
 _UPDATE_SPEED_SOURCE_RESPONSES: OpenAPIResponses = {
@@ -31,7 +31,7 @@ _UPDATE_SPEED_SOURCE_RESPONSES: OpenAPIResponses = {
 
 def create_speed_source_routes(
     speed_source_service: SpeedSourceSettingsService,
-    speed_status_service: SpeedSourceObservationService,
+    speed_status_service: SpeedSourceService,
 ) -> APIRouter:
     """Create routes for persisted speed-source settings and status."""
 

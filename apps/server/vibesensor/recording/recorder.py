@@ -65,7 +65,7 @@ if TYPE_CHECKING:
     from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
     from vibesensor.settings.ui_preferences import UiPreferencesService
-    from vibesensor.speed.source_coordinator import SpeedSourceObservationService
+    from vibesensor.speed.source_coordinator import SpeedSourceService
 
 LOGGER = logging.getLogger(__name__)
 _RAW_CAPTURE_MAX_SYNC_AGE_US = 15_000_000
@@ -120,7 +120,7 @@ class RunRecorder:
         self,
         config: RunRecorderConfig,
         registry: ClientRegistry,
-        gps_monitor: SpeedSourceObservationService,
+        gps_monitor: SpeedSourceService,
         processor: SignalProcessor,
         history_db: HistoryDB | None = None,
         settings_reader: CarSettingsService | None = None,
