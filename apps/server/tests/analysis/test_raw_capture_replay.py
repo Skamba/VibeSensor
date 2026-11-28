@@ -164,7 +164,7 @@ def test_build_post_analysis_input_uses_corrected_observed_sample_rate(
 
     result = build_post_analysis_input(loaded)
 
-    assert result.raw_backed_summary_row_count == 1
+    assert result.raw_replay.raw_backed_summary_row_count == 1
     assert result.raw_replay.sample_rate_mismatch_count == 1
     assert result.raw_replay.replay_confidence == "partial"
     assert calls == [observed_sample_rate_hz]
@@ -296,7 +296,7 @@ def test_build_post_analysis_input_marks_gap_windows_partial_and_falls_back() ->
 
     result = build_post_analysis_input(loaded)
 
-    assert result.raw_backed_summary_row_count == 1
+    assert result.raw_replay.raw_backed_summary_row_count == 1
     assert result.raw_replay.raw_capture_mode == "partial_raw_backed"
     assert result.raw_replay.partial_window_count == 1
     assert result.raw_replay.gap_count == 1
@@ -366,7 +366,7 @@ def test_build_post_analysis_input_falls_back_for_legacy_raw_capture_without_anc
 
     result = build_post_analysis_input(loaded)
 
-    assert result.raw_backed_summary_row_count == 0
+    assert result.raw_replay.raw_backed_summary_row_count == 0
     assert result.raw_replay.raw_capture_mode == "summary_only"
     assert result.raw_replay.replay_confidence == "fallback"
     assert result.raw_replay.unanchored_sensor_count == 1
@@ -465,7 +465,7 @@ def test_build_post_analysis_input_marks_no_valid_bin_fft_windows_unusable() -> 
     result = build_post_analysis_input(loaded)
 
     rebuilt = result.diagnostics_run.samples
-    assert result.raw_backed_summary_row_count == 0
+    assert result.raw_replay.raw_backed_summary_row_count == 0
     assert result.raw_replay.complete_window_count == 1
     assert result.raw_replay.fft_unusable_window_count == 1
     assert result.raw_replay.replay_confidence == "fallback"
@@ -562,7 +562,7 @@ def test_each_replayed_window_is_the_live_spectrum_of_its_samples(
 
     result = build_post_analysis_input(loaded)
 
-    assert result.raw_backed_summary_row_count == len(sample_ends)
+    assert result.raw_replay.raw_backed_summary_row_count == len(sample_ends)
     computer = raw_capture_replay.SpectralAnalysisComputer(
         fft_n=_FFT_N, spectrum_min_hz=SPECTRUM_MIN_HZ, spectrum_max_hz=SPECTRUM_MAX_HZ
     )

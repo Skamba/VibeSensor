@@ -118,7 +118,7 @@ def execute_post_analysis(
             del load_result
             step.update(
                 summary_row_count=len(run_input.samples),
-                raw_capture_available=run_input.raw_capture_available,
+                raw_capture_available=run_input.raw_replay.raw_capture_available,
                 sampling_method=run_input.sampling_method,
             )
 

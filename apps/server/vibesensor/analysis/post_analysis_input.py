@@ -36,8 +36,6 @@ class PostAnalysisRunInput:
     sampling_method: str
     evenly_spaced_sample_count: int
     event_sample_count: int
-    raw_capture_available: bool
-    raw_backed_summary_row_count: int
     raw_min_sensor_sample_count: int | None
     raw_min_sensor_duration_s: float | None
     raw_replay: RawReplaySummary
@@ -98,8 +96,6 @@ def build_post_analysis_input(loaded: LoadedPostAnalysisRun) -> PostAnalysisRunI
         sampling_method=loaded.sampling_method,
         evenly_spaced_sample_count=loaded.evenly_spaced_sample_count,
         event_sample_count=loaded.event_sample_count,
-        raw_capture_available=replay_result.summary.raw_capture_available,
-        raw_backed_summary_row_count=replay_result.summary.raw_backed_summary_row_count,
         raw_min_sensor_sample_count=raw_min_sensor_sample_count,
         raw_min_sensor_duration_s=raw_min_sensor_duration_s,
         raw_replay=replay_result.summary,

@@ -342,7 +342,7 @@ def _short_run_check(run: PostAnalysisRunInput) -> SuitabilityCheck | None:
     from vibesensor.domain.run_suitability import SuitabilityCheck
 
     required_raw_samples = _minimum_raw_sample_count(run)
-    if run.raw_capture_available and run.raw_min_sensor_duration_s is not None:
+    if run.raw_replay.raw_capture_available and run.raw_min_sensor_duration_s is not None:
         if run.raw_min_sensor_duration_s < _MIN_POST_ANALYSIS_DURATION_S:
             return SuitabilityCheck(
                 check_key="SUITABILITY_CHECK_RUN_DURATION",

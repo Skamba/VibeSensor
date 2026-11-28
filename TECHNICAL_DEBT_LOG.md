@@ -22,6 +22,16 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Post-analysis input stops copying its own replay summary
+
+- `PostAnalysisRunInput.raw_capture_available` and
+  `raw_backed_summary_row_count` repeated two fields of its `raw_replay`
+  summary; the second was read only by tests. Both are gone; readers use
+  `run.raw_replay`. The fields copied from the loaded run stay, because the
+  executor drops the loaded run (and its memory-mapped raw capture) before
+  the analysis starts.
+- Verified: `make lint`, `make typecheck-backend`, `make test`.
+
 ### Summary serializer reads AnalysisResult directly
 
 - `analysis/summary_payload.py` copied about 28 `AnalysisResult` fields into
