@@ -12,7 +12,7 @@ from test_support.core import standard_metadata
 from vibesensor.analysis._run_input import build_diagnostics_run_input
 from vibesensor.analysis.orders.matching import MatchedWindows
 from vibesensor.analysis.post_analysis_loader import StoredPeaksReader
-from vibesensor.analysis.run_analysis import RunAnalysis
+from vibesensor.analysis.run_analysis import analyze_run
 from vibesensor.analysis.summary_payload import analysis_result_to_summary
 from vibesensor.domain.finding import speed_bin_label
 from vibesensor.domain.order_match import OrderMatchObservation
@@ -109,11 +109,7 @@ def summarize_sensor_frames(
     run = build_diagnostics_run_input(
         metadata, sample_columns_of(samples), sample_peaks_of(samples), file_name=file_name
     )
-    result = RunAnalysis(
-        run,
-        file_name=file_name,
-        lang=lang,
-    ).summarize()
+    result = analyze_run(run, file_name=file_name, lang=lang)
     return analysis_result_to_summary(result)
 
 

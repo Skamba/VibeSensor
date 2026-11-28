@@ -84,19 +84,15 @@ def _speed_missing_warning(
 
 def build_post_analysis_summary(run: PostAnalysisRunInput) -> PersistedAnalysis:
     """Run diagnostics analysis and return the internal persisted-analysis object."""
-    from vibesensor.analysis.run_analysis import RunAnalysis
+    from vibesensor.analysis.run_analysis import analyze_run
     from vibesensor.domain.run_suitability import SuitabilityCheck
     from vibesensor.report.i18n import tr
 
-    result = RunAnalysis(
-        run.diagnostics_run,
-        lang=run.language,
-        file_name=run.run_id,
-    ).summarize()
+    result = analyze_run(run.diagnostics_run, lang=run.language, file_name=run.run_id)
     summary_payload = analysis_result_to_summary(result)
     summary_payload["case_id"] = result.diagnostic_case.case_id
     replay = run.raw_replay
-    if result.run_suitability is not None and any(
+    if any(
         warning.code == WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE for warning in replay.warnings
     ):
         summary_payload["run_suitability"] = run_suitability_payload(

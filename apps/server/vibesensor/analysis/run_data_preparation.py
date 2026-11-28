@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -12,7 +11,7 @@ from vibesensor.analysis._view_types import (
     SpeedBreakdownRowData,
 )
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
-from vibesensor.analysis.phase_segmentation import PhaseSegment
+from vibesensor.analysis.phase_segmentation import PhaseSegment, phase_summary
 from vibesensor.analysis.signal_aggregation import (
     phase_speed_breakdown,
     speed_breakdown,
@@ -39,14 +38,7 @@ from vibesensor.recording.sample_peaks import SamplePeaks
 
 @dataclass(frozen=True)
 class PreparedRunData:
-    """Input coordinator: shared timing, speed, and phase context for summary generation.
-
-    Retained as the canonical input coordinator for the analysis pipeline.
-    Computed once by :func:`prepare_run_data` and consumed by
-    :func:`vibesensor.analysis.findings_bundle.build_findings_bundle`,
-    :func:`vibesensor.analysis.prepared_analysis_context.prepare_analysis_context`,
-    and :class:`vibesensor.analysis.run_analysis.RunAnalysis`.
-    """
+    """Timing, speed and phase context of one run, computed once by :func:`prepare_run_data`."""
 
     run_id: str
     start_ts: datetime | None
@@ -54,10 +46,12 @@ class PreparedRunData:
     duration_s: float
     raw_sample_rate_hz: float | None
     speed_values: list[float]
+    speed_stats: SpeedProfileSummary
     speed_non_null_pct: float
     speed_sufficient: bool
     per_sample_phases: list[DrivingPhase]
     phase_segments: list[PhaseSegment]
+    phase_info: DrivingPhaseSummary
     # The samples as columns, with their analysed peaks.
     drive_table: DriveTable
     run_noise_baseline_g: float | None
@@ -113,7 +107,7 @@ def prepare_run_data(
         speed_breakdown_skipped_reason = i18n_ref(
             "SPEED_DATA_MISSING_OR_INSUFFICIENT_SPEED_BINNED_AND",
         )
-    phase_info = build_phase_summary(phase_segments)
+    phase_info = phase_summary(phase_segments)
 
     return PreparedRunData(
         run_id=run_id,
@@ -122,10 +116,12 @@ def prepare_run_data(
         duration_s=duration_s,
         raw_sample_rate_hz=context.raw_sample_rate_hz,
         speed_values=speed_values,
+        speed_stats=speed_stats,
         speed_non_null_pct=speed_non_null_pct,
         speed_sufficient=speed_sufficient,
         per_sample_phases=per_sample_phases,
         phase_segments=phase_segments,
+        phase_info=phase_info,
         drive_table=drive_table,
         run_noise_baseline_g=run_noise_baseline_g,
         speed_profile=SpeedProfile.from_stats(
@@ -137,10 +133,3 @@ def prepare_run_data(
         speed_breakdown_skipped_reason=speed_breakdown_skipped_reason,
         phase_speed_breakdown=phase_speed_breakdown(samples, per_sample_phases),
     )
-
-
-def build_phase_summary(phase_segments: Sequence[PhaseSegment]) -> DrivingPhaseSummary:
-    """Small wrapper to keep phase-summary imports localized."""
-    from vibesensor.analysis.phase_segmentation import phase_summary
-
-    return phase_summary(list(phase_segments))

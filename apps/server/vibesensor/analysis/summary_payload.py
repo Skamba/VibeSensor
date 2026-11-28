@@ -20,7 +20,7 @@ from vibesensor.summary.run_context_warning import (
 from vibesensor.summary.warning_fields import summary_warning_payloads
 
 if TYPE_CHECKING:
-    from vibesensor.analysis._analysis_result import AnalysisResult
+    from vibesensor.analysis.run_analysis import AnalysisResult
 
 __all__ = ["analysis_result_to_summary"]
 
@@ -64,9 +64,9 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
             top_causes=_serialized_top_causes(result),
             most_likely_origin=result.most_likely_origin,
             phase_timeline=list(result.phase_timeline),
-            speed_stats=result.summary_speed_stats,
+            speed_stats=result.prepared.speed_stats,
             speed_stats_by_phase=dict(result.prepared.speed_stats_by_phase),
-            phase_info=result.summary_phase_info,
+            phase_info=result.prepared.phase_info,
             sensor_locations=list(result.sensor_locations),
             connected_locations=set(result.connected_locations),
             sensor_intensity_by_location=list(result.sensor_intensity_by_location),
@@ -89,7 +89,7 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
         [
             *build_summary_warnings(
                 metadata,
-                reference_complete=result.reference_complete,
+                reference_complete=result.metadata.reference_complete,
             ),
             *loose_mount_warnings(result.loose_mounts),
         ]

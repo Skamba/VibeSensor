@@ -22,6 +22,30 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### One analysis entry point instead of a five-module context chain
+
+- `RunAnalysis(...).summarize()` passed the run through
+  `PreparedAnalysisContext` (12 fields), `FindingsBuildRequest` (12 fields
+  copied from it, one never read), `FindingsBundle` and `AnalysisResult`
+  (copying the context's fields again), spread over five modules. It is now
+  one function, `analyze_run()` in `run_analysis.py`, which also owns
+  `AnalysisResult`. `build_findings` reads `PreparedRunData` directly.
+- Deleted: `_analysis_models.py`, `findings_bundle.py`,
+  `prepared_analysis_context.py`, `_analysis_result_builder.py`,
+  `_analysis_result.py`, the `RunAnalysis` class and the
+  `build_phase_summary` wrapper.
+- Computed once instead of twice: the run's speed statistics and phase
+  summary are kept on `PreparedRunData`; `AnalysisResult` no longer repeats
+  them, nor `reference_complete` (read from the metadata).
+  `AnalysisResult.run_suitability` is typed as always present, which it was,
+  and post-analysis drops its `is not None` check.
+- `docs/analysis_pipeline.md` names the new entry point and the defining
+  modules of the public names (it still listed `vibesensor.analysis` as a
+  re-exporting package).
+- Verified: the persisted summaries of 8 synthetic runs (noise, wheel fault,
+  engine order, fast rear-right fault; English and Dutch) are byte-identical
+  before and after, apart from the wall-clock report date; make ci.
+
 ### Fold the recorder's private helper modules back into RunRecorder
 
 - `recording/_recorder_runtime.py` (168 lines) and `recording/_recorder_types.py`

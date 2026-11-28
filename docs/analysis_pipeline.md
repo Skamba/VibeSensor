@@ -11,13 +11,14 @@ Scope: architecture and data flow for the post-stop diagnostics pipeline in
    post-stop reasoning live in `apps/server/vibesensor/analysis/`.
    The shared vehicle-order frequency math used by both diagnostics and live
    telemetry lives in `apps/server/vibesensor/dsp/order_bands.py`.
-3. **Single diagnostics entrypoint** — `RunAnalysis(...).summarize()` is the
-   diagnostics pipeline entrypoint. Post-stop analysis
+3. **Single diagnostics entrypoint** — `analyze_run()` in `run_analysis.py` is
+   the diagnostics pipeline entrypoint. Post-stop analysis
    (`apps/server/vibesensor/analysis/post_analysis_summary.py`) calls it and
    serializes the result with `analysis_result_to_summary()`.
-4. **Public API** — external app/domain code imports from
-   `vibesensor.analysis`: `RunAnalysis`, `AnalysisResult`,
-   `build_order_bands()`, `vehicle_orders_hz()`.
+4. **Public API** — external app/domain code imports `analyze_run()` and
+   `AnalysisResult` from `vibesensor.analysis.run_analysis`; the order-band
+   math (`build_order_bands()`, `vehicle_orders_hz()`) from
+   `vibesensor.dsp.order_bands`.
    Serialized `AnalysisSummary` helpers live outside the diagnostics package.
 5. **Renderer-only report package** — `vibesensor.report.pdf` must not
    import from `vibesensor.analysis` (enforced by tests).
@@ -104,7 +105,7 @@ RunRecorder.stop_recording()            # recording/recorder.py
                       │    └─ the stored peaks of the samples it did not rebuild are read (SamplePeaks)
                       ├─ analysis_runner(...)
                       │    ← injected by RunRecorder
-                      │      └─ RunAnalysis(metadata, samples, …).summarize()
+                      │      └─ analyze_run(run_input, …)
                       └─ history_db.store_analysis()
                             ← persist the summary analysis via the injected HistoryDB
 ```
@@ -122,25 +123,25 @@ load/store boundary around the injected analysis dependency.
 
 ## Pipeline Steps
 
-`RunAnalysis.summarize()` in `run_analysis.py` runs the compact
-summary/report-facing analysis over summary-style samples:
-`prepare_analysis_context()` → `build_findings_bundle()` →
-`build_analysis_result()`. `execute_post_analysis()` stores the result as the
+`analyze_run()` in `run_analysis.py` runs the compact
+summary/report-facing analysis over summary-style samples in one function:
+run preparation, sensor analysis and run suitability, `build_findings()`, then
+the `AnalysisResult` with its `TestRun` and `DiagnosticCase`. `execute_post_analysis()` stores the result as the
 run's persisted analysis.
 
 | # | Step | Key Function(s) | Module | Purpose |
 |---|------|-----------------|--------|---------|
 | 1 | Validation | `validate_required_strength_metrics` | `run_analysis.py` | Validate samples contain required strength metrics |
-| 2 | Context preparation | `prepare_analysis_context` | `prepared_analysis_context.py` | Assemble the canonical typed `PreparedAnalysisContext` (sensor analysis, run suitability) from run metadata and prepared run data |
+| 2 | Context preparation | `build_sensor_analysis`, `find_loose_mounts` | `run_analysis.py`, `run_analysis_projection.py`, `mount_tilt.py` | Sensor locations, per-location intensity and loose mounts from run metadata and prepared run data |
 | 3 | Run preparation | `prepare_run_data`, `compute_run_timing`, `build_drive_table`, `run_noise_baseline_g_from_table` | run_data_preparation, statistics, `drive_table.py`, `_sample_metrics.py` | Extract timing, speed stats, phase segmentation, and speed context; build the drive table (below) |
 | 4 | Phase segmentation | `segment_run_phases`, `phase_summary`, `speed_stats_by_phase` | phase_segmentation, speed_profile_helpers | Classify each sample into a driving phase (IDLE / ACCEL / CRUISE / DECEL / BRAKING / COAST_DOWN / SPEED_UNKNOWN); see "Braking" below |
 | 5 | Acceleration statistics | `compute_accel_statistics` | statistics | Per-axis and magnitude accel stats, saturation detection |
-| 6 | Findings bundle | `build_findings_bundle` → `build_findings` | `findings_bundle.py`, `_analysis_models.py`, findings, `peaks/findings.py`, `orders/pipeline.py` | Order tracking, pattern matching, scoring, localisation, and top-cause candidates via typed request/bundle contracts |
-| 7 | Origin & test plan | `VibrationOrigin.from_ranked_findings`, `build_phase_timeline` | `findings_bundle.py`, run_data_preparation | Determine most likely vibration source, generate timeline |
+| 6 | Findings | `build_findings` | findings, `peaks/findings.py`, `orders/pipeline.py` | Order tracking, pattern matching, scoring, localisation, and top-cause candidates |
+| 7 | Origin & test plan | `VibrationOrigin.from_ranked_findings`, `build_phase_timeline` | `run_analysis.py`, `run_analysis_projection.py` | Determine most likely vibration source, generate timeline |
 | 8 | Top-cause selection | `select_top_causes`, `group_findings_by_source` | top_cause_selection | Rank findings by phase-adjusted score, group by source, apply drop-off threshold |
-| 9 | Run suitability | `RunSuitability.evaluate` | `prepared_analysis_context.py`, `domain/run_suitability.py` | Check reference completeness plus data-quality and run-condition checks. The speed check passes only for a live speed that varied; a near-constant or typed-in speed warns. Post-analysis also warns frame integrity when the raw-capture replay coverage was incomplete (`with_incomplete_raw_replay`) |
+| 9 | Run suitability | `RunSuitability.evaluate` | `run_analysis.py`, `domain/run_suitability.py` | Check reference completeness plus data-quality and run-condition checks. The speed check passes only for a live speed that varied; a near-constant or typed-in speed warns. Post-analysis also warns frame integrity when the raw-capture replay coverage was incomplete (`with_incomplete_raw_replay`) |
 | 10 | Location analysis | `LocationAnalysisResult` | location_analysis | Per-location vibration intensity and spatial analysis |
-| 11 | App-result construction | `build_analysis_result`, `rank_by_felt` | `_analysis_result_builder.py`, `_analysis_result.py`, `felt_ranking.py` | Assemble `AnalysisResult`, `TestRun`, `DiagnosticCase`, diagnostics-local artifacts, and the rehydrated metadata payload needed for later boundary serialization; rank the top causes by what the driver feels where a cabin or trunk sensor measured ("What the driver feels" in `docs/metrics.md`) |
+| 11 | App-result construction | `analyze_run`, `rank_by_felt` | `run_analysis.py`, `felt_ranking.py` | Assemble `AnalysisResult`, `TestRun`, `DiagnosticCase`, diagnostics-local artifacts, and the rehydrated metadata payload needed for later boundary serialization; rank the top causes by what the driver feels where a cabin or trunk sensor measured ("What the driver feels" in `docs/metrics.md`) |
 | 12 | Peak table | `top_peaks_table_rows`, `annotate_peak_rows_with_order_labels` | `peaks/table.py` | Rank persistent spectral peaks and label them with matched order findings; persisted as `plots.peaks_table` for the PDF report |
 | 13 | Boundary serialization | `analysis_result_to_summary` | `analysis/summary_payload.py` | Convert the app-level `AnalysisResult` into the persisted `AnalysisSummary` payload only at explicit edges |
 
@@ -220,17 +221,16 @@ Input: PostAnalysisRunInput (summary rows, FFT peaks recomputed from raw capture
   │    ├─ timing, speed stats, noise baseline
   │    └─ phase_segmentation → phases + phase summaries
   │
-  ├─ prepared_analysis_context.prepare_analysis_context() → PreparedAnalysisContext
+  ├─ run_analysis_projection.build_sensor_analysis(), RunSuitability.evaluate()
   │
-  ├─ findings_bundle.build_findings_bundle()
-  │    ├─ FindingsBuildRequest / FindingsBundle → typed orchestration contracts
+  ├─ findings.build_findings()
   │    ├─ peaks.findings.PeakFindingAnalyzer → peak-based findings
   │    ├─ orders.pipeline.OrderAnalysisSession → order-matched findings
   │    ├─ _reference_findings.build_reference_findings() → reference sufficiency findings
   │    ├─ finalize_findings() → enriched domain Finding objects
   │    └─ select_top_causes() → ranked top causes
   │
-  ├─ _analysis_result_builder.build_analysis_result() → AnalysisResult/TestRun/DiagnosticCase
+  ├─ run_analysis.analyze_run() → AnalysisResult/TestRun/DiagnosticCase
   │
   ├─ peaks.table.top_peaks_table_rows() → labeled peak table rows
   │    └─ serialize_peak_table() → persisted `plots.peaks_table`
@@ -564,7 +564,7 @@ the PDF both show:
 
 1. Implement the step as a function in the appropriate module
    (or create a new one under `analysis/`).
-2. Call it from `RunAnalysis.summarize()` at the correct point in the
+2. Call it from `analyze_run()` at the correct point in the
    pipeline.
 3. If the report needs the new output, persist it through the `summary/`
    contract (usually the `diagnosis` block), then translate it in

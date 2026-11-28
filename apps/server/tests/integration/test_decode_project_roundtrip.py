@@ -16,7 +16,7 @@ from test_support.persisted_analysis import make_persisted_analysis
 from test_support.synthetic_samples import make_fault_samples, make_noise_samples
 
 from vibesensor.analysis._run_input import build_diagnostics_run_input
-from vibesensor.analysis.run_analysis import AnalysisResult, RunAnalysis
+from vibesensor.analysis.run_analysis import AnalysisResult, analyze_run
 from vibesensor.analysis.summary_payload import analysis_result_to_summary
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.projection import project_analysis_summary
@@ -29,8 +29,8 @@ from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 _RUN_ID = "integration-roundtrip"
 
 
-def _run_analysis() -> tuple[RunAnalysis, AnalysisResult]:
-    """Run analysis on a wheel-fault scenario and return (analysis, result)."""
+def _run_analysis() -> AnalysisResult:
+    """Run analysis on a wheel-fault scenario."""
     meta = standard_metadata(language="en")
     samples: list[dict[str, Any]] = []
     samples.extend(make_noise_samples(sensors=ALL_WHEEL_SENSORS, n_samples=15, speed_kmh=60.0))
@@ -43,7 +43,7 @@ def _run_analysis() -> tuple[RunAnalysis, AnalysisResult]:
         )
     )
     frames = sensor_frames_from_mappings(samples)
-    analysis = RunAnalysis(
+    return analyze_run(
         build_diagnostics_run_input(
             run_metadata_from_mapping(meta),
             sample_columns_of(frames),
@@ -53,8 +53,6 @@ def _run_analysis() -> tuple[RunAnalysis, AnalysisResult]:
         lang="en",
         file_name="roundtrip",
     )
-    result = analysis.summarize()
-    return analysis, result
 
 
 def _persist_and_reload(tmp_path: Path, summary: dict[str, Any]) -> StoredHistoryRun:
@@ -119,7 +117,7 @@ def _extract_domain_meaning(summary: dict[str, Any]) -> dict[str, Any]:
 def test_persist_reload_project_preserves_domain_meaning(tmp_path: Path) -> None:
     """Summary persisted to DB and reloaded through domain reconstruction
     must carry the same domain meaning as the direct analysis output."""
-    _analysis, result = _run_analysis()
+    result = _run_analysis()
     direct_summary = analysis_result_to_summary(result)
     run = _persist_and_reload(tmp_path, direct_summary)
 
