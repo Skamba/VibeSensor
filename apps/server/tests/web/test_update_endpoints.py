@@ -180,7 +180,7 @@ def test_list_esp_flash_ports_returns_detected_ports(update_client) -> None:
             vid=0x10C4,
             pid=0xEA60,
             serial_number="abc123",
-        ).to_dict()
+        )
     ]
 
     response = client.get("/api/esp-flash/ports")
@@ -296,7 +296,7 @@ def test_get_esp_flash_history_returns_attempts(update_client) -> None:
             finished_at=20.0,
             exit_code=0,
             error=None,
-        ).to_dict()
+        )
     ]
 
     response = client.get("/api/esp-flash/history")

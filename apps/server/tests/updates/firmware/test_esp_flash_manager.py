@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -237,7 +238,7 @@ async def test_port_discovery_returns_metadata(tmp_path: Path) -> None:
     )
     mgr, _ = _build_manager(cache_dir, ports=[rich_port])
     ports = await mgr.list_ports()
-    assert ports == [
+    assert [asdict(port) for port in ports] == [
         {
             "port": "/dev/ttyUSB0",
             "description": "USB UART",
@@ -264,7 +265,7 @@ async def test_flash_job_uses_cached_bundle_manifest(tmp_path: Path) -> None:
     assert mgr.status.last_success_at == mgr.status.finished_at
     assert any("erase_flash" in call for call in runner.calls)
     assert any("write_flash" in call for call in runner.calls)
-    assert mgr.history()[0]["state"] == "success"
+    assert mgr.history()[0].state == "success"
     _assert_no_platformio_invocation(runner.calls)
 
 
@@ -403,8 +404,8 @@ async def test_single_job_lock_and_cancel(tmp_path: Path) -> None:
     await task
     assert mgr.status.state.value == "cancelled"
     assert mgr.status.phase == "cancelled"
-    assert mgr.history()[0]["state"] == "cancelled"
-    assert mgr.history()[0]["error"] == "Flash cancelled by user"
+    assert mgr.history()[0].state == "cancelled"
+    assert mgr.history()[0].error == "Flash cancelled by user"
 
 
 @pytest.mark.asyncio
@@ -502,9 +503,9 @@ async def test_flash_fails_when_esptool_erase_step_fails(tmp_path: Path) -> None
     assert mgr.status.state.value == "failed"
     assert mgr.status.phase == "failed"
     assert mgr.status.error == "Flash erase step failed"
-    assert mgr.status.to_dict()["phase"] == "failed"
-    assert mgr.history()[0]["state"] == "failed"
-    assert mgr.history()[0]["error"] == "Flash erase step failed"
+    assert mgr.status.phase == "failed"
+    assert mgr.history()[0].state == "failed"
+    assert mgr.history()[0].error == "Flash erase step failed"
     assert any("erase_flash" in " ".join(call) for call in runner.calls)
     assert not any("write_flash" in " ".join(call) for call in runner.calls)
 

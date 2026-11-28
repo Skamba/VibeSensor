@@ -111,7 +111,7 @@ def create_update_routes(
     async def list_esp_flash_ports() -> EspFlashPortsResponse:
         """List serial ports currently available for ESP32 firmware flashing."""
         ports = await esp_flash_manager.list_ports()
-        return EspFlashPortsResponse.model_validate({"ports": ports})
+        return EspFlashPortsResponse.model_validate({"ports": ports}, from_attributes=True)
 
     @router.post(
         "/api/esp-flash/start",
@@ -127,7 +127,7 @@ def create_update_routes(
     @router.get("/api/esp-flash/status", response_model=EspFlashStatusResponse)
     async def get_esp_flash_status() -> EspFlashStatusResponse:
         """Return the current ESP32 flash job state and the selected serial port, if any."""
-        return EspFlashStatusResponse.model_validate(esp_flash_manager.status.to_dict())
+        return EspFlashStatusResponse.model_validate(esp_flash_manager.status, from_attributes=True)
 
     @router.get("/api/esp-flash/logs", response_model=EspFlashLogsResponse)
     async def get_esp_flash_logs(
@@ -148,6 +148,8 @@ def create_update_routes(
     @router.get("/api/esp-flash/history", response_model=EspFlashHistoryResponse)
     async def get_esp_flash_history() -> EspFlashHistoryResponse:
         """List completed and failed ESP32 flash attempts kept in local history."""
-        return EspFlashHistoryResponse.model_validate({"attempts": esp_flash_manager.history()})
+        return EspFlashHistoryResponse.model_validate(
+            {"attempts": esp_flash_manager.history()}, from_attributes=True
+        )
 
     return router

@@ -16,12 +16,11 @@ from vibesensor.updates.firmware.esp_flash_runner import SubprocessFlashCommandR
 from vibesensor.updates.firmware.esp_flash_types import (
     SENSOR_FIRMWARE_ENV,
     EspFlashHistoryEntry,
-    EspFlashHistoryEntryDict,
     EspFlashState,
     EspFlashStatus,
     FlashCommandRunner,
     FlashLogResponse,
-    SerialPortInfoDict,
+    SerialPortInfo,
     SerialPortProvider,
 )
 from vibesensor.updates.firmware.esp_serial import (
@@ -94,11 +93,9 @@ class EspFlashManager:
 
         return self._firmware_cache.bundled_firmware_version(SENSOR_FIRMWARE_ENV)
 
-    async def list_ports(self) -> list[SerialPortInfoDict]:
-        """List currently detected serial ports in API-response form."""
-
-        ports = await self._ports.list_ports()
-        return [p.to_dict() for p in ports]
+    async def list_ports(self) -> list[SerialPortInfo]:
+        """List currently detected serial ports."""
+        return await self._ports.list_ports()
 
     def start(self, *, port: str | None, auto_detect: bool) -> int:
         """Start a new flash job and return its monotonically increasing job id."""
@@ -138,10 +135,10 @@ class EspFlashManager:
             lines=self._logs[start:],
         )
 
-    def history(self) -> list[EspFlashHistoryEntryDict]:
+    def history(self) -> list[EspFlashHistoryEntry]:
         """Return completed flash attempts newest-first for the HTTP API."""
 
-        return [entry.to_dict() for entry in self._history]
+        return list(self._history)
 
     def _append_log(self, line: str) -> None:
         """Append one log line while enforcing the bounded in-memory log buffer."""
