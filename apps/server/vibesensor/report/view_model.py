@@ -24,6 +24,7 @@ from vibesensor.report.i18n import (
     speed_in_unit,
     speed_unit_label,
     tr,
+    tr_text,
 )
 from vibesensor.report.run_quality import (
     suitability_check_detail,
@@ -676,7 +677,7 @@ class _Ctx:
     engine_roles: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def t(self, key: str, **kwargs: object) -> str:
-        return tr(self.lang, key, **{k: _text(v) for k, v in kwargs.items()})
+        return tr_text(self.lang, key, **kwargs)
 
     def t_or(self, key: str, fallback: str) -> str:
         text = self.t(key)
@@ -809,10 +810,6 @@ class _Ctx:
         # A steady run reads "50 km/h", not "50–50 km/h".
         value = low_text if low_text == high_text else f"{low_text}–{high_text}"
         return f"{value}{_NBSP}{self.speed_unit_label}"
-
-
-def _text(value: object) -> str:
-    return value if isinstance(value, str) else str(value)
 
 
 # -- header ----------------------------------------------------------------------

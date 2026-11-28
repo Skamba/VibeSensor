@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import subprocess
 import sys
@@ -15,7 +14,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from vibesensor.domain.sensor_firmware import is_firmware_identity
-from vibesensor.updates.artifact_validation import wheel_metadata_validation_errors
+from vibesensor.updates.artifact_validation import sha256_file, wheel_metadata_validation_errors
 from vibesensor.updates.boot_check import not_working_reason
 from vibesensor.updates.firmware.esp_flash_types import SENSOR_FIRMWARE_ENV
 
@@ -28,16 +27,6 @@ class _RetryableReleaseSmokeReadinessError(RuntimeError):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
         self.detail = detail
-
-
-def _sha256_file(path: Path) -> str:
-    """Hash a file as lowercase SHA-256 for release validation checks."""
-
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def build_release_smoke_config(
@@ -141,7 +130,7 @@ def validate_firmware_dist(dist_dir: Path) -> list[str]:
             if artifact_path.name == "firmware.bin":
                 firmware_seen = True
 
-            actual_sha = _sha256_file(artifact_path)
+            actual_sha = sha256_file(artifact_path)
             if sha256 != actual_sha:
                 errors.append(
                     f"{seg_prefix} sha256 mismatch for {file_name}: "

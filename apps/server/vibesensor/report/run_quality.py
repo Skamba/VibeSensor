@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from functools import partial
 
 from vibesensor.common.json_types import JsonObject
-from vibesensor.report.i18n import format_speed, resolve_i18n, tr
+from vibesensor.report.i18n import format_speed, resolve_i18n, tr, tr_text
 from vibesensor.summary.run_context_warning import (
     RunContextWarningsInput,
     normalize_run_context_warnings,
@@ -34,14 +34,6 @@ _RECORD_ABOVE_KMH = 20.0
 _WARNINGS_STATED_BY_EXPLANATION = {
     "SUITABILITY_FRAME_INTEGRITY_REPLAY_WARN": frozenset({"raw_replay_coverage_incomplete"}),
 }
-
-
-def _text(value: object) -> str:
-    return value if isinstance(value, str) else str(value)
-
-
-def _tr(lang: str, key: str, **kwargs: object) -> str:
-    return tr(lang, key, **{name: _text(value) for name, value in kwargs.items()})
 
 
 def _check_name(check: Mapping[str, object]) -> str:
@@ -79,12 +71,12 @@ def suitability_check_detail(
     explanation = resolve_i18n(
         lang,
         check.get("explanation"),
-        tr=lambda k, **kw: _tr(lang, k, **{**_render_params(lang, k, speed_unit), **kw}),
+        tr=lambda k, **kw: tr_text(lang, k, **{**_render_params(lang, k, speed_unit), **kw}),
     ).strip()
     plain_key = f"QUALITY_{key}_{'PASS' if passed else 'WARN'}"
-    if electric and _tr(lang, f"{plain_key}_EV") != f"{plain_key}_EV":
+    if electric and tr_text(lang, f"{plain_key}_EV") != f"{plain_key}_EV":
         plain_key = f"{plain_key}_EV"
-    plain = _tr(lang, plain_key)
+    plain = tr_text(lang, plain_key)
     if plain == plain_key:
         plain = explanation
     restates = _explanation_key(check) in _RESTATING_EXPLANATIONS
@@ -115,7 +107,7 @@ def failing_suitability_warnings(
             "code": f"suitability_{_check_name(check).lower()}",
             "severity": "warn",
             "applies_to": "run_suitability",
-            "title": _tr(lang, str(check["check_key"])),
+            "title": tr_text(lang, str(check["check_key"])),
             "detail": suitability_check_detail(
                 lang, check, electric=electric, speed_unit=speed_unit
             ),

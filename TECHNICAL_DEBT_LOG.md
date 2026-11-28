@@ -26,6 +26,25 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### One text-argument translation wrapper and one file hash
+
+- A review after the unit-constant change compared functions that share a
+  name across modules. `report/run_quality.py` (`_tr`) and
+  `report/view_model.py` (`_Ctx.t`) each wrapped `report.i18n.tr` to turn
+  their arguments into text, each through its own `_text` helper, which was
+  `str(value)` in effect. `report/i18n.py` now has `tr_text`, which both use;
+  the two `_text` helpers and `_tr` are gone. The same strings reach `tr`, so
+  the report text is unchanged.
+- `updates/releases/release_validation.py` had `_sha256_file`, a copy of
+  `updates.artifact_validation.sha256_file`, a module it already imports. It
+  uses that function now.
+- Reviewed and left: the other same-named pairs are different functions
+  (`percentile` in pure Python versus numpy, the two `_transmissibility`
+  filters, `_line_half_width_hz` for peak width versus sweep width,
+  `coerce_int` with different rounding), and the three other `_text` helpers
+  read mapping keys or strip whitespace.
+- Verified: `make ci` passed.
+
 ### Unit constants from one owner
 
 - A review after the worker-bug change (small modules with one production

@@ -72,6 +72,11 @@ def format_speed(kmh: float, speed_unit: str, lang: object) -> str:
     return f"{speed_in_unit(kmh, speed_unit):.0f}\u00a0{speed_unit_label(speed_unit, lang)}"
 
 
+def tr_text(lang: object, key: str, **kwargs: object) -> str:
+    """``tr`` with each value given as its text (``str(value)``)."""
+    return tr(lang, key, **{name: str(value) for name, value in kwargs.items()})
+
+
 def is_i18n_ref(value: object) -> bool:
     """Check whether *value* is a language-neutral i18n reference dict."""
     return isinstance(value, dict) and "_i18n_key" in value
