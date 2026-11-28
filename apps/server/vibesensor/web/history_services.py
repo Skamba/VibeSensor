@@ -26,17 +26,19 @@ from vibesensor.history.projection import (
     project_history_run_record,
 )
 from vibesensor.history.runs import HistoryRunService
-from vibesensor.recording.run_context import add_current_context_warnings
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
 from vibesensor.report.run_quality import (
     failing_suitability_warnings,
+    localize_warning_list,
     warning_codes_stated_by_checks,
 )
 from vibesensor.report.view_model import build_history_checks, build_owner_page
 from vibesensor.summary.contracts import AnalysisSummary
-from vibesensor.summary.run_context_warning import RunContextWarningsInput
-from vibesensor.summary.warning_fields import localize_warning_list
+from vibesensor.summary.run_context_warning import (
+    RunContextWarningsInput,
+    add_current_context_warnings,
+)
 from vibesensor.web.models.history import (
     DeleteHistoryRunResponse,
     HistoryInsightsResponse,

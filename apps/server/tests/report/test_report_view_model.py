@@ -19,8 +19,9 @@ from test_support.synthetic_samples import (
 
 from vibesensor.analysis.mount_tilt import LooseMount, loose_mount_warnings
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
+from vibesensor.report.run_quality import localize_warning_list
 from vibesensor.report.view_model import ReportView, build_owner_page, build_report_view
-from vibesensor.summary.warning_fields import localize_warning_list, summary_warning_payloads
+from vibesensor.summary.warning_fields import summary_warning_payloads
 
 _UNRESOLVED_KEY = re.compile(r"\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b")
 _PERCENT_CONFIDENCE = re.compile(r"\d+\s?%\s*(confidence|zekerheid)", re.IGNORECASE)

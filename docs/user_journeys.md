@@ -348,7 +348,7 @@ the form.
   changing the size there sets one size on all four wheels.
 - Runs recorded under the old values keep them and History shows "car
   settings changed" (`add_current_context_warnings` in
-  `apps/server/vibesensor/recording/run_context.py`).
+  `apps/server/vibesensor/summary/run_context_warning.py`).
 - **EVs and PHEVs:** a library row carries its powertrain (`fuel_type`:
   ICE, PHEV or EV). Where the library does not say (a car entered by hand, or
   a saved car without one), the specs step asks "Powertrain" (*Petrol or

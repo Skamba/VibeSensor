@@ -2,14 +2,8 @@
 
 from __future__ import annotations
 
-from functools import partial
-
-from vibesensor.common.json_types import JsonObject
 from vibesensor.common.json_utils import payload_value_from_json
-from vibesensor.report.i18n import tr as _tr
-from vibesensor.summary.contracts import (
-    SummaryWarningResponse as SummaryWarningPayload,
-)
+from vibesensor.summary.contracts import SummaryWarningResponse
 from vibesensor.summary.run_context_warning import (
     RunContextWarning,
     RunContextWarningsInput,
@@ -17,9 +11,9 @@ from vibesensor.summary.run_context_warning import (
 )
 
 
-def summary_warning_payload(warning: RunContextWarning) -> SummaryWarningPayload:
+def summary_warning_payload(warning: RunContextWarning) -> SummaryWarningResponse:
     """Serialize a run-context warning into the persisted/API summary payload shape."""
-    payload: SummaryWarningPayload = {
+    payload: SummaryWarningResponse = {
         "code": warning.code,
         "severity": warning.severity,
         "applies_to": warning.applies_to,
@@ -31,39 +25,8 @@ def summary_warning_payload(warning: RunContextWarning) -> SummaryWarningPayload
 
 def summary_warning_payloads(
     warnings: RunContextWarningsInput,
-) -> list[SummaryWarningPayload]:
+) -> list[SummaryWarningResponse]:
     """Serialize warning models into the summary payload list shape."""
     return [
         summary_warning_payload(warning) for warning in normalize_run_context_warnings(warnings)
     ]
-
-
-def localize_warning_list(
-    warnings: RunContextWarningsInput,
-    *,
-    lang: str,
-) -> list[JsonObject]:
-    """Resolve warning models into response-ready text at the HTTP boundary."""
-    localized: list[JsonObject] = []
-    for warning in normalize_run_context_warnings(warnings):
-        localized.append(
-            {
-                "code": warning.code,
-                "severity": warning.severity,
-                "applies_to": warning.applies_to,
-                "title": _resolve_i18n(lang, warning.title),
-                "detail": _resolve_optional_i18n(lang, warning.detail),
-            },
-        )
-    return localized
-
-
-def _resolve_optional_i18n(lang: str, value: object) -> str | None:
-    resolved = _resolve_i18n(lang, value).strip()
-    return resolved or None
-
-
-def _resolve_i18n(lang: str, value: object) -> str:
-    from vibesensor.report.i18n import resolve_i18n
-
-    return resolve_i18n(lang, value, tr=partial(_tr, lang))

@@ -20,7 +20,7 @@ from test_support.synthetic_samples import (
     make_noise_samples,
 )
 
-from vibesensor.recording.run_suitability_codec import (
+from vibesensor.summary.run_suitability_codec import (
     run_suitability_from_payload,
     run_suitability_payload,
 )

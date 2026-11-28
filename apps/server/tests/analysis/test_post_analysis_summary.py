@@ -31,16 +31,16 @@ from vibesensor.recording.raw_capture import (
     RawCaptureSensorManifest,
     RawRunCapture,
 )
-from vibesensor.recording.run_suitability_codec import (
-    run_suitability_from_payload,
-    run_suitability_payload,
-)
 from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.report.i18n import tr
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_FINALIZE_DEGRADED,
     WARNING_CODE_SPEED_MISSING,
     WARNING_CODE_VEHICLE_CONTEXT_ALIGNMENT_INCOMPLETE,
+)
+from vibesensor.summary.run_suitability_codec import (
+    run_suitability_from_payload,
+    run_suitability_payload,
 )
 
 _ROW = {"t_s": 1.0, "vibration_strength_db": 10.0}

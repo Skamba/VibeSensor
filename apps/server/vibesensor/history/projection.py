@@ -17,7 +17,6 @@ from vibesensor.recording.run_metadata import (
     run_metadata_to_json_object,
 )
 from vibesensor.recording.run_schema import RunMetadata
-from vibesensor.recording.run_suitability_codec import run_suitability_payload
 from vibesensor.summary.analysis_metadata import (
     report_analysis_metadata_from_mapping,
 )
@@ -34,6 +33,7 @@ from vibesensor.summary.reconstruction import (
     test_run_from_persisted_analysis,
     test_run_from_summary,
 )
+from vibesensor.summary.run_suitability_codec import run_suitability_payload
 
 __all__ = [
     "build_projected_run_details_json",

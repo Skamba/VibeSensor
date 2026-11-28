@@ -14,7 +14,6 @@ from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput
 from vibesensor.analysis.summary_payload import analysis_result_to_summary
 from vibesensor.common.json_types import JsonArray, JsonObject
 from vibesensor.common.json_utils import i18n_ref, payload_object_from_json
-from vibesensor.recording.run_suitability_codec import run_suitability_payload
 from vibesensor.summary.analysis_metadata import (
     report_analysis_metadata_from_mapping,
 )
@@ -32,6 +31,7 @@ from vibesensor.summary.run_context_warning import (
     WARNING_CODE_VEHICLE_CONTEXT_ALIGNMENT_INCOMPLETE,
     RunContextWarning,
 )
+from vibesensor.summary.run_suitability_codec import run_suitability_payload
 from vibesensor.summary.warning_fields import summary_warning_payloads
 
 _MIN_POST_ANALYSIS_DURATION_S = 1.0

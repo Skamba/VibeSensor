@@ -6,7 +6,6 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vibesensor.analysis._sample_metrics import noise_baseline_db
 from vibesensor.common.json_types import JsonObject, JsonValue
 from vibesensor.common.json_utils import as_float_or_none as _as_float
 from vibesensor.common.json_utils import (
@@ -22,7 +21,6 @@ from vibesensor.domain.location_hotspot import LocationIntensitySummary
 from vibesensor.domain.run_suitability import RunSuitability
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
 from vibesensor.domain.vibration_origin import VibrationOrigin
-from vibesensor.recording.run_suitability_codec import run_suitability_payload
 from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.summary.contracts import (
     AnalysisSummary,
@@ -55,6 +53,7 @@ from vibesensor.summary.plots_payload import (
     serialize_phase_speed_breakdown,
     serialize_speed_breakdown,
 )
+from vibesensor.summary.run_suitability_codec import run_suitability_payload
 
 if TYPE_CHECKING:
     from vibesensor.analysis._view_types import PhaseSpeedBreakdownRowData, SpeedBreakdownRowData
@@ -75,7 +74,8 @@ class AnalysisSummaryBuildContext:
     speed_breakdown: Sequence[SpeedBreakdownRowData]
     phase_speed_breakdown: Sequence[PhaseSpeedBreakdownRowData]
     phase_segments: Sequence[PhaseSegment]
-    run_noise_baseline_g: float | None
+    run_noise_baseline_db: float | None
+    """The run's noise baseline in dB above the sensor's own noise floor."""
     speed_breakdown_skipped_reason: JsonObject | None
     findings: tuple[DomainFinding, ...]
     top_causes: tuple[DomainFinding, ...]
@@ -93,73 +93,6 @@ class AnalysisSummaryBuildContext:
     accel_stats: AccelStatisticsLike
     amp_metric_values: list[float]
     diagnosis: DiagnosisPayload
-
-
-def build_analysis_summary(
-    *,
-    file_name: str,
-    run_id: str,
-    samples: SampleColumns,
-    duration_s: float,
-    language: str,
-    metadata: JsonObject,
-    raw_sample_rate_hz: float | None,
-    speed_breakdown: Sequence[SpeedBreakdownRowData],
-    phase_speed_breakdown: Sequence[PhaseSpeedBreakdownRowData],
-    phase_segments: Sequence[PhaseSegment],
-    run_noise_baseline_g: float | None,
-    speed_breakdown_skipped_reason: JsonObject | None,
-    findings: tuple[DomainFinding, ...],
-    top_causes: tuple[DomainFinding, ...],
-    most_likely_origin: VibrationOrigin | None,
-    phase_timeline: Sequence[DrivingPhaseInterval],
-    speed_stats: SpeedProfileSummary,
-    speed_stats_by_phase: Mapping[str, SpeedProfileSummary],
-    phase_info: DrivingPhaseSummary,
-    sensor_locations: list[str],
-    connected_locations: Collection[str],
-    sensor_intensity_by_location: Sequence[LocationIntensitySummary],
-    run_suitability: RunSuitability | None,
-    speed_values: list[float],
-    speed_non_null_pct: float,
-    accel_stats: AccelStatisticsLike,
-    amp_metric_values: list[float],
-    diagnosis: DiagnosisPayload,
-) -> AnalysisSummary:
-    """Stable public entrypoint for assembling an analysis summary payload."""
-
-    return build_summary_payload(
-        AnalysisSummaryBuildContext(
-            file_name=file_name,
-            run_id=run_id,
-            samples=samples,
-            duration_s=duration_s,
-            language=language,
-            metadata=metadata,
-            raw_sample_rate_hz=raw_sample_rate_hz,
-            speed_breakdown=speed_breakdown,
-            phase_speed_breakdown=phase_speed_breakdown,
-            phase_segments=phase_segments,
-            run_noise_baseline_g=run_noise_baseline_g,
-            speed_breakdown_skipped_reason=speed_breakdown_skipped_reason,
-            findings=findings,
-            top_causes=top_causes,
-            most_likely_origin=most_likely_origin,
-            phase_timeline=phase_timeline,
-            speed_stats=speed_stats,
-            speed_stats_by_phase=speed_stats_by_phase,
-            phase_info=phase_info,
-            sensor_locations=sensor_locations,
-            connected_locations=connected_locations,
-            sensor_intensity_by_location=sensor_intensity_by_location,
-            run_suitability=run_suitability,
-            speed_values=speed_values,
-            speed_non_null_pct=speed_non_null_pct,
-            accel_stats=accel_stats,
-            amp_metric_values=amp_metric_values,
-            diagnosis=diagnosis,
-        )
-    )
 
 
 def _json_object_or_none(value: JsonObject | None) -> PayloadObject | None:
@@ -242,7 +175,7 @@ def serialize_origin_summary(
     }
 
 
-def build_summary_payload(context: AnalysisSummaryBuildContext) -> AnalysisSummary:
+def build_analysis_summary(context: AnalysisSummaryBuildContext) -> AnalysisSummary:
     """Assemble the final summary payload from already-computed artifacts."""
     phase_timeline_payload: list[PhaseTimelineEntryPayload] = [
         {
@@ -282,7 +215,7 @@ def build_summary_payload(context: AnalysisSummaryBuildContext) -> AnalysisSumma
         "speed_breakdown": serialize_speed_breakdown(context.speed_breakdown),
         "phase_speed_breakdown": serialize_phase_speed_breakdown(context.phase_speed_breakdown),
         "phase_segments": serialize_phase_segments(context.phase_segments),
-        "run_noise_baseline_db": noise_baseline_db(context.run_noise_baseline_g),
+        "run_noise_baseline_db": context.run_noise_baseline_db,
         "speed_breakdown_skipped_reason": _json_object_or_none(
             context.speed_breakdown_skipped_reason
         ),

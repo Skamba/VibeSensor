@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from vibesensor.domain.run_suitability import RunSuitability, SuitabilityCheck
-from vibesensor.recording.run_suitability_codec import (
+from vibesensor.report.i18n import tr
+from vibesensor.report.run_quality import suitability_check_detail
+from vibesensor.summary.run_suitability_codec import (
     run_suitability_from_payload,
     run_suitability_payload,
 )
-from vibesensor.report.i18n import tr
-from vibesensor.report.run_quality import suitability_check_detail
 
 
 def test_run_suitability_from_payload_uses_canonical_check_key() -> None:

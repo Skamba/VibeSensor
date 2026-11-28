@@ -13,7 +13,6 @@ from vibesensor.dsp.vibration_strength import (
     STRENGTH_ALGORITHM_VERSION,
 )
 from vibesensor.recording.raw_capture import RawCaptureManifest
-from vibesensor.recording.run_context import order_reference_context_complete
 from vibesensor.recording.run_schema import (
     RunCarMetadata,
     RunGuidedPhase,
@@ -201,3 +200,16 @@ def _run_car_metadata_for_run(
     if any(token.startswith("sim-") for token in tokens if token):
         return _SIMULATOR_DEFAULT_CAR
     return None
+
+
+def order_reference_context_complete(metadata: RunMetadata) -> bool:
+    """Return True when typed run metadata is sufficient for order references."""
+    raw_sample_rate_hz = metadata.raw_sample_rate_hz
+    order_reference_spec = metadata.order_reference_spec
+    tire_circumference_m = metadata.tire_circumference_m
+    return bool(
+        raw_sample_rate_hz
+        and tire_circumference_m
+        and order_reference_spec is not None
+        and order_reference_spec.supports_engine_reference
+    )

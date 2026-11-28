@@ -20,9 +20,9 @@ from vibesensor.recording.run_capture_codec import (
     configuration_snapshot_from_run_metadata,
 )
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
-from vibesensor.recording.run_suitability_codec import run_suitability_from_payload
 from vibesensor.summary.finding_fields import finding_from_payload
 from vibesensor.summary.persisted_analysis import PersistedAnalysis
+from vibesensor.summary.run_suitability_codec import run_suitability_from_payload
 from vibesensor.summary.speed_phase_codecs import (
     driving_phase_summary_from_mapping,
     speed_profile_summary_from_mapping,

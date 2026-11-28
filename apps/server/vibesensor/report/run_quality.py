@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from functools import partial
 
+from vibesensor.common.json_types import JsonObject
 from vibesensor.report.i18n import format_speed, resolve_i18n, tr
+from vibesensor.summary.run_context_warning import (
+    RunContextWarningsInput,
+    normalize_run_context_warnings,
+)
 
 __all__ = [
     "failing_suitability_warnings",
+    "localize_warning_list",
     "suitability_check_detail",
     "warning_codes_stated_by_checks",
 ]
@@ -115,3 +122,28 @@ def failing_suitability_warnings(
         }
         for check in _failing(checks)
     ]
+
+
+def localize_warning_list(
+    warnings: RunContextWarningsInput,
+    *,
+    lang: str,
+) -> list[JsonObject]:
+    """Resolve stored run warnings into the text History shows."""
+    localized: list[JsonObject] = []
+    for warning in normalize_run_context_warnings(warnings):
+        detail = _resolve_warning_text(lang, warning.detail).strip()
+        localized.append(
+            {
+                "code": warning.code,
+                "severity": warning.severity,
+                "applies_to": warning.applies_to,
+                "title": _resolve_warning_text(lang, warning.title),
+                "detail": detail or None,
+            },
+        )
+    return localized
+
+
+def _resolve_warning_text(lang: str, value: object) -> str:
+    return resolve_i18n(lang, value, tr=partial(tr, lang))
