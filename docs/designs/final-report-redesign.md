@@ -1,8 +1,10 @@
 # Final report redesign: Verdict + Workbook
 
-> **Status:** Active
-> **Use:** Current report/PDF design guidance for the verdict page, appendices,
-> vocabulary, and history-side preparation responsibilities.
+> **Status:** Superseded by [`docs/report_pipeline.md`](../report_pipeline.md)
+> **Use:** Reference only. The report it describes (an "Action status" trust
+> language and appendices A-D) was not built; the PDF is the owner page, the
+> workshop page and the data-quality section described in
+> `docs/report_pipeline.md`, with the Strong / Moderate / Weak levels.
 
 ## Baseline design being extended
 
