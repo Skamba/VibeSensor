@@ -23,9 +23,6 @@ from vibesensor.analysis.post_analysis_executor import (
     abandon_unfinished_post_analysis,
     execute_post_analysis,
 )
-from vibesensor.analysis.post_analysis_failures import (
-    UnexpectedPostAnalysisBugRecorder,
-)
 from vibesensor.analysis.post_analysis_outcomes import (
     PostAnalysisAttemptResult,
     PostAnalysisExecutionResult,
@@ -39,6 +36,7 @@ from vibesensor.analysis.post_analysis_state import (
 )
 from vibesensor.analysis.post_analysis_summary import build_post_analysis_summary
 from vibesensor.clock.boot import current_boot_id
+from vibesensor.common.failure_utils import bounded_failure_message
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
@@ -99,10 +97,6 @@ class PostAnalysisWorker:
         self._clear_error_cb = clear_error_callback or (lambda: None)
         self._analysis_runner = analysis_runner
         self._after_run = after_run or (lambda: None)
-        self._unexpected_bug_recorder = UnexpectedPostAnalysisBugRecorder(
-            history_db=history_db,
-            error_callback=self._error_cb,
-        )
         self._lock = RLock()
         self._state = PostAnalysisState()
         self._analysis_thread: Thread | None = None
@@ -240,9 +234,20 @@ class PostAnalysisWorker:
             self._state.finish_active(run_id)
             self._state.clear_pending()
 
-        recorded_bug = self._unexpected_bug_recorder.record_bug(run_id=run_id, exc=exc)
+        detail = bounded_failure_message(exc)
+        completed_error = f"Unexpected post-analysis worker bug: {detail}"
+        if self._history_db is not None:
+            try:
+                self._history_db.store_analysis_error(run_id, completed_error)
+            except (sqlite3.Error, OSError):
+                LOGGER.exception(
+                    "Failed to persist unexpected analysis failure for run %s",
+                    run_id,
+                )
+        self._error_cb(f"post-analysis worker bug for run {run_id}: {detail}")
+        LOGGER.exception("Unexpected post-analysis worker bug for run %s", run_id)
         with self._lock:
-            self._state.mark_completed(run_id, error=recorded_bug.completed_error)
+            self._state.mark_completed(run_id, error=completed_error)
         LOGGER.error(
             "Halting post-analysis worker after unexpected bug in run %s; cleared %d queued run(s)",
             run_id,

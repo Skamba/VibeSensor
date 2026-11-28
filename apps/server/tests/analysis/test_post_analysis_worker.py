@@ -25,7 +25,6 @@ from test_support.persisted_analysis import make_persisted_analysis
 from test_support.raw_capture_fixtures import post_analysis_metadata
 
 from vibesensor.analysis.post_analysis import PostAnalysisWorker
-from vibesensor.analysis.post_analysis_failures import UnexpectedPostAnalysisBugRecorder
 from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.sample_store import SampleSelectionColumns
@@ -241,14 +240,22 @@ def test_a_worker_bug_is_reported_even_when_storing_it_fails() -> None:
         def store_analysis_error(self, run_id: str, message: str) -> bool:
             raise sqlite3.OperationalError("db locked")
 
-    recorder = UnexpectedPostAnalysisBugRecorder(
-        history_db=_LockedStore(), error_callback=callbacks.append
+    def after_run() -> None:
+        raise RuntimeError("worker boom")
+
+    worker = PostAnalysisWorker(
+        history_db=_LockedStore(),
+        error_callback=callbacks.append,
+        analysis_runner=_runner(),
+        after_run=after_run,
     )
+    worker.schedule("run-bug")
 
-    recorded = recorder.record_bug(run_id="run-bug", exc=RuntimeError("worker boom"))
-
-    assert recorded.completed_error == "Unexpected post-analysis worker bug: worker boom"
-    assert callbacks == ["post-analysis worker bug for run run-bug: worker boom"]
+    assert worker.wait(timeout_s=3.0)
+    snapshot = worker.snapshot()
+    assert snapshot.last_completed_run_id == "run-bug"
+    assert snapshot.last_completed_error == "Unexpected post-analysis worker bug: worker boom"
+    assert callbacks[-1] == "post-analysis worker bug for run run-bug: worker boom"
 
 
 def _store_recorded_run(db: HistoryDB, run_id: str) -> None:

@@ -22,6 +22,24 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Worker-bug recording inlined into the post-analysis worker
+
+- `analysis/post_analysis_failures.py` held `UnexpectedPostAnalysisBugRecorder`
+  and its result dataclass `UnexpectedPostAnalysisBug`, used only by
+  `PostAnalysisWorker._handle_unexpected_run_bug`. The worker built the
+  recorder from its own history DB and error callback, called one method, and
+  read one field of the result. That method now stores the error, reports it
+  through the callback and logs it itself; the module is gone. The messages,
+  their order and the stored error are unchanged; the log lines now come from
+  the `vibesensor.analysis.post_analysis` logger.
+- The test that called the recorder directly now drives the worker: an
+  `after_run` that raises, with a history store whose write fails, and checks
+  the worker's reported error and the callback message.
+- Reviewed and left: `LiveWsPayloadProjector`, `RunTimeCorrector` and
+  `ReleaseVenvInstaller` each have one public method, but hold state or
+  wired collaborators.
+- Verified: `make ci` passed.
+
 ### GPS retry delay read once
 
 - After a connection error the GPS transport runner read
