@@ -102,7 +102,7 @@ class TestComputeFftSpectrum:
         block = np.stack([signal, signal, signal], axis=0)
 
         params = _make_fft_params(sr=sr, fft_n=fft_n, max_hz=200.0)
-        result = compute_fft_spectrum(block, sr, **params)
+        result = compute_fft_spectrum(block, **params)
         dominant_idx = int(np.argmax(result["combined_amp"]))
         top_peak = result["strength_metrics"]["top_peaks"][0]
 
@@ -141,7 +141,6 @@ class TestComputeFftSpectrum:
 
         result = compute_fft_spectrum(
             block,
-            sr,
             fft_window=computer.fft_window,
             fft_scale=computer.fft_scale,
             freq_slice=freq_slice,
@@ -175,7 +174,6 @@ class TestComputeFftSpectrum:
 
         result = compute_fft_spectrum(
             block,
-            sr,
             fft_window=computer.fft_window,
             fft_scale=computer.fft_scale,
             freq_slice=freq_slice,
@@ -202,7 +200,6 @@ class TestComputeFftSpectrum:
 
         result = compute_fft_spectrum(
             block,
-            sr,
             **_make_fft_params(sr=sr, fft_n=fft_n, max_hz=200.0),
         )
 
@@ -220,7 +217,6 @@ class TestComputeFftSpectrum:
 
         result = compute_fft_spectrum(
             block,
-            sr,
             **_make_fft_params(sr=sr, fft_n=fft_n, max_hz=256.0),
         )
 
@@ -311,7 +307,7 @@ class TestComputeFftSpectrum:
         params: dict[str, object],
         expect_empty: bool,
     ) -> None:
-        result = compute_fft_spectrum(block, sample_rate_hz, **params)
+        result = compute_fft_spectrum(block, **params)
         freq_slice = result["freq_slice"]
 
         assert set(result) == {
@@ -391,7 +387,6 @@ class TestComputeFftSpectrum:
 
         result = compute_fft_spectrum(
             block,
-            sr,
             **_make_fft_params(sr=sr, fft_n=fft_n, max_hz=200.0),
         )
         peak_freqs = [float(peak["hz"]) for peak in result["strength_metrics"]["top_peaks"][:2]]

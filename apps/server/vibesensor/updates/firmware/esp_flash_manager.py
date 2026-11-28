@@ -65,7 +65,6 @@ class EspFlashManager:
         runner: FlashCommandRunner | None = None,
         port_provider: SerialPortProvider | None = None,
         firmware_cache: FirmwareCache | None = None,
-        repo_path: str | None = None,
     ) -> None:
         self._runner = runner or SubprocessFlashCommandRunner()
         self._ports = port_provider or PyserialPortProvider()

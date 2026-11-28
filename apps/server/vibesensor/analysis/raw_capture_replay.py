@@ -408,7 +408,6 @@ def _assemble_raw_replay_result(
                     timeline_summary.sample_rate_unverified_sensor_count
                 ),
                 legacy_sensor_count=timeline_summary.legacy_sensor_count,
-                unanchored_sensor_count=timeline_summary.unanchored_sensor_count,
                 sync_unverified_sensor_count=timeline_summary.sync_unverified_sensor_count,
                 stale_sync_sensor_count=timeline_summary.stale_sync_sensor_count,
                 high_rtt_sensor_count=timeline_summary.high_rtt_sensor_count,
@@ -1024,7 +1023,6 @@ def _build_fft_unavailable_replay_result(
                 fft_unusable_window_count=0,
                 sample_rate_unverified_sensor_count=0,
                 legacy_sensor_count=0,
-                unanchored_sensor_count=0,
                 sync_unverified_sensor_count=0,
                 stale_sync_sensor_count=0,
                 high_rtt_sensor_count=0,
@@ -1139,7 +1137,6 @@ def _build_replay_warnings(
     fft_unusable_window_count: int,
     sample_rate_unverified_sensor_count: int,
     legacy_sensor_count: int,
-    unanchored_sensor_count: int,
     sync_unverified_sensor_count: int,
     stale_sync_sensor_count: int,
     high_rtt_sensor_count: int,

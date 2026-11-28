@@ -218,7 +218,7 @@ def _domain_origin_from_summary_payload(
         ambiguous=bool(alternatives),
         alternative_locations=alternatives,
     )
-    return VibrationOrigin.from_analysis_inputs(
+    return VibrationOrigin(
         suspected_source=(
             domain_origin.suspected_source
             if domain_origin is not None

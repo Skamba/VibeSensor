@@ -86,7 +86,7 @@ def test_finding_payload_round_trips_domain_summary_boundary() -> None:
             vibration_strength_db=16.4,
         ),
         location=location,
-        origin=VibrationOrigin.from_analysis_inputs(
+        origin=VibrationOrigin(
             suspected_source=VibrationSource.WHEEL_TIRE,
             hotspot=location,
             dominance_ratio=1.8,

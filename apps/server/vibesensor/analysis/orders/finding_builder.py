@@ -92,7 +92,7 @@ def assemble_order_finding(
             vibration_strength_db=score.absolute_strength_db,
         ),
         location=score.domain_hotspot,
-        origin=VibrationOrigin.from_analysis_inputs(
+        origin=VibrationOrigin(
             suspected_source=hypothesis.suspected_source,
             hotspot=score.domain_hotspot,
             dominance_ratio=score.dominance_ratio,

@@ -107,7 +107,7 @@ line-length = 100
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "TID251", "TID252", "PLC2701"]
+select = ["E", "F", "I", "UP", "B", "ARG", "TID251", "TID252", "PLC2701"]
 # PLC2701 (no importing another module's `_private` names) is a preview rule;
 # explicit-preview-rules keeps every other selected rule on its stable behaviour.
 preview = true
@@ -126,8 +126,9 @@ ban-relative-imports = "all"
 
 [tool.ruff.lint.per-file-ignores]
 "vibesensor/**/*.py" = ["TID251"]
-# Tests still reach into some modules' private helpers.
-"{tests,tests_e2e}/**/*.py" = ["PLC2701"]
+# Tests still reach into some modules' private helpers, and their fakes keep
+# the signatures of what they replace.
+"{tests,tests_e2e}/**/*.py" = ["PLC2701", "ARG"]
 "vibesensor/report/pdf/*.py" = ["E501"]
 
 [tool.mypy]

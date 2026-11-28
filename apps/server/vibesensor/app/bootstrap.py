@@ -53,7 +53,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     )
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         cancelled_exc_class = anyio.get_cancelled_exc_class()
         try:
             await lifecycle.start()

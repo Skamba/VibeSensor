@@ -84,7 +84,7 @@ def vibration_origin_from_payload(
         normalized_dominant_phase = str(raw_dominant_phase).strip()
         dominant_phase = normalized_dominant_phase or None
 
-    return VibrationOrigin.from_analysis_inputs(
+    return VibrationOrigin(
         suspected_source=_source_from_payload(payload),
         hotspot=resolved_hotspot,
         dominance_ratio=(

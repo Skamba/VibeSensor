@@ -975,12 +975,7 @@ class ClientRegistry:
                 return None
             return copy.copy(record)
 
-    def active_client_ids(
-        self,
-        now: float | None = None,
-        *,
-        now_mono: float | None = None,
-    ) -> list[str]:
+    def active_client_ids(self, *, now_mono: float | None = None) -> list[str]:
         with self._lock:
             mono_now = _resolve_now_mono(now_mono)
             return self._liveness_policy.active_client_ids(self._clients, mono_now)
@@ -1039,7 +1034,7 @@ class ClientRegistry:
                     snapshot["affected_clients"] += 1
             return snapshot
 
-    def evict_stale(self, now: float | None = None, *, now_mono: float | None = None) -> list[str]:
+    def evict_stale(self, *, now_mono: float | None = None) -> list[str]:
         with self._lock:
             mono_now = _resolve_now_mono(now_mono)
             stale_ids = self._liveness_policy.stale_client_ids(self._clients, mono_now)

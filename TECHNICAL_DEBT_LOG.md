@@ -22,6 +22,26 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Unused parameters and a constructor alias
+
+- Ruff's `ARG` rules (unused arguments) found five
+  parameters that nothing reads: `sample_rate_hz` of the module-level
+  `dsp.fft_analysis.compute_fft_spectrum` (the method keeps it for its cache
+  key), the positional `now` of `ClientRegistry.active_client_ids` and
+  `evict_stale` (no caller passed it; both read `now_mono`), `repo_path` of
+  `EspFlashManager`, and `unanchored_sensor_count` of
+  `_build_replay_warnings` (the count still feeds the replay-confidence
+  verdict; no warning ever used it). All removed with their arguments. The
+  sixth finding, the FastAPI lifespan's `app`, is required by its signature.
+- `VibrationOrigin.from_analysis_inputs` repeated the dataclass constructor
+  field for field with the same defaults; callers construct
+  `VibrationOrigin` directly. `LocationHotspot.from_analysis_inputs` stays:
+  it filters and copies the alternative locations.
+- Ruff `ARG` is now enabled for production code, so new unused parameters
+  fail `make lint`; the lifespan argument is named `_app`. Tests are exempt,
+  since their fakes keep the signatures of what they replace.
+- Verified: make ci; `make lint` again after enabling `ARG`.
+
 ### GPS message readers no longer injected
 
 - `GPSSpeedMonitor.run` passed two staticmethods, wrappers around

@@ -11,13 +11,13 @@ from vibesensor.summary.origin_fields import (
 )
 
 
-def test_from_analysis_inputs_preserves_typed_contract() -> None:
+def test_origin_exposes_its_hotspot_locations() -> None:
     hotspot = LocationHotspot.from_analysis_inputs(
         strongest_location="front_left",
         ambiguous=True,
         alternative_locations=["front_right"],
     )
-    origin = VibrationOrigin.from_analysis_inputs(
+    origin = VibrationOrigin(
         suspected_source=Finding(suspected_source=VibrationSource.WHEEL_TIRE).suspected_source,
         hotspot=hotspot,
         dominance_ratio=1.05,
@@ -67,7 +67,7 @@ def test_origin_payload_from_finding_projects_canonical_boundary_shape() -> None
             alternative_locations=["front_right"],
             dominance_ratio=1.05,
         ),
-        origin=VibrationOrigin.from_analysis_inputs(
+        origin=VibrationOrigin(
             suspected_source=Finding(suspected_source=VibrationSource.WHEEL_TIRE).suspected_source,
             hotspot=LocationHotspot.from_analysis_inputs(
                 strongest_location="front_left",
@@ -101,7 +101,7 @@ def test_origin_payload_from_finding_returns_empty_when_no_origin() -> None:
 
 
 def test_from_finding_returns_existing_origin() -> None:
-    existing_origin = VibrationOrigin.from_analysis_inputs(
+    existing_origin = VibrationOrigin(
         suspected_source=VibrationSource.WHEEL_TIRE,
         dominance_ratio=1.2,
         speed_band="80-90 km/h",

@@ -309,7 +309,6 @@ def float_list(values: FloatArray | list[float]) -> list[float]:
 
 def compute_fft_spectrum(
     fft_block: FloatArray,
-    sample_rate_hz: int,
     *,
     fft_window: FloatArray,
     fft_scale: float,
@@ -592,7 +591,6 @@ class SpectralAnalysisComputer:
         freq_slice, valid_idx, strength_range_mask = self._fft_cache_entry(sample_rate_hz)
         return compute_fft_spectrum(
             fft_block,
-            sample_rate_hz,
             fft_window=self.fft_window,
             fft_scale=self.fft_scale,
             freq_slice=freq_slice,
