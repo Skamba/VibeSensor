@@ -22,6 +22,22 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Summary serializer reads AnalysisResult directly
+
+- `analysis/summary_payload.py` copied about 28 `AnalysisResult` fields into
+  `AnalysisSummaryBuildContext` only to hand them to
+  `summary/builder.py:build_analysis_summary`, its one production caller,
+  and then patched `warnings`, `report_date` and `plots` into the returned
+  dict. The serializer now builds the payload from `AnalysisResult` in one
+  dict; `summary/builder.py` (247 lines) is deleted. The summary package
+  also no longer annotates analysis-layer types.
+- The builder's direct test now goes through the production path
+  (`summarize_mappings`).
+- Verified: the persisted summaries of 10 synthetic runs, with key order
+  kept (the earlier 8 plus a set and an empty `end_time_utc`), are
+  byte-identical before and after apart from the wall-clock report date;
+  make ci.
+
 ### One analysis entry point instead of a five-module context chain
 
 - `RunAnalysis(...).summarize()` passed the run through
