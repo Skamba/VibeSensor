@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from vibesensor.analysis._sample_metrics import noise_baseline_db
+from vibesensor.analysis._view_types import (
+    PeakTableRowData,
+    PhaseSpeedBreakdownRowData,
+    SpeedBreakdownRowData,
+)
 from vibesensor.analysis.diagnosis import build_diagnosis
 from vibesensor.analysis.mount_tilt import loose_mount_warnings
+from vibesensor.analysis.phase_segmentation import PhaseSegment
 from vibesensor.common.json_types import JsonValue
 from vibesensor.common.json_utils import as_float_or_none as _as_float
 from vibesensor.common.json_utils import (
@@ -20,21 +28,21 @@ from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
 from vibesensor.domain.vibration_origin import VibrationOrigin
 from vibesensor.recording.run_metadata import run_metadata_to_json_object
+from vibesensor.summary.analysis_views import (
+    PeakTableRow,
+    PhaseSpeedBreakdownRow,
+    SpeedBreakdownRow,
+)
 from vibesensor.summary.contracts import (
     AnalysisSummary,
     PhaseInfoResponse,
+    PhaseSegmentSummaryResponse,
     SpeedStatsResponse,
 )
 from vibesensor.summary.data_quality_payload import AccelStatisticsLike, build_data_quality_dict
 from vibesensor.summary.finding_fields import finding_payload_from_domain
 from vibesensor.summary.location_intensity_payload import serialize_location_intensity_rows
 from vibesensor.summary.origin_fields import SuspectedVibrationOrigin, build_origin_explanation
-from vibesensor.summary.plots_payload import (
-    serialize_peak_table,
-    serialize_phase_segments,
-    serialize_phase_speed_breakdown,
-    serialize_speed_breakdown,
-)
 from vibesensor.summary.run_context_warning import build_summary_warnings
 from vibesensor.summary.run_suitability_codec import run_suitability_payload
 from vibesensor.summary.warning_fields import summary_warning_payloads
@@ -136,6 +144,94 @@ def _origin_payload(origin: VibrationOrigin | None) -> SuspectedVibrationOrigin:
     }
 
 
+def _phase_segments_payload(
+    phase_segments: Sequence[PhaseSegment],
+) -> list[PhaseSegmentSummaryResponse]:
+    """Serialize phase segments to JSON-safe dicts."""
+    return [
+        {
+            "phase": seg.phase.value,
+            "start_idx": seg.start_idx,
+            "end_idx": seg.end_idx,
+            "start_t_s": (
+                None
+                if isinstance(seg.start_t_s, float) and math.isnan(seg.start_t_s)
+                else seg.start_t_s
+            ),
+            "end_t_s": (
+                None if isinstance(seg.end_t_s, float) and math.isnan(seg.end_t_s) else seg.end_t_s
+            ),
+            "speed_min_kmh": seg.speed_min_kmh,
+            "speed_max_kmh": seg.speed_max_kmh,
+            "sample_count": seg.sample_count,
+        }
+        for seg in phase_segments
+    ]
+
+
+def _speed_breakdown_payload(
+    rows: Sequence[SpeedBreakdownRowData],
+) -> list[SpeedBreakdownRow]:
+    """Project speed-breakdown rows into their persisted summary payload shape."""
+    payload_rows: list[SpeedBreakdownRow] = []
+    for row in rows:
+        payload: SpeedBreakdownRow = {
+            "speed_range": row.speed_range,
+            "count": row.count,
+            "mean_vibration_strength_db": row.mean_vibration_strength_db,
+            "max_vibration_strength_db": row.max_vibration_strength_db,
+        }
+        payload_rows.append(payload)
+    return payload_rows
+
+
+def _phase_speed_breakdown_payload(
+    rows: Sequence[PhaseSpeedBreakdownRowData],
+) -> list[PhaseSpeedBreakdownRow]:
+    """Project per-phase speed breakdown rows into persisted summary payloads."""
+    payload_rows: list[PhaseSpeedBreakdownRow] = []
+    for row in rows:
+        payload: PhaseSpeedBreakdownRow = {
+            "phase": row.phase,
+            "count": row.count,
+            "mean_speed_kmh": row.mean_speed_kmh,
+            "max_speed_kmh": row.max_speed_kmh,
+            "mean_vibration_strength_db": row.mean_vibration_strength_db,
+            "max_vibration_strength_db": row.max_vibration_strength_db,
+        }
+        payload_rows.append(payload)
+    return payload_rows
+
+
+def _peak_table_payload(
+    rows: Sequence[PeakTableRowData],
+) -> list[PeakTableRow]:
+    """Project peak-table rows into persisted summary payload dictionaries."""
+    payload_rows: list[PeakTableRow] = []
+    for row in rows:
+        payload: PeakTableRow = {
+            "rank": row.rank,
+            "frequency_hz": row.frequency_hz,
+            "order_label": row.order_label,
+            "max_intensity_db": row.max_intensity_db,
+            "median_intensity_db": row.median_intensity_db,
+            "p95_intensity_db": row.p95_intensity_db,
+            "run_noise_baseline_db": row.run_noise_baseline_db,
+            "median_vs_run_noise_ratio": row.median_vs_run_noise_ratio,
+            "p95_vs_run_noise_ratio": row.p95_vs_run_noise_ratio,
+            "strength_floor_db": row.strength_floor_db,
+            "strength_db": row.strength_db,
+            "presence_ratio": row.presence_ratio,
+            "burstiness": row.burstiness,
+            "persistence_score": row.persistence_score,
+            "suspected_source": row.suspected_source,
+            "peak_classification": row.peak_classification,
+            "typical_speed_band": row.typical_speed_band,
+        }
+        payload_rows.append(payload)
+    return payload_rows
+
+
 def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
     """Serialize an app-level diagnostics result at an explicit boundary."""
     metadata = run_metadata_to_json_object(result.metadata)
@@ -171,9 +267,9 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
                 *loose_mount_warnings(result.loose_mounts),
             ]
         ),
-        "speed_breakdown": serialize_speed_breakdown(prepared.speed_breakdown),
-        "phase_speed_breakdown": serialize_phase_speed_breakdown(prepared.phase_speed_breakdown),
-        "phase_segments": serialize_phase_segments(prepared.phase_segments),
+        "speed_breakdown": _speed_breakdown_payload(prepared.speed_breakdown),
+        "phase_speed_breakdown": _phase_speed_breakdown_payload(prepared.phase_speed_breakdown),
+        "phase_segments": _phase_segments_payload(prepared.phase_segments),
         "run_noise_baseline_db": noise_baseline_db(prepared.run_noise_baseline_g),
         "speed_breakdown_skipped_reason": (
             None if skipped_reason is None else payload_object_from_json(skipped_reason)
@@ -222,5 +318,5 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
             result.accel_stats,
             _amp_metric_values(result.accel_stats),
         ),
-        "plots": {"peaks_table": serialize_peak_table(result.peaks_table)},
+        "plots": {"peaks_table": _peak_table_payload(result.peaks_table)},
     }

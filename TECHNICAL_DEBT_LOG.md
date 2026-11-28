@@ -33,6 +33,11 @@ ui-typecheck` and `make ui-test`.
   also no longer annotates analysis-layer types.
 - The builder's direct test now goes through the production path
   (`summarize_mappings`).
+- Follow-up: `summary/plots_payload.py`, whose four serializers took
+  analysis-layer row types and had the same single caller, moved into
+  `analysis/summary_payload.py` as private helpers. That removed the last
+  `summary` -> `analysis` import, so the two packages no longer form even an
+  annotation-only cycle.
 - Verified: the persisted summaries of 10 synthetic runs, with key order
   kept (the earlier 8 plus a set and an empty `end_time_utc`), are
   byte-identical before and after apart from the wall-clock report date;
