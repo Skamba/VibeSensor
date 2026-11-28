@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import time
 
-import numpy as np
 import pytest
+from test_support.sim_clients import FakeSimClient
 
 from vibesensor.simulator import scripted_scenarios, scripted_speed_sync
 from vibesensor.simulator.profiles import PROFILE_LIBRARY
@@ -24,31 +24,13 @@ from vibesensor.simulator.scripted_scenarios import run_scripted_scenario
 from vibesensor.simulator.scripted_targeting import apply_phase
 
 
-class _FakeSimClient:
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self.profile_name = "rough_road"
-        self.scene_mode = ""
-        self.scene_gain = 0.0
-        self.scene_noise_gain = 0.0
-        self.amp_scale = 0.0
-        self.noise_scale = 0.0
-        self.current_speed_kmh = 0.0
-        self.bump_state = np.zeros(3, dtype=np.float32)
-        self.pulses: list[float] = []
-
-    def pulse(self, strength: float) -> None:
-        self.pulses.append(strength)
-        self.bump_state += np.asarray([strength, strength, strength], dtype=np.float32)
-
-
-def _make_clients() -> list[_FakeSimClient]:
+def _make_clients() -> list[FakeSimClient]:
     return [
-        _FakeSimClient("front-left"),
-        _FakeSimClient("front-right"),
-        _FakeSimClient("rear-left"),
-        _FakeSimClient("rear-right"),
-        _FakeSimClient("trunk"),
+        FakeSimClient("front-left"),
+        FakeSimClient("front-right"),
+        FakeSimClient("rear-left"),
+        FakeSimClient("rear-right"),
+        FakeSimClient("trunk"),
     ]
 
 
@@ -110,7 +92,7 @@ def test_accel_front_left_surge_phase_targets_front_left_and_body_sensors() -> N
 async def test_run_scripted_scenario_advances_speed_and_fires_temporary_pulses(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    clients = [_FakeSimClient("front-left"), _FakeSimClient("trunk")]
+    clients = [FakeSimClient("front-left"), FakeSimClient("trunk")]
     speed_updates: list[float] = []
 
     def fake_set_server_speed_override_kmh(

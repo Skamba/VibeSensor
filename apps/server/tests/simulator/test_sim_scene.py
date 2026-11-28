@@ -2,32 +2,17 @@
 
 from __future__ import annotations
 
-import numpy as np
+from test_support.sim_clients import FakeSimClient
 
 from vibesensor.simulator.sim_scene import RoadSceneController
 
 
-class _FakeSimClient:
-    def __init__(self, name: str, *, profile_name: str = "rough_road") -> None:
-        self.name = name
-        self.profile_name = profile_name
-        self.scene_mode = ""
-        self.scene_gain = 0.0
-        self.scene_noise_gain = 0.0
-        self.amp_scale = 0.0
-        self.noise_scale = 0.0
-        self.bump_state = np.zeros(3, dtype=np.float32)
-
-    def pulse(self, strength: float) -> None:
-        self.bump_state += np.asarray([strength, strength, strength], dtype=np.float32)
-
-
 def test_single_active_keeps_non_active_clients_alive() -> None:
     clients = [
-        _FakeSimClient("front-left"),
-        _FakeSimClient("front-right"),
-        _FakeSimClient("rear-left"),
-        _FakeSimClient("rear-right"),
+        FakeSimClient("front-left"),
+        FakeSimClient("front-right"),
+        FakeSimClient("rear-left"),
+        FakeSimClient("rear-right"),
     ]
     controller = RoadSceneController(clients)
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from test_support.sim_clients import FakeSimClient
 
 from vibesensor.simulator.scripted_speed_sync import (
     apply_scripted_speed,
@@ -8,16 +9,11 @@ from vibesensor.simulator.scripted_speed_sync import (
 )
 
 
-class _FakeSimClient:
-    def __init__(self) -> None:
-        self.current_speed_kmh = 0.0
-
-
 @pytest.mark.asyncio
 async def test_apply_scripted_speed_reports_handled_http_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    clients = [_FakeSimClient()]
+    clients = [FakeSimClient()]
 
     def fake_set_server_speed_override_kmh(
         host: str,
@@ -50,7 +46,7 @@ async def test_apply_scripted_speed_reports_handled_http_error(
 async def test_apply_scripted_speed_types_it_in_unless_a_gps_feed_reports_it(
     monkeypatch: pytest.MonkeyPatch, gps_feed: bool, typed_in: list[float]
 ) -> None:
-    clients = [_FakeSimClient()]
+    clients = [FakeSimClient()]
     pushed: list[float] = []
 
     def fake_set_server_speed_override_kmh(
