@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import nan
 from typing import Literal, cast
 
@@ -313,19 +313,7 @@ def replay_raw_windows(
     loss_counts = _summarize_raw_capture_losses(raw_capture)
     loss_policy = assess_raw_capture_loss_policy(raw_capture.manifest)
     replay_confidence = _replay_confidence(
-        raw_backed_summary_row_count=windows.raw_backed_count,
-        replay_window_count=len(samples),
-        partial_window_count=windows.partial_window_count,
-        missing_window_count=windows.missing_window_count,
-        gap_count=timeline_summary.gap_count,
-        overlap_count=timeline_summary.overlap_count,
-        dropped_chunk_count=loss_counts.dropped_chunk_count,
-        late_packet_chunk_count=loss_counts.late_packet_chunk_count,
-        sample_rate_mismatch_count=windows.sample_rate_mismatch_count,
-        fft_unusable_window_count=windows.fft_unusable_window_count,
-        sample_rate_unverified_sensor_count=(timeline_summary.sample_rate_unverified_sensor_count),
-        unanchored_sensor_count=timeline_summary.unanchored_sensor_count,
-        sync_unverified_sensor_count=timeline_summary.sync_unverified_sensor_count,
+        windows, timeline_summary, loss_counts, replay_window_count=len(samples)
     )
     return _assemble_raw_replay_result(
         windows=windows,
@@ -351,70 +339,44 @@ def _assemble_raw_replay_result(
     replay_confidence: RawReplayConfidence,
     raw_capture_mode: RawCaptureMode,
 ) -> RawReplayResult:
+    summary = RawReplaySummary(
+        raw_capture_available=True,
+        raw_backed_summary_row_count=windows.raw_backed_count,
+        replay_window_count=replay_window_count,
+        complete_window_count=windows.complete_window_count,
+        partial_window_count=windows.partial_window_count,
+        missing_window_count=windows.missing_window_count,
+        gap_count=timeline_summary.gap_count,
+        overlap_count=timeline_summary.overlap_count,
+        dropped_chunk_count=loss_counts.dropped_chunk_count,
+        late_packet_chunk_count=loss_counts.late_packet_chunk_count,
+        queue_overflow_chunk_count=loss_counts.queue_overflow_chunk_count,
+        invalid_chunk_count=loss_counts.invalid_chunk_count,
+        write_error_chunk_count=loss_counts.write_error_chunk_count,
+        timing_fallback_count=windows.timing_fallback_count,
+        sample_rate_mismatch_count=windows.sample_rate_mismatch_count,
+        fft_unusable_window_count=windows.fft_unusable_window_count,
+        sample_rate_unverified_sensor_count=(timeline_summary.sample_rate_unverified_sensor_count),
+        unanchored_sensor_count=timeline_summary.unanchored_sensor_count,
+        legacy_sensor_count=timeline_summary.legacy_sensor_count,
+        sync_unverified_sensor_count=timeline_summary.sync_unverified_sensor_count,
+        stale_sync_sensor_count=timeline_summary.stale_sync_sensor_count,
+        high_rtt_sensor_count=timeline_summary.high_rtt_sensor_count,
+        timing_unreliable_sensor_count=timeline_summary.timing_unreliable_sensor_count,
+        replay_confidence=replay_confidence,
+        raw_capture_mode=raw_capture_mode,
+        raw_capture_loss_policy_severity=loss_policy.severity,
+        raw_capture_loss_policy_reason=loss_policy.reason,
+        raw_capture_loss_policy_max_sensor_drop_ratio=(loss_policy.max_sensor_drop_ratio),
+        raw_capture_loss_policy_max_events_per_minute=(
+            loss_policy.max_sensor_loss_events_per_minute
+        ),
+        udp_ingest_queue_drop_count=loss_counts.udp_ingest_queue_drop_count,
+    )
     return RawReplayResult(
         peaks=windows.peaks.peaks(),
         rebuilt=windows.peaks.rebuilt,
-        summary=RawReplaySummary(
-            raw_capture_available=True,
-            raw_backed_summary_row_count=windows.raw_backed_count,
-            replay_window_count=replay_window_count,
-            complete_window_count=windows.complete_window_count,
-            partial_window_count=windows.partial_window_count,
-            missing_window_count=windows.missing_window_count,
-            gap_count=timeline_summary.gap_count,
-            overlap_count=timeline_summary.overlap_count,
-            dropped_chunk_count=loss_counts.dropped_chunk_count,
-            late_packet_chunk_count=loss_counts.late_packet_chunk_count,
-            queue_overflow_chunk_count=loss_counts.queue_overflow_chunk_count,
-            invalid_chunk_count=loss_counts.invalid_chunk_count,
-            write_error_chunk_count=loss_counts.write_error_chunk_count,
-            timing_fallback_count=windows.timing_fallback_count,
-            sample_rate_mismatch_count=windows.sample_rate_mismatch_count,
-            fft_unusable_window_count=windows.fft_unusable_window_count,
-            sample_rate_unverified_sensor_count=(
-                timeline_summary.sample_rate_unverified_sensor_count
-            ),
-            unanchored_sensor_count=timeline_summary.unanchored_sensor_count,
-            legacy_sensor_count=timeline_summary.legacy_sensor_count,
-            sync_unverified_sensor_count=timeline_summary.sync_unverified_sensor_count,
-            stale_sync_sensor_count=timeline_summary.stale_sync_sensor_count,
-            high_rtt_sensor_count=timeline_summary.high_rtt_sensor_count,
-            timing_unreliable_sensor_count=timeline_summary.timing_unreliable_sensor_count,
-            replay_confidence=replay_confidence,
-            raw_capture_mode=raw_capture_mode,
-            raw_capture_loss_policy_severity=loss_policy.severity,
-            raw_capture_loss_policy_reason=loss_policy.reason,
-            raw_capture_loss_policy_max_sensor_drop_ratio=(loss_policy.max_sensor_drop_ratio),
-            raw_capture_loss_policy_max_events_per_minute=(
-                loss_policy.max_sensor_loss_events_per_minute
-            ),
-            udp_ingest_queue_drop_count=loss_counts.udp_ingest_queue_drop_count,
-            warnings=_build_replay_warnings(
-                raw_backed_summary_row_count=windows.raw_backed_count,
-                timing_fallback_count=windows.timing_fallback_count,
-                partial_window_count=windows.partial_window_count,
-                missing_window_count=windows.missing_window_count,
-                gap_count=timeline_summary.gap_count,
-                overlap_count=timeline_summary.overlap_count,
-                dropped_chunk_count=loss_counts.dropped_chunk_count,
-                late_packet_chunk_count=loss_counts.late_packet_chunk_count,
-                udp_ingest_queue_drop_count=loss_counts.udp_ingest_queue_drop_count,
-                queue_overflow_chunk_count=loss_counts.queue_overflow_chunk_count,
-                invalid_chunk_count=loss_counts.invalid_chunk_count,
-                write_error_chunk_count=loss_counts.write_error_chunk_count,
-                sample_rate_mismatch_count=windows.sample_rate_mismatch_count,
-                fft_unusable_window_count=windows.fft_unusable_window_count,
-                sample_rate_unverified_sensor_count=(
-                    timeline_summary.sample_rate_unverified_sensor_count
-                ),
-                legacy_sensor_count=timeline_summary.legacy_sensor_count,
-                sync_unverified_sensor_count=timeline_summary.sync_unverified_sensor_count,
-                stale_sync_sensor_count=timeline_summary.stale_sync_sensor_count,
-                high_rtt_sensor_count=timeline_summary.high_rtt_sensor_count,
-                timing_unreliable_sensor_count=timeline_summary.timing_unreliable_sensor_count,
-                loss_policy=loss_policy,
-            ),
-        ),
+        summary=replace(summary, warnings=_build_replay_warnings(summary, loss_policy)),
         window_coverages=windows.coverages,
     )
 
@@ -964,72 +926,44 @@ def _build_fft_unavailable_replay_result(
     raw_capture: RawRunCapture,
 ) -> RawReplayResult:
     loss_policy = assess_raw_capture_loss_policy(raw_capture.manifest)
-    dropped_chunk_count = raw_capture.manifest.total_dropped_chunk_count
-    late_packet_chunk_count = raw_capture.manifest.total_late_packet_chunk_count
-    udp_ingest_queue_drop_count = raw_capture.manifest.losses.udp_ingest_queue_drop_count
-    queue_overflow_chunk_count = raw_capture.manifest.losses.queue_overflow_chunk_count
-    invalid_chunk_count = raw_capture.manifest.losses.invalid_chunk_count
-    write_error_chunk_count = raw_capture.manifest.losses.write_error_chunk_count
+    summary = RawReplaySummary(
+        raw_capture_available=True,
+        raw_backed_summary_row_count=0,
+        replay_window_count=len(samples),
+        complete_window_count=0,
+        partial_window_count=0,
+        missing_window_count=len(samples),
+        gap_count=0,
+        overlap_count=0,
+        dropped_chunk_count=raw_capture.manifest.total_dropped_chunk_count,
+        late_packet_chunk_count=raw_capture.manifest.total_late_packet_chunk_count,
+        queue_overflow_chunk_count=raw_capture.manifest.losses.queue_overflow_chunk_count,
+        invalid_chunk_count=raw_capture.manifest.losses.invalid_chunk_count,
+        write_error_chunk_count=raw_capture.manifest.losses.write_error_chunk_count,
+        timing_fallback_count=0,
+        sample_rate_mismatch_count=0,
+        fft_unusable_window_count=0,
+        sample_rate_unverified_sensor_count=0,
+        unanchored_sensor_count=0,
+        legacy_sensor_count=0,
+        sync_unverified_sensor_count=0,
+        stale_sync_sensor_count=0,
+        high_rtt_sensor_count=0,
+        timing_unreliable_sensor_count=0,
+        replay_confidence="fallback",
+        raw_capture_mode="summary_only",
+        raw_capture_loss_policy_severity=loss_policy.severity,
+        raw_capture_loss_policy_reason=loss_policy.reason,
+        raw_capture_loss_policy_max_sensor_drop_ratio=loss_policy.max_sensor_drop_ratio,
+        raw_capture_loss_policy_max_events_per_minute=(
+            loss_policy.max_sensor_loss_events_per_minute
+        ),
+        udp_ingest_queue_drop_count=raw_capture.manifest.losses.udp_ingest_queue_drop_count,
+    )
     return RawReplayResult(
         peaks=SamplePeaks.none(len(samples)),
         rebuilt=np.zeros(len(samples), dtype=np.bool_),
-        summary=RawReplaySummary(
-            raw_capture_available=True,
-            raw_backed_summary_row_count=0,
-            replay_window_count=len(samples),
-            complete_window_count=0,
-            partial_window_count=0,
-            missing_window_count=len(samples),
-            gap_count=0,
-            overlap_count=0,
-            dropped_chunk_count=dropped_chunk_count,
-            late_packet_chunk_count=late_packet_chunk_count,
-            queue_overflow_chunk_count=queue_overflow_chunk_count,
-            invalid_chunk_count=invalid_chunk_count,
-            write_error_chunk_count=write_error_chunk_count,
-            timing_fallback_count=0,
-            sample_rate_mismatch_count=0,
-            fft_unusable_window_count=0,
-            sample_rate_unverified_sensor_count=0,
-            unanchored_sensor_count=0,
-            legacy_sensor_count=0,
-            sync_unverified_sensor_count=0,
-            stale_sync_sensor_count=0,
-            high_rtt_sensor_count=0,
-            timing_unreliable_sensor_count=0,
-            replay_confidence="fallback",
-            raw_capture_mode="summary_only",
-            raw_capture_loss_policy_severity=loss_policy.severity,
-            raw_capture_loss_policy_reason=loss_policy.reason,
-            raw_capture_loss_policy_max_sensor_drop_ratio=loss_policy.max_sensor_drop_ratio,
-            raw_capture_loss_policy_max_events_per_minute=(
-                loss_policy.max_sensor_loss_events_per_minute
-            ),
-            udp_ingest_queue_drop_count=udp_ingest_queue_drop_count,
-            warnings=_build_replay_warnings(
-                raw_backed_summary_row_count=0,
-                timing_fallback_count=0,
-                partial_window_count=0,
-                missing_window_count=len(samples),
-                gap_count=0,
-                overlap_count=0,
-                dropped_chunk_count=dropped_chunk_count,
-                late_packet_chunk_count=late_packet_chunk_count,
-                udp_ingest_queue_drop_count=udp_ingest_queue_drop_count,
-                queue_overflow_chunk_count=queue_overflow_chunk_count,
-                invalid_chunk_count=invalid_chunk_count,
-                write_error_chunk_count=write_error_chunk_count,
-                sample_rate_mismatch_count=0,
-                fft_unusable_window_count=0,
-                sample_rate_unverified_sensor_count=0,
-                legacy_sensor_count=0,
-                sync_unverified_sensor_count=0,
-                stale_sync_sensor_count=0,
-                high_rtt_sensor_count=0,
-                timing_unreliable_sensor_count=0,
-                loss_policy=loss_policy,
-            ),
-        ),
+        summary=replace(summary, warnings=_build_replay_warnings(summary, loss_policy)),
         window_coverages=_missing_coverages(samples, "fft_window_missing"),
     )
 
@@ -1082,68 +1016,39 @@ def _requested_end_us(
 
 
 def _replay_confidence(
+    windows: _ReplayWindowBuildResult,
+    timeline_summary: _RawTimelineSummary,
+    loss_counts: _RawCaptureLossCounts,
     *,
-    raw_backed_summary_row_count: int,
     replay_window_count: int,
-    partial_window_count: int,
-    missing_window_count: int,
-    gap_count: int,
-    overlap_count: int,
-    dropped_chunk_count: int,
-    late_packet_chunk_count: int,
-    sample_rate_mismatch_count: int,
-    fft_unusable_window_count: int,
-    sample_rate_unverified_sensor_count: int,
-    sync_unverified_sensor_count: int,
-    unanchored_sensor_count: int,
 ) -> RawReplayConfidence:
     if replay_window_count <= 0:
         return "unavailable"
-    if raw_backed_summary_row_count <= 0:
+    if windows.raw_backed_count <= 0:
         return "fallback"
     if (
-        raw_backed_summary_row_count == replay_window_count
-        and partial_window_count <= 0
-        and missing_window_count <= 0
-        and gap_count <= 0
-        and overlap_count <= 0
-        and dropped_chunk_count <= 0
-        and late_packet_chunk_count <= 0
-        and sample_rate_mismatch_count <= 0
-        and fft_unusable_window_count <= 0
-        and sample_rate_unverified_sensor_count <= 0
-        and sync_unverified_sensor_count <= 0
-        and unanchored_sensor_count <= 0
+        windows.raw_backed_count == replay_window_count
+        and windows.partial_window_count <= 0
+        and windows.missing_window_count <= 0
+        and timeline_summary.gap_count <= 0
+        and timeline_summary.overlap_count <= 0
+        and loss_counts.dropped_chunk_count <= 0
+        and loss_counts.late_packet_chunk_count <= 0
+        and windows.sample_rate_mismatch_count <= 0
+        and windows.fft_unusable_window_count <= 0
+        and timeline_summary.sample_rate_unverified_sensor_count <= 0
+        and timeline_summary.sync_unverified_sensor_count <= 0
+        and timeline_summary.unanchored_sensor_count <= 0
     ):
         return "full"
     return "partial"
 
 
 def _build_replay_warnings(
-    *,
-    raw_backed_summary_row_count: int,
-    timing_fallback_count: int,
-    partial_window_count: int,
-    missing_window_count: int,
-    gap_count: int,
-    overlap_count: int,
-    dropped_chunk_count: int,
-    late_packet_chunk_count: int,
-    udp_ingest_queue_drop_count: int,
-    queue_overflow_chunk_count: int,
-    invalid_chunk_count: int,
-    write_error_chunk_count: int,
-    sample_rate_mismatch_count: int,
-    fft_unusable_window_count: int,
-    sample_rate_unverified_sensor_count: int,
-    legacy_sensor_count: int,
-    sync_unverified_sensor_count: int,
-    stale_sync_sensor_count: int,
-    high_rtt_sensor_count: int,
-    timing_unreliable_sensor_count: int,
-    loss_policy: RawCaptureLossPolicyAssessment | None = None,
+    summary: RawReplaySummary,
+    loss_policy: RawCaptureLossPolicyAssessment,
 ) -> tuple[RunContextWarning, ...]:
-    if legacy_sensor_count > 0 and raw_backed_summary_row_count <= 0:
+    if summary.legacy_sensor_count > 0 and summary.raw_backed_summary_row_count <= 0:
         return (
             RunContextWarning(
                 code=WARNING_CODE_RAW_REPLAY_LEGACY_FALLBACK,
@@ -1154,7 +1059,7 @@ def _build_replay_warnings(
             ),
         )
     warnings: list[RunContextWarning] = []
-    if legacy_sensor_count > 0:
+    if summary.legacy_sensor_count > 0:
         warnings.append(
             RunContextWarning(
                 code=WARNING_CODE_RAW_REPLAY_LEGACY_FALLBACK,
@@ -1164,13 +1069,13 @@ def _build_replay_warnings(
                 detail=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_LEGACY_DETAIL"),
             )
         )
-    if sync_unverified_sensor_count > 0:
+    if summary.sync_unverified_sensor_count > 0:
         missing_sync_sensor_count = max(
             0,
-            sync_unverified_sensor_count
-            - max(0, stale_sync_sensor_count)
-            - max(0, high_rtt_sensor_count)
-            - max(0, timing_unreliable_sensor_count),
+            summary.sync_unverified_sensor_count
+            - max(0, summary.stale_sync_sensor_count)
+            - max(0, summary.high_rtt_sensor_count)
+            - max(0, summary.timing_unreliable_sensor_count),
         )
         warnings.append(
             RunContextWarning(
@@ -1180,15 +1085,15 @@ def _build_replay_warnings(
                 title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_SYNC_UNVERIFIED_TITLE"),
                 detail=i18n_ref(
                     "RUN_CONTEXT_WARNING_RAW_REPLAY_SYNC_UNVERIFIED_DETAIL",
-                    sensors=str(max(0, sync_unverified_sensor_count)),
+                    sensors=str(max(0, summary.sync_unverified_sensor_count)),
                     missing_sync=str(missing_sync_sensor_count),
-                    stale=str(max(0, stale_sync_sensor_count)),
-                    high_rtt=str(max(0, high_rtt_sensor_count)),
-                    timing=str(max(0, timing_unreliable_sensor_count)),
+                    stale=str(max(0, summary.stale_sync_sensor_count)),
+                    high_rtt=str(max(0, summary.high_rtt_sensor_count)),
+                    timing=str(max(0, summary.timing_unreliable_sensor_count)),
                 ),
             )
         )
-    if timing_fallback_count > 0:
+    if summary.timing_fallback_count > 0:
         warnings.append(
             RunContextWarning(
                 code=WARNING_CODE_RAW_REPLAY_TIMING_FALLBACK,
@@ -1197,11 +1102,11 @@ def _build_replay_warnings(
                 title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_TIMING_FALLBACK_TITLE"),
                 detail=i18n_ref(
                     "RUN_CONTEXT_WARNING_RAW_REPLAY_TIMING_FALLBACK_DETAIL",
-                    count=str(max(0, timing_fallback_count)),
+                    count=str(max(0, summary.timing_fallback_count)),
                 ),
             )
         )
-    if fft_unusable_window_count > 0:
+    if summary.fft_unusable_window_count > 0:
         warnings.append(
             RunContextWarning(
                 code=WARNING_CODE_RAW_REPLAY_FFT_UNUSABLE,
@@ -1210,11 +1115,11 @@ def _build_replay_warnings(
                 title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_FFT_UNUSABLE_TITLE"),
                 detail=i18n_ref(
                     "RUN_CONTEXT_WARNING_RAW_REPLAY_FFT_UNUSABLE_DETAIL",
-                    count=str(max(0, fft_unusable_window_count)),
+                    count=str(max(0, summary.fft_unusable_window_count)),
                 ),
             )
         )
-    if dropped_chunk_count > 0 or late_packet_chunk_count > 0:
+    if summary.dropped_chunk_count > 0 or summary.late_packet_chunk_count > 0:
         warnings.append(
             RunContextWarning(
                 code=WARNING_CODE_RAW_REPLAY_DROPPED_CHUNKS,
@@ -1223,16 +1128,18 @@ def _build_replay_warnings(
                 title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_DROPPED_CHUNKS_TITLE"),
                 detail=i18n_ref(
                     "RUN_CONTEXT_WARNING_RAW_REPLAY_DROPPED_CHUNKS_DETAIL",
-                    count=str(max(0, dropped_chunk_count + late_packet_chunk_count)),
-                    late=str(max(0, late_packet_chunk_count)),
-                    udp_ingest=str(max(0, udp_ingest_queue_drop_count)),
-                    queue_overflow=str(max(0, queue_overflow_chunk_count)),
-                    invalid=str(max(0, invalid_chunk_count)),
-                    write_errors=str(max(0, write_error_chunk_count)),
+                    count=str(
+                        max(0, summary.dropped_chunk_count + summary.late_packet_chunk_count)
+                    ),
+                    late=str(max(0, summary.late_packet_chunk_count)),
+                    udp_ingest=str(max(0, summary.udp_ingest_queue_drop_count)),
+                    queue_overflow=str(max(0, summary.queue_overflow_chunk_count)),
+                    invalid=str(max(0, summary.invalid_chunk_count)),
+                    write_errors=str(max(0, summary.write_error_chunk_count)),
                 ),
             )
         )
-    if loss_policy is not None and loss_policy.severity in {"degraded", "fatal"}:
+    if loss_policy.severity in {"degraded", "fatal"}:
         max_drop_percent = max(0.0, loss_policy.max_sensor_drop_ratio) * 100.0
         max_events_per_minute = max(0.0, loss_policy.max_sensor_loss_events_per_minute)
         warnings.append(
@@ -1246,20 +1153,20 @@ def _build_replay_warnings(
                     severity=loss_policy.severity,
                     reason=loss_policy.reason,
                     sensors=str(max(0, int(loss_policy.affected_sensor_count))),
-                    queue_overflow=str(max(0, queue_overflow_chunk_count)),
-                    dropped=str(max(0, dropped_chunk_count)),
+                    queue_overflow=str(max(0, summary.queue_overflow_chunk_count)),
+                    dropped=str(max(0, summary.dropped_chunk_count)),
                     max_drop_percent=f"{max_drop_percent:.2f}",
                     max_events_per_minute=f"{max_events_per_minute:.2f}",
                 ),
             )
         )
     if (
-        partial_window_count <= 0
-        and missing_window_count <= 0
-        and gap_count <= 0
-        and overlap_count <= 0
-        and sample_rate_mismatch_count <= 0
-        and sample_rate_unverified_sensor_count <= 0
+        summary.partial_window_count <= 0
+        and summary.missing_window_count <= 0
+        and summary.gap_count <= 0
+        and summary.overlap_count <= 0
+        and summary.sample_rate_mismatch_count <= 0
+        and summary.sample_rate_unverified_sensor_count <= 0
     ):
         return tuple(warnings)
     warnings.append(
@@ -1270,12 +1177,12 @@ def _build_replay_warnings(
             title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_INCOMPLETE_TITLE"),
             detail=i18n_ref(
                 "RUN_CONTEXT_WARNING_RAW_REPLAY_INCOMPLETE_DETAIL",
-                partial=str(max(0, partial_window_count)),
-                missing=str(max(0, missing_window_count)),
-                gaps=str(max(0, gap_count)),
-                overlaps=str(max(0, overlap_count)),
-                mismatches=str(max(0, sample_rate_mismatch_count)),
-                unverified_rates=str(max(0, sample_rate_unverified_sensor_count)),
+                partial=str(max(0, summary.partial_window_count)),
+                missing=str(max(0, summary.missing_window_count)),
+                gaps=str(max(0, summary.gap_count)),
+                overlaps=str(max(0, summary.overlap_count)),
+                mismatches=str(max(0, summary.sample_rate_mismatch_count)),
+                unverified_rates=str(max(0, summary.sample_rate_unverified_sensor_count)),
             ),
         )
     )

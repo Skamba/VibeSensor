@@ -22,6 +22,18 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Replay warnings read the replay summary
+
+- `analysis/raw_capture_replay.py` passed 20 counts one by one to
+  `_build_replay_warnings` at both of its call sites, each copied from the
+  same objects that filled the `RawReplaySummary` beside it, and 13 to
+  `_replay_confidence`. The warnings are now built from the summary (and the
+  loss-policy assessment, for its affected-sensor count), and the
+  confidence from the window, timeline and loss results it was unpacked
+  from. The FFT-unavailable path no longer keeps six locals only to pass the
+  same manifest counts twice. 222 lines removed, 129 added.
+- Verified: the 549 tests that touch the raw replay; make ci.
+
 ### Summary rows built once
 
 - `analysis/_view_types.py` defined three frozen dataclasses (speed
