@@ -22,6 +22,19 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### One constructor for new run metadata
+
+- New run metadata went through `build_run_metadata` ->
+  `create_run_metadata` -> `RunMetadata.create` -> `RunMetadata(...)`.
+  `RunMetadata.create` was a 27-parameter classmethod whose one production
+  caller, `create_run_metadata`, only added the three analysis-version
+  constants and normalized the UTC offset; the classmethod's other
+  normalizations (`case_id`, `language`) applied to arguments that caller
+  never passed. `create_run_metadata` now constructs `RunMetadata`
+  directly and the classmethod is deleted (65 lines). Its two tests use
+  `create_run_metadata`.
+- Verified: make ci.
+
 ### Replay warnings read the replay summary
 
 - `analysis/raw_capture_replay.py` passed 20 counts one by one to

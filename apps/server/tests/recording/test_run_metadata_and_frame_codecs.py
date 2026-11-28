@@ -9,7 +9,7 @@ from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
     run_metadata_to_json_object,
 )
-from vibesensor.recording.run_schema import RunMetadata
+from vibesensor.recording.run_metadata_builder import create_run_metadata
 from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.recording.sensor_frame_fields import (
     sensor_frame_from_mapping,
@@ -23,13 +23,10 @@ from vibesensor.recording.sensor_frame_fields import (
 
 class TestRunMetadata:
     def test_create(self) -> None:
-        rm = RunMetadata.create(
+        rm = create_run_metadata(
             run_id="r1",
             start_time_utc="2025-01-01T00:00:00Z",
             sensor_model="ADXL345",
-            strength_algorithm_version="strength-db-scalar-v1",
-            peak_detector_version="peak-band-rms-v1",
-            calibration_profile_id="noise-floor-p20-v1",
             vehicle_baseline_profile_id="car-profile-1",
             raw_sample_rate_hz=800,
             feature_interval_s=1.0,
@@ -58,13 +55,10 @@ class TestRunMetadata:
         assert rm.feature_interval_s is None
 
     def test_roundtrip(self) -> None:
-        rm = RunMetadata.create(
+        rm = create_run_metadata(
             run_id="r4",
             start_time_utc="2025-01-01T00:00:00Z",
             sensor_model="X",
-            strength_algorithm_version="strength-db-scalar-v1",
-            peak_detector_version="peak-band-rms-v1",
-            calibration_profile_id="noise-floor-p20-v1",
             vehicle_baseline_profile_id="car-profile-1",
             raw_sample_rate_hz=400,
             feature_interval_s=0.5,

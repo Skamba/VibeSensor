@@ -14,6 +14,10 @@ from vibesensor.dsp.vibration_strength import (
 )
 from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_schema import (
+    FFT_WINDOW_TYPE,
+    PEAK_PICKER_METHOD,
+    RUN_METADATA_TYPE,
+    RUN_SCHEMA_VERSION,
     RunCarMetadata,
     RunGuidedPhase,
     RunMetadata,
@@ -63,11 +67,13 @@ def create_run_metadata(
     sensor_snapshots: tuple[RunSensorMetadata, ...] = (),
     raw_capture_finalize: RunRawCaptureFinalize | None = None,
 ) -> RunMetadata:
-    """Build and return typed run metadata from the supplied fields."""
-    normalized_offset = coerce_utc_offset_seconds(recorded_utc_offset_seconds)
-    return RunMetadata.create(
+    """The metadata of a newly recorded run, with the current analysis versions."""
+    return RunMetadata(
+        record_type=RUN_METADATA_TYPE,
+        schema_version=RUN_SCHEMA_VERSION,
         run_id=run_id,
         start_time_utc=start_time_utc,
+        end_time_utc=end_time_utc,
         sensor_model=sensor_model,
         firmware_version=firmware_version,
         strength_algorithm_version=STRENGTH_ALGORITHM_VERSION,
@@ -78,11 +84,12 @@ def create_run_metadata(
         configured_raw_sample_rate_hz=configured_raw_sample_rate_hz,
         feature_interval_s=feature_interval_s,
         fft_window_size_samples=fft_window_size_samples,
+        fft_window_type=FFT_WINDOW_TYPE,
+        peak_picker_method=PEAK_PICKER_METHOD,
         accel_scale_g_per_lsb=accel_scale_g_per_lsb,
-        end_time_utc=end_time_utc,
-        incomplete_for_order_analysis=incomplete_for_order_analysis,
-        recorded_utc_offset_seconds=normalized_offset,
-        sensor_snapshots=sensor_snapshots,
+        incomplete_for_order_analysis=bool(incomplete_for_order_analysis),
+        recorded_utc_offset_seconds=coerce_utc_offset_seconds(recorded_utc_offset_seconds),
+        sensor_snapshots=tuple(sensor_snapshots),
         raw_capture_finalize=raw_capture_finalize,
     )
 
