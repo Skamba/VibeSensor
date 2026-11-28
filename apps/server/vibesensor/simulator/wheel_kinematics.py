@@ -15,7 +15,7 @@ import random
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from vibesensor.common.units import KMH_TO_MPS
+from vibesensor.common.units import KMH_TO_MPS, STANDARD_GRAVITY_MPS2
 
 __all__ = [
     "CORNERS",
@@ -32,7 +32,7 @@ CORNERS: tuple[str, str, str, str] = ("front-left", "front-right", "rear-left", 
 
 _G_MPS2 = 9.81
 _INCH_M = 0.0254
-_KGF_PER_MM_TO_N_PER_M = 9.80665 * 1000.0
+_KGF_PER_MM_TO_N_PER_M = STANDARD_GRAVITY_MPS2 * 1000.0
 _AIR_DENSITY_KG_M3 = 1.2
 
 ETRTO_ROLLING_CIRCUMFERENCE_PER_DIAMETER = 3.05

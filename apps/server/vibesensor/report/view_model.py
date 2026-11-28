@@ -21,6 +21,7 @@ from vibesensor.report.i18n import (
     format_speed,
     normalize_lang,
     resolve_i18n,
+    speed_in_unit,
     speed_unit_label,
     tr,
 )
@@ -695,13 +696,9 @@ class _Ctx:
     def speed_unit_label(self) -> str:
         return speed_unit_label(self.speed_unit, self.lang)
 
-    def in_unit(self, kmh: float) -> float:
-        """A speed given in km/h, in the user's unit."""
-        return kmh / 3.6 if self.speed_unit == "mps" else kmh
-
     def speed_number(self, kmh: float) -> str:
         """A speed given in km/h, as a whole number in the user's unit."""
-        return self.num(self.in_unit(kmh))
+        return self.num(speed_in_unit(kmh, self.speed_unit))
 
     def speed(self, kmh: float) -> str:
         """A speed given in km/h, in the user's unit ("85 km/h", "24 m/s")."""
@@ -1865,7 +1862,7 @@ def _speed_chart(ctx: _Ctx, diagnosis: DiagnosisPayload) -> SpeedChart | None:
     by_location: dict[str, list[tuple[float, float]]] = {}
     for point in points:
         by_location.setdefault(point["location"], []).append(
-            (ctx.in_unit(point["speed_kmh"]), point["amplitude_mg"])
+            (speed_in_unit(point["speed_kmh"], ctx.speed_unit), point["amplitude_mg"])
         )
     ranked = sorted(by_location, key=lambda loc: order.index(loc) if loc in order else len(order))
     return SpeedChart(

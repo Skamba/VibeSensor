@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from itertools import accumulate, repeat
 from operator import mul
 
+from vibesensor.common.units import MPS_TO_KMH, STANDARD_GRAVITY_MPS2
 from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
 from vibesensor.domain.driving_segment import DrivingPhase, DrivingPhaseSegment
 from vibesensor.recording.sample_columns import SampleColumns, optional_floats
@@ -51,7 +52,7 @@ _SLOPE_MIN_POINTS = 3
 # the car is on the brakes. The detector accepts from 0.19 g, so a stop at
 # exactly 0.2 g is not lost to a slope fit over a GPS staircase or a speed
 # rounded to whole km/h (OBD-II).
-_STANDARD_GRAVITY_KMH_PER_S = 9.80665 * 3.6
+_STANDARD_GRAVITY_KMH_PER_S = STANDARD_GRAVITY_MPS2 * MPS_TO_KMH
 BRAKING_MIN_DECEL_G = 0.19
 _BRAKING_THRESHOLD_KMH_S = -BRAKING_MIN_DECEL_G * _STANDARD_GRAVITY_KMH_PER_S
 # A braking spell must last one analysis spectrum (2.56 s at 800 Hz) to show

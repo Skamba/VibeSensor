@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 
+from vibesensor.common.units import MPS_TO_KMH
 from vibesensor.simulator.sim_client import SimClient
 
 __all__ = ["start_gps_feed"]
@@ -39,7 +40,7 @@ async def start_gps_feed(
             writer.write(_line(_VERSION))
             writer.write(_line({"class": "DEVICES", "devices": [{"path": "sim"}]}))
             while not stop_event.is_set():
-                speed_mps = clients[0].current_speed_kmh / 3.6
+                speed_mps = clients[0].current_speed_kmh / MPS_TO_KMH
                 writer.write(
                     _line({"class": "TPV", "device": "sim", "mode": 3, "speed": speed_mps})
                 )

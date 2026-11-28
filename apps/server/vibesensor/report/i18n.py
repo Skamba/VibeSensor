@@ -8,6 +8,7 @@ from functools import lru_cache
 
 from vibesensor.common.data_files import resolve_static_data_file
 from vibesensor.common.json_types import JsonValue
+from vibesensor.common.units import MPS_TO_KMH
 from vibesensor.summary.phases import PHASE_I18N_KEYS
 
 __all__ = [
@@ -61,10 +62,14 @@ def speed_unit_label(speed_unit: str, lang: object) -> str:
     return "km/u" if normalize_lang(lang) == "nl" else "km/h"
 
 
+def speed_in_unit(kmh: float, speed_unit: str) -> float:
+    """A speed given in km/h, in the user's unit (``kmh`` or ``mps``)."""
+    return kmh / MPS_TO_KMH if speed_unit == "mps" else kmh
+
+
 def format_speed(kmh: float, speed_unit: str, lang: object) -> str:
     """A speed given in km/h, as a whole number in the user's unit ("85 km/h", "24 m/s")."""
-    value = kmh / 3.6 if speed_unit == "mps" else kmh
-    return f"{value:.0f}\u00a0{speed_unit_label(speed_unit, lang)}"
+    return f"{speed_in_unit(kmh, speed_unit):.0f}\u00a0{speed_unit_label(speed_unit, lang)}"
 
 
 def is_i18n_ref(value: object) -> bool:

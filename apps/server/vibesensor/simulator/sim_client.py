@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 from scipy.signal import lfilter
 
+from vibesensor.common.units import MPS_TO_KMH
 from vibesensor.ingest.protocol_messages import client_id_mac
 from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB
 from vibesensor.simulator.adxl345_front_end import Adxl345FrontEnd
@@ -382,7 +383,7 @@ class SimClient:
         signal += self._road_resonances(profile, float(roughness))
         signal = self._housing(signal)
         frame_s = self.frame_samples / self.sample_rate_hz
-        self.distance_m += max(0.0, self.current_speed_kmh) / 3.6 * frame_s
+        self.distance_m += max(0.0, self.current_speed_kmh) / MPS_TO_KMH * frame_s
         self.phase_s = float(next_phase_s)
         return self.front_end.read(signal, self.rng)
 

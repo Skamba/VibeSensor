@@ -26,15 +26,31 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
-### Review: nothing further found
+### Unit constants from one owner
 
-- Two consecutive reviews after the worker-bug change found no substantial,
-  safely actionable item. They covered small modules with a single production
-  importer (all cohesive units: route groups, request models, analysis
-  stages), runtime dependencies (each one used; `scipy` and `websockets` are
-  listed under Open items), docs pointing at files removed today (none), and
-  the earlier scans for wrappers, chains, dead private names, Protocols and
-  test-only seams.
+- A review after the worker-bug change (small modules with one production
+  importer, runtime dependencies, docs naming removed files) found nothing
+  actionable except the `scipy`/`websockets` question under Open items. The
+  next full review (all earlier scans rerun, plus unused `tests/test_support`
+  helpers and constants defined twice) found the duplicates below, so it was
+  not a clean pass.
+- `common/units.py` already owned `KMH_TO_MPS` and `MPS_TO_KMH`, but
+  `domain/order_reference.py` and `simulator/road_vibration.py` redefined
+  `1.0 / 3.6`, and the simulator's GPS feed, client odometer and the report
+  divided by a literal `3.6`. Standard gravity, `9.80665`, was written out in
+  five simulator modules and `analysis/phase_segmentation.py`, and the ADXL345
+  counts per g in three simulator modules. Gravity is now
+  `common.units.STANDARD_GRAVITY_MPS2` and counts per g is
+  `ingest.sensor_units.ADXL345_COUNTS_PER_G`, next to the scale it inverts.
+  Every use keeps its arithmetic (`/ MPS_TO_KMH` where the code divided by
+  3.6), so each value is the same float.
+- The report converted km/h to the user's unit twice, in `format_speed` and
+  `_Ctx.in_unit`; both now call `report.i18n.speed_in_unit`.
+- Left: `simulator/wheel_kinematics.py` keeps its own `_G_MPS2 = 9.81` for
+  tire load and rolling resistance. Changing it to 9.80665 would change the
+  simulated wheel speeds the diagnostic tests replay.
+- Verified: analysis summaries of the ten synthetic runs are byte-identical
+  before and after; `make ci` passed.
 
 ### Worker-bug recording inlined into the post-analysis worker
 

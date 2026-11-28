@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypedDict
 
+from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.tire_spec import AxleTireSetup, TireSpec, TireSpeedAxle
 
 if TYPE_CHECKING:
@@ -21,8 +22,6 @@ __all__ = [
     "order_reference_spec_from_mapping",
     "wheel_hz_from_speed_kmh",
 ]
-
-_KMH_TO_MPS = 1.0 / 3.6
 
 
 def _wheel_hz_from_speed_mps(speed_mps: float, tire_circumference_m: float) -> float | None:
@@ -41,7 +40,7 @@ def wheel_hz_from_speed_kmh(speed_kmh: float, tire_circumference_m: float) -> fl
     """
     if not math.isfinite(speed_kmh) or speed_kmh <= 0:
         return None
-    return _wheel_hz_from_speed_mps(speed_kmh * _KMH_TO_MPS, tire_circumference_m)
+    return _wheel_hz_from_speed_mps(speed_kmh * KMH_TO_MPS, tire_circumference_m)
 
 
 class OrderFrequencies(TypedDict, total=False):

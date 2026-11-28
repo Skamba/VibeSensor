@@ -23,14 +23,11 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from vibesensor.common.units import KMH_TO_MPS
-from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB
+from vibesensor.common.units import KMH_TO_MPS, STANDARD_GRAVITY_MPS2
+from vibesensor.ingest.sensor_units import ADXL345_COUNTS_PER_G
 from vibesensor.simulator.road_vibration import SensorMount, mount_for_name
 
 __all__ = ["AttitudeCar", "SensorAttitude", "rotation_about"]
-
-_G_MPS2 = 9.80665
-_COUNTS_PER_G = 1.0 / ADXL345_SCALE_G_PER_LSB
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,15 +140,15 @@ class SensorAttitude:
         self._last = end
         ramp = (np.arange(1, samples + 1) / samples)[:, None]
         reading: np.ndarray = start + (end - start) * ramp
-        return reading * _COUNTS_PER_G
+        return reading * ADXL345_COUNTS_PER_G
 
     def _reading(self, curvature_1pm: float) -> np.ndarray:
         """The specific force (g) at the end of the frame, in the sensor's axes."""
         car = self.car
         assert self._grade_pct is not None
         grade = math.atan(self._grade_pct / 100.0)
-        ax_g = self._accel_mps2 / _G_MPS2
-        ay_g = self._lateral_mps2 / _G_MPS2
+        ax_g = self._accel_mps2 / STANDARD_GRAVITY_MPS2
+        ay_g = self._lateral_mps2 / STANDARD_GRAVITY_MPS2
         # Road axes: the car's acceleration plus gravity's reaction, tilted by the grade.
         force = np.array([ax_g + math.sin(grade), ay_g, math.cos(grade)])
         if self.mount is SensorMount.KNUCKLE:

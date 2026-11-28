@@ -29,15 +29,14 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.signal import lfilter
 
-from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB
+from vibesensor.common.units import STANDARD_GRAVITY_MPS2
+from vibesensor.ingest.sensor_units import ADXL345_COUNTS_PER_G
 from vibesensor.simulator.body_attitude import rotation_about
 
 __all__ = ["AccessoryTone", "FlatSpot", "MountSlip", "SensorConfounders", "SensorFixing"]
 
 _TWO_PI = 2.0 * math.pi
-_G_MPS2 = 9.80665
-_COUNTS_PER_G = 1.0 / ADXL345_SCALE_G_PER_LSB
-_COUNTS_PER_MG = _COUNTS_PER_G / 1000.0
+_COUNTS_PER_MG = ADXL345_COUNTS_PER_G / 1000.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +173,7 @@ def _impact_ring(fixing: SensorFixing, sample_rate_hz: int) -> tuple[np.ndarray,
     impulse comes out as a decaying sine peaking at about ``2 pi impact_hz`` m/s^2."""
     w = _TWO_PI * fixing.impact_hz / sample_rate_hz
     r = math.exp(-fixing.impact_damping_ratio * _TWO_PI * fixing.impact_hz / sample_rate_hz)
-    gain = _TWO_PI * fixing.impact_hz * math.sin(w) / _G_MPS2 * _COUNTS_PER_G
+    gain = _TWO_PI * fixing.impact_hz * math.sin(w) / STANDARD_GRAVITY_MPS2 * ADXL345_COUNTS_PER_G
     return np.array([gain]), np.array([1.0, -2.0 * r * math.cos(w), r * r])
 
 
@@ -277,16 +276,16 @@ class SensorConfounders:
     def _rattle(self, housing: np.ndarray, fixing: SensorFixing, sample_rate_hz: int) -> np.ndarray:
         axis = np.asarray(fixing.rattle_axis, dtype=np.float64)
         axis /= np.linalg.norm(axis)
-        along_g = housing @ axis / _COUNTS_PER_G
+        along_g = housing @ axis / ADXL345_COUNTS_PER_G
         hold_g = float(fixing.rattle_g)  # type: ignore[arg-type]
         floating = np.abs(along_g) > hold_g
         self._floating_s += float(np.count_nonzero(floating)) / sample_rate_hz
         # Floating, the housing no longer follows the car past the hold-down.
         clipped = np.clip(along_g, -hold_g, hold_g)
-        out = housing + np.outer((clipped - along_g) * _COUNTS_PER_G, axis)
+        out = housing + np.outer((clipped - along_g) * ADXL345_COUNTS_PER_G, axis)
         # It lands at the end of each excursion with the relative velocity the
         # excess acceleration gave it (m/s, signed), and rings.
-        gained = np.cumsum((along_g - clipped) * _G_MPS2 / sample_rate_hz)
+        gained = np.cumsum((along_g - clipped) * STANDARD_GRAVITY_MPS2 / sample_rate_hz)
         before = np.r_[self._floating, floating[:-1]]
         starts = np.flatnonzero(floating & ~before)
         landings = np.flatnonzero(~floating & before)

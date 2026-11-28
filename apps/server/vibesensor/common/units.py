@@ -15,3 +15,6 @@ SECONDS_PER_MINUTE: Final[float] = 60.0
 
 G_TO_MG: Final[float] = 1000.0
 """Multiply an acceleration in g by this to get milli-g (mg)."""
+
+STANDARD_GRAVITY_MPS2: Final[float] = 9.80665
+"""One g in metres per second squared."""

@@ -22,6 +22,7 @@ from enum import Enum
 import numpy as np
 from scipy.signal import cont2discrete, lfilter, ss2tf
 
+from vibesensor.common.units import KMH_TO_MPS, STANDARD_GRAVITY_MPS2
 from vibesensor.simulator.road_surface import ISO8608_N0_CYCLES_PER_M, RoadSurface
 
 __all__ = [
@@ -30,9 +31,6 @@ __all__ = [
     "SensorMount",
     "mount_for_name",
 ]
-
-_G_MPS2 = 9.80665
-_KMH_TO_MPS = 1.0 / 3.6
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +160,7 @@ class RoadVibration:
         the road ``axle_share * wheelbase`` behind it.
         """
         fs = float(self.sample_rate_hz)
-        speed_mps = max(0.0, speed_kmh) * _KMH_TO_MPS
+        speed_mps = max(0.0, speed_kmh) * KMH_TO_MPS
         position_m = start_m - self.axle_share * self.car.wheelbase_m
         # Road velocity: white, one-sided PSD 4 pi^2 n0^2 Gd(n0) v, held per sample.
         gd = road.gd_n0_m3(position_m)
@@ -185,7 +183,7 @@ class RoadVibration:
             accel, self._mount_state = lfilter(
                 mount_num, mount_den, accel, axis=0, zi=self._mount_state
             )
-        return np.asarray(accel, dtype=np.float64) * (1000.0 / _G_MPS2)
+        return np.asarray(accel, dtype=np.float64) * (1000.0 / STANDARD_GRAVITY_MPS2)
 
     def _impact_velocity(
         self, road: RoadSurface, position_m: float, speed_mps: float, n: int

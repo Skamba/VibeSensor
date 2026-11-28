@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB
+from vibesensor.ingest.sensor_units import ADXL345_COUNTS_PER_G
 
 __all__ = ["Adxl345FrontEnd"]
 
@@ -32,7 +32,6 @@ _NOISE_LSB_RMS_AT_100HZ_ODR = np.asarray((0.75, 0.75, 1.1))
 _DATASHEET_NOISE_BANDWIDTH_HZ = 50.0
 # Offsets drawn so the datasheet's limits sit at three standard deviations.
 _OFFSET_MG_SIGMA = np.asarray((50.0, 50.0, 250.0 / 3.0))
-_COUNTS_PER_G = 1.0 / ADXL345_SCALE_G_PER_LSB
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +49,7 @@ class Adxl345FrontEnd:
     def for_sensor(cls, sample_rate_hz: int, rng: np.random.Generator) -> Adxl345FrontEnd:
         """A front end with an offset drawn within the datasheet's limits."""
         offset_mg = rng.normal(0.0, _OFFSET_MG_SIGMA)
-        counts = offset_mg / 1000.0 * _COUNTS_PER_G
+        counts = offset_mg / 1000.0 * ADXL345_COUNTS_PER_G
         return cls(sample_rate_hz, (float(counts[0]), float(counts[1]), float(counts[2])))
 
     def tone_gain(self, hz: float) -> float:

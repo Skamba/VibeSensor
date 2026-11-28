@@ -29,11 +29,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 
+from vibesensor.common.units import STANDARD_GRAVITY_MPS2
 from vibesensor.simulator.road_vibration import QuarterCar, SensorMount
 
 __all__ = ["OrderForce", "order_force_mg"]
 
-_G_MPS2 = 9.80665
 _QUARTER_CAR = QuarterCar()
 
 # The wheel's fore-aft mode: the unsprung mass on the suspension's
@@ -140,7 +140,7 @@ def order_force_mg(
     accel = [newtons * share * gain for share, gain in zip(direction, per_n, strict=True)]
     strongest = max(accel)
     return tuple(  # type: ignore[return-value]
-        max(axis, _MISALIGNMENT * strongest) / _G_MPS2 * 1000.0 for axis in accel
+        max(axis, _MISALIGNMENT * strongest) / STANDARD_GRAVITY_MPS2 * 1000.0 for axis in accel
     )
 
 
