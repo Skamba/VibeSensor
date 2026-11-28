@@ -27,7 +27,6 @@ import sqlite3
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from vibesensor.analysis._validation import MissingStrengthMetricsError
@@ -38,7 +37,6 @@ from vibesensor.analysis.post_analysis_input import (
 from vibesensor.analysis.post_analysis_loader import (
     EmptyPostAnalysisSamples,
     MissingPostAnalysisMetadata,
-    PostAnalysisLoadResult,
     load_post_analysis_run,
 )
 from vibesensor.analysis.post_analysis_outcomes import (
@@ -72,24 +70,6 @@ class PostAnalysisRunner(Protocol):
     def __call__(self, run: PostAnalysisRunInput) -> PersistedAnalysis | Mapping[str, object]: ...
 
 
-class PostAnalysisLoader(Protocol):
-    """Injected boundary for loading metadata and samples for a completed run."""
-
-    def __call__(
-        self,
-        *,
-        run_id: str,
-        db: HistoryDB,
-    ) -> PostAnalysisLoadResult: ...
-
-
-@dataclass(frozen=True, slots=True)
-class PostAnalysisExecutionConfig:
-    analysis_runner: PostAnalysisRunner
-    load_run: PostAnalysisLoader = load_post_analysis_run
-    defer_retryable_error_storage: bool = False
-
-
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -99,7 +79,8 @@ def execute_post_analysis(
     *,
     run_id: str,
     db: HistoryDB,
-    config: PostAnalysisExecutionConfig,
+    analysis_runner: PostAnalysisRunner,
+    defer_retryable_error_storage: bool = False,
 ) -> PostAnalysisAttemptResult:
     analysis_start = time.monotonic()
     LOGGER.info(
@@ -109,7 +90,7 @@ def execute_post_analysis(
     )
     try:
         with _step(run_id, "load_run") as step:
-            load_result = config.load_run(run_id=run_id, db=db)
+            load_result = load_post_analysis_run(run_id=run_id, db=db)
             if isinstance(load_result, MissingPostAnalysisMetadata | EmptyPostAnalysisSamples):
                 failure_kind = (
                     "missing_metadata"
@@ -142,11 +123,11 @@ def execute_post_analysis(
             )
 
         with _step(run_id, "analyze"):
-            summary = _analyze(run_input, config.analysis_runner)
+            summary = _analyze(run_input, analysis_runner)
         with _step(run_id, "persist_analysis"):
             db.store_analysis(run_id, summary)
     except _STEP_ERRORS as exc:
-        if config.defer_retryable_error_storage and is_retryable_post_analysis_error(exc):
+        if defer_retryable_error_storage and is_retryable_post_analysis_error(exc):
             return _retryable_failure_result(
                 run_id=run_id,
                 analysis_start=analysis_start,

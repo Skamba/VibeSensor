@@ -19,7 +19,6 @@ from threading import Event, RLock, Thread
 from typing import TYPE_CHECKING
 
 from vibesensor.analysis.post_analysis_executor import (
-    PostAnalysisExecutionConfig,
     PostAnalysisRunner,
     abandon_unfinished_post_analysis,
     execute_post_analysis,
@@ -273,10 +272,8 @@ class PostAnalysisWorker:
             result: PostAnalysisAttemptResult = execute_post_analysis(
                 run_id=run_id,
                 db=db,
-                config=PostAnalysisExecutionConfig(
-                    analysis_runner=self._analysis_runner,
-                    defer_retryable_error_storage=defer_retryable_error_storage,
-                ),
+                analysis_runner=self._analysis_runner,
+                defer_retryable_error_storage=defer_retryable_error_storage,
             )
             if isinstance(result, PostAnalysisExecutionRetryableFailure):
                 delay_s = _RETRY_DELAYS_S[retry_index]
