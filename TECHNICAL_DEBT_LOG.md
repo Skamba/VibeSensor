@@ -22,6 +22,21 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### GPS retry delay read once
+
+- After a connection error the GPS transport runner read
+  `transition.sleep_before_retry` twice: once with `or 0.0` for the outage
+  record, once for `asyncio.sleep` behind a `type: ignore[arg-type]`. It now
+  reads it once into `delay_s` and uses it for both, so the ignore is gone.
+  `on_connection_error` always sets the delay, so the sleep is unchanged.
+- Reviewed and left: the other six `type: ignore`s (a Pydantic schema
+  workaround, an untyped `serial` import, simulator kwargs and tuple shapes,
+  blocking a scipy import); the UI's exported functions, which are all used in
+  their module and unit-tested; `tools/`, whose scripts are all referenced from
+  the Makefile, CI or docs; `report/view_model.py`, which is large but cohesive
+  report-text code.
+- Verified: `make ci` passed.
+
 ### Readiness tracker module, a test-only constructor and a dead argument
 
 - `recording/capture_readiness.py` held only `CaptureReadinessTracker`, a

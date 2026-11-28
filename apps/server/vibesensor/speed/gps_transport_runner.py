@@ -132,12 +132,13 @@ class GPSTransportRunner:
             ) as exc:
                 transition = lifecycle.on_connection_error(exc)
                 state._apply_transition_changes(transition.changes)
-                outage.failed(str(exc) or type(exc).__name__, transition.sleep_before_retry or 0.0)
+                delay_s = transition.sleep_before_retry or 0.0
+                outage.failed(str(exc) or type(exc).__name__, delay_s)
                 LOGGER.debug(
                     "GPS reconnect exception detail",
                     exc_info=True,
                 )
-                await asyncio.sleep(transition.sleep_before_retry)  # type: ignore[arg-type]
+                await asyncio.sleep(delay_s)
             finally:
                 if writer is not None and not writer_closed:
                     writer.close()
