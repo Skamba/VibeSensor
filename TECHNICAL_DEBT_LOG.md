@@ -22,6 +22,17 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Recorder status built where it is read
+
+- `build_run_recorder_status` in `recording/status_reporting.py` took 15
+  keyword parameters and copied them, plus four values read from the
+  persistence writer and the post-analysis worker, into
+  `RunRecorderStatusSnapshot`. Its one caller, `RunRecorder.status()`, already
+  held every value. `status()` now builds the snapshot itself; the function and
+  its second copy of the field list are gone. The snapshot's fields and values
+  are unchanged.
+- Verified: `make ci` passed.
+
 ### One constructor for new run metadata
 
 - New run metadata went through `build_run_metadata` ->

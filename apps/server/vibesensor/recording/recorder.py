@@ -37,7 +37,6 @@ from vibesensor.recording.sample_flush import SampleFlushOrchestrator
 from vibesensor.recording.status_reporting import (
     RunRecorderStatusSnapshot,
     build_run_recorder_health_snapshot,
-    build_run_recorder_status,
 )
 from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_from_mapping
 
@@ -272,14 +271,20 @@ class RunRecorder:
                         now_mono=time.monotonic(),
                     )
                 )
-        return build_run_recorder_status(
+        persist = self._persistence.status_snapshot()
+        post_snapshot = self.post_analysis.snapshot()
+        return RunRecorderStatusSnapshot(
             enabled=enabled,
             run_id=run_id,
+            write_error=persist.write_error,
+            analysis_in_progress=self.post_analysis.is_active,
             start_time_utc=start_time_utc,
             elapsed_s=elapsed_s,
-            persistence=self._persistence,
-            post_analysis=self.post_analysis,
+            samples_written=persist.written_sample_count,
+            samples_dropped=persist.dropped_sample_count,
             raw_samples_written=self.raw_capture.written_sample_count,
+            last_completed_run_id=post_snapshot.last_completed_run_id,
+            last_completed_run_error=post_snapshot.last_completed_error,
             capture_readiness=capture_readiness,
             last_stop_reason=last_stop_reason,
             last_run_id=last_run_id,
