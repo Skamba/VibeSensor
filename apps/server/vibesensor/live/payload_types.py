@@ -6,6 +6,7 @@ import numpy as np
 import numpy.typing as npt
 
 from vibesensor.domain.sensor_firmware import FirmwareStatus
+from vibesensor.dsp.order_bands import OrderBandPayload
 from vibesensor.dsp.vibration_strength import StrengthPeak, VibrationStrengthMetrics
 
 # Bump this when the payload shape changes in a backwards-incompatible way.
@@ -18,12 +19,6 @@ class IntakeStatsPayload(TypedDict):
     last_compute_duration_s: float
     last_compute_all_duration_s: float
     last_ingest_duration_s: float
-
-
-class AxisPeak(TypedDict, total=False):
-    hz: float
-    amp: float
-    snr_ratio: float
 
 
 class AxisMetrics(TypedDict):
@@ -94,21 +89,6 @@ class RotationalSpeedValuePayload(TypedDict):
     rpm: float | None
     mode: str | None
     reason: str | None
-
-
-class OrderBandPayload(TypedDict):
-    key: str
-    code: str
-    """The report's workshop label: T1, T2, P1, E1, E2, E3, E1.5; ``P1/E1`` where
-    the propshaft and the engine turn together."""
-    center_hz: float
-    tolerance: float
-    # The engine's firing order (E3 for a six); absent on every other band.
-    firing: NotRequired[bool]
-    heard_at: NotRequired[list[str]]
-    """The client ids whose last few seconds of spectra hear the order at its
-    line, strongest first, by the report's significance rule; absent where
-    none does (``live/order_hearing.py``)."""
 
 
 class RotationalSpeedsPayload(TypedDict):

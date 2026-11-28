@@ -24,7 +24,6 @@ from vibesensor.dsp.vibration_strength import (
     empty_vibration_strength_metrics,
 )
 from vibesensor.dsp.window_spectrum import WindowSpectrum
-from vibesensor.live.payload_types import AxisPeak
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -62,6 +61,12 @@ Axis = Literal["x", "y", "z"]
 
 # The combined spectrum's ranked peaks, live and in the post-stop replay.
 _COMBINED_TOP_N = 8
+
+
+class AxisPeak(TypedDict, total=False):
+    hz: float
+    amp: float
+    snr_ratio: float
 
 
 class SpectrumAxisData(TypedDict):

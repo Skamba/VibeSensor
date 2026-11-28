@@ -11,9 +11,9 @@ from __future__ import annotations
 import numpy as np
 
 from vibesensor.dsp.fft_analysis import SpectralAnalysisComputer
+from vibesensor.dsp.order_bands import OrderBandPayload
 from vibesensor.dsp.vibration_strength import compute_vibration_strength_db
 from vibesensor.live.order_hearing import READ_INTERVAL_S, LiveSpectrum, OrderHearing
-from vibesensor.live.payload_types import OrderBandPayload
 
 _FS = 800
 _N = 2048

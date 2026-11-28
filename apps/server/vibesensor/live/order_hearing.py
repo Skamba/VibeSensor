@@ -43,13 +43,13 @@ from vibesensor.dsp.line_significance import (
     read_scatter,
     stands_out,
 )
+from vibesensor.dsp.order_bands import OrderBandPayload
 from vibesensor.dsp.window_spectrum import (
     LineRead,
     WindowSpectrum,
     line_half_width_hz,
     line_reach_hz,
 )
-from vibesensor.live.payload_types import OrderBandPayload
 
 __all__ = [
     "HEARD_VERDICTS",

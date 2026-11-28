@@ -6,8 +6,8 @@ import math
 
 from vibesensor.domain.strength_metrics import StrengthMetrics
 from vibesensor.dsp.constants import PEAK_SEPARATION_HZ
-from vibesensor.dsp.fft_analysis import AXES, axis_peaks_from_spectrum
-from vibesensor.live.payload_types import AxisPeak, ClientMetrics
+from vibesensor.dsp.fft_analysis import AXES, AxisPeak, axis_peaks_from_spectrum
+from vibesensor.live.payload_types import ClientMetrics
 from vibesensor.recording.strength_metrics_codec import strength_metrics_from_mapping
 
 __all__ = ["dominant_axis_from_metrics", "dominant_hz_from_strength", "extract_strength_data"]

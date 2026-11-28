@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from math import isfinite
-from typing import Final
+from typing import Final, NotRequired, TypedDict
 
 import numpy as np
 import numpy.typing as npt
@@ -14,7 +14,6 @@ from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.engine_profile import UNKNOWN_ENGINE_ORDERS, EngineOrder
 from vibesensor.domain.finding import workshop_order_code
 from vibesensor.domain.order_reference import OrderFrequencies
-from vibesensor.live.payload_types import OrderBandPayload
 from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 
 HARMONIC_2X: Final[float] = 2.0
@@ -48,6 +47,21 @@ __all__ = [
     "order_peak_tolerances_hz",
     "vehicle_orders_hz",
 ]
+
+
+class OrderBandPayload(TypedDict):
+    key: str
+    code: str
+    """The report's workshop label: T1, T2, P1, E1, E2, E3, E1.5; ``P1/E1`` where
+    the propshaft and the engine turn together."""
+    center_hz: float
+    tolerance: float
+    # The engine's firing order (E3 for a six); absent on every other band.
+    firing: NotRequired[bool]
+    heard_at: NotRequired[list[str]]
+    """The client ids whose last few seconds of spectra hear the order at its
+    line, strongest first, by the report's significance rule; absent where
+    none does (``live/order_hearing.py``)."""
 
 
 def order_peak_tolerance_hz(*, predicted_hz: float, path_compliance: float) -> float:
