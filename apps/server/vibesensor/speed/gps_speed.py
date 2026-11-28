@@ -4,17 +4,12 @@ from __future__ import annotations
 
 from typing import Literal
 
-from vibesensor.common.json_types import JsonObject
 from vibesensor.speed import speed_resolution as _speed_resolution
 from vibesensor.speed.aligned_speed_context import AlignedSpeedContextSnapshot
 from vibesensor.speed.gps_transport import (
     GPSTransportCapturedState,
     GPSTransportSnapshot,
     GPSTransportState,
-)
-from vibesensor.speed.gpsd_message_handler import (
-    read_non_negative_metric,
-    read_tpv_mode,
 )
 from vibesensor.speed.speed_resolution import (
     SpeedResolution,
@@ -255,14 +250,6 @@ class GPSSpeedMonitor:
             stale_timeout_s=stale_timeout_s,
         )
 
-    @staticmethod
-    def _read_non_negative_metric(payload: JsonObject, field: str) -> float | None:
-        return read_non_negative_metric(payload, field)
-
-    @staticmethod
-    def _tpv_mode(payload: JsonObject) -> int | None:
-        return read_tpv_mode(payload)
-
     def _captured_snapshots(
         self,
     ) -> tuple[GPSTransportSnapshot, SpeedResolutionPolicySnapshot]:
@@ -338,9 +325,4 @@ class GPSSpeedMonitor:
         )
 
     async def run(self, *, port: int, host: str = GPSD_HOST) -> None:
-        await self._transport.run(
-            host=host,
-            port=port,
-            tpv_mode=self._tpv_mode,
-            read_metric=self._read_non_negative_metric,
-        )
+        await self._transport.run(host=host, port=port)

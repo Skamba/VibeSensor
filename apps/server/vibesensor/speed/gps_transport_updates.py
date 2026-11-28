@@ -6,23 +6,14 @@ import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from vibesensor.common.json_types import JsonObject
 from vibesensor.common.type_checks import NUMERIC_TYPES
-from vibesensor.speed.gpsd_message_handler import (
-    GpsdReceivers,
-    NormalizedTpvData,
-    classify_gpsd_message,
-    read_non_negative_metric,
-    read_tpv_mode,
-)
+from vibesensor.speed.gpsd_message_handler import GpsdReceivers, NormalizedTpvData
 from vibesensor.speed.speed_validation import evaluate_speed_sample, is_speed_plausible
 from vibesensor.speed.timed_observation import append_timed_observation
 
 if TYPE_CHECKING:
     from vibesensor.speed.gps_transport import GPSTransportSnapshot, GPSTransportState
 
-TpvModeReader = Callable[[JsonObject], int | None]
-MetricReader = Callable[[JsonObject, str], float | None]
 MonotonicReader = Callable[[], float]
 
 
@@ -56,23 +47,6 @@ def evaluate_snapshot_speed_sample(
         snapshot.zero_speed_streak,
     )
     return verdict.accepted, verdict.zero_speed_streak
-
-
-def classify_transport_message(
-    payload: JsonObject,
-    *,
-    tpv_mode: TpvModeReader | None = None,
-    read_metric: MetricReader | None = None,
-) -> GpsdReceivers | NormalizedTpvData | None:
-    """Classify one GPSD payload for transport-side handling."""
-    if payload.get("class") == "TPV" and (tpv_mode is not None or read_metric is not None):
-        return normalize_tpv_payload(
-            payload,
-            tpv_mode=tpv_mode,
-            read_metric=read_metric,
-        )
-    message = classify_gpsd_message(payload)
-    return message
 
 
 def apply_tpv(
@@ -172,32 +146,3 @@ def apply_receivers(
         # The receiver was unplugged: its last fix no longer describes anything.
         changes.update(last_fix_mode=None, last_epx_m=None, last_epy_m=None, last_epv_m=None)
     state._replace_transport(**changes)
-
-
-def normalize_tpv_payload(
-    payload: JsonObject,
-    *,
-    tpv_mode: TpvModeReader | None = None,
-    read_metric: MetricReader | None = None,
-) -> NormalizedTpvData:
-    """Normalize a raw TPV payload into the typed transport-update input."""
-    read_mode = read_tpv_mode if tpv_mode is None else tpv_mode
-    metric_reader = read_non_negative_metric if read_metric is None else read_metric
-
-    speed = payload.get("speed")
-    normalized_speed: float | None = None
-    if isinstance(speed, NUMERIC_TYPES) and not isinstance(speed, bool):
-        speed_f = float(speed)
-        if math.isfinite(speed_f):
-            normalized_speed = speed_f
-
-    device = payload.get("device")
-    normalized_device = device if isinstance(device, str) and device else None
-    return NormalizedTpvData(
-        mode=read_mode(payload),
-        speed=normalized_speed,
-        epx=metric_reader(payload, "epx"),
-        epy=metric_reader(payload, "epy"),
-        epv=metric_reader(payload, "epv"),
-        device=normalized_device,
-    )

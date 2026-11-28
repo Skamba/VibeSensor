@@ -22,6 +22,27 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### GPS message readers no longer injected
+
+- `GPSSpeedMonitor.run` passed two staticmethods, wrappers around
+  `read_tpv_mode` and `read_non_negative_metric`, as `tpv_mode` and
+  `read_metric` through `GPSTransportState.run`, `GPSTransportRunner.run`,
+  `_read_session` and `ingest_message` to `classify_transport_message`.
+  With any reader set, that called `normalize_tpv_payload`, a second TPV
+  parser identical to `classify_gpsd_message`'s for the default readers,
+  which are the only ones production passed. The parameters, the
+  `TpvModeReader`/`MetricReader` aliases, both wrappers,
+  `classify_transport_message` and `normalize_tpv_payload` are deleted;
+  `ingest_message` calls `classify_gpsd_message`. The three tests that fed
+  custom readers are deleted; the default parsing keeps its tests.
+- Left as is: `GPSSpeedMonitor` and `GPSTransportState` expose about 25
+  settable state properties that production barely writes. About 55
+  assignments in the GPS status-contract tests set state through them;
+  driving those tests through gpsd messages instead would trade roughly 110
+  lines of passthroughs for a rewrite of those tests.
+- 221 lines removed, 12 added.
+- Verified: make ci.
+
 ### Test-only speed-setting chains removed
 
 - `set_speed_override_kmh`, `set_manual_source_selected` and

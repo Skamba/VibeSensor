@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 
 from vibesensor.common.json_types import JsonObject, is_json_object
 from vibesensor.speed.gps_transport_lifecycle import TransportLifecycle
-from vibesensor.speed.gps_transport_updates import MetricReader, TpvModeReader
 
 if TYPE_CHECKING:
     from vibesensor.speed.gps_transport import GPSTransportState
@@ -90,8 +89,6 @@ class GPSTransportRunner:
         *,
         host: str,
         port: int,
-        tpv_mode: TpvModeReader | None = None,
-        read_metric: MetricReader | None = None,
     ) -> None:
         lifecycle = TransportLifecycle(
             initial_delay=self._reconnect_delay_s,
@@ -118,15 +115,7 @@ class GPSTransportRunner:
                 await writer.drain()
                 transition = lifecycle.on_connected()
                 state._apply_transition_changes(transition.changes)
-                retry_delay = await self._read_session(
-                    state,
-                    reader,
-                    writer,
-                    lifecycle,
-                    outage,
-                    tpv_mode=tpv_mode,
-                    read_metric=read_metric,
-                )
+                retry_delay = await self._read_session(state, reader, writer, lifecycle, outage)
             except asyncio.CancelledError:
                 if writer is not None:
                     writer.close()
@@ -163,9 +152,6 @@ class GPSTransportRunner:
         writer: asyncio.StreamWriter,
         lifecycle: TransportLifecycle,
         outage: _OutageLog,
-        *,
-        tpv_mode: TpvModeReader | None,
-        read_metric: MetricReader | None,
     ) -> float | None:
         """Read until disabled or the peer closes; return the delay before reconnecting.
 
@@ -202,7 +188,7 @@ class GPSTransportRunner:
             payload = self._decode_json_line(line)
             if payload is None:
                 continue
-            if state.ingest_message(payload, tpv_mode=tpv_mode, read_metric=read_metric):
+            if state.ingest_message(payload):
                 lifecycle.reset_delay()
                 outage.recovered()
 

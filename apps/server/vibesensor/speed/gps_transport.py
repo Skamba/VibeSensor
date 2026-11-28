@@ -10,11 +10,12 @@ from vibesensor.common.json_types import JsonObject
 from vibesensor.speed import gps_transport_lifecycle as _transport_lifecycle
 from vibesensor.speed import gps_transport_updates as _transport_updates
 from vibesensor.speed.gps_transport_runner import GPSTransportRunner
-from vibesensor.speed.gpsd_message_handler import GpsdReceivers, NormalizedTpvData
+from vibesensor.speed.gpsd_message_handler import (
+    GpsdReceivers,
+    NormalizedTpvData,
+    classify_gpsd_message,
+)
 from vibesensor.speed.timed_observation import TimedScalarObservation, append_timed_observation
-
-TpvModeReader = _transport_updates.TpvModeReader
-MetricReader = _transport_updates.MetricReader
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,19 +259,9 @@ class GPSTransportState:
     def _zero_speed_streak(self, value: int) -> None:
         self._replace_transport(zero_speed_streak=max(0, int(value)))
 
-    def ingest_message(
-        self,
-        payload: JsonObject,
-        *,
-        tpv_mode: TpvModeReader | None = None,
-        read_metric: MetricReader | None = None,
-    ) -> bool:
+    def ingest_message(self, payload: JsonObject) -> bool:
         """Apply one gpsd message; return whether it was a TPV report."""
-        message = _transport_updates.classify_transport_message(
-            payload,
-            tpv_mode=tpv_mode,
-            read_metric=read_metric,
-        )
+        message = classify_gpsd_message(payload)
         if message is None:
             return False
         if isinstance(message, GpsdReceivers):
@@ -290,9 +281,6 @@ class GPSTransportState:
         self,
         host: str = "127.0.0.1",
         port: int = 2947,
-        *,
-        tpv_mode: TpvModeReader | None = None,
-        read_metric: MetricReader | None = None,
     ) -> None:
         runner = GPSTransportRunner(
             disabled_poll_s=_transport_lifecycle.GPS_DISABLED_POLL_S,
@@ -301,10 +289,4 @@ class GPSTransportState:
             read_timeout_s=_transport_lifecycle.GPS_READ_TIMEOUT_S,
             reconnect_max_delay_s=_transport_lifecycle.GPS_RECONNECT_MAX_DELAY_S,
         )
-        await runner.run(
-            self,
-            host=host,
-            port=port,
-            tpv_mode=tpv_mode,
-            read_metric=read_metric,
-        )
+        await runner.run(self, host=host, port=port)
