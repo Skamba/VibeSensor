@@ -4,14 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from vibesensor.settings.speed_source_runtime import (
-    SpeedSourceSettingsService,
-)
-from vibesensor.speed.speed_source_config import (
-    SpeedSourceConfig,
-    SpeedSourcePayload,
-    SpeedSourceUpdatePayload,
-)
+from vibesensor.settings.services import SettingsServices, build_settings_services
+from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
+from vibesensor.speed.speed_source_config import SpeedSourceUpdatePayload
 
 
 class _FakeSpeedSourceSync:
@@ -41,39 +36,23 @@ class _FakeSpeedSourceSync:
         return effective_speed_kmh
 
 
-class _FakeSpeedSourceStore:
-    def __init__(self) -> None:
-        self._config = SpeedSourceConfig.default()
-
-    def get_speed_source(self) -> SpeedSourcePayload:
-        return self._config.to_dict()
-
-    def preview_speed_source_update(self, data: SpeedSourceUpdatePayload) -> SpeedSourceConfig:
-        return self._config.updated(data)
-
-    def persist_speed_source(self, config: SpeedSourceConfig) -> SpeedSourceConfig:
-        self._config = config.copy()
-        return self._config.copy()
-
-    def speed_source_config(self) -> SpeedSourceConfig:
-        return self._config.copy()
-
-    def update_speed_source(self, data: SpeedSourceUpdatePayload) -> SpeedSourcePayload:
-        return self.persist_speed_source(self.preview_speed_source_update(data)).to_dict()
+def _persisted_services(data: SpeedSourceUpdatePayload) -> SettingsServices:
+    services = build_settings_services()
+    services.speed_source_settings.update_speed_source(data)
+    return services
 
 
 def test_sync_all_pushes_current_speed_source_to_monitor() -> None:
-    store = _FakeSpeedSourceStore()
-    monitor = _FakeSpeedSourceSync()
-    store.update_speed_source(
+    services = _persisted_services(
         {
             "speedSource": "manual",
             "manualSpeedKph": 80,
             "staleTimeoutS": 17,
         }
     )
+    monitor = _FakeSpeedSourceSync()
 
-    SpeedSourceSettingsService(settings_store=store, speed_control=monitor).sync_all()
+    SpeedSourceSettingsService(services.coordinator, monitor).sync_all()
 
     assert monitor.calls == [
         {
@@ -88,9 +67,7 @@ def test_sync_all_pushes_current_speed_source_to_monitor() -> None:
 
 
 def test_sync_all_keeps_live_source_manual_fallback_and_obd_device() -> None:
-    store = _FakeSpeedSourceStore()
-    monitor = _FakeSpeedSourceSync()
-    store.update_speed_source(
+    services = _persisted_services(
         {
             "speedSource": "obd2",
             "manualSpeedKph": 54,
@@ -99,8 +76,9 @@ def test_sync_all_keeps_live_source_manual_fallback_and_obd_device() -> None:
             "obdDeviceName": "OBDLink MX+",
         }
     )
+    monitor = _FakeSpeedSourceSync()
 
-    SpeedSourceSettingsService(settings_store=store, speed_control=monitor).sync_all()
+    SpeedSourceSettingsService(services.coordinator, monitor).sync_all()
 
     assert monitor.calls == [
         {
@@ -115,17 +93,13 @@ def test_sync_all_keeps_live_source_manual_fallback_and_obd_device() -> None:
 
 
 def test_speed_source_service_updates_store_and_runtime() -> None:
-    store = _FakeSpeedSourceStore()
     monitor = _FakeSpeedSourceSync()
-    service = SpeedSourceSettingsService(
-        settings_store=store,
-        speed_control=monitor,
-    )
+    service = build_settings_services(speed_control=monitor).speed_source_settings
 
     result = service.update_speed_source({"speedSource": "manual", "manualSpeedKph": 42})
 
     assert result["speedSource"] == "manual"
-    assert store.get_speed_source()["manualSpeedKph"] == pytest.approx(42.0)
+    assert service.get_speed_source()["manualSpeedKph"] == pytest.approx(42.0)
     assert monitor.calls == [
         {
             "effective_speed_kmh": pytest.approx(42.0),

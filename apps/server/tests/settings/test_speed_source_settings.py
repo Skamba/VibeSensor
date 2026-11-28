@@ -63,18 +63,17 @@ def test_speed_source_settings_exposes_canonical_config_copy() -> None:
     assert services.speed_source_settings.get_speed_source()["speedSource"] == "gps"
 
 
-def test_speed_source_settings_persist_speed_source_replaces_runtime_config() -> None:
+def test_speed_source_settings_update_replaces_runtime_config() -> None:
     services = build_settings_services()
-    persisted = services.speed_source_settings.persist_speed_source(
-        services.speed_source_settings.preview_speed_source_update(
-            {
-                "speedSource": "manual",
-                "manualSpeedKph": 80,
-                "staleTimeoutS": 17,
-            }
-        )
+    services.speed_source_settings.update_speed_source(
+        {
+            "speedSource": "manual",
+            "manualSpeedKph": 80,
+            "staleTimeoutS": 17,
+        }
     )
 
+    persisted = services.speed_source_settings.speed_source_config()
     assert persisted.manual_source_selected is True
     assert persisted.manual_speed_kph == pytest.approx(80.0)
     assert services.speed_source_settings.get_speed_source()["staleTimeoutS"] == pytest.approx(17.0)

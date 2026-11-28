@@ -12,7 +12,7 @@ from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.registry import ClientRegistry
 from vibesensor.recording.recorder import RunRecorder
 from vibesensor.settings.services import build_settings_services
-from vibesensor.settings.speed_source_runtime import SpeedSourceSettingsService
+from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
 from vibesensor.speed.obd.models import ObdDeviceSnapshot, ObdStatusSnapshot
 from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.speed.speed_status import SpeedSourceStatusSnapshot
@@ -33,7 +33,7 @@ def _build_client(*, recording: bool = False, db: HistoryDB | None = None) -> _H
     from vibesensor.web.settings.obd import create_obd_admin_routes
     from vibesensor.web.settings.speed_source import create_speed_source_routes
 
-    speed_source_service = build_settings_services(db=db).speed_source_service
+    speed_source_service = build_settings_services(db=db).speed_source_settings
     speed_status_service = create_autospec(SpeedSourceService, instance=True)
     speed_status_service.status_snapshot.return_value = SpeedSourceStatusSnapshot(
         gps_enabled=True,

@@ -20,7 +20,7 @@ from vibesensor.web.models.settings import (
 from vibesensor.web.settings.presentation import speed_source_status_response
 
 if TYPE_CHECKING:
-    from vibesensor.settings.speed_source_runtime import SpeedSourceSettingsService
+    from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
     from vibesensor.speed.source_coordinator import SpeedSourceService
 
 

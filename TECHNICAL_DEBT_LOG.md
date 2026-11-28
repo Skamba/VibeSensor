@@ -22,6 +22,21 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### One speed-source settings service
+
+- `settings/speed_source_runtime.py:SpeedSourceSettingsService` wrapped
+  `PersistedSpeedSourceSettingsService` only to push each saved
+  configuration into the live speed source; `SettingsServices` carried both.
+  The persisted service now takes the optional live speed source and applies
+  after each save and on startup sync. The wrapper module, the
+  `speed_source_service` field and the persist-only
+  `preview_speed_source_update`/`persist_speed_source` pair (used only by
+  tests) are gone. The settings-runtime tests use the real settings services
+  instead of a hand-written store fake.
+- `apps/server/README.md` named three settings classes that no longer exist;
+  it now names the current ones.
+- Verified: make ci.
+
 ### One speed-source service instead of read and write views
 
 - `speed/source_coordinator.py` split one service into

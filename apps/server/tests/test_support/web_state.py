@@ -205,7 +205,7 @@ class FakeState:
         if self.ui_preferences is None:
             self.ui_preferences = self.settings.ui_preferences
         if self.speed_source_service is None:
-            self.speed_source_service = self.settings.speed_source_service
+            self.speed_source_service = self.settings.speed_source_settings
         # Keep router assembly tests focused on dependency wiring rather than
         # bespoke history/export service setup in each caller.
         if self.run_service is None:

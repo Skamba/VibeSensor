@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
-    from vibesensor.settings.speed_source_settings import PersistedSpeedSourceSettingsService
+    from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
     from vibesensor.speed.source_coordinator import SpeedSourceService
 
 
@@ -50,7 +50,7 @@ class LiveWsPayloadProjector:
         gps_monitor: SpeedSourceService,
         gps_enabled: bool,
         settings_reader: CarSettingsService,
-        speed_source_reader: PersistedSpeedSourceSettingsService,
+        speed_source_reader: SpeedSourceSettingsService,
         bundled_firmware_version: Callable[[], str],
         sensor_metadata_reader: SensorSettingsService | None = None,
     ) -> None:

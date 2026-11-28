@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from vibesensor.report.service import HistoryReportService
     from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
-    from vibesensor.settings.speed_source_runtime import SpeedSourceSettingsService
+    from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
     from vibesensor.settings.ui_preferences import UiPreferencesService
     from vibesensor.speed.obd.service import ObdService
     from vibesensor.speed.source_coordinator import SpeedSourceService

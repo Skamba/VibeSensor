@@ -55,18 +55,15 @@ state. Current `main` is intentionally split more narrowly:
   feature flags such as config-path selection, static-asset mounting, and
   updater/release path/repo defaults.
 - Focused persisted settings services own user-facing runtime settings: car
-  profiles (`CarSettingsService`), active-car analysis settings
-  (`ActiveCarAnalysisSettingsService`), speed-source preferences
-  (`PersistedSpeedSourceSettingsService`), language/units
+  profiles and the active car's analysis settings (`CarSettingsService`),
+  speed-source preferences (`SpeedSourceSettingsService`, which also pushes
+  the saved selection into the live speed source), language/units
   (`UiPreferencesService`), and canonical sensor metadata
   (`SensorSettingsService`). A shared settings snapshot coordinator owns only
   the single stored snapshot's load/save/rollback mechanics.
   `build_settings_services()` in `vibesensor.settings.services` builds those
-  focused services around one coordinator.
-  `SettingsDerivationService` projects the persisted car settings into the
-  current analysis/run context, while `SpeedSourceRuntimeApplier` pushes the
-  current speed-source selection into live runtime collaborators. Client-facing
-  sensor location assignment also delegates through `SensorSettingsService`.
+  focused services around one coordinator. Client-facing sensor location
+  assignment also delegates through `SensorSettingsService`.
   Routes and runtime collaborators take the focused settings service they
   need rather than reaching into persistence internals; `web/clients.py`
   remains the only HTTP surface allowed to delegate location writes through

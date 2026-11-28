@@ -32,7 +32,7 @@ from vibesensor.web.settings.presentation import (
 if TYPE_CHECKING:
     from vibesensor.ingest.registry import ClientRegistry, ExpectedFrameLoss
     from vibesensor.recording.recorder import RunRecorder
-    from vibesensor.settings.speed_source_runtime import SpeedSourceSettingsService
+    from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
     from vibesensor.speed.obd.service import ObdService
     from vibesensor.speed.source_coordinator import SpeedSourceService
 

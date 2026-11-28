@@ -8,10 +8,7 @@ from typing import TYPE_CHECKING
 from vibesensor.settings.car_settings import CarSettingsService
 from vibesensor.settings.sensor_settings import SensorSettingsService
 from vibesensor.settings.settings_persistence import SettingsPersistenceCoordinator
-from vibesensor.settings.speed_source_runtime import (
-    SpeedSourceSettingsService,
-)
-from vibesensor.settings.speed_source_settings import PersistedSpeedSourceSettingsService
+from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
 from vibesensor.settings.ui_preferences import UiPreferencesService
 
 if TYPE_CHECKING:
@@ -28,9 +25,8 @@ class SettingsServices:
     coordinator: SettingsPersistenceCoordinator
     car_settings: CarSettingsService
     sensor_settings: SensorSettingsService
-    speed_source_settings: PersistedSpeedSourceSettingsService
+    speed_source_settings: SpeedSourceSettingsService
     ui_preferences: UiPreferencesService
-    speed_source_service: SpeedSourceSettingsService
 
 
 def build_settings_services(
@@ -40,15 +36,10 @@ def build_settings_services(
     """Load the persisted settings snapshot from *db* and build every settings service."""
     coordinator = SettingsPersistenceCoordinator(db=db)
     car_settings = CarSettingsService(coordinator)
-    speed_source_settings = PersistedSpeedSourceSettingsService(coordinator)
     return SettingsServices(
         coordinator=coordinator,
         car_settings=car_settings,
         sensor_settings=SensorSettingsService(coordinator),
-        speed_source_settings=speed_source_settings,
+        speed_source_settings=SpeedSourceSettingsService(coordinator, speed_control),
         ui_preferences=UiPreferencesService(coordinator),
-        speed_source_service=SpeedSourceSettingsService(
-            settings_store=speed_source_settings,
-            speed_control=speed_control,
-        ),
     )

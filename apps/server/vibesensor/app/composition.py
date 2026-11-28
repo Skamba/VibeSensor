@@ -279,7 +279,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         sensor_metadata_store=settings.sensor_settings,
         car_settings=settings.car_settings,
         ui_preferences=settings.ui_preferences,
-        speed_source_service=settings.speed_source_service,
+        speed_source_service=settings.speed_source_settings,
         speed_status_service=speed_source,
         obd_admin_service=obd,
         run_service=ProjectedHistoryRunService(
@@ -302,5 +302,5 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         browser_clock=browser_clock,
         power_monitor=power_monitor,
     )
-    settings.speed_source_service.sync_all()
+    settings.speed_source_settings.sync_all()
     return AppRuntime(lifecycle=lifecycle, web=web)

@@ -1,4 +1,4 @@
-"""Focused persisted speed-source settings service."""
+"""Persisted speed-source settings, applied to the live speed source."""
 
 from __future__ import annotations
 
@@ -15,8 +15,9 @@ from vibesensor.speed.speed_source_config import (
 
 if TYPE_CHECKING:
     from vibesensor.settings.settings_persistence import SettingsPersistenceCoordinator
+    from vibesensor.speed.source_coordinator import SpeedSourceService
 
-__all__ = ["PersistedSpeedSourceSettingsService", "SpeedSourceSettingsState"]
+__all__ = ["SpeedSourceSettingsService", "SpeedSourceSettingsState"]
 
 LOGGER = logging.getLogger(__name__)
 
@@ -28,15 +29,20 @@ class SpeedSourceSettingsState:
     config: SpeedSourceConfig = field(default_factory=SpeedSourceConfig.default)
 
 
-class PersistedSpeedSourceSettingsService:
-    """Persist and expose the canonical speed-source configuration."""
+class SpeedSourceSettingsService:
+    """Persist the speed-source configuration and push it into the live speed source."""
 
-    __slots__ = ("_lock", "_state", "_update_with_rollback")
+    __slots__ = ("_lock", "_speed_control", "_state", "_update_with_rollback")
 
-    def __init__(self, persistence: SettingsPersistenceCoordinator) -> None:
+    def __init__(
+        self,
+        persistence: SettingsPersistenceCoordinator,
+        speed_control: SpeedSourceService | None = None,
+    ) -> None:
         self._lock = persistence.lock
         self._state = persistence.speed_source_state
         self._update_with_rollback = persistence.update_with_rollback
+        self._speed_control = speed_control
 
     def speed_source_config(self) -> SpeedSourceConfig:
         with self._lock:
@@ -45,10 +51,28 @@ class PersistedSpeedSourceSettingsService:
     def get_speed_source(self) -> SpeedSourcePayload:
         return self.speed_source_config().to_dict()
 
-    def preview_speed_source_update(self, data: SpeedSourceUpdatePayload) -> SpeedSourceConfig:
-        return self.speed_source_config().updated(data)
+    def update_speed_source(self, data: SpeedSourceUpdatePayload) -> SpeedSourcePayload:
+        persisted = self._persist(self.speed_source_config().updated(data))
+        self._apply(persisted)
+        return persisted.to_dict()
 
-    def persist_speed_source(self, config: SpeedSourceConfig) -> SpeedSourceConfig:
+    def sync_all(self) -> None:
+        self._apply(self.speed_source_config())
+
+    def _apply(self, config: SpeedSourceConfig) -> None:
+        """Push *config* into the live speed source (none in settings-only tests)."""
+        if self._speed_control is None:
+            return
+        self._speed_control.apply_speed_source_settings(
+            effective_speed_kmh=config.manual_speed_kph,
+            manual_source_selected=config.manual_source_selected,
+            stale_timeout_s=config.stale_timeout_s,
+            selected_source=config.speed_source,
+            obd_device_mac=config.obd_device_mac,
+            obd_device_name=config.obd_device_name,
+        )
+
+    def _persist(self, config: SpeedSourceConfig) -> SpeedSourceConfig:
         next_config = config.copy()
 
         def _apply(_previous: SpeedSourcePayload) -> bool:
@@ -71,6 +95,3 @@ class PersistedSpeedSourceSettingsService:
             ),
             result=self.speed_source_config,
         )
-
-    def update_speed_source(self, data: SpeedSourceUpdatePayload) -> SpeedSourcePayload:
-        return self.persist_speed_source(self.preview_speed_source_update(data)).to_dict()
