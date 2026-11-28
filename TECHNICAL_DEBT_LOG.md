@@ -26,6 +26,38 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Two consecutive reviews with nothing substantial left
+
+- Both reviews ran on commit `6069ec0`, with no change between them.
+- Review A reran the earlier scans and added two: Python functions that are
+  the same once identifiers are normalised, and UI functions that share a
+  name. The near-duplicates it found differ in behaviour or data: the
+  `sim_scene` presets, the `snapshot_codec` validators, the `firmware_bundle`
+  lenient decoders, and the flash and update `stageState` rules, which are one
+  rule applied to different inputs. Nothing was changed.
+- Review B reran every scan again and matched Review A:
+  - wrappers and forwarders;
+  - dead private names and test-only production code;
+  - modules with one importer, and single-method classes;
+  - re-exports, Protocol seams, and duplicated field copies;
+  - many-parameter functions and same-name functions;
+  - unused `tests/test_support` helpers and UI exports unused in production;
+  - docs paths and Makefile targets.
+
+  It added a scan for UI constants defined twice. That scan found two, both
+  left as they are:
+  - `JSON_HEADERS` (`{"Content-Type": "application/json"}`) is a private
+    one-liner in each of `api/settings.ts`, `api/logging.ts` and
+    `api/clients.ts`.
+  - `[[]]` is the empty chart data in both `spectrum_chart_model.ts` and
+    `pages/spectrum/spectrum_renderer.ts`, under two different chart-data
+    types.
+
+  Sharing either would remove a line or two but would not take away any
+  logic, layer or dependency.
+- Result: neither review found a substantial change that could be made
+  safely. The Open items above still need the owner's decision.
+
 ### One text-argument translation wrapper and one file hash
 
 - A review after the unit-constant change compared functions that share a
