@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from vibesensor.domain.sensor import normalize_sensor_id
-from vibesensor.domain.sensor_firmware import firmware_status
-from vibesensor.live.payload_types import ClientApiRow
+from vibesensor.domain.sensor_firmware import FirmwareStatus, firmware_status
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
@@ -15,10 +14,30 @@ if TYPE_CHECKING:
     from vibesensor.settings.sensor_settings import SensorSettingsService
 
 __all__ = [
+    "ClientApiRow",
     "build_client_api_row",
     "build_client_api_rows",
     "snapshot_for_api",
 ]
+
+
+class ClientApiRow(TypedDict, total=True):
+    id: str
+    mac_address: str
+    name: str
+    connected: bool
+    location_code: str
+    firmware_version: str
+    firmware_status: FirmwareStatus
+    """The reported firmware against the firmware this Pi would flash."""
+    sample_rate_hz: int
+    last_seen_age_ms: int | None
+    frames_total: int
+    dropped_frames: int
+    """Frames lost since the sensor was first seen (diagnostics; never resets)."""
+    frame_loss_recent: bool
+    """The sensor lost a significant share of its frames in the last minute."""
+    frame_samples: int
 
 
 def build_client_api_row(

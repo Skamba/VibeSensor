@@ -21,9 +21,9 @@ from vibesensor.ingest.protocol_parsing import parse_data
 from vibesensor.ingest.protocol_validator import ProtocolVersionMismatch
 from vibesensor.ingest.protocol_wire import MSG_DATA
 from vibesensor.ingest.registry import ClientRegistry, DataUpdateResult
-from vibesensor.live.processor import SignalProcessor
 
 if TYPE_CHECKING:
+    from vibesensor.live.processor import SignalProcessor
     from vibesensor.recording.raw_capture_writer import RunRawCaptureWriter
 
 LOGGER = logging.getLogger(__name__)

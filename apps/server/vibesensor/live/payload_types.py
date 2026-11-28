@@ -5,9 +5,9 @@ from typing import Literal, NotRequired, TypedDict
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.domain.sensor_firmware import FirmwareStatus
 from vibesensor.dsp.order_bands import OrderBandPayload
 from vibesensor.dsp.vibration_strength import StrengthPeak, VibrationStrengthMetrics
+from vibesensor.ingest.client_payloads import ClientApiRow
 
 # Bump this when the payload shape changes in a backwards-incompatible way.
 SCHEMA_VERSION: str = "1"
@@ -38,25 +38,6 @@ class ClientMetrics(TypedDict, total=False):
     y: AxisMetrics
     z: AxisMetrics
     combined: CombinedMetrics
-
-
-class ClientApiRow(TypedDict, total=True):
-    id: str
-    mac_address: str
-    name: str
-    connected: bool
-    location_code: str
-    firmware_version: str
-    firmware_status: FirmwareStatus
-    """The reported firmware against the firmware this Pi would flash."""
-    sample_rate_hz: int
-    last_seen_age_ms: int | None
-    frames_total: int
-    dropped_frames: int
-    """Frames lost since the sensor was first seen (diagnostics; never resets)."""
-    frame_loss_recent: bool
-    """The sensor lost a significant share of its frames in the last minute."""
-    frame_samples: int
 
 
 class SpectrumSeriesPayload(TypedDict, total=False):

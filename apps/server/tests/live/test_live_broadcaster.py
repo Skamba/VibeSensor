@@ -11,12 +11,12 @@ import pytest
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 from test_support.ws_hub import build_broadcaster, sent_json, sent_json_sequence
 
+from vibesensor.ingest.client_payloads import ClientApiRow
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.live import broadcaster as broadcaster_module
 from vibesensor.live.broadcaster import ERROR_PAYLOAD_TEXT
 from vibesensor.live.payload_types import (
     SCHEMA_VERSION,
-    ClientApiRow,
     LiveWsPayload,
     RotationalSpeedsPayload,
 )

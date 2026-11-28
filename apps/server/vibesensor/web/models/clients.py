@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from vibesensor.live.payload_types import ClientApiRow
+from vibesensor.ingest.client_payloads import ClientApiRow
 from vibesensor.web.models.base import FrozenBase
 
 
