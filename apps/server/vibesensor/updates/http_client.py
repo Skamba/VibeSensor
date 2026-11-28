@@ -112,19 +112,19 @@ def _client(
     )
 
 
-def read_json_response(
+def _send(
     url: str,
     *,
-    method: str = "GET",
-    headers: Mapping[str, str] | None = None,
-    content: bytes | None = None,
+    method: str,
+    headers: Mapping[str, str] | None,
+    content: bytes | None,
     timeout_s: float,
     context: str,
-    require_https: bool = False,
-    transport: httpx.BaseTransport | None = None,
-) -> JsonValue:
-    """Send a request and decode the response body as JSON."""
-
+    require_https: bool,
+    transport: httpx.BaseTransport | None,
+    raise_for_status: bool,
+) -> httpx.Response:
+    """Send one request; transport and (optionally) HTTP status errors raise ``OSError``."""
     import httpx
 
     request = build_request(
@@ -138,9 +138,37 @@ def read_json_response(
     try:
         with _client(timeout_s=timeout_s, transport=transport) as client:
             response = client.send(request)
-            response.raise_for_status()
+            if raise_for_status:
+                response.raise_for_status()
     except httpx.HTTPError as exc:
         raise _http_error_as_oserror(exc, context=context, url=url) from exc
+    return response
+
+
+def read_json_response(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: Mapping[str, str] | None = None,
+    content: bytes | None = None,
+    timeout_s: float,
+    context: str,
+    require_https: bool = False,
+    transport: httpx.BaseTransport | None = None,
+) -> JsonValue:
+    """Send a request and decode the response body as JSON."""
+
+    response = _send(
+        url,
+        method=method,
+        headers=headers,
+        content=content,
+        timeout_s=timeout_s,
+        context=context,
+        require_https=require_https,
+        transport=transport,
+        raise_for_status=True,
+    )
 
     try:
         payload: JsonValue = json.loads(response.content)
@@ -163,22 +191,17 @@ def read_typed_json_response(
 ) -> Any:
     """Send a request and decode the response body as typed JSON via msgspec."""
 
-    import httpx
-
-    request = build_request(
-        method,
+    response = _send(
         url,
+        method=method,
         headers=headers,
         content=content,
+        timeout_s=timeout_s,
         context=context,
         require_https=require_https,
+        transport=transport,
+        raise_for_status=True,
     )
-    try:
-        with _client(timeout_s=timeout_s, transport=transport) as client:
-            response = client.send(request)
-            response.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise _http_error_as_oserror(exc, context=context, url=url) from exc
 
     try:
         payload = msgspec.json.decode(response.content, type=response_type)
@@ -200,21 +223,17 @@ def read_text_response(
 ) -> tuple[int, str, str]:
     """Send a request and return status, content type, and decoded body text."""
 
-    import httpx
-
-    request = build_request(
-        method,
+    response = _send(
         url,
+        method=method,
         headers=headers,
         content=content,
+        timeout_s=timeout_s,
         context=context,
         require_https=require_https,
+        transport=transport,
+        raise_for_status=False,
     )
-    try:
-        with _client(timeout_s=timeout_s, transport=transport) as client:
-            response = client.send(request)
-    except httpx.HTTPError as exc:
-        raise _http_error_as_oserror(exc, context=context, url=url) from exc
     return response.status_code, response.headers.get("Content-Type", ""), response.text
 
 

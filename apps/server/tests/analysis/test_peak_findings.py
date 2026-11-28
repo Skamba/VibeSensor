@@ -115,7 +115,7 @@ def test_a_peak_seen_evenly_everywhere_is_baseline_noise() -> None:
     assert _findings_at(samples, "25")[0].peaks.classification == "baseline_noise"
     rows = top_peaks_table_rows(_table(samples), top_n=12, freq_bin_hz=1.0)
     row_25 = next(row for row in rows if abs(row.frequency_hz - 25.0) <= 0.5)
-    assert row_25.peaks.classification == "baseline_noise"
+    assert row_25.peak_classification == "baseline_noise"
 
 
 def test_strongest_speed_band_follows_the_amplitude() -> None:
