@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from vibesensor.analysis._run_input import DiagnosticsRunInput
 from vibesensor.analysis._types import AccelStatistics
 from vibesensor.analysis._validation import validate_required_strength_metrics
-from vibesensor.analysis._view_types import PeakTableRowData
 from vibesensor.analysis.felt_ranking import rank_by_felt
 from vibesensor.analysis.findings import build_findings
 from vibesensor.analysis.mount_tilt import LooseMount, find_loose_mounts
@@ -43,6 +42,7 @@ from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.report.i18n import normalize_lang
 from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_items
+from vibesensor.summary.analysis_views import PeakTableRow
 
 __all__ = ["AnalysisResult", "analyze_run"]
 
@@ -63,7 +63,7 @@ class AnalysisResult:
     sensor_locations: tuple[str, ...]
     connected_locations: frozenset[str]
     sensor_intensity_by_location: tuple[LocationIntensitySummary, ...]
-    peaks_table: list[PeakTableRowData]
+    peaks_table: list[PeakTableRow]
     test_run: TestRun
     diagnostic_case: DiagnosticCase
     # Sensors whose gravity reading turned on its own (``mount_tilt.py``).

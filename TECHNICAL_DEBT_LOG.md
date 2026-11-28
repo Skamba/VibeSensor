@@ -22,6 +22,20 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Summary rows built once
+
+- `analysis/_view_types.py` defined three frozen dataclasses (speed
+  breakdown, phase speed breakdown, peak table row) with the same fields as
+  the summary TypedDicts `SpeedBreakdownRow`, `PhaseSpeedBreakdownRow` and
+  `PeakTableRow`. `analysis/summary_payload.py` copied each row into its
+  TypedDict field by field, and nothing else read the dataclasses. Analysis
+  now builds the TypedDict rows directly, in the persisted key order; the
+  module and the three converters are deleted. The order-label pass copies
+  the claimed row instead of calling `dataclasses.replace`.
+- Verified: the persisted summaries of the 10 synthetic runs are
+  byte-identical before and after, key order included, apart from the
+  wall-clock report date; make ci.
+
 ### Re-exports removed
 
 - Despite the "import from the defining module" rule, 15 modules listed

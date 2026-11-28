@@ -6,10 +6,6 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from vibesensor.analysis._sample_metrics import run_noise_baseline_g_from_table
-from vibesensor.analysis._view_types import (
-    PhaseSpeedBreakdownRowData,
-    SpeedBreakdownRowData,
-)
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
 from vibesensor.analysis.phase_segmentation import PhaseSegment, phase_summary
 from vibesensor.analysis.signal_aggregation import (
@@ -34,6 +30,7 @@ from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.recording.sample_peaks import SamplePeaks
+from vibesensor.summary.analysis_views import PhaseSpeedBreakdownRow, SpeedBreakdownRow
 
 
 @dataclass(frozen=True)
@@ -57,9 +54,9 @@ class PreparedRunData:
     run_noise_baseline_g: float | None
     speed_profile: SpeedProfile
     speed_stats_by_phase: dict[str, SpeedProfileSummary]
-    speed_breakdown: list[SpeedBreakdownRowData]
+    speed_breakdown: list[SpeedBreakdownRow]
     speed_breakdown_skipped_reason: JsonObject | None
-    phase_speed_breakdown: list[PhaseSpeedBreakdownRowData]
+    phase_speed_breakdown: list[PhaseSpeedBreakdownRow]
 
     @property
     def is_steady_speed(self) -> bool:

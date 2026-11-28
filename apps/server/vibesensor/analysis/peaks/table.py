@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from math import floor
 
 import numpy as np
@@ -15,7 +15,6 @@ from vibesensor.analysis._sample_metrics import (
     noise_baseline_db,
     run_noise_baseline_g_from_table,
 )
-from vibesensor.analysis._view_types import PeakTableRowData
 from vibesensor.analysis.constants import MEMS_NOISE_FLOOR_G, SPEED_BIN_WIDTH_KMH
 from vibesensor.analysis.drive_table import DriveTable, counts_by_group, groups_in_order
 from vibesensor.analysis.peaks.classification import classify_peak_type
@@ -28,6 +27,7 @@ from vibesensor.analysis.peaks.statistics import (
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.finding import speed_band_sort_key
 from vibesensor.dsp.vibration_strength import compute_db_or_none
+from vibesensor.summary.analysis_views import PeakTableRow
 
 
 @dataclass(slots=True)
@@ -56,7 +56,7 @@ def top_peaks_table_rows(
     top_n: int = 12,
     freq_bin_hz: float = 1.0,
     run_noise_baseline_g: float | None = None,
-) -> list[PeakTableRowData]:
+) -> list[PeakTableRow]:
     """Build ranked peak-table rows using persistence-weighted scoring.
 
     The drive's analysed peaks fall in bins of *freq_bin_hz* named by their low
@@ -134,7 +134,7 @@ def top_peaks_table_rows(
     # The peaks that weigh in a bin's speed window: a moving sample's, both values finite.
     weighed = (speed_bin_of >= 0) & np.isfinite(table.speed_kmh[row]) & np.isfinite(amps)
     band_lows = [speed_band_sort_key(label) for label in table.speed_bins]
-    rows: list[PeakTableRowData] = []
+    rows: list[PeakTableRow] = []
     for idx, item in enumerate(ordered, start=1):
         start, end = bounds[item.number], bounds[item.number + 1]
         in_window = weighed[start:end]
@@ -147,31 +147,31 @@ def top_peaks_table_rows(
             else "-"
         )
         rows.append(
-            PeakTableRowData(
-                rank=idx,
-                frequency_hz=item.frequency_hz,
-                order_label="",
-                suspected_source="",
-                max_intensity_db=item.max_intensity_db,
-                median_intensity_db=item.median_intensity_db,
-                p95_intensity_db=item.p95_intensity_db,
-                run_noise_baseline_db=run_noise_baseline_db,
-                median_vs_run_noise_ratio=item.median_vs_run_noise_ratio,
-                p95_vs_run_noise_ratio=item.p95_vs_run_noise_ratio,
-                strength_floor_db=item.strength_floor_db,
-                strength_db=item.p95_intensity_db,
-                presence_ratio=item.presence_ratio,
-                burstiness=item.burstiness,
-                persistence_score=item.persistence_score,
-                peak_classification=classify_peak_type(
+            {
+                "rank": idx,
+                "frequency_hz": item.frequency_hz,
+                "order_label": "",
+                "max_intensity_db": item.max_intensity_db,
+                "median_intensity_db": item.median_intensity_db,
+                "p95_intensity_db": item.p95_intensity_db,
+                "run_noise_baseline_db": run_noise_baseline_db,
+                "median_vs_run_noise_ratio": item.median_vs_run_noise_ratio,
+                "p95_vs_run_noise_ratio": item.p95_vs_run_noise_ratio,
+                "strength_floor_db": item.strength_floor_db,
+                "strength_db": item.p95_intensity_db,
+                "presence_ratio": item.presence_ratio,
+                "burstiness": item.burstiness,
+                "persistence_score": item.persistence_score,
+                "suspected_source": "",
+                "peak_classification": classify_peak_type(
                     presence_ratio=item.presence_ratio,
                     burstiness=item.burstiness,
                     snr=item.p95_vs_run_noise_ratio,
                     spatial_uniformity=item.spatial_uniformity,
                     speed_uniformity=item.speed_uniformity,
                 ),
-                typical_speed_band=speed_band,
-            ),
+                "typical_speed_band": speed_band,
+            },
         )
     return rows
 
@@ -200,11 +200,11 @@ _MIN_ORDER_POINT_SHARE_PER_ROW = 0.05
 
 
 def annotate_peak_rows_with_order_labels(
-    rows: list[PeakTableRowData],
+    rows: list[PeakTableRow],
     findings: Sequence[DomainFinding],
     *,
     freq_bin_hz: float = 1.0,
-) -> list[PeakTableRowData]:
+) -> list[PeakTableRow]:
     """Label peak rows an order finding tracks with its order code and mark them patterned.
 
     An order that follows speed spreads over several 1 Hz rows (and its pooled
@@ -213,7 +213,7 @@ def annotate_peak_rows_with_order_labels(
     """
     if not rows or not findings or freq_bin_hz <= 0:
         return rows
-    row_index = {row.frequency_hz: idx for idx, row in enumerate(rows)}
+    row_index = {row["frequency_hz"]: idx for idx, row in enumerate(rows)}
     claims: dict[int, tuple[int, DomainFinding]] = {}
     for finding in findings:
         if finding.order_code is None or not finding.matched_points:
@@ -232,10 +232,9 @@ def annotate_peak_rows_with_order_labels(
                 claims[idx] = (count, finding)
     annotated = list(rows)
     for idx, (_count, finding) in claims.items():
-        annotated[idx] = replace(
-            annotated[idx],
-            order_label=finding.order_code or "",
-            suspected_source=str(finding.suspected_source),
-            peak_classification="patterned",
-        )
+        row = annotated[idx].copy()
+        row["order_label"] = finding.order_code or ""
+        row["suspected_source"] = str(finding.suspected_source)
+        row["peak_classification"] = "patterned"
+        annotated[idx] = row
     return annotated

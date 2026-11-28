@@ -11,10 +11,6 @@ import numpy as np
 
 from vibesensor.analysis._counters import counter_delta
 from vibesensor.analysis._sensor_locations import location_labels
-from vibesensor.analysis._view_types import (
-    PhaseSpeedBreakdownRowData,
-    SpeedBreakdownRowData,
-)
 from vibesensor.analysis.math_utils import mean_or_zero
 from vibesensor.analysis.speed_profile_helpers import phase_to_str
 from vibesensor.domain.driving_segment import DrivingPhase
@@ -26,6 +22,7 @@ from vibesensor.domain.location_hotspot import (
 )
 from vibesensor.dsp.vibration_strength import percentile
 from vibesensor.recording.sample_columns import SampleColumns, optional_floats, rows_of_groups
+from vibesensor.summary.analysis_views import PhaseSpeedBreakdownRow, SpeedBreakdownRow
 
 if TYPE_CHECKING:
     from vibesensor.analysis.drive_table import DriveTable
@@ -53,7 +50,7 @@ _EMPTY_BUCKET_COUNTS: dict[str, int] = {f"l{idx}": 0 for idx in range(6)}
 def phase_speed_breakdown(
     samples: SampleColumns,
     per_sample_phases: Sequence[DrivingPhase],
-) -> list[PhaseSpeedBreakdownRowData]:
+) -> list[PhaseSpeedBreakdownRow]:
     """Group vibration statistics by driving phase (temporal context)."""
     grouped_amp: dict[str, list[float]] = defaultdict(list)
     grouped_speeds: dict[str, list[float]] = defaultdict(list)
@@ -74,26 +71,26 @@ def phase_speed_breakdown(
 
     phase_order = [p.value for p in DrivingPhase]
     phase_order_set = set(phase_order)
-    rows: list[PhaseSpeedBreakdownRowData] = []
+    rows: list[PhaseSpeedBreakdownRow] = []
     for phase_key in [*phase_order, *sorted(k for k in counts if k not in phase_order_set)]:
         if phase_key not in counts:
             continue
         amp_vals = grouped_amp.get(phase_key, [])
         speed_vals = grouped_speeds.get(phase_key, [])
         rows.append(
-            PhaseSpeedBreakdownRowData(
-                phase=phase_key,
-                count=counts[phase_key],
-                mean_speed_kmh=mean_or_zero(speed_vals) if speed_vals else None,
-                max_speed_kmh=max(speed_vals) if speed_vals else None,
-                mean_vibration_strength_db=mean_or_zero(amp_vals) if amp_vals else None,
-                max_vibration_strength_db=max(amp_vals) if amp_vals else None,
-            ),
+            {
+                "phase": phase_key,
+                "count": counts[phase_key],
+                "mean_speed_kmh": mean_or_zero(speed_vals) if speed_vals else None,
+                "max_speed_kmh": max(speed_vals) if speed_vals else None,
+                "mean_vibration_strength_db": mean_or_zero(amp_vals) if amp_vals else None,
+                "max_vibration_strength_db": max(amp_vals) if amp_vals else None,
+            },
         )
     return rows
 
 
-def speed_breakdown(samples: SampleColumns, table: DriveTable) -> list[SpeedBreakdownRowData]:
+def speed_breakdown(samples: SampleColumns, table: DriveTable) -> list[SpeedBreakdownRow]:
     """Vibration statistics by speed bin (*table* is *samples* as a drive table)."""
     strength_db = samples.vibration_strength_db
     bins = sorted(
@@ -102,17 +99,17 @@ def speed_breakdown(samples: SampleColumns, table: DriveTable) -> list[SpeedBrea
         ),
         key=lambda found: speed_band_sort_key(found[0]),
     )
-    rows: list[SpeedBreakdownRowData] = []
+    rows: list[SpeedBreakdownRow] = []
     for label, bin_rows in bins:
         amps = strength_db[bin_rows]
         values: list[float] = amps[~np.isnan(amps)].tolist()
         rows.append(
-            SpeedBreakdownRowData(
-                speed_range=label,
-                count=int(bin_rows.size),
-                mean_vibration_strength_db=mean_or_zero(values) if values else None,
-                max_vibration_strength_db=max(values) if values else None,
-            ),
+            {
+                "speed_range": label,
+                "count": int(bin_rows.size),
+                "mean_vibration_strength_db": mean_or_zero(values) if values else None,
+                "max_vibration_strength_db": max(values) if values else None,
+            },
         )
     return rows
 
