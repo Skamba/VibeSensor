@@ -36,7 +36,7 @@ MAX_MANUAL_SPEED_KMH = _speed_resolution.MAX_MANUAL_SPEED_KMH
 GPSD_HOST = "127.0.0.1"
 """gpsd runs on the Pi itself (its port is ``gps.gpsd_port``)."""
 
-__all__ = ["GPSSpeedMonitor", "SpeedResolution"]
+__all__ = ["GPSSpeedMonitor"]
 
 
 class GPSSpeedMonitor:

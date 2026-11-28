@@ -8,11 +8,8 @@ import pytest
 from vibesensor.updates.firmware import firmware_cache as firmware_cache_module
 from vibesensor.updates.firmware.firmware_bundle import read_meta, write_meta
 from vibesensor.updates.firmware.firmware_cache import FirmwareCache
-from vibesensor.updates.firmware.firmware_release_fetcher import (
-    GitHubApiAssetRecord,
-    GitHubApiReleaseRecord,
-)
 from vibesensor.updates.firmware.firmware_types import BundleMeta, FirmwareCacheConfig
+from vibesensor.updates.releases.github_api import GitHubApiAssetRecord, GitHubApiReleaseRecord
 
 
 def _make_cache(tmp_path: Path) -> FirmwareCache:

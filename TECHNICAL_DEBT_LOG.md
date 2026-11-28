@@ -22,6 +22,32 @@ ui-typecheck` and `make ui-test`.
 
 ## 2026-11-28
 
+### Re-exports removed
+
+- Despite the "import from the defining module" rule, 15 modules listed
+  imported names in `__all__`, and 28 imported names in production code and
+  tests went through another module (for example `DrivingPhase` through
+  `phase_segmentation`, `FloatArray` and `SpectrumByAxis` through
+  `live.models`, `LocationAnalysisResult` through `location_analysis`,
+  `safe_filename` through `web._helpers`, two GitHub record types through the
+  firmware fetcher). Every such import now names the defining module, and the
+  re-exported names and the imports kept only for them are gone. The one left
+  is `vibesensor.__version__`, the package's version attribute.
+- The order-reference mapping went through three modules:
+  `domain/_order_reference_helpers.py` defined the mapping-to-spec direction,
+  re-exported the reverse direction from `domain/order_reference.py`, and
+  `settings/order_reference_settings.py` re-exported all four names. The
+  helpers module is merged into `domain/order_reference.py`, which now holds
+  the spec and both mapping directions; `order_reference_settings.py` keeps
+  only the cached `order_reference_spec_from_snapshot`.
+- `summary.origin_fields.SuspectedVibrationOrigin` was an import alias of
+  `summary.contracts.SuspectedVibrationOriginPayload`; its users name the
+  type directly. The test that built a dict literal of that type and read it
+  back is deleted.
+- No linter catches a re-export through `__all__`; the scan used here is an
+  AST pass over `from M import N` where `M` only imports `N`.
+- Verified: make ci.
+
 ### Unused parameters and a constructor alias
 
 - Ruff's `ARG` rules (unused arguments) found five

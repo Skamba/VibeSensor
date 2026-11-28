@@ -8,10 +8,8 @@ from math import log1p
 import numpy as np
 
 from vibesensor.analysis.constants import MEMS_NOISE_FLOOR_G, SNR_LOG_DIVISOR
-from vibesensor.analysis.location_analysis import (
-    LocationAnalysisResult,
-    summarize_order_match_locations,
-)
+from vibesensor.analysis.location_analysis import summarize_order_match_locations
+from vibesensor.analysis.location_scoring import LocationAnalysisResult
 from vibesensor.analysis.orders.heuristics import (
     apply_localization_override,
     detect_diffuse_excitation,

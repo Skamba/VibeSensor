@@ -13,7 +13,7 @@ from tests.recording.test_metrics_log_helpers import (
     _started_snapshot,
     _started_snapshot_with_sample,
 )
-from vibesensor.analysis.post_analysis import PostAnalysisHealthSnapshot
+from vibesensor.analysis.post_analysis_state import PostAnalysisHealthSnapshot
 from vibesensor.history.history_db import HistoryDB
 
 

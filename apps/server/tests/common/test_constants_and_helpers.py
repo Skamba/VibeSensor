@@ -6,9 +6,8 @@ import pytest
 from test_support.core import TEST_CAR_ASPECTS
 
 from vibesensor.common.units import KMH_TO_MPS, MPS_TO_KMH
-from vibesensor.domain.order_reference import OrderReferenceSpec
+from vibesensor.domain.order_reference import OrderReferenceSpec, order_reference_spec_from_mapping
 from vibesensor.dsp.constants import PEAK_BANDWIDTH_HZ, PEAK_SEPARATION_HZ
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_mapping
 
 # ---------------------------------------------------------------------------
 # Constants

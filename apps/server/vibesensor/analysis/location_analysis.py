@@ -86,4 +86,4 @@ def summarize_order_match_locations(
     return sentence, best_out
 
 
-__all__ = ["LocationAnalysisResult", "summarize_order_match_locations"]
+__all__ = ["summarize_order_match_locations"]

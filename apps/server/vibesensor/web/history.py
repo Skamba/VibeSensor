@@ -7,11 +7,8 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from vibesensor.web._helpers import (
-    OpenAPIResponses,
-    normalize_run_id_or_400,
-    safe_filename,
-)
+from vibesensor.common.filenames import safe_filename
+from vibesensor.web._helpers import OpenAPIResponses, normalize_run_id_or_400
 from vibesensor.web.error_boundary import route_errors_to_http
 from vibesensor.web.models.history import (
     DeleteHistoryRunResponse,

@@ -9,7 +9,6 @@ from typing import cast
 from vibesensor.updates.asset_download import download_release_asset
 from vibesensor.updates.firmware.firmware_release_selection import (
     find_firmware_asset,
-    is_firmware_asset_name,
     select_firmware_release,
 )
 from vibesensor.updates.firmware.firmware_types import FirmwareCacheConfig
@@ -22,12 +21,7 @@ from vibesensor.updates.releases.github_api import (
 
 LOGGER = logging.getLogger(__name__)
 
-__all__ = [
-    "GitHubApiAssetRecord",
-    "GitHubReleaseFetcher",
-    "GitHubApiReleaseRecord",
-    "is_firmware_asset_name",
-]
+__all__ = ["GitHubReleaseFetcher"]
 
 _MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024  # 100 MB hard limit for firmware assets
 

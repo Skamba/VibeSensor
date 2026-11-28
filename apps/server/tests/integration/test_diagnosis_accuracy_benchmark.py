@@ -43,7 +43,8 @@ from test_support.sim_pipeline import (
 
 from vibesensor.analysis.constants import MIN_ANALYSIS_FREQ_HZ
 from vibesensor.analysis.felt_ranking import FELT_LOCATIONS
-from vibesensor.analysis.phase_segmentation import DrivingPhase, segment_run_phases
+from vibesensor.analysis.phase_segmentation import segment_run_phases
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.engine_profile import EngineProfile
 from vibesensor.domain.locations import location_code_for_label, wheel_axle
 from vibesensor.recording.run_schema import GuidedPhaseName

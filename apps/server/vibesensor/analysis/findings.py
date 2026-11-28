@@ -7,12 +7,8 @@ from collections.abc import Sequence
 from vibesensor.analysis import _reference_findings
 from vibesensor.analysis._reference_resolution import tire_reference_from_context
 from vibesensor.analysis._sensor_locations import locations_connected_throughout_run
-from vibesensor.analysis.orders.pipeline import (
-    OrderAnalysisRequest,
-    build_order_findings,
-)
+from vibesensor.analysis.orders.pipeline import OrderAnalysisRequest, build_order_findings
 from vibesensor.analysis.peaks.findings import (
-    PeakFindingAnalyzer,
     build_persistent_peak_findings,
     collect_order_frequencies,
     prepare_analysis_samples,
@@ -22,12 +18,7 @@ from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SampleColumns
 
-__all__ = [
-    "PeakFindingAnalyzer",
-    "collect_order_frequencies",
-    "finalize_findings",
-    "prepare_analysis_samples",
-]
+__all__ = ["finalize_findings"]
 
 
 def finalize_findings(

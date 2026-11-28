@@ -8,11 +8,11 @@ from types import MappingProxyType
 import pytest
 
 from vibesensor.domain.car import Car, CarSnapshot
-from vibesensor.domain.tire_spec import AxleTireSetup
-from vibesensor.settings.order_reference_settings import (
+from vibesensor.domain.order_reference import (
     order_reference_mapping_from_spec,
     order_reference_spec_from_mapping,
 )
+from vibesensor.domain.tire_spec import AxleTireSetup
 
 
 def _order_settings(**overrides: float) -> dict[str, float]:

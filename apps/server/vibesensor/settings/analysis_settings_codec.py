@@ -13,10 +13,6 @@ from vibesensor.domain.analysis_settings import (
     ANALYSIS_SETTINGS_REFERENCE_KEYS,
     AnalysisSettingsSnapshot,
 )
-from vibesensor.settings.analysis_settings_schema import (
-    ANALYSIS_SETTINGS_FIELDS,
-    sanitize_analysis_settings,
-)
 from vibesensor.settings.settings_types import (
     AnalysisSettingsPayload,
     analysis_settings_axle_from_mapping,
@@ -107,9 +103,7 @@ def _analysis_settings_values(
 __all__ = [
     "ScalarSettingValue",
     "ScalarSettings",
-    "ANALYSIS_SETTINGS_FIELDS",
     "analysis_settings_snapshot_from_mapping",
     "analysis_settings_snapshot_items",
     "analysis_settings_snapshot_to_metadata",
-    "sanitize_analysis_settings",
 ]

@@ -12,15 +12,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from vibesensor.common.units import G_TO_MG
-from vibesensor.dsp.fft_analysis import float_list
+from vibesensor.dsp.fft_analysis import SpectrumAxisData, float_list
 from vibesensor.dsp.window_spectrum import tone_line_level_g
-from vibesensor.live.models import (
-    SpectrumAxisData,
-)
-from vibesensor.live.payload_types import (
-    SpectraPayload,
-    SpectrumSeriesPayload,
-)
+from vibesensor.live.payload_types import SpectraPayload, SpectrumSeriesPayload
 
 if TYPE_CHECKING:
     from vibesensor.live.buffers import ClientBuffer

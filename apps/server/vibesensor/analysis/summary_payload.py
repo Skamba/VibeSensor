@@ -17,11 +17,7 @@ from vibesensor.analysis.mount_tilt import loose_mount_warnings
 from vibesensor.analysis.phase_segmentation import PhaseSegment
 from vibesensor.common.json_types import JsonValue
 from vibesensor.common.json_utils import as_float_or_none as _as_float
-from vibesensor.common.json_utils import (
-    i18n_ref,
-    payload_object_from_json,
-    payload_value_from_json,
-)
+from vibesensor.common.json_utils import i18n_ref, payload_object_from_json, payload_value_from_json
 from vibesensor.common.time_utils import format_duration_mm_ss, utc_now_iso
 from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
 from vibesensor.domain.finding import Finding as DomainFinding
@@ -38,11 +34,12 @@ from vibesensor.summary.contracts import (
     PhaseInfoResponse,
     PhaseSegmentSummaryResponse,
     SpeedStatsResponse,
+    SuspectedVibrationOriginPayload,
 )
 from vibesensor.summary.data_quality_payload import AccelStatisticsLike, build_data_quality_dict
 from vibesensor.summary.finding_fields import finding_payload_from_domain
 from vibesensor.summary.location_intensity_payload import serialize_location_intensity_rows
-from vibesensor.summary.origin_fields import SuspectedVibrationOrigin, build_origin_explanation
+from vibesensor.summary.origin_fields import build_origin_explanation
 from vibesensor.summary.run_context_warning import build_summary_warnings
 from vibesensor.summary.run_suitability_codec import run_suitability_payload
 from vibesensor.summary.warning_fields import summary_warning_payloads
@@ -105,7 +102,7 @@ def _phase_info_payload(phase_info: DrivingPhaseSummary) -> PhaseInfoResponse:
     }
 
 
-def _origin_payload(origin: VibrationOrigin | None) -> SuspectedVibrationOrigin:
+def _origin_payload(origin: VibrationOrigin | None) -> SuspectedVibrationOriginPayload:
     if origin is None:
         return {
             "location": "unknown",

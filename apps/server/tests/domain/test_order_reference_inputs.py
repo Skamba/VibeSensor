@@ -8,9 +8,8 @@ import pytest
 from test_support.core import TEST_CAR_ASPECTS
 
 from vibesensor.domain.car import Car
-from vibesensor.domain.order_reference import OrderReferenceSpec
+from vibesensor.domain.order_reference import OrderReferenceSpec, order_reference_spec_from_mapping
 from vibesensor.domain.tire_spec import AxleTireSetup, TireSpec
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_mapping
 
 _D = {"tire_width_mm": 285.0, "tire_aspect_pct": 30.0, "rim_in": 21.0}
 

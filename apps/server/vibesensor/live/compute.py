@@ -8,18 +8,14 @@ import numpy as np
 
 from vibesensor.dsp.fft_analysis import (
     AXES,
+    FloatArray,
     SpectralAnalysisComputer,
+    SpectrumByAxis,
     fill_lost_samples,
     present_centre,
 )
 from vibesensor.dsp.vibration_strength import empty_vibration_strength_metrics
-from vibesensor.live.models import (
-    FloatArray,
-    MetricsComputationResult,
-    MetricsSnapshot,
-    ProcessorConfig,
-    SpectrumByAxis,
-)
+from vibesensor.live.models import MetricsComputationResult, MetricsSnapshot, ProcessorConfig
 from vibesensor.live.payload_types import ClientMetrics
 
 if TYPE_CHECKING:

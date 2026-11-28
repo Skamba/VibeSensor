@@ -14,18 +14,14 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from vibesensor.dsp.fft_analysis import FloatArray, SpectrumByAxis
 from vibesensor.dsp.vibration_strength import (
     VibrationStrengthMetrics,
     empty_vibration_strength_metrics,
 )
 from vibesensor.live.analysis_time_range import AnalysisTimeRange
-from vibesensor.live.models import (
-    ClientMetrics,
-    FloatArray,
-    MetricsComputationResult,
-    SpectrumByAxis,
-)
-from vibesensor.live.payload_types import SpectrumSeriesPayload
+from vibesensor.live.models import MetricsComputationResult
+from vibesensor.live.payload_types import ClientMetrics, SpectrumSeriesPayload
 from vibesensor.live.time_align import analysis_time_range
 
 LOGGER = logging.getLogger(__name__)

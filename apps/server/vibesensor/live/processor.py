@@ -15,18 +15,14 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from vibesensor.common.recent_counter import RecentCounter
+from vibesensor.dsp.fft_analysis import FloatArray
 from vibesensor.dsp.window_spectrum import WindowSpectrum
 from vibesensor.live.buffers import ClientBuffer
 from vibesensor.live.compute import SignalMetricsComputer
-from vibesensor.live.models import (
-    ClientMetrics,
-    FloatArray,
-    MetricsSnapshot,
-    ProcessorConfig,
-    ProcessorStats,
-)
+from vibesensor.live.models import MetricsSnapshot, ProcessorConfig, ProcessorStats
 from vibesensor.live.order_hearing import LiveSpectrum
 from vibesensor.live.payload import build_multi_spectrum_payload
+from vibesensor.live.payload_types import ClientMetrics
 
 if TYPE_CHECKING:
     from vibesensor.live.analysis_time_range import AnalysisTimeRange

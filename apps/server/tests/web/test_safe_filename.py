@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from vibesensor.web._helpers import safe_filename as _safe_filename
+from vibesensor.common.filenames import safe_filename as _safe_filename
 
 
 class TestSafeFilename:

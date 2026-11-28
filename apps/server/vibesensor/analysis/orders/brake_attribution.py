@@ -28,7 +28,7 @@ from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.order_match import SensorOrderLevel
 from vibesensor.recording.sample_columns import SampleColumns, optional_floats
 
-__all__ = ["BRAKING_PHASE", "as_brake_finding", "only_while_braking"]
+__all__ = ["as_brake_finding", "only_while_braking"]
 
 # Enough braking spectra at the sensors that hear the order to judge it: about
 # two seconds of braking per sensor at the 4 Hz spectrum rate (and as many

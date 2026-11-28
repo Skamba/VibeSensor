@@ -9,13 +9,13 @@ import pytest
 from test_support.analysis import sample_columns_of
 
 from vibesensor.analysis.phase_segmentation import (
-    DrivingPhase,
     TimeSpanLookup,
     classify_sample_phase,
     diagnostic_sample_mask,
     segment_run_phases,
     speed_slopes_kmh_s,
 )
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 

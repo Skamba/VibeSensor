@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from vibesensor.common.json_types import JsonValue, is_json_object
 from vibesensor.common.json_utils import i18n_ref
-from vibesensor.settings.order_reference_settings import (
+from vibesensor.domain.order_reference import (
     order_reference_mapping_from_spec,
     order_reference_spec_from_mapping,
 )

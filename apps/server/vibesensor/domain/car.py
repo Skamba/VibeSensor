@@ -15,19 +15,14 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Literal
 
-from vibesensor.domain._order_reference_helpers import (
+from vibesensor.domain.drive_layout import Axle, driven_axles, final_drive_axle_for, has_propshaft
+from vibesensor.domain.engine_profile import EngineProfile
+from vibesensor.domain.order_reference import (
+    OrderReferenceSpec,
     normalize_order_reference_mapping,
     order_reference_mapping_from_spec,
     order_reference_spec_from_mapping,
 )
-from vibesensor.domain.drive_layout import (
-    Axle,
-    driven_axles,
-    final_drive_axle_for,
-    has_propshaft,
-)
-from vibesensor.domain.engine_profile import EngineProfile
-from vibesensor.domain.order_reference import OrderReferenceSpec
 from vibesensor.domain.tire_spec import AxleTireSetup, TireSpec
 from vibesensor.domain.vehicle_configuration import (
     VehicleDrivetrain,
@@ -36,14 +31,11 @@ from vibesensor.domain.vehicle_configuration import (
 )
 
 __all__ = [
-    "AxleTireSetup",
     "Car",
     "CarOrderReferenceStatus",
     "CarOrderReferenceSourceStatus",
     "CarSnapshot",
-    "OrderReferenceSpec",
     "ReferenceProvenance",
-    "TireSpec",
     "WEAK_FIELD_CONFIDENCES",
     "reference_provenance",
 ]

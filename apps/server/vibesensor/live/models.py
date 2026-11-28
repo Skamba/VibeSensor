@@ -2,21 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from vibesensor.dsp.fft_analysis import FloatArray, SpectrumAxisData, SpectrumByAxis
+from vibesensor.dsp.fft_analysis import FloatArray, SpectrumByAxis
 from vibesensor.dsp.vibration_strength import VibrationStrengthMetrics
 from vibesensor.live.analysis_time_range import AnalysisTimeRange
 from vibesensor.live.payload_types import ClientMetrics
 
-__all__ = [
-    "ClientMetrics",
-    "FloatArray",
-    "MetricsComputationResult",
-    "MetricsSnapshot",
-    "ProcessorConfig",
-    "ProcessorStats",
-    "SpectrumAxisData",
-    "SpectrumByAxis",
-]
+__all__ = ["MetricsComputationResult", "MetricsSnapshot", "ProcessorConfig", "ProcessorStats"]
 
 
 @dataclass(frozen=True, slots=True)

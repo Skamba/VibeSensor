@@ -19,32 +19,17 @@ from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.recording.capture_readiness import CaptureReadinessTracker
 from vibesensor.recording.capture_readiness_observation import observe_capture_readiness
-from vibesensor.recording.finalize_stages import (
-    ActiveRunFinalizeResult,
-    finalize_active_run,
-)
+from vibesensor.recording.finalize_stages import ActiveRunFinalizeResult, finalize_active_run
 from vibesensor.recording.lifecycle_state import (
     MAX_RECORDING_DURATION_S,
     AutoStopReason,
     RecordingStopReason,
     RunLifecycleState,
 )
-from vibesensor.recording.persistence_writer import (
-    APPEND_RETRY_DELAYS_S,
-    MAX_APPEND_RETRIES,
-    MAX_HISTORY_CREATE_RETRIES,
-    RETRY_COOLDOWN_BASE_S,
-    RunPersistenceWriter,
-)
-from vibesensor.recording.raw_capture import (
-    RawCaptureClockProofState,
-    RawCaptureSensorClockSync,
-)
+from vibesensor.recording.persistence_writer import RunPersistenceWriter
+from vibesensor.recording.raw_capture import RawCaptureClockProofState, RawCaptureSensorClockSync
 from vibesensor.recording.raw_capture_finalize_registry import RawCaptureFinalizeRegistry
-from vibesensor.recording.raw_capture_writer import (
-    RawCaptureFinalizeResult,
-    RunRawCaptureWriter,
-)
+from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult, RunRawCaptureWriter
 from vibesensor.recording.recording_session import RunRecordingSessionService
 from vibesensor.recording.run_metadata_builder import build_run_metadata, firmware_version_for_run
 from vibesensor.recording.run_schema import GuidedPhaseName, RunMetadata
@@ -73,15 +58,7 @@ _RAW_CAPTURE_MAX_SYNC_RTT_US = 50_000
 _DB_THREAD_TIMEOUT_S = 10.0
 _DB_TIMEOUT_ERROR = "metrics logger DB call timed out"
 
-__all__ = [
-    "RecorderShutdownReport",
-    "RunRecorder",
-    "RunRecorderConfig",
-    "APPEND_RETRY_DELAYS_S",
-    "MAX_APPEND_RETRIES",
-    "MAX_HISTORY_CREATE_RETRIES",
-    "RETRY_COOLDOWN_BASE_S",
-]
+__all__ = ["RecorderShutdownReport", "RunRecorder", "RunRecorderConfig"]
 
 
 @dataclass(kw_only=True)

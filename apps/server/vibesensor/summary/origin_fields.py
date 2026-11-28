@@ -12,9 +12,7 @@ from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.domain.vibration_origin import VibrationOrigin
-from vibesensor.summary.contracts import (
-    SuspectedVibrationOriginPayload as SuspectedVibrationOrigin,
-)
+from vibesensor.summary.contracts import SuspectedVibrationOriginPayload
 from vibesensor.summary.phases import PHASE_I18N_KEYS
 
 _SOURCES_BY_VALUE: dict[str, VibrationSource] = {
@@ -41,11 +39,7 @@ def location_hotspot_from_payload(payload: Mapping[str, object]) -> LocationHots
     )
 
 
-__all__ = [
-    "SuspectedVibrationOrigin",
-    "origin_payload_from_finding",
-    "vibration_origin_from_payload",
-]
+__all__ = ["origin_payload_from_finding", "vibration_origin_from_payload"]
 
 
 def _source_from_payload(
@@ -100,7 +94,7 @@ def vibration_origin_from_payload(
 
 def origin_payload_from_finding(
     finding: Finding,
-) -> SuspectedVibrationOrigin:
+) -> SuspectedVibrationOriginPayload:
     """Project a domain finding's origin into the canonical boundary payload shape."""
     origin = VibrationOrigin.from_finding(finding)
 

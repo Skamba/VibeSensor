@@ -5,7 +5,6 @@ from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.domain.vibration_origin import VibrationOrigin
 from vibesensor.summary.origin_fields import (
-    SuspectedVibrationOrigin,
     origin_payload_from_finding,
     vibration_origin_from_payload,
 )
@@ -160,11 +159,3 @@ def test_from_finding_constructs_from_strongest_location() -> None:
 def test_from_finding_returns_none_when_no_data() -> None:
     finding = Finding(finding_id="F004", suspected_source=VibrationSource.UNKNOWN)
     assert VibrationOrigin.from_finding(finding) is None
-
-
-def test_suspected_vibration_origin_is_boundary_type() -> None:
-    origin: SuspectedVibrationOrigin = {
-        "location": "front_left",
-        "suspected_source": "wheel/tire",
-    }
-    assert origin["location"] == "front_left"

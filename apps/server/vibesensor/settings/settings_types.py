@@ -14,7 +14,6 @@ __all__ = [
     "analysis_settings_payload_from_mapping",
     "LanguageCode",
     "SpeedUnitCode",
-    "TireSpeedAxle",
 ]
 
 
