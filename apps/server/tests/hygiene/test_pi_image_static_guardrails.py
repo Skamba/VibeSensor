@@ -584,3 +584,60 @@ def test_image_is_headless_with_the_minimum_gpu_split(
 
     assert result.returncode == (0 if breakage is None else 1), result.stdout
     assert message in result.stdout
+
+
+_WATCHDOG_DROPIN = "etc/systemd/system.conf.d/90-vibesensor-watchdog.conf"
+
+
+def _watchdog_dropin_missing(rootfs: Path, boot: Path) -> None:
+    (rootfs / _WATCHDOG_DROPIN).unlink()
+
+
+def _set_watchdog_timeout(rootfs: Path, value: str) -> None:
+    dropin = rootfs / _WATCHDOG_DROPIN
+    dropin.write_text(dropin.read_text().replace("RuntimeWatchdogSec=15s", value))
+
+
+def _watchdog_timeout_beyond_the_hardware(rootfs: Path, boot: Path) -> None:
+    _set_watchdog_timeout(rootfs, "RuntimeWatchdogSec=60s")
+
+
+def _watchdog_switched_off(rootfs: Path, boot: Path) -> None:
+    _set_watchdog_timeout(rootfs, "RuntimeWatchdogSec=off")
+
+
+def _watchdog_not_exposed_by_the_firmware(rootfs: Path, boot: Path) -> None:
+    config = boot / "config.txt"
+    config.write_text(config.read_text().replace("dtparam=watchdog=on\n", ""))
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize(
+    ("breakage", "message"),
+    [
+        (None, ""),
+        (_watchdog_dropin_missing, "RuntimeWatchdogSec to 1..15 s, got ''"),
+        (_watchdog_timeout_beyond_the_hardware, "RuntimeWatchdogSec to 1..15 s, got '60s'"),
+        (_watchdog_switched_off, "RuntimeWatchdogSec to 1..15 s, got 'off'"),
+        (_watchdog_not_exposed_by_the_firmware, "dtparam=watchdog=on for all boards"),
+    ],
+)
+def test_image_resets_a_hung_pi_through_the_hardware_watchdog(
+    tmp_path: Path, breakage: Callable[[Path, Path], None] | None, message: str
+) -> None:
+    """The stage step and the shipped drop-in pass validation; each half is required."""
+
+    boot = _headless_boot_partition(tmp_path, arm_64bit=True)
+    rootfs = tmp_path / "rootfs"
+    dropin = rootfs / _WATCHDOG_DROPIN
+    dropin.parent.mkdir(parents=True)
+    shutil.copy2(_SYSTEMD_DIR / "vibesensor-watchdog.conf", dropin)
+    if breakage is not None:
+        breakage(rootfs, boot)
+
+    result = _run_image_validation_script(
+        f'assert_hardware_watchdog "{rootfs}" "{boot}"', check=False
+    )
+
+    assert result.returncode == (0 if breakage is None else 1), result.stdout
+    assert message in result.stdout

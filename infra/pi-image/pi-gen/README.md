@@ -169,6 +169,7 @@ The image contains:
   - root units run only the root-owned helper copies in `/usr/local/lib/vibesensor` (installed from `apps/server/root-helpers/` by `install_systemd_units.sh`) under `/usr/bin/python3 -I`, never code from the service user's venv; image validation fails otherwise
   - `/usr/local/lib/vibesensor/root-side.sha256`, the root-side manifest `install_systemd_units.sh` writes last; image validation fails unless its digest equals the installed app's `ROOT_SIDE_DIGEST`
 - A persistent system journal: `install_systemd_units.sh` installs `apps/server/systemd/vibesensor-journald.conf` as `/etc/systemd/journald.conf.d/90-vibesensor.conf` (`Storage=persistent`, at most 32 MB), overriding Raspberry Pi OS's RAM-only journal so logs survive a power cut; image validation checks it
+- The hardware watchdog: `install_systemd_units.sh` installs `apps/server/systemd/vibesensor-watchdog.conf` as `/etc/systemd/system.conf.d/90-vibesensor-watchdog.conf` (`RuntimeWatchdogSec=15s`) and the image's `config.txt` sets `dtparam=watchdog=on`, so a Pi whose kernel or PID 1 hangs resets itself within 15 s instead of staying powered and unreachable; image validation checks both
 - Bluetooth OBD support prerequisites:
   - `bluez` / `pi-bluetooth` userspace packages in the image
   - root-side helper `/usr/local/lib/vibesensor/vibesensor_obd_admin.py` (stdlib only), reached through `vibesensor-privileged.socket` so the local UI can scan/pair adapters without SSH

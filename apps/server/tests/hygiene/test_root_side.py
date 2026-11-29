@@ -95,7 +95,7 @@ def test_installer_stamps_the_manifest_the_server_checks(
     """Run install_systemd_units.sh against a sandbox and check what it installs and stamps.
 
     The copy only points /usr/local/lib/vibesensor, /etc/systemd/system, the
-    journald drop-in, the sudoers entry, and cloud-init's boot-finished marker
+    journald and watchdog drop-ins, the sudoers entry, and cloud-init's boot-finished marker
     at the sandbox; id, systemctl (which logs its calls), journalctl, udevadm,
     and install's root ownership are stubbed.
     """
@@ -104,6 +104,7 @@ def test_installer_stamps_the_manifest_the_server_checks(
     unit_dir = tmp_path / "etc-systemd-system"
     unit_dir.mkdir()
     journald_dropin = tmp_path / "etc-systemd-journald.conf.d/90-vibesensor.conf"
+    watchdog_dropin = tmp_path / "etc-systemd-system.conf.d/90-vibesensor-watchdog.conf"
     server = tmp_path / "apps/server"
     for dirname in ("root-helpers", "systemd"):
         (server / dirname).mkdir(parents=True)
@@ -119,6 +120,7 @@ def test_installer_stamps_the_manifest_the_server_checks(
         ("/usr/local/lib/vibesensor", str(helper_dir)),
         ("UNIT_DIR=/etc/systemd/system", f"UNIT_DIR={unit_dir}"),
         ("/etc/systemd/journald.conf.d/90-vibesensor.conf", str(journald_dropin)),
+        ("/etc/systemd/system.conf.d/90-vibesensor-watchdog.conf", str(watchdog_dropin)),
         ("UDEV_RULES_DIR=/etc/udev/rules.d", f"UDEV_RULES_DIR={tmp_path / 'udev'}"),
         ("/etc/sudoers.d/vibesensor-update", str(tmp_path / "sudoers-vibesensor-update")),
         ("/var/lib/cloud/instance/boot-finished", str(tmp_path / "cloud-boot-finished")),
@@ -167,6 +169,8 @@ def test_installer_stamps_the_manifest_the_server_checks(
     assert "__SERVICE_USER__" not in (unit_dir / "vibesensor.service").read_text()
     # The journal outlives a power cut.
     assert "\nStorage=persistent\n" in journald_dropin.read_text()
+    # A hung Pi resets itself: systemd pings the hardware watchdog.
+    assert "\n[Manager]\nRuntimeWatchdogSec=15s\n" in watchdog_dropin.read_text()
     assert (tmp_path / "udev/61-vibesensor-gps.rules").read_bytes() == (
         SERVER_ROOT / "systemd/61-vibesensor-gps.rules"
     ).read_bytes()

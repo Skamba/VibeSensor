@@ -363,6 +363,41 @@ assert_headless_boot_config() {
   done
 }
 
+# A hung kernel or PID 1 must reset the Pi instead of leaving it powered and
+# useless: systemd pings the SoC watchdog (apps/server/systemd/vibesensor-watchdog.conf,
+# installed by install_systemd_units.sh) and config.txt exposes it.
+assert_hardware_watchdog() {
+  local root_mnt="$1" boot_mnt="$2"
+  local dropin="${root_mnt}/etc/systemd/system.conf.d/90-vibesensor-watchdog.conf"
+  local config_txt="${boot_mnt}/config.txt"
+  local runtime="" seconds="" watchdog=""
+
+  if [ -f "${dropin}" ] && grep -Fxq '[Manager]' "${dropin}"; then
+    runtime="$(unit_value "${dropin}" RuntimeWatchdogSec)"
+  fi
+  # The Pi's watchdog (bcm2835_wdt) supports at most 15 s.
+  seconds="${runtime%s}"
+  case "${seconds}" in
+    ''|*[!0-9]*) seconds=0 ;;
+  esac
+  if [ "${seconds}" -lt 1 ] || [ "${seconds}" -gt 15 ]; then
+    echo "Validation failed: ${dropin} must set [Manager] RuntimeWatchdogSec to 1..15 s, got '${runtime}'"
+    exit 1
+  fi
+  # The last dtparam=watchdog that applies to every board ([all] or no filter) wins.
+  if [ -f "${config_txt}" ]; then
+    watchdog="$(awk '
+      /^\[/ {section = $0; next}
+      /^dtparam=watchdog=/ && (section == "" || section == "[all]") {value = substr($0, 18)}
+      END {print value}
+    ' "${config_txt}")"
+  fi
+  if [ "${watchdog%%[[:space:]]*}" != "on" ]; then
+    echo "Validation failed: config.txt must set dtparam=watchdog=on for all boards, got '${watchdog}'"
+    exit 1
+  fi
+}
+
 validate_image_artifact() {
   local FINAL_ARTIFACT="$1"
   local INSPECT_DIR="${OUT_DIR}/inspect"
@@ -509,6 +544,7 @@ validate_image_artifact() {
   assert_root_side_stamp_matches_app "${ROOT_MNT}"
   assert_fast_boot_contract "${ROOT_MNT}"
   assert_headless_boot_config "${BOOT_MNT}"
+  assert_hardware_watchdog "${ROOT_MNT}" "${BOOT_MNT}"
 
   if ! grep -Fq 'rfkill unblock wifi || rfkill unblock all || true' \
     "${ROOT_MNT}/etc/systemd/system/vibesensor-hotspot.service"; then

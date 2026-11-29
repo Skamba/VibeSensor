@@ -94,6 +94,11 @@ JOURNALD_DROPIN=/etc/systemd/journald.conf.d/90-vibesensor.conf
 install -d -o root -g root -m 0755 "$(dirname "${JOURNALD_DROPIN}")"
 install -o root -g root -m 0644 "${PI_DIR}/systemd/vibesensor-journald.conf" "${JOURNALD_DROPIN}"
 
+# Reset the Pi when the kernel or PID 1 hangs (systemd/vibesensor-watchdog.conf).
+WATCHDOG_DROPIN=/etc/systemd/system.conf.d/90-vibesensor-watchdog.conf
+install -d -o root -g root -m 0755 "$(dirname "${WATCHDOG_DROPIN}")"
+install -o root -g root -m 0644 "${PI_DIR}/systemd/vibesensor-watchdog.conf" "${WATCHDOG_DROPIN}"
+
 # USB GPS receivers on chips Debian's gpsd rules leave out (see the rule file).
 install -d -m 0755 "${UDEV_RULES_DIR}"
 install -m 0644 "${PI_DIR}/systemd/61-vibesensor-gps.rules" "${UDEV_RULES_DIR}/61-vibesensor-gps.rules"
