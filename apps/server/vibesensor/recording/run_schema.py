@@ -1,4 +1,4 @@
-"""Shared JSONL run-schema constants and canonical typed metadata contract."""
+"""Run-schema constants and the canonical typed run metadata contract."""
 
 from __future__ import annotations
 
@@ -22,8 +22,6 @@ __all__ = [
     "RunGuidedPhase",
     "PEAK_PICKER_METHOD",
     "RawCaptureFinalizeStatus",
-    "RUN_METADATA_TYPE",
-    "RUN_SCHEMA_VERSION",
     "RunRawCaptureFinalize",
     "RunFinalizationStageResult",
     "RunFinalizationStageStatus",
@@ -33,8 +31,6 @@ __all__ = [
     "RunStartClock",
 ]
 
-RUN_SCHEMA_VERSION = "v2-jsonl"
-RUN_METADATA_TYPE = "run_metadata"
 FFT_WINDOW_TYPE = "hann"
 PEAK_PICKER_METHOD = "canonical_strength_metrics_module"
 
@@ -160,8 +156,6 @@ class RunStartClock:
 class RunMetadata:
     """Typed persisted run metadata with explicit run-context ownership."""
 
-    record_type: str
-    schema_version: str
     run_id: str
     start_time_utc: str
     end_time_utc: str | None

@@ -17,8 +17,6 @@ from vibesensor.power.monitor import POWER_ISSUES, PowerIssue
 from vibesensor.recording.run_schema import (
     GUIDED_PHASES,
     PEAK_PICKER_METHOD,
-    RUN_METADATA_TYPE,
-    RUN_SCHEMA_VERSION,
     RawCaptureFinalizeStatus,
     RunCarMetadata,
     RunFinalizationStageResult,
@@ -72,8 +70,6 @@ def run_metadata_from_mapping(data: Mapping[str, object]) -> RunMetadata:
         _LOGGER.warning("run_metadata_from_mapping: missing or empty run_id in record %r", data)
     language = text_or_none(data.get("language"))
     return RunMetadata(
-        record_type=_text(data, "record_type") or RUN_METADATA_TYPE,
-        schema_version=_text(data, "schema_version") or RUN_SCHEMA_VERSION,
         run_id=run_id,
         start_time_utc=_text(data, "start_time_utc"),
         end_time_utc=text_or_none(data.get("end_time_utc")),
@@ -118,8 +114,6 @@ def run_metadata_to_json_object(metadata: RunMetadata) -> JsonObject:
     """Project typed run metadata to the canonical JSON-safe storage payload."""
 
     payload: JsonObject = {
-        "record_type": metadata.record_type,
-        "schema_version": metadata.schema_version,
         "run_id": metadata.run_id,
         "start_time_utc": metadata.start_time_utc,
         "end_time_utc": metadata.end_time_utc,

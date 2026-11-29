@@ -20,7 +20,7 @@ from vibesensor.recording.run_metadata_builder import (
     create_run_metadata,
     firmware_version_for_run,
 )
-from vibesensor.recording.run_schema import RUN_METADATA_TYPE, RunCarMetadata
+from vibesensor.recording.run_schema import RunCarMetadata
 from vibesensor.settings.car_config import car_from_persistence_dict
 from vibesensor.settings.car_settings import analysis_settings_snapshot_from_aspects
 
@@ -230,7 +230,7 @@ def _created_run_metadata(**overrides: object) -> dict:
 
 def test_create_run_metadata_serializes_identity_firmware_and_utc_offset() -> None:
     meta = _created_run_metadata(firmware_version="esp-fw-1.2.3", recorded_utc_offset_seconds=7200)
-    assert meta["record_type"] == RUN_METADATA_TYPE
+    assert not {"record_type", "schema_version"} & meta.keys()
     assert meta["run_id"] == "r1"
     assert meta["sensor_model"] == "ADXL345"
     assert meta["firmware_version"] == "esp-fw-1.2.3"

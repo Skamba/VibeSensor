@@ -31,7 +31,7 @@ def test_run_metadata_codec_drops_keys_older_versions_stored() -> None:
     assert not {"case_id", "sensor_mac", "symptom", "reference_context"} & payload.keys()
 
 
-def test_run_metadata_from_json_tolerates_legacy_non_string_record_type() -> None:
+def test_run_metadata_from_json_ignores_the_stamps_older_versions_stored() -> None:
     decoded = run_metadata_from_json(
         msgspec.json.encode(
             {
@@ -44,8 +44,8 @@ def test_run_metadata_from_json_tolerates_legacy_non_string_record_type() -> Non
         )
     )
 
-    assert decoded.record_type == "run_metadata"
     assert decoded.run_id == "legacy-run"
+    assert not {"record_type", "schema_version"} & run_metadata_to_json_object(decoded).keys()
 
 
 def test_run_metadata_codec_roundtrip_preserves_sensor_snapshots() -> None:
