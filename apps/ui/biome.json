@@ -25,7 +25,10 @@
       "vitest.config.ts"
     ],
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "suspicious": {
+        "noFocusedTests": "error"
+      }
     }
   },
   "formatter": {

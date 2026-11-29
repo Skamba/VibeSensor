@@ -15,6 +15,8 @@ export default defineConfig({
   // One journey file per page; Vitest excludes the same smoke.*.spec.ts names.
   testMatch: ["smoke.*.spec.ts"],
   outputDir: "test-results/playwright-smoke",
+  // A committed test.only would otherwise run one journey and report green.
+  forbidOnly: !!process.env.CI,
   timeout: 15_000,
   workers:
     Number.isFinite(configuredSmokeWorkers) && configuredSmokeWorkers > 0

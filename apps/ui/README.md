@@ -75,7 +75,9 @@ UI typecheck, tests, and builds use the committed files and need only Node.
 ## Code Quality
 
 - `npm run lint` checks the hand-written TypeScript/TSX, config, and support
-  scripts with Biome (recommended rules, including the a11y set for TSX).
+  scripts with Biome (recommended rules, including the a11y set for TSX). A
+  focused test (`test.only`, `describe.only`) is an error
+  (`noFocusedTests`), and the smoke config sets `forbidOnly` when `CI` is set.
 - `npm run lint:unused` runs knip's dead-file, dependency, and cleaned-up unused
   export checks. Exported-type checks still stay out until their remaining
   signal is worth the extra noise.
