@@ -12,8 +12,6 @@
 
 namespace {
 
-constexpr uint32_t kLoopWatchdogTimeoutSeconds = 15;
-
 struct RuntimeApp {
   vibesensor::runtime::RuntimeStatus status;
   vibesensor::runtime::FrameQueueState queue;
@@ -56,6 +54,7 @@ const char* reset_reason_name(esp_reset_reason_t reason) {
 
 // The core already starts the task watchdog (5 s, idle task of the configured cores
 // subscribed); widen its timeout for the loop task and keep the idle subscriptions.
+// The sampling task enrols itself in the same watchdog (runtime_sampling.cpp).
 void enable_runtime_watchdog() {
   uint32_t idle_core_mask = 0;
 #if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
@@ -65,7 +64,7 @@ void enable_runtime_watchdog() {
   idle_core_mask |= 1U << 1;
 #endif
   const esp_task_wdt_config_t config = {
-      .timeout_ms = kLoopWatchdogTimeoutSeconds * 1000U,
+      .timeout_ms = vibesensor::runtime::kTaskWatchdogTimeoutMs,
       .idle_core_mask = idle_core_mask,
       .trigger_panic = true,
   };
@@ -113,7 +112,10 @@ void setup() {
   connect_wifi(g_runtime.wifi, g_runtime.status);
   initialize_transport(g_runtime.transport);
   if (!begin_sampling(g_runtime.sampling)) {
-    Serial.printf("WARN: sampling task startup failed\n");
+    // Without the sampling task the sensor would say HELLO and never send data.
+    Serial.printf("ERROR: sampling task startup failed; restarting\n");
+    delay(kSamplingStartFailureRestartDelayMs);
+    esp_restart();
   }
   if (send_hello(g_runtime.transport, g_runtime.status)) {
     g_runtime.transport.last_hello_ms = millis();

@@ -27,6 +27,14 @@ dedicated sampling task.
 - Added runtime watchdog and reboot diagnostics:
   - startup now logs `esp_reset_reason()` so crash/reset causes are visible over serial
   - the cooperative Arduino loop is now enrolled in the ESP task watchdog with a 15s timeout
+  - the sampling task enrols itself in the same watchdog and feeds it on every
+    poll its timer starts, so a poll stuck in an I2C transaction, or a poll
+    timer that stays dead, resets the sensor (reset reason `task_wdt`) instead
+    of leaving it saying HELLO without data
+  - the sampling task waits at most 250 ms for its poll timer, then polls and
+    re-arms it anyway: a timer that failed to arm once no longer parks the task
+  - when the sampling task or its timer cannot be created at startup the sensor
+    restarts after 2 s instead of running without sampling
 - Added explicit startup control-plane handshake:
   - firmware now advertises HELLO-ack capability, waits for a server `HELLO_ACK`
     before sending DATA frames, and keeps the existing periodic HELLO beacons for

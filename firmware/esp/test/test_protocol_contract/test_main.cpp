@@ -31,13 +31,6 @@ void test_pack_hello_matches_python_fixture() {
   expect_packet_matches_fixture(fixture::kHelloPacket, packet, len);
 }
 
-void test_pack_hello_ack_matches_python_fixture() {
-  std::array<uint8_t, fixture::kHelloAckPacket.size()> packet = {};
-  const size_t len = vibesensor::pack_hello_ack(
-      packet.data(), packet.size(), fixture::kHelloClientId.data());
-  expect_packet_matches_fixture(fixture::kHelloAckPacket, packet, len);
-}
-
 void test_parse_hello_ack_matches_python_fixture() {
   const bool ok = vibesensor::parse_hello_ack(fixture::kHelloAckPacket.data(),
                                               fixture::kHelloAckPacket.size(),
@@ -130,19 +123,9 @@ void test_parse_data_ack_matches_python_fixture() {
   TEST_ASSERT_EQUAL_UINT32(fixture::kDataAckLastSeqReceived, last_seq_received);
 }
 
-void test_pack_data_ack_matches_python_fixture() {
-  std::array<uint8_t, fixture::kDataAckPacket.size()> packet = {};
-  const size_t len = vibesensor::pack_data_ack(packet.data(),
-                                               packet.size(),
-                                               fixture::kDataClientId.data(),
-                                               fixture::kDataAckLastSeqReceived);
-  expect_packet_matches_fixture(fixture::kDataAckPacket, packet, len);
-}
-
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_pack_hello_matches_python_fixture);
-  RUN_TEST(test_pack_hello_ack_matches_python_fixture);
   RUN_TEST(test_parse_hello_ack_matches_python_fixture);
   RUN_TEST(test_pack_data_matches_python_fixture);
   RUN_TEST(test_parse_identify_matches_python_fixture);
@@ -150,6 +133,5 @@ int main(int argc, char** argv) {
   RUN_TEST(test_pack_sync_clock_ack_matches_python_fixture);
   RUN_TEST(test_pack_ack_matches_python_fixture);
   RUN_TEST(test_parse_data_ack_matches_python_fixture);
-  RUN_TEST(test_pack_data_ack_matches_python_fixture);
   return UNITY_END();
 }

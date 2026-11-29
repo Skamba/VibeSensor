@@ -298,11 +298,12 @@ UDP datagrams between ESP32 nodes and the Pi:
 
 | Type | ID | Purpose |
 |------|----|---------|
-| HELLO | 1 | Client identity, name, firmware version, control port |
+| HELLO | 1 | Client identity, name, firmware version, control port, sample rate, frame size, dropped-frame count, capabilities |
 | DATA | 2 | Accelerometer sample frames with sequence numbers |
-| CMD | 3 | Server → client command (e.g., identify blink) |
+| CMD | 3 | Server → client command (identify blink, clock sync) |
 | ACK | 4 | Command acknowledgment |
 | DATA_ACK | 5 | Data receipt acknowledgment |
+| HELLO_ACK | 6 | Server → client reply to HELLO; the sensor sends no DATA before it |
 
 All multi-byte fields are little-endian. Loss detection uses sequence gaps.
 Full field layout: [docs/protocol.md](docs/protocol.md).

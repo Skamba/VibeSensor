@@ -13,7 +13,6 @@ constexpr size_t kAckSyncClockBytes = kAckBytes + 8 + 8;
 constexpr size_t kDataAckBytes = 1 + 1 + kClientIdBytes + 4;
 constexpr size_t kHelloAckBytes = 1 + 1 + kClientIdBytes;
 constexpr size_t kCmdHeaderBytes = 1 + 1 + kClientIdBytes + 1 + 4;
-constexpr size_t kCmdIdentifyBytes = kCmdHeaderBytes + 2;
 constexpr size_t kCmdSyncClockBytes = kCmdHeaderBytes + 8 + 8 + 4;
 
 enum MessageType : uint8_t {
@@ -77,17 +76,10 @@ size_t pack_ack_sync_clock(uint8_t* out,
                            uint64_t device_send_us,
                            uint8_t status = 0);
 
-size_t pack_data_ack(uint8_t* out,
-                     size_t out_len,
-                     const uint8_t client_id[6],
-                     uint32_t last_seq_received);
-
 bool parse_data_ack(const uint8_t* data,
                     size_t len,
                     const uint8_t expected_client_id[6],
                     uint32_t* out_last_seq_received);
-
-size_t pack_hello_ack(uint8_t* out, size_t out_len, const uint8_t client_id[6]);
 
 bool parse_hello_ack(const uint8_t* data,
                      size_t len,

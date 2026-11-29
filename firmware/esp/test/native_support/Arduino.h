@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
+#include <vector>
 
 using String = std::string;
 using byte = uint8_t;
@@ -45,7 +47,14 @@ inline uint32_t& random_value_ref() {
   return value;
 }
 
+// Microseconds spent in delayMicroseconds() calls, one entry per call.
+inline std::vector<unsigned int>& micro_delays() {
+  static std::vector<unsigned int> value;
+  return value;
+}
+
 inline void reset_time() {
+  micro_delays().clear();
   millis_ref() = 0;
   esp_time_ref() = 0;
   esp_time_step_ref() = 0;
@@ -72,6 +81,8 @@ inline void set_random_value(uint32_t value) { random_value_ref() = value; }
 inline uint32_t millis() { return arduino_test::millis_ref(); }
 
 inline void delay(uint32_t ms) { arduino_test::advance_millis(ms); }
+
+inline void delayMicroseconds(unsigned int us) { arduino_test::micro_delays().push_back(us); }
 
 inline uint32_t esp_random() { return arduino_test::random_value_ref(); }
 

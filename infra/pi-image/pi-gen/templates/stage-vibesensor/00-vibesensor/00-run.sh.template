@@ -161,7 +161,8 @@ find /usr/share/locale -mindepth 1 -maxdepth 1 \
 rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /var/cache/apt/archives/partial/*
 install -d -o 1000 -g 1000 /var/lib/vibesensor/firmware
 # Embed baseline ESP firmware bundle from the latest GitHub Release.
-# This enables first-boot flashing without running the updater.
+# This enables first-boot flashing without running the updater. A build that
+# cannot embed it fails, unless ALLOW_MISSING_BASELINE_FIRMWARE=1 (offline builds).
 cat >/tmp/vibesensor-fw-baseline.sh <<'FW_BASELINE_EOF'
 #!/bin/bash
 set -euo pipefail
@@ -169,8 +170,10 @@ set -euo pipefail
 VENV_FW_REFRESH="/opt/VibeSensor/apps/server/.venv/bin/vibesensor-fw-refresh"
 VENV_PYTHON="/opt/VibeSensor/apps/server/.venv/bin/python"
 FW_CACHE_DIR="/var/lib/vibesensor/firmware"
+ALLOW_MISSING_BASELINE_FIRMWARE="__ALLOW_MISSING_BASELINE_FIRMWARE__"
 
 echo "Refreshing ESP firmware cache (embedding baseline)..."
+# A failed refresh is judged below, by whether the bundle is there.
 "${VENV_FW_REFRESH}" \
   --cache-dir "${FW_CACHE_DIR}" 2>&1 || true
 
@@ -189,9 +192,14 @@ p.write_text(json.dumps(d, indent=2) + '\n')
 "
   fi
   echo "Baseline firmware embedded successfully."
-else
+elif [ "${ALLOW_MISSING_BASELINE_FIRMWARE}" = "1" ]; then
   echo "WARNING: Could not embed baseline firmware (no release found or network unavailable)."
-  echo "First-boot flashing will require running the updater while online."
+  echo "ALLOW_MISSING_BASELINE_FIRMWARE=1: this image cannot flash a sensor until the Pi has been online once."
+else
+  echo "ERROR: Could not embed baseline firmware (no release found or network unavailable)." >&2
+  echo "An image without it cannot flash a sensor until the Pi has been online once." >&2
+  echo "Retry the build, or set ALLOW_MISSING_BASELINE_FIRMWARE=1 for an offline build." >&2
+  exit 1
 fi
 FW_BASELINE_EOF
 chown 1000:1000 /tmp/vibesensor-fw-baseline.sh

@@ -86,8 +86,9 @@ _SEQ_HALF = 0x80000000
 # another exchange. Round trips are milliseconds; a Wi-Fi retry stays well under.
 _SYNC_EXCHANGE_TIMEOUT_US = 500_000
 # Firmware listens for commands on this base port plus the last client-id (MAC)
-# byte modulo 100 (``initialize_transport`` in firmware/esp/src/runtime_transport.cpp,
-# ``VS_FIRMWARE_CONTROL_PORT_BASE`` in firmware/esp/include/vibesensor_contracts.h).
+# byte modulo 100 (``initialize_transport`` in firmware/esp/src/runtime_transport.cpp).
+# tools/firmware/generate_protocol_contract_fixtures.py writes it to the firmware as
+# ``VS_FIRMWARE_CONTROL_PORT_BASE`` (firmware/esp/include/vibesensor_contracts.h).
 # Its HELLO announces the port; this predicts it for DATA that arrives first.
 FIRMWARE_CONTROL_PORT_BASE = 9010
 

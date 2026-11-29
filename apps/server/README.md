@@ -308,7 +308,9 @@ is on the device, this README owns the backend-side service and config path.
 - Hotspot diagnostics are written under `/var/log/wifi/`, including
   `hotspot.log` plus the latest `summary.txt`/dump files emitted by
   `/usr/local/lib/vibesensor/hotspot_nmcli.sh` (source:
-  `apps/server/root-helpers/hotspot_nmcli.sh`).
+  `apps/server/root-helpers/hotspot_nmcli.sh`). The script also logs to the
+  journal, keeps an AP profile that already matches the config, and backs off
+  to one retry every 2 min while it keeps failing.
 - Backend runtime data lives under `/var/lib/vibesensor/` and `/var/log/vibesensor/`
   on Pi installs.
 - First verification after install/flash:

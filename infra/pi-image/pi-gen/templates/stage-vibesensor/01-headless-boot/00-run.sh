@@ -19,4 +19,8 @@ cat >>"${CONFIG_TXT}" <<'EOF'
 [all]
 # VibeSensor is headless: give the GPU the 16 MB minimum (no HDMI, no camera).
 gpu_mem=16
+# Expose the SoC watchdog; systemd pings it (RuntimeWatchdogSec in
+# /etc/systemd/system.conf.d/90-vibesensor-watchdog.conf), so a hung Pi resets.
+# lib/image_validation.sh (assert_hardware_watchdog) enforces both halves.
+dtparam=watchdog=on
 EOF

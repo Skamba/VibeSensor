@@ -98,7 +98,14 @@ void enqueue_sample(SamplingState& state, uint64_t due_us, int16_t base) {
 
 }  // namespace
 
-void setUp() { arduino_test::reset_time(); }
+void setUp() {
+  arduino_test::reset_time();
+  esp_task_wdt_test::reset();
+  esp_timer_test::start_once_result() = ESP_OK;
+  esp_timer_test::start_once_calls() = 0;
+  freertos_test::notify_take_result() = 0;
+  freertos_test::last_notify_wait_ticks() = 0;
+}
 
 void test_service_sample_handoff_builds_frame_and_updates_snapshot() {
   SamplingState sampling_state;
@@ -243,11 +250,73 @@ void test_fifo_overflow_counts_lost_samples_and_starts_a_new_frame() {
   TEST_ASSERT_EQUAL_UINT64(220000 - 625 - (32 * 1250) + (15 * 1250), queue_state.build_t0_us);
 }
 
+void test_timer_started_poll_feeds_the_task_watchdog_and_drains_the_fifo() {
+  SamplingState sampling_state;
+  prepare_polling(sampling_state);
+  arduino_test::set_esp_time(100000);
+  fake_adxl::fifo_entries = 8;
+  freertos_test::notify_take_result() = 1;
+
+  vibesensor::runtime::run_sampling_poll(sampling_state);
+  vibesensor::runtime::run_sampling_poll(sampling_state);
+
+  // Enrolled once, fed on every poll the timer started.
+  TEST_ASSERT_TRUE(sampling_state.watchdog_subscribed);
+  TEST_ASSERT_EQUAL_UINT32(1, esp_task_wdt_test::add_calls());
+  TEST_ASSERT_EQUAL_UINT32(2, esp_task_wdt_test::reset_calls());
+  TEST_ASSERT_EQUAL_UINT32(2, esp_timer_test::start_once_calls());
+  TEST_ASSERT_EQUAL_UINT32(0, fake_adxl::fifo_entries);
+  const vibesensor::runtime::SamplingStatusSnapshot snapshot =
+      vibesensor::runtime::snapshot_sampling_status(sampling_state);
+  TEST_ASSERT_EQUAL_UINT32(8, snapshot.sensor_samples_total);
+}
+
+void test_poll_wait_is_bounded_so_a_dead_timer_cannot_park_the_task() {
+  SamplingState sampling_state;
+  prepare_polling(sampling_state);
+  arduino_test::set_esp_time(100000);
+  fake_adxl::fifo_entries = 8;
+  // The timer failed to arm, so no notification ever comes: the wait times out.
+  esp_timer_test::start_once_result() = ESP_FAIL;
+  freertos_test::notify_take_result() = 0;
+
+  vibesensor::runtime::run_sampling_poll(sampling_state);
+
+  TEST_ASSERT_EQUAL_UINT32(vibesensor::runtime::kSamplingPollWaitTimeoutMs,
+                           freertos_test::last_notify_wait_ticks());
+  TEST_ASSERT_TRUE(freertos_test::last_notify_wait_ticks() != portMAX_DELAY);
+  // The task still tries to arm the next poll and drains the sensor...
+  TEST_ASSERT_EQUAL_UINT32(1, esp_timer_test::start_once_calls());
+  TEST_ASSERT_EQUAL_UINT32(0, fake_adxl::fifo_entries);
+  // ...but does not feed the watchdog: a timer that stays dead resets the sensor.
+  TEST_ASSERT_EQUAL_UINT32(0, esp_task_wdt_test::reset_calls());
+}
+
+void test_watchdog_enrolment_is_retried_until_the_watchdog_is_up() {
+  SamplingState sampling_state;
+  prepare_polling(sampling_state);
+  freertos_test::notify_take_result() = 1;
+  esp_task_wdt_test::add_result() = ESP_ERR_INVALID_STATE;  // not initialised yet
+
+  vibesensor::runtime::run_sampling_poll(sampling_state);
+  TEST_ASSERT_FALSE(sampling_state.watchdog_subscribed);
+  TEST_ASSERT_EQUAL_UINT32(0, esp_task_wdt_test::reset_calls());
+
+  esp_task_wdt_test::add_result() = ESP_OK;
+  vibesensor::runtime::run_sampling_poll(sampling_state);
+  TEST_ASSERT_TRUE(sampling_state.watchdog_subscribed);
+  TEST_ASSERT_EQUAL_UINT32(2, esp_task_wdt_test::add_calls());
+  TEST_ASSERT_EQUAL_UINT32(1, esp_task_wdt_test::reset_calls());
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_service_sample_handoff_builds_frame_and_updates_snapshot);
   RUN_TEST(test_service_sample_handoff_drops_oldest_frame_when_queue_saturates);
   RUN_TEST(test_poll_drains_fifo_and_publishes_samples_on_the_real_time_grid);
   RUN_TEST(test_fifo_overflow_counts_lost_samples_and_starts_a_new_frame);
+  RUN_TEST(test_timer_started_poll_feeds_the_task_watchdog_and_drains_the_fifo);
+  RUN_TEST(test_poll_wait_is_bounded_so_a_dead_timer_cannot_park_the_task);
+  RUN_TEST(test_watchdog_enrolment_is_retried_until_the_watchdog_is_up);
   return UNITY_END();
 }

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -27,7 +28,8 @@ _PASSWD_FILE_UP = re.compile(rf"connection up {_CON} passwd-file /dev/fd/\d+")
 
 # State lives in files under $STUB_STATE: "connections" (one profile name per
 # line), "interfaces" (devices `ip link show` knows), "wifi_device" (what
-# `nmcli device status` reports as wifi), and flag files that inject failures.
+# `nmcli device status` reports as wifi), "stored_profile" (the AP profile's
+# settings as `nmcli -s -g` prints them), and flag files that inject failures.
 _NMCLI_STUB = r"""#!/usr/bin/env bash
 s="${STUB_STATE}"
 printf 'nmcli %s\n' "$*" >>"${s}/calls"
@@ -48,6 +50,9 @@ case "$*" in
     echo "eth0:ethernet:unavailable:" ;;
   "-t -f NAME connection show")
     cat "${s}/connections" ;;
+  "-s --escape no -g "*)
+    has_con "${8}" || exit 10
+    cat "${s}/stored_profile" 2>/dev/null ;;
   "connection show "*)
     has_con "${3}" || exit 10 ;;
   "connection delete "*)
@@ -66,6 +71,7 @@ case "$*" in
   "connection up "*)
     has_con "${3}" || exit 10
     [ -e "${s}/fail_up" ] && exit 4
+    if [ -e "${s}/fail_up_once" ]; then rm "${s}/fail_up_once"; exit 4; fi
     if [ "${4:-}" = passwd-file ]; then cat -- "${5}" >"${s}/passwd_file"; fi
     exit 0 ;;
   "-f GENERAL.STATE,IP4.ADDRESS connection show "*)
@@ -89,6 +95,7 @@ _RECORDING_TOOLS = ("rfkill", "iw", "dmesg", "sysctl", "systemctl", "dnsmasq", "
 @dataclass(frozen=True)
 class HotspotRun:
     returncode: int
+    stdout: str
     calls: list[str]
     summary: dict[str, str]
     log_dir: Path
@@ -128,7 +135,7 @@ def _sandboxed_script(tmp_path: Path) -> tuple[Path, Path, Path]:
     log_dir = tmp_path / "var-log-wifi"
     nm_dir = tmp_path / "etc-NetworkManager"
     lib = tmp_path / "lib"
-    lib.mkdir()
+    lib.mkdir(exist_ok=True)
     script = (ROOT_HELPERS_DIR / "hotspot_nmcli.sh").read_text()
     for real, sandboxed in (
         ("/var/log/wifi", str(log_dir)),
@@ -152,12 +159,18 @@ def _run_hotspot(
     interfaces: tuple[str, ...] = ("wlan0",),
     wifi_device: str = "wlan0",
     flags: tuple[str, ...] = (),
+    stored_profile: str | None = None,
 ) -> HotspotRun:
+    """Run the script; a second run in the same *tmp_path* keeps its log and NM files."""
+
     script, log_dir, nm_dir = _sandboxed_script(tmp_path)
     state = tmp_path / "state"
     stubs = tmp_path / "bin"
+    shutil.rmtree(state, ignore_errors=True)
     state.mkdir()
-    stubs.mkdir()
+    stubs.mkdir(exist_ok=True)
+    if stored_profile is not None:
+        (state / "stored_profile").write_text(stored_profile)
     (state / "connections").write_text("".join(f"{name}\n" for name in connections))
     (state / "interfaces").write_text("".join(f"{name}\n" for name in interfaces))
     (state / "wifi_device").write_text(wifi_device)
@@ -192,6 +205,7 @@ def _run_hotspot(
     )
     return HotspotRun(
         returncode=completed.returncode,
+        stdout=completed.stdout,
         calls=(state / "calls").read_text().splitlines(),
         summary=summary,
         log_dir=log_dir,
@@ -325,3 +339,121 @@ def test_unexpected_nmcli_failure_is_trapped_with_diagnostics(tmp_path: Path) ->
     assert "ERROR rc=4" in run.log_text()
     assert (run.log_dir / "error_nm_dev.txt").exists()
     assert not any(c.startswith("connection up") for c in run.nmcli_changes())
+
+
+# What `nmcli -s --escape no -g <fields> connection show` prints for the profile
+# the default config provisions: one value per line, the PSK last.
+_STORED_WPA_PROFILE = (
+    "wlan0\nyes\nWorkshop\nap\nbg\n7\nshared\n10.4.0.1/24\nignore\nwpa-psk\nsecret-psk\n"
+)
+_PROFILE_QUERY = (
+    "nmcli -s --escape no -g connection.interface-name,connection.autoconnect,"
+    "802-11-wireless.ssid,802-11-wireless.mode,802-11-wireless.band,802-11-wireless.channel,"
+    "ipv4.method,ipv4.addresses,ipv6.method,802-11-wireless-security.key-mgmt,"
+    f"802-11-wireless-security.psk connection show {_CON}"
+)
+
+
+def _dump_files(log_dir: Path) -> list[str]:
+    return sorted(p.name for p in log_dir.glob("*.txt") if p.name != "summary.txt")
+
+
+def test_boot_with_the_hotspot_already_provisioned_rewrites_nothing(tmp_path: Path) -> None:
+    first = _run_hotspot(tmp_path)
+    assert first.returncode == 0, first.log_text()
+    nm_files = sorted(p for p in first.nm_dir.rglob("*") if p.is_file())
+    nm_mtimes = [p.stat().st_mtime_ns for p in nm_files]
+    for dump in _dump_files(first.log_dir):
+        (first.log_dir / dump).unlink()
+
+    run = _run_hotspot(tmp_path, connections=(_CON,), stored_profile=_STORED_WPA_PROFILE)
+
+    assert run.returncode == 0, run.log_text()
+    assert _PROFILE_QUERY in run.calls
+    # The profile is kept and only activated; NetworkManager is not reloaded.
+    radio, up = run.nmcli_changes()
+    assert radio == "radio wifi on"
+    assert _PASSWD_FILE_UP.fullmatch(up)
+    assert [p.stat().st_mtime_ns for p in nm_files] == nm_mtimes
+    assert _dump_files(run.log_dir) == []
+    assert (run.summary["status"], run.summary["ap_profile"]) == ("OK", "kept")
+    assert "secret-psk" not in run.log_text()
+    assert not any("secret-psk" in call for call in run.calls)
+
+
+@pytest.mark.parametrize(
+    "stored_profile",
+    [
+        pytest.param(_STORED_WPA_PROFILE.replace("secret-psk", "old-psk"), id="old-psk"),
+        pytest.param(_STORED_WPA_PROFILE.replace("Workshop", "Garage"), id="other-ssid"),
+        pytest.param(_STORED_WPA_PROFILE.replace("\n7\n", "\n11\n"), id="other-channel"),
+        pytest.param(
+            _STORED_WPA_PROFILE.replace("wpa-psk\nsecret-psk\n", "\n\n"), id="open-profile"
+        ),
+        pytest.param("", id="nmcli-prints-nothing"),
+    ],
+)
+def test_stored_profile_that_differs_from_the_config_is_recreated(
+    tmp_path: Path, stored_profile: str
+) -> None:
+    run = _run_hotspot(tmp_path, connections=(_CON,), stored_profile=stored_profile)
+
+    assert run.returncode == 0, run.log_text()
+    changes = run.nmcli_changes()
+    assert changes[2:4] == [
+        f"connection delete {_CON}",
+        f"connection add type wifi ifname wlan0 con-name {_CON} autoconnect yes ssid Workshop",
+    ]
+    assert run.passwd_file == "802-11-wireless-security.psk:secret-psk\n"
+    assert run.summary["ap_profile"] == "recreated"
+    assert "old-psk" not in run.log_text()
+
+
+def test_kept_profile_that_does_not_come_up_is_recreated_and_retried(tmp_path: Path) -> None:
+    run = _run_hotspot(
+        tmp_path,
+        connections=(_CON,),
+        stored_profile=_STORED_WPA_PROFILE,
+        flags=("fail_up_once",),
+    )
+
+    assert run.returncode == 0, run.log_text()
+    changes = run.nmcli_changes()
+    assert _PASSWD_FILE_UP.fullmatch(changes[2])
+    assert changes[3] == f"connection delete {_CON}"
+    assert _PASSWD_FILE_UP.fullmatch(changes[-1])
+    assert (run.summary["status"], run.summary["ap_profile"]) == ("OK", "recreated")
+    assert f"Stored AP profile {_CON} did not come up; recreating it" in run.log_text()
+
+
+def test_hotspot_comes_up_when_the_log_directory_cannot_be_written(tmp_path: Path) -> None:
+    # A file where the directory should be: unwritable for root too, like a
+    # read-only or full /var/log.
+    (tmp_path / "var-log-wifi").write_text("")
+
+    run = _run_hotspot(tmp_path)
+
+    assert run.returncode == 0, run.stdout
+    assert _PASSWD_FILE_UP.fullmatch(run.nmcli_changes()[-1])
+    # The run is still reported, on stdout (the journal under systemd).
+    assert "is not writable; logging to the journal only" in run.stdout
+    assert f"connection add type wifi ifname wlan0 con-name {_CON}" in "\n".join(run.calls)
+    assert "EXIT rc=0" in run.stdout
+    assert "secret-psk" not in run.stdout
+    assert run.summary == {}
+
+
+def test_failure_is_reported_on_stdout_as_well_as_in_the_log_file(tmp_path: Path) -> None:
+    run = _run_hotspot(tmp_path, flags=("fail_up",))
+
+    assert run.returncode == 22
+    assert f"AP connection bring-up failed for {_CON}" in run.stdout
+    assert f"AP connection bring-up failed for {_CON}" in run.log_text()
+    assert (run.log_dir / "ap_failed_nm_dev.txt").exists()
+
+
+def test_hotspot_unit_backs_off_between_failed_attempts() -> None:
+    unit = (ROOT_HELPERS_DIR.parent / "systemd/vibesensor-hotspot.service").read_text()
+
+    for line in ("Restart=on-failure", "RestartSec=5", "RestartSteps=5", "RestartMaxDelaySec=120"):
+        assert f"\n{line}\n" in unit

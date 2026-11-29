@@ -50,6 +50,7 @@ render_stage_templates() {
     "${TEMPLATE_ROOT}/stage-vibesensor/00-vibesensor/00-run.sh.template" \
     "${STAGE_STEP_DIR}/00-run.sh" \
     "__APP_WHEEL_FILE__" "${APP_WHEEL_FILE}" \
+    "__ALLOW_MISSING_BASELINE_FIRMWARE__" "${ALLOW_MISSING_BASELINE_FIRMWARE}" \
     "__SSH_FIRST_BOOT_DEBUG__" "${SSH_FIRST_BOOT_DEBUG}"
   chmod +x "${STAGE_STEP_DIR}/00-run.sh"
 
