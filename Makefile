@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help doctor setup dev clean pristine format shell-lint lint typecheck-backend typecheck ui-lint ui-typecheck ui-test test test-diagnostic-matrix ci test-e2e test-full-suite benchmark-backend benchmark-post-analysis-30min benchmark-compare-backend sync-contracts coverage smoke
+.PHONY: help doctor setup dev clean pristine format shell-lint lint typecheck-backend typecheck ui-lint ui-typecheck ui-test test test-diagnostic-matrix ci test-e2e test-full-suite benchmark-backend benchmark-post-analysis-30min benchmark-compare-backend sync-contracts update-constraints coverage smoke
 
 SERVER_DIR := apps/server
 UI_DIR := apps/ui
@@ -11,6 +11,8 @@ PYTHON_MAJOR_MINOR := $(PYTHON_MAJOR).$(PYTHON_MINOR)
 PYTHON_BOOTSTRAP := python$(PYTHON_MAJOR_MINOR)
 VENV_DIR := $(CURDIR)/.venv
 VENV_PYTHON := $(VENV_DIR)/bin/python
+# Exact runtime dependency versions shared by setup, CI, Docker and the Pi wheelhouse.
+CONSTRAINTS_FILE := $(SERVER_DIR)/constraints.txt
 BACKEND_BENCHMARK_TARGETS ?= tests/analysis/benchmark_post_analysis_30_minute.py tests/updates/benchmark_update_status_codec.py
 CLEAN_PATHS := \
 	$(SERVER_DIR)/build \
@@ -61,7 +63,7 @@ setup: ## Install backend dev dependencies and UI node_modules
 	fi
 	@if [ ! -x "$(VENV_PYTHON)" ]; then $(CREATE_VENV); fi
 	"$(VENV_PYTHON)" -m pip install --upgrade pip
-	"$(VENV_PYTHON)" -m pip install -e "./apps/server[dev]"
+	"$(VENV_PYTHON)" -m pip install -c $(CONSTRAINTS_FILE) -e "./apps/server[dev]"
 	cd $(UI_DIR) && node ../../tools/ui/ensure_ui_bootstrap.mjs
 	git config --local core.hooksPath .githooks
 
@@ -134,6 +136,10 @@ benchmark-compare-backend: ## Compare saved backend benchmark runs from apps/ser
 	@$(RESOLVE_PYTHON) \
 	BENCHMARK_CLI="$$(dirname "$$PYTHON")/py.test-benchmark"; \
 	cd $(SERVER_DIR) && "$$BENCHMARK_CLI" compare .benchmarks
+
+update-constraints: ## Re-pin runtime dependencies in apps/server/constraints.txt (Pi resolution; needs network), then run make setup
+	@$(RESOLVE_PYTHON) \
+	"$$PYTHON" tools/release/main_release.py update-constraints
 
 sync-contracts: ## Regenerate committed UI contract types/constants and docs/protocol.md from backend sources
 	@$(RESOLVE_PYTHON) \

@@ -113,7 +113,17 @@ def main(argv: list[str] | None = None) -> int:
             cwd=repo_root,
         )
         _run(
-            [str(smoke_python), "-m", "pip", "install", str(wheel_path)], cwd=repo_root
+            [
+                str(smoke_python),
+                "-m",
+                "pip",
+                "install",
+                # The versions the Pi wheelhouse ships.
+                "--constraint",
+                str(repo_root / "apps" / "server" / "constraints.txt"),
+                str(wheel_path),
+            ],
+            cwd=repo_root,
         )
         _run(
             [

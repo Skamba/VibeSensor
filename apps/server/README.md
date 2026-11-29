@@ -148,12 +148,22 @@ Granian on the default asyncio loop.
 ## Dependency management
 
 Backend Python dependencies are declared in `apps/server/pyproject.toml` with
-bounded version ranges and installed through the editable package flow (`python
--m pip install -e "./apps/server[dev]"`). The repo validates that model with
-`deptry . tests --config pyproject.toml` for declared-import hygiene, CI
-`pip check` for installed-package consistency, and automated Dependabot update
-PRs rather than maintaining a second checked-in Python lockfile workflow
-alongside the editable install path.
+bounded version ranges. `apps/server/constraints.txt` pins the runtime
+dependencies (and the `esp` extra) to exact versions that exist as Pi wheels
+(CPython 3.13, armv7l, PyPI + piwheels). `make setup`, CI, the Docker image,
+release smoke and the release's Pi wheelhouse all install with
+`-c apps/server/constraints.txt`, so a release ships the versions the tests ran
+against. Dev-only tools are not pinned.
+
+- Refresh the pins with `make update-constraints` (needs network), then
+  `make setup` and the usual gates. Do this after changing a runtime
+  dependency range in `pyproject.toml`; a hygiene test fails when a pin falls
+  outside its declared range.
+- When a dev tool caps a runtime dependency (pytest-httpx supports one httpx
+  series), give the runtime dependency the same cap so the Pi gets the tested
+  version.
+- `deptry . tests --config pyproject.toml` checks declared-import hygiene and
+  CI runs `pip check`.
 
 ## Payload boundary pattern
 

@@ -125,7 +125,7 @@ docker compose up --build
 In another terminal, start the simulator:
 
 ```bash
-pip install -e "./apps/server[dev]"
+pip install -c apps/server/constraints.txt -e "./apps/server[dev]"
 vibesensor-sim --count 5 --server-host 127.0.0.1
 ```
 
@@ -166,7 +166,7 @@ the virtualenv:
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -e "./apps/server[dev]"
+python -m pip install -c apps/server/constraints.txt -e "./apps/server[dev]"
 (cd apps/ui && node ../../tools/ui/ensure_ui_bootstrap.mjs)
 vibesensor-server --reload --config apps/server/config.dev.yaml
 ```
