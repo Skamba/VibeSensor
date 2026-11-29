@@ -107,7 +107,7 @@ picker. The server must not load them before it answers ``/api/health``.
 def test_server_start_leaves_slow_imports_for_first_use(tmp_path: Path) -> None:
     config = tmp_path / "config.yaml"
     config.write_text(
-        "logging:\n"
+        "storage:\n"
         f"  history_db_path: {tmp_path / 'history.db'}\n"
         f"  app_log_path: {tmp_path / 'app.log'}\n",
         encoding="utf-8",

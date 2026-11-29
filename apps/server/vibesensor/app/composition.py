@@ -95,7 +95,7 @@ def create_history_db(
     empty one (``history/db_quarantine.py``) instead of failing every start.
     """
     history = open_history_db(
-        config.logging.history_db_path,
+        config.storage.history_db_path,
         corruption_reporter=corruption_reporter,
     )
     if history.corruption_detected:
@@ -118,7 +118,7 @@ def create_history_db(
             len(recovered_runs),
             ", ".join(recovered_runs),
         )
-    data_dir = Path(config.logging.history_db_path).parent
+    data_dir = Path(config.storage.history_db_path).parent
     try:
         pruned_runs = history.prune_oldest_runs_for_free_space(
             RUN_HISTORY_MIN_FREE_BYTES,
@@ -139,7 +139,7 @@ def create_history_db(
 
 def _boot_state_path(config: AppConfig, name: str) -> Path | None:
     """Per-boot state lives next to the history DB (none for an in-memory DB)."""
-    db_path = config.logging.history_db_path
+    db_path = config.storage.history_db_path
     if str(db_path) == ":memory:":
         return None
     return Path(db_path).parent / name
@@ -147,7 +147,7 @@ def _boot_state_path(config: AppConfig, name: str) -> Path | None:
 
 def _history_db_file(config: AppConfig) -> Path | None:
     """The history DB's file (none for an in-memory DB)."""
-    db_path = config.logging.history_db_path
+    db_path = config.storage.history_db_path
     return None if str(db_path) == ":memory:" else Path(db_path)
 
 
@@ -159,7 +159,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         corruption_reporter=health_state.mark_db_corrupted,
     )
     health_state.history_db_quarantined = list_quarantined_databases(
-        Path(config.logging.history_db_path)
+        Path(config.storage.history_db_path)
     )
 
     # Speed sources (GPS, OBD) and the selected-source coordination.
@@ -263,7 +263,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     )
     lifecycle = LifecycleRuntime(
         health_state=health_state,
-        history_db_path=config.logging.history_db_path,
+        history_db_path=config.storage.history_db_path,
         udp_data_host=config.udp.data_host,
         udp_data_port=config.udp.data_port,
         registry=registry,

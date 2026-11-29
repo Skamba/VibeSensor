@@ -28,7 +28,7 @@ def _runtime_app(port: int):
 def _loaded_config(*, host: str, port: int) -> SimpleNamespace:
     return SimpleNamespace(
         server=SimpleNamespace(host=host, port=port),
-        logging=SimpleNamespace(app_log_path=None),
+        storage=SimpleNamespace(app_log_path=None),
     )
 
 

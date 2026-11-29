@@ -11,9 +11,9 @@ __all__ = [
     "APConfig",
     "AppConfig",
     "GPSConfig",
-    "LoggingConfig",
     "RecordingConfig",
     "ServerConfig",
+    "StorageConfig",
     "UDPConfig",
 ]
 
@@ -59,7 +59,7 @@ class UDPConfig:
 
 
 @dataclass(slots=True)
-class LoggingConfig:
+class StorageConfig:
     """Writable runtime file locations (history DB and application log)."""
 
     history_db_path: Path
@@ -88,7 +88,7 @@ class AppConfig:
     ap: APConfig
     server: ServerConfig
     udp: UDPConfig
-    logging: LoggingConfig
+    storage: StorageConfig
     gps: GPSConfig
     recording: RecordingConfig
     config_path: Path

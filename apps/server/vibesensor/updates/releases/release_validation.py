@@ -234,6 +234,7 @@ def run_server_smoke(
             config_path,
             env=env,
             stdout=subprocess.PIPE,
+            device_config=source_config,
         )
         try:
             health_url = f"http://{host}:{port}/api/health"

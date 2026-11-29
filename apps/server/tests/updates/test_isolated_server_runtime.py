@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -52,8 +53,8 @@ def test_build_isolated_server_config_rewrites_runtime_paths_and_copies_seed_dat
         "control_port": 19180,
     }
     assert data["gps"]["gps_enabled"] is False
-    assert data["logging"]["history_db_path"].endswith("history.db")
-    assert data["logging"]["app_log_path"].endswith("app.log")
+    assert data["storage"]["history_db_path"].endswith("history.db")
+    assert data["storage"]["app_log_path"].endswith("app.log")
 
 
 def test_build_isolated_server_env_sets_runtime_paths(tmp_path: Path) -> None:
@@ -86,3 +87,28 @@ def test_build_server_subprocess_cmd_uses_embedded_bootstrap(tmp_path: Path) -> 
     assert "run_server(" in cmd[2]
     assert "APP_FACTORY_TARGET" in cmd[2]
     assert cmd[3] == str(config_path)
+
+
+def test_isolated_server_fails_on_a_device_config_the_release_rejects(tmp_path: Path) -> None:
+    """The smoke test fails for a config the real start would reject, before switching."""
+    device_config = tmp_path / "device.yaml"
+    device_config.write_text("logging:\n  history_db_path: /var/lib/x/history.db\n")
+    isolated = build_isolated_server_config(
+        device_config,
+        tmp_path / "runtime",
+        host="127.0.0.1",
+        port=18080,
+        udp_data_port=19080,
+        udp_control_port=19180,
+    )
+
+    result = subprocess.run(
+        build_server_subprocess_cmd(isolated.config_path, device_config=device_config),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "config section 'logging' is now called 'storage'" in result.stderr

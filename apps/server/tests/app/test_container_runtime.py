@@ -18,7 +18,7 @@ def test_build_runtime_projects_config_into_lifecycle_runtime(tmp_path: Path) ->
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "logging": {"history_db_path": str(tmp_path / "history.db")},
+                "storage": {"history_db_path": str(tmp_path / "history.db")},
                 "udp": {"data_host": "127.0.0.1", "data_port": 9100},
             },
         ),

@@ -83,7 +83,7 @@ URL, proxy host, and request `Host` header before changing server config.
 
 The console (`docker compose logs`, `journalctl -u vibesensor.service`) shows one
 line per event: `<UTC timestamp> [level] message [logger] key=value ...`. When
-`logging.app_log_path` is set (on the Pi: `/var/lib/vibesensor/app.log`), the same events are written as one JSON object per
+`storage.app_log_path` is set (on the Pi: `/var/lib/vibesensor/app.log`), the same events are written as one JSON object per
 line with `timestamp`, `level`, `logger`, `message`, `event`, `request_id` (for
 request-scoped events), `exception` (when present), and the event's extra fields.
 
@@ -365,7 +365,7 @@ sudo journalctl -u vibesensor.service -n 200 --no-pager
 
 4. Review the live console output first with `journalctl` above. If file
    logging is enabled, inspect the matching structured JSON app log configured
-   by `logging.app_log_path`, especially `post_analysis_step` and
+   by `storage.app_log_path`, especially `post_analysis_step` and
    `post_analysis_failed` events around the same time.
 5. Before any manual DB recovery, copy `/var/lib/vibesensor/history.db` off the
    device (or snapshot the card) so the original evidence is preserved.
@@ -484,6 +484,30 @@ sudo systemctl start vibesensor.service
    through a pipe. NetworkManager stores the PSK in the root-only profile, so
    the watchdog's later `nmcli connection up` needs no password.
 9. If emergency patching was used to restore service, follow up with the repo fix, validation, and a successful updater rerun so the device returns to wheel-managed state.
+
+### Renamed `logging` config section
+
+The config section that holds `history_db_path` and `app_log_path` is called
+`storage`; older releases called it `logging`. Updates never rewrite
+`/etc/vibesensor/config.yaml`, and this release refuses a config that has only
+a `logging` section. The update's smoke test loads the device's own config, so
+such an update fails before it switches, with "config section 'logging' is now
+called 'storage'" in its issue detail. Before updating a device installed from
+an older image or `install_pi.sh`, add a `storage` section with the same keys
+and keep the `logging` one, so the running release and a revert still find the
+DB:
+
+```yaml
+logging:
+  history_db_path: /var/lib/vibesensor/history.db
+storage:
+  history_db_path: /var/lib/vibesensor/history.db
+```
+
+Check it with the new release's `vibesensor-config-preflight` (or simply start
+the update). Once the device runs a release that reads `storage` and you do not
+expect to revert, drop the `logging` section; until then each release ignores
+the other's section with a warning.
 
 ## Root runs only root-owned code
 

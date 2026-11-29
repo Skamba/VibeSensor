@@ -94,7 +94,7 @@ class StubUDPConfig:
 
 
 @dataclass(slots=True)
-class StubLoggingConfig:
+class StubStorageConfig:
     shutdown_analysis_timeout_s: float = 5.0
     history_db_path: str = ":memory:"
 
@@ -109,14 +109,14 @@ class StubGpsConfig:
 class StubConfig:
     processing: StubProcessingConfig
     udp: StubUDPConfig | None = None
-    logging: StubLoggingConfig | None = None
+    storage: StubStorageConfig | None = None
     gps: StubGpsConfig | None = None
 
     def __post_init__(self) -> None:
         if self.udp is None:
             self.udp = StubUDPConfig()
-        if self.logging is None:
-            self.logging = StubLoggingConfig()
+        if self.storage is None:
+            self.storage = StubStorageConfig()
         if self.gps is None:
             self.gps = StubGpsConfig()
 
@@ -259,10 +259,10 @@ def build_runtime(**overrides: Any):
     health_state = RuntimeHealthState()
     lifecycle_runtime = LifecycleRuntime(
         health_state=health_state,
-        history_db_path=config.logging.history_db_path,
+        history_db_path=config.storage.history_db_path,
         udp_data_host=config.udp.data_host,
         udp_data_port=config.udp.data_port,
-        shutdown_analysis_timeout_s=config.logging.shutdown_analysis_timeout_s,
+        shutdown_analysis_timeout_s=config.storage.shutdown_analysis_timeout_s,
         registry=registry,
         processor=processor,
         ingest_diagnostics=ingest_diagnostics,

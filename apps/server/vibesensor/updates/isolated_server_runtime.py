@@ -39,6 +39,10 @@ _SERVER_SUBPROCESS_BOOTSTRAP = "\n".join(
         "import sys",
         "from pathlib import Path",
         "config_path = Path(sys.argv[1])",
+        # The device's own config, which the isolated one was built from: a config
+        # this release rejects fails here and not only after the switch.
+        "for device_config in sys.argv[2:]:",
+        "    load_config(Path(device_config))",
         "config = load_config(config_path)",
         "export_config_path_env(config_path)",
         "run_server(",
@@ -109,9 +113,9 @@ def build_isolated_server_config(
     gps = _mapping_section(data, "gps")
     gps["gps_enabled"] = False
 
-    logging = _mapping_section(data, "logging")
-    logging["history_db_path"] = str(runtime_data / "history.db")
-    logging["app_log_path"] = str(runtime_data / "app.log")
+    storage = _mapping_section(data, "storage")
+    storage["history_db_path"] = str(runtime_data / "history.db")
+    storage["app_log_path"] = str(runtime_data / "app.log")
 
     config_path = runtime_root / config_name
     config_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -145,8 +149,16 @@ def build_isolated_server_env(
     return env
 
 
-def build_server_subprocess_cmd(config_path: Path) -> list[str]:
-    return [sys.executable, "-c", _SERVER_SUBPROCESS_BOOTSTRAP, str(config_path)]
+def build_server_subprocess_cmd(
+    config_path: Path,
+    *,
+    device_config: Path | None = None,
+) -> list[str]:
+    """Command that serves *config_path*, after loading *device_config* as a check."""
+    cmd = [sys.executable, "-c", _SERVER_SUBPROCESS_BOOTSTRAP, str(config_path)]
+    if device_config is not None:
+        cmd.append(str(device_config))
+    return cmd
 
 
 def start_server_subprocess(
@@ -155,9 +167,10 @@ def start_server_subprocess(
     env: Mapping[str, str] | None = None,
     cwd: Path | None = None,
     stdout: IO[str] | int | None = subprocess.PIPE,
+    device_config: Path | None = None,
 ) -> subprocess.Popen[str]:
     return subprocess.Popen(
-        build_server_subprocess_cmd(config_path),
+        build_server_subprocess_cmd(config_path, device_config=device_config),
         stdout=stdout,
         stderr=subprocess.STDOUT,
         text=True,

@@ -77,7 +77,7 @@ def main() -> None:
     args = parser.parse_args()
     configure_logging(None)
     config = load_config(args.config)
-    configure_logging(config.logging.app_log_path)
+    configure_logging(config.storage.app_log_path)
     export_config_path_env(args.config)
     run_server(
         APP_FACTORY_TARGET,

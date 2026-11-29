@@ -50,7 +50,7 @@ def _create_history_db(
 
     monkeypatch.setattr(history_composition, "open_history_db", _fake_history_db)
     config = SimpleNamespace(
-        logging=SimpleNamespace(history_db_path=tmp_path / "history.db"),
+        storage=SimpleNamespace(history_db_path=tmp_path / "history.db"),
     )
     result = history_composition.create_history_db(
         config,
@@ -108,7 +108,7 @@ def test_build_runtime_starts_on_an_unreadable_history_db_and_reports_it(
     monkeypatch.setenv("VIBESENSOR_SERVE_STATIC", "0")
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
-        yaml.safe_dump({"logging": {"history_db_path": str(db_path)}}), encoding="utf-8"
+        yaml.safe_dump({"storage": {"history_db_path": str(db_path)}}), encoding="utf-8"
     )
 
     runtime = history_composition.build_runtime(load_config(config_path))

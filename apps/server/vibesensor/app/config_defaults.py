@@ -24,7 +24,9 @@ DEFAULT_CONFIG: JsonObject = {
         "control_host": "0.0.0.0",
         "control_port": 9001,
     },
-    "logging": {
+    # Where the server writes its files: the history DB, whose directory is the
+    # data directory, and the application log.
+    "storage": {
         "history_db_path": "data/history.db",
         # Relative to the directory of history_db_path (the data directory).
         "app_log_path": "app.log",

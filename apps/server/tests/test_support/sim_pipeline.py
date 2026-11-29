@@ -346,7 +346,7 @@ def _runtime_config(tmp_path: Path, max_recording_duration_s: float | None) -> P
     tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "config.yaml"
     config: dict[str, Any] = {
-        "logging": {"history_db_path": str(tmp_path / "history.db")},
+        "storage": {"history_db_path": str(tmp_path / "history.db")},
         "gps": {"gps_enabled": False},
     }
     if max_recording_duration_s is not None:

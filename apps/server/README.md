@@ -189,7 +189,7 @@ Configuration is YAML-based. Runtime defaults live in `vibesensor/app/config_def
 
 Use [docs/configuration_reference.md](../../docs/configuration_reference.md) for
 the key-by-key operator reference across the `ap`, `server`, `udp`,
-`processing`, `logging`, `gps`, and `update` sections.
+`processing`, `storage`, `gps`, and `update` sections.
 
 Those YAML files cover deployment/process settings. User-facing runtime
 preferences are stored separately through the focused persisted settings
@@ -326,7 +326,7 @@ image-build path and artifact validation.
 
 ## Observability
 
-When `logging.app_log_path` is configured, the backend writes structured JSON
+When `storage.app_log_path` is configured, the backend writes structured JSON
 application logs instead of plain text. Each HTTP response now echoes an
 `X-Request-ID` header, and matching request-scoped log entries carry the same
 `request_id` field so operators can correlate a client-visible failure with the
