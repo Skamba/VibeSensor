@@ -11,8 +11,6 @@ garbage collection touch those pages: about 23 MB more private memory on the Pi.
 from __future__ import annotations
 
 import argparse
-import errno
-import logging
 import sys
 from pathlib import Path
 
@@ -24,19 +22,10 @@ from vibesensor.app.config_loader import load_config
 from vibesensor.common.process_settings import export_config_path_env
 from vibesensor.common.structured_logging import configure_logging
 
-__all__ = ["APP_FACTORY_TARGET", "main", "run_server_with_port_fallback"]
-
-LOGGER = logging.getLogger(__name__)
+__all__ = ["APP_FACTORY_TARGET", "main", "run_server"]
 
 APP_FACTORY_TARGET = "vibesensor.app.bootstrap:create_app_from_env"
 """The app factory the Granian worker imports and calls."""
-
-BACKUP_SERVER_PORT = 8000
-"""Fallback HTTP port when the configured port is unavailable (e.g. EACCES
-on port 80).  Chosen to be a common unprivileged alternative."""
-
-_BIND_ERROR_NUMBERS: frozenset[int] = frozenset({errno.EACCES, errno.EADDRINUSE, 10013, 10048})
-"""OS errno values indicating a port-bind failure (includes Windows equivalents)."""
 
 
 def _granian_loop() -> Loops:
@@ -49,7 +38,7 @@ def _granian_loop() -> Loops:
     return Loops.asyncio
 
 
-def _run_server(
+def run_server(
     app_target: str,
     *,
     host: str,
@@ -57,7 +46,11 @@ def _run_server(
     reload: bool = False,
     factory: bool = False,
 ) -> None:
-    """Run Granian for the given app target with the common server settings."""
+    """Run Granian for *app_target* on the configured host and port.
+
+    There is no fallback port: a port that cannot be bound ends the server with
+    the bind error, so a device never serves on a port its config does not name.
+    """
     server = Granian(
         app_target,
         address=host,
@@ -72,52 +65,6 @@ def _run_server(
     server.serve()
 
 
-def run_server_with_port_fallback(
-    app_target: str,
-    *,
-    host: str,
-    port: int,
-    reload: bool = False,
-    factory: bool = False,
-) -> None:
-    """Run Granian on the configured port, retrying the backup port on bind errors."""
-    try:
-        _run_server(
-            app_target,
-            host=host,
-            port=port,
-            reload=reload,
-            factory=factory,
-        )
-    except OSError as exc:
-        if port != 80:
-            LOGGER.warning("Failed to bind to configured port %d.", port, exc_info=True)
-            raise
-        if exc.errno not in _BIND_ERROR_NUMBERS:
-            LOGGER.warning("Port 80 startup failed with non-bind OSError.", exc_info=True)
-            raise
-        LOGGER.warning(
-            "Failed to bind to port 80; retrying on backup port %d.",
-            BACKUP_SERVER_PORT,
-            exc_info=True,
-        )
-        try:
-            _run_server(
-                app_target,
-                host=host,
-                port=BACKUP_SERVER_PORT,
-                reload=reload,
-                factory=factory,
-            )
-        except OSError:
-            LOGGER.error(
-                "Failed to bind to both port 80 and backup port %d.",
-                BACKUP_SERVER_PORT,
-                exc_info=True,
-            )
-            raise
-
-
 def main() -> None:
     """Entry point for the ``vibesensor-server`` CLI command."""
     parser = argparse.ArgumentParser(description="Run VibeSensor server")
@@ -130,9 +77,9 @@ def main() -> None:
     args = parser.parse_args()
     configure_logging(None)
     config = load_config(args.config)
-    configure_logging(config.logging.app_log_path)
+    configure_logging(config.storage.app_log_path)
     export_config_path_env(args.config)
-    run_server_with_port_fallback(
+    run_server(
         APP_FACTORY_TARGET,
         host=config.server.host,
         port=config.server.port,

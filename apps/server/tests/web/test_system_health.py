@@ -10,6 +10,7 @@ import pytest
 from test_support.power import unknown_power
 
 from vibesensor.common.root_side import ROOT_SIDE_DIGEST, RootSideStatus
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
@@ -19,7 +20,6 @@ from vibesensor.live.processor import SignalProcessor
 from vibesensor.recording.recorder import RunRecorder
 from vibesensor.updates.boot_check import not_working_reason
 from vibesensor.web.health_snapshot import build_system_health_snapshot
-from vibesensor.web.health_state import RuntimeHealthState
 
 
 def _clean_data_loss() -> dict:
@@ -263,6 +263,23 @@ class TestBuildSystemHealthSnapshotOk:
         # be flashed must not roll back a server update.
         assert result["status"] == "ok"
         assert result["degradation_reasons"] == []
+
+
+def test_quarantined_history_db_is_listed_without_changing_the_status() -> None:
+    """The boot check must not revert an update for a history the old version cannot use either."""
+    registry, run_recorder = _make_deps()
+    health_state = _ready_health_state()
+    health_state.history_db_quarantined = ["history.newer-schema-v16-20261129T120000Z"]
+
+    result = _snapshot(ProcessingLoopState(), health_state, registry, run_recorder)
+
+    assert result["history_db_quarantined"] == ["history.newer-schema-v16-20261129T120000Z"]
+    assert result["subsystems"]["database"] == {
+        "status": "degraded",
+        "reason_codes": ["history_db_quarantined"],
+    }
+    assert result["status"] == "ok"
+    assert not_working_reason(result) is None
 
 
 _HEALTH_MUTATIONS: dict[str, Callable[[RuntimeHealthState], None]] = {

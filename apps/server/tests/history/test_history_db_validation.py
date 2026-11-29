@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from typing import cast
 
 import pytest
@@ -120,11 +121,11 @@ def test_delete_refuses_a_run_that_is_still_recording(db: HistoryDB) -> None:
 def test_reopening_a_current_version_db_restores_missing_schema_objects(tmp_path) -> None:
     path = tmp_path / "history.db"
     HistoryDB(path).close()
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("DROP INDEX idx_runs_status")
 
     HistoryDB(path).close()
 
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
     assert "idx_runs_status" in names

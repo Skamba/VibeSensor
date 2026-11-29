@@ -8,10 +8,12 @@ and open the history again, as the next start does.
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
+import pytest
 from test_support.history_db_lifecycle import create_recording_run
 
 from vibesensor.history.history_db import INTERRUPTED_WITHOUT_DATA_ERROR, HistoryDB
@@ -148,3 +150,26 @@ def test_a_run_cut_off_after_its_raw_capture_was_finalized_keeps_that_manifest(
     assert run.raw_capture_manifest == finalized
     assert run.end_time_utc == datetime(2026, 1, 1, 0, 0, 2, tzinfo=UTC).isoformat()
     db.close()
+
+
+def _open_files_under(directory: Path) -> list[str]:
+    fd_dir = Path("/proc/self/fd")
+    targets = []
+    for fd in fd_dir.iterdir():
+        try:
+            targets.append(os.readlink(fd))
+        except OSError:
+            continue
+    return [target for target in targets if target.startswith(str(directory))]
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+def test_closing_the_db_closes_the_raw_files_of_a_run_still_recording(tmp_path: Path) -> None:
+    db = HistoryDB(tmp_path / "history.db")
+    create_recording_run(db, "run-open", started_at=_START)
+    db.append_raw_capture_chunk("run-open", _chunk(0))
+    assert _open_files_under(tmp_path / "raw-runs")
+
+    db.close()
+
+    assert _open_files_under(tmp_path / "raw-runs") == []

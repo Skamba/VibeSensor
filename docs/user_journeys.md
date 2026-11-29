@@ -152,7 +152,8 @@ report strings by their key in `apps/server/vibesensor/data/report_i18n.json`.
     `tools/hardware/make_qr_card.py` makes one for a custom `ap.ssid` /
     `ap.psk` ([hardware/README.md](../hardware/README.md)).
 - **Branches:**
-  - Port 80 is unavailable: use port 8000 (pi-gen README).
+  - Port 80 is unavailable: the server does not start and logs the bind error;
+    it never moves to another port (`docs/operational-runbooks.md`).
   - The operator sets `ap.psk` as the docs advise: sensors must be re-flashed
     from *Settings → Advanced → ESP Flash*, which writes the Pi's current `ap.ssid` /
     `ap.psk` into the sensor's NVS

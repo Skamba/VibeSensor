@@ -126,7 +126,7 @@ def _start(db_path: Path, monkeypatch: pytest.MonkeyPatch, *, free_bytes: int) -
         "disk_usage",
         lambda _path: usage._replace(free=free_bytes),
     )
-    config = SimpleNamespace(logging=SimpleNamespace(history_db_path=db_path))
+    config = SimpleNamespace(storage=SimpleNamespace(history_db_path=db_path))
     return composition.create_history_db(config, corruption_reporter=lambda _details: None)
 
 

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
 from test_support.runtime_lifecycle import (
     build_runtime as _make_runtime,
+)
+from test_support.runtime_lifecycle import (
+    fail_on_process_exit,
 )
 
 from vibesensor.app.lifecycle import LifecycleManager
@@ -41,11 +45,12 @@ async def _wait_until(predicate, *, timeout_s: float = 10.0) -> None:
         await asyncio.sleep(0.001)
 
 
-def _build_lifecycle(*, start_udp_receiver, **overrides):
+def _build_lifecycle(*, start_udp_receiver, exit_process=fail_on_process_exit, **overrides):
     runtime, _ = _make_runtime(**overrides)
     lifecycle = LifecycleManager(
         runtime=runtime,
         start_udp_receiver=start_udp_receiver,
+        exit_process=exit_process,
     )
     return runtime, lifecycle
 
@@ -200,6 +205,133 @@ async def test_start_clears_restartable_failure_after_successful_retry(
         assert runtime_state.health_state.background_task_failures == {}
     finally:
         await lifecycle.stop()
+
+
+def _parked_services() -> dict[str, object]:
+    """Lifecycle collaborators whose services all run until cancelled."""
+    control_plane = create_autospec(UDPControlPlane, instance=True)
+    control_plane.start = AsyncMock()
+    ws_broadcaster = create_autospec(LiveBroadcaster, instance=True)
+    ws_broadcaster.run = AsyncMock(side_effect=_park_forever)
+    run_recorder = create_autospec(RunRecorder, instance=True)
+    run_recorder.raw_capture = create_autospec(RunRawCaptureWriter, instance=True)
+    run_recorder.run = AsyncMock(side_effect=_park_forever)
+    gps_monitor = create_autospec(GPSSpeedMonitor, instance=True)
+    gps_monitor.run = AsyncMock(side_effect=_park_forever)
+    obd_runner = create_autospec(ObdService, instance=True)
+    obd_runner.run = AsyncMock(side_effect=_park_forever)
+    update_manager = create_autospec(UpdateManager, instance=True)
+    update_manager.startup_recover = AsyncMock()
+    update_manager.job_task = None
+    return {
+        "control_plane": control_plane,
+        "ws_broadcaster": ws_broadcaster,
+        "run_recorder": run_recorder,
+        "gps_monitor": gps_monitor,
+        "obd_runner": obd_runner,
+        "update_manager": update_manager,
+    }
+
+
+async def _no_udp(*args, **kwargs):
+    return None, None
+
+
+class _FailingConsumer:
+    async def process_queue(self) -> None:
+        raise KeyError("odd datagram")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("task_name", ["udp-data-consumer", "metrics-log"])
+async def test_critical_task_that_keeps_failing_ends_the_process(
+    monkeypatch: pytest.MonkeyPatch,
+    task_name: str,
+) -> None:
+    """Ingest and sample persistence are not left dead behind a running server."""
+    exits: list[str] = []
+    services = _parked_services()
+    start_udp_receiver = _no_udp
+    if task_name == "udp-data-consumer":
+
+        async def start_udp_receiver(*args, **kwargs):
+            return MagicMock(), _FailingConsumer()
+
+    else:
+        services["run_recorder"].run = AsyncMock(side_effect=ValueError("bad row"))
+    original_sleep = asyncio.sleep
+
+    async def _fast_sleep(delay: float) -> None:
+        await original_sleep(0)
+
+    monkeypatch.setattr("vibesensor.app.background_tasks.anyio.sleep", _fast_sleep)
+    _runtime_state, lifecycle = _build_lifecycle(
+        start_udp_receiver=start_udp_receiver,
+        exit_process=exits.append,
+        **services,
+    )
+
+    await lifecycle.start()
+    try:
+        await _wait_until(lambda: bool(exits))
+    finally:
+        await lifecycle.stop()
+
+    assert exits == [f"Critical task {task_name} keeps failing"]
+
+
+@pytest.mark.asyncio
+async def test_live_view_task_that_keeps_failing_is_retried_without_ending_the_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    exits: list[str] = []
+    services = _parked_services()
+    ws_runs = 0
+
+    async def _failing_ws(*args, **kwargs):
+        nonlocal ws_runs
+        ws_runs += 1
+        raise RuntimeError("ws boom")
+
+    services["ws_broadcaster"].run = _failing_ws
+    original_sleep = asyncio.sleep
+
+    async def _fast_sleep(delay: float) -> None:
+        await original_sleep(0)
+
+    monkeypatch.setattr("vibesensor.app.background_tasks.anyio.sleep", _fast_sleep)
+    _runtime_state, lifecycle = _build_lifecycle(
+        start_udp_receiver=_no_udp,
+        exit_process=exits.append,
+        **services,
+    )
+
+    await lifecycle.start()
+    try:
+        await _wait_until(lambda: ws_runs >= 10)
+    finally:
+        await lifecycle.stop()
+
+    assert exits == []
+
+
+def _watchdog_threads() -> list[threading.Thread]:
+    return [thread for thread in threading.enumerate() if thread.name == "liveness-watchdog"]
+
+
+@pytest.mark.asyncio
+async def test_liveness_watchdog_runs_from_ready_until_stop() -> None:
+    _runtime_state, lifecycle = _build_lifecycle(start_udp_receiver=_no_udp, **_parked_services())
+    assert _watchdog_threads() == []
+
+    await lifecycle.start()
+    try:
+        assert len(_watchdog_threads()) == 1
+        assert "loop-heartbeat" in lifecycle.tasks
+    finally:
+        await lifecycle.stop()
+
+    assert _watchdog_threads() == []
 
 
 @pytest.mark.asyncio

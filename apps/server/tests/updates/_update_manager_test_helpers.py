@@ -228,7 +228,8 @@ def publish_release(
     release.wheelhouse_sha256 = hashlib.sha256(wheelhouse.read_bytes()).hexdigest()
     sources = {release.asset_url: wheel, release.wheelhouse_url: wheelhouse}
 
-    def _download(name: str, url: str, dest_dir: Path) -> Path:
+    def _download(name: str, url: str, dest_dir: Path, *, stop: object = None) -> Path:
+        del stop
         dest = Path(dest_dir) / name
         shutil.copyfile(sources[url], dest)
         return dest

@@ -41,7 +41,7 @@ _MANIFEST_FILE_NAME = "manifest.json"
 _CHECKPOINT_FILE_NAME = "checkpoint.json"
 _DATA_SUFFIX = ".raw.i16le"
 _INDEX_SUFFIX = ".index.jsonl"
-_RAW_CAPTURE_DIR_NAME = "raw-runs"
+RAW_CAPTURE_DIR_NAME = "raw-runs"
 _DECLARED_SAMPLE_RATE_ALIGNMENT_TOLERANCE = 0.01
 
 
@@ -103,7 +103,7 @@ class HistoryRawCaptureStore:
 
     def __init__(self, *, data_dir: Path) -> None:
         self._data_dir = data_dir
-        self._base_dir = data_dir / _RAW_CAPTURE_DIR_NAME
+        self._base_dir = data_dir / RAW_CAPTURE_DIR_NAME
         self._lock = RLock()
         self._open_runs: dict[str, dict[str, _OpenSensorStream]] = {}
 
@@ -305,7 +305,7 @@ class HistoryRawCaptureStore:
                 total_losses = total_losses.merged(losses)
         manifest = RawCaptureManifest(
             run_id=run_id,
-            relative_dir=str(Path(_RAW_CAPTURE_DIR_NAME) / run_id),
+            relative_dir=str(Path(RAW_CAPTURE_DIR_NAME) / run_id),
             sensors=tuple(sensor_manifests),
             total_samples=total_samples,
             total_bytes=total_bytes,
@@ -351,6 +351,19 @@ class HistoryRawCaptureStore:
                 stream.data_handle.close()
                 stream.index_handle.close()
         shutil.rmtree(self.run_dir(run_id), ignore_errors=True)
+
+    def close(self) -> None:
+        """Close the files of runs still recording; their data stays on disk.
+
+        Writes are unbuffered, so nothing is lost: a run left open here is
+        recovered at the next start like one cut off by a power loss.
+        """
+        with self._lock:
+            open_runs, self._open_runs = self._open_runs, {}
+        for streams in open_runs.values():
+            for stream in streams.values():
+                stream.data_handle.close()
+                stream.index_handle.close()
 
     def has_run_artifacts(self, run_id: str) -> bool:
         return self.run_dir(run_id).exists()

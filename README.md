@@ -133,7 +133,7 @@ Open http://localhost:8000.
 
 Backend logs use stdlib `logging` formatters (`vibesensor/common/structured_logging.py`):
 `docker compose logs` shows human-readable lines with `key=value` fields, and the
-optional `logging.app_log_path` file captures the same events as JSON for
+optional `storage.app_log_path` file captures the same events as JSON for
 request/run correlation.
 
 If you want source-mounted hot-reload instead of a production-style container
@@ -346,7 +346,7 @@ scenarios live in `apps/server/tests/test_support/`.
   check AP channel
 - **Need backend log correlation** — use `docker compose logs` for live
   structured console output, or match the `X-Request-ID` response header
-  against the JSON file log configured by `logging.app_log_path`
+  against the JSON file log configured by `storage.app_log_path`
 - **Hotspot has no DHCP leases** — `sudo systemctl restart vibesensor-hotspot.service`
 - **Need config details** — check [apps/server/README.md](apps/server/README.md)
   and [firmware/esp/README.md](firmware/esp/README.md) for AP/firmware settings

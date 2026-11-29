@@ -14,6 +14,8 @@ class RuntimeHealthState:
     startup_warnings: list[str] = field(default_factory=list)
     db_corruption_detected: bool = False
     db_corruption_details: str | None = None
+    history_db_quarantined: list[str] = field(default_factory=list)
+    """Entries under ``history-db-backups/``: databases this or an earlier start set aside."""
 
     def set_phase(self, phase: str) -> None:
         self.startup_phase = phase

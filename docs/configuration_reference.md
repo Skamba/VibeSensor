@@ -72,7 +72,7 @@ keys are ignored with a warning.
 | Key | Default | Notes |
 |-----|---------|-------|
 | `server.host` | `0.0.0.0` | Bind host for the FastAPI server. |
-| `server.port` | `80` | TCP port for HTTP/UI traffic. Must stay within `1`-`65535`. Dev configs typically override this to `8000`. |
+| `server.port` | `80` | TCP port for HTTP/UI traffic. Must stay within `1`-`65535`. Dev configs typically override this to `8000`. There is no fallback port: if the server cannot bind this port it exits with the bind error. |
 
 ### Local mutation safety
 
@@ -93,12 +93,19 @@ still set `ap.psk` and restrict who can join the local appliance network.
 | `udp.control_host` | `0.0.0.0` | Bind host for control/ACK traffic. |
 | `udp.control_port` | `9001` | UDP port for control traffic. Must stay within `1`-`65535`. |
 
-## `logging`
+## `storage`
+
+Where the server writes its files. Releases before this one called the section
+`logging`. A config that has only a `logging` section is rejected at start-up
+(ignoring it would open a new, empty history DB at the default path); one that
+has both reads `storage` and ignores `logging` with a warning, so a single file
+works for an older release and this one (see "Renamed `logging` config section"
+in `docs/operational-runbooks.md`).
 
 | Key | Default | Notes |
 |-----|---------|-------|
-| `logging.history_db_path` | `data/history.db` | Persisted history/settings database path. Pi deployments override this to `/var/lib/vibesensor/history.db`. |
-| `logging.app_log_path` | `app.log` | Structured JSON application-log output path. A relative path resolves against the data directory (the folder of `logging.history_db_path`), so the Pi writes `/var/lib/vibesensor/app.log`, never into the read-only `/etc/vibesensor`. Set to `null` if file logging is not wanted. |
+| `storage.history_db_path` | `data/history.db` | Persisted history/settings database path. Pi deployments override this to `/var/lib/vibesensor/history.db`. |
+| `storage.app_log_path` | `app.log` | Structured JSON application-log output path. A relative path resolves against the data directory (the folder of `storage.history_db_path`), so the Pi writes `/var/lib/vibesensor/app.log`, never into the read-only `/etc/vibesensor`. Set to `null` if file logging is not wanted. |
 
 Runs are kept however old; only when the data disk has less than 1 GiB free
 does startup delete the oldest finished runs (see `docs/history_db_schema.md`).

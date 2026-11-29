@@ -10,7 +10,12 @@ from pathlib import Path
 import pytest
 from test_support.venv_slots import add_slot, make_legacy_venv, make_venv
 
-from vibesensor.updates.boot_check import PENDING_FILE, REVERTED_FILE, SERVER_APP
+from vibesensor.updates.boot_check import (
+    HEALTH_DEADLINE_S,
+    PENDING_FILE,
+    REVERTED_FILE,
+    SERVER_APP,
+)
 from vibesensor.updates.venv_slots import RevertedBoot, VenvSlots, main
 
 
@@ -120,7 +125,7 @@ def test_activate_arms_the_boot_check_then_switches(tmp_path: Path) -> None:
         "previous": "1.0",
         "health_url": "http://127.0.0.1:80/api/health",
         "starts": 0,
-        "deadline_s": 60.0,
+        "deadline_s": HEALTH_DEADLINE_S,
     }
     pending = slots.pending_boot()
     assert pending is not None and pending.candidate == "2.0"

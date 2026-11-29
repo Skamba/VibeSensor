@@ -5,11 +5,16 @@ from __future__ import annotations
 import contextlib
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 from vibesensor.updates.http_client import stream_http_response
 
-__all__ = ["download_release_asset"]
+__all__ = ["DownloadStoppedError", "download_release_asset"]
+
+
+class DownloadStoppedError(Exception):
+    """The caller asked a running download to stop (its update was cancelled)."""
 
 
 def download_release_asset(
@@ -22,8 +27,14 @@ def download_release_asset(
     chunk_size: int,
     size_limit_message: str,
     temp_suffix: str = ".dl_tmp",
+    stop: threading.Event | None = None,
 ) -> None:
-    """Stream a GitHub release asset to *dest* with temp-file cleanup and a size bound."""
+    """Stream a GitHub release asset to *dest* with temp-file cleanup and a size bound.
+
+    *stop* is checked before each chunk: once it is set the download ends with
+    :class:`DownloadStoppedError` within one chunk or one read timeout
+    (*timeout_s*), and the partial file is removed.
+    """
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     with stream_http_response(
@@ -41,6 +52,8 @@ def download_release_asset(
             with os.fdopen(tmp_fd, "wb") as tmp_f:
                 fdopen_ok = True
                 for chunk in resp.iter_bytes(chunk_size=chunk_size):
+                    if stop is not None and stop.is_set():
+                        raise DownloadStoppedError(f"download of {dest.name} stopped")
                     total += len(chunk)
                     if total > max_bytes:
                         raise ValueError(size_limit_message)

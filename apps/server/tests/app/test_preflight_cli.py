@@ -80,7 +80,7 @@ def test_preflight_cli_reports_unwritable_history_db_path(
     config_path.write_text(
         "\n".join(
             (
-                "logging:",
+                "storage:",
                 "  history_db_path: blocked/history.db",
             )
         ),
@@ -103,7 +103,7 @@ def test_preflight_cli_reports_unwritable_history_db_path(
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "logging.history_db_path is not writable" in captured.err
+    assert "storage.history_db_path is not writable" in captured.err
     assert str(blocked_dir) in captured.err
 
 

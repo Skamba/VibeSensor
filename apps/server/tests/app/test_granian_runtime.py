@@ -14,7 +14,7 @@ from granian.log import LogLevels
 def _loaded_config(*, host: str, port: int) -> SimpleNamespace:
     return SimpleNamespace(
         server=SimpleNamespace(host=host, port=port),
-        logging=SimpleNamespace(app_log_path=None),
+        storage=SimpleNamespace(app_log_path=None),
     )
 
 

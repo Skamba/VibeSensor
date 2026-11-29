@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shutil
 import tarfile
 import tempfile
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -138,13 +140,22 @@ class ServerReleaseStager:
                 phase=_DOWNLOADING,
                 detail=name,
             )
-        try:
-            path = await asyncio.to_thread(
-                self._release_fetcher.download_asset,
-                name,
-                url,
-                staging_dir,
+        stop = threading.Event()
+        download = asyncio.ensure_future(
+            asyncio.to_thread(
+                self._release_fetcher.download_asset, name, url, staging_dir, stop=stop
             )
+        )
+        try:
+            path = await asyncio.shield(download)
+        except asyncio.CancelledError:
+            # A thread cannot be cancelled: tell it to stop and wait until it has, so
+            # the staging directory is not removed while it still writes into it and
+            # no download outlives its update.
+            stop.set()
+            with contextlib.suppress(Exception):
+                await download
+            raise
         except (OSError, ValueError) as exc:
             raise UpdateReleaseError(
                 f"Failed to download {name}: {exc}",

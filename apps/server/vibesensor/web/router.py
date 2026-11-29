@@ -23,6 +23,7 @@ from vibesensor.web.websocket import create_websocket_routes
 
 if TYPE_CHECKING:
     from vibesensor.clock.browser_clock import BrowserClockCorrector
+    from vibesensor.health.state import RuntimeHealthState
     from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
     from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.ingest.udp_control_tx import UDPControlPlane
@@ -40,7 +41,6 @@ if TYPE_CHECKING:
     from vibesensor.speed.source_coordinator import SpeedSourceService
     from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
     from vibesensor.updates.manager import UpdateManager
-    from vibesensor.web.health_state import RuntimeHealthState
     from vibesensor.web.history_services import (
         ProjectedHistoryExportService,
         ProjectedHistoryRunService,

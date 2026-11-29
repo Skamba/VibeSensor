@@ -380,10 +380,17 @@ def make_logger(tmp_path: Path):
     Any dependency not supplied gets a sensible fake default.
     """
 
-    def _factory(**kwargs: Any) -> RunRecorder:
-        return _make_logger(tmp_path, **kwargs)
+    created: list[RunRecorder] = []
 
-    return _factory
+    def _factory(**kwargs: Any) -> RunRecorder:
+        recorder = _make_logger(tmp_path, **kwargs)
+        created.append(recorder)
+        return recorder
+
+    yield _factory
+    # End the post-analysis worker before the test's databases are closed under it.
+    for recorder in created:
+        recorder.post_analysis.shutdown(timeout_s=5.0)
 
 
 # ---------------------------------------------------------------------------

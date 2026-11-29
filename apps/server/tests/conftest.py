@@ -14,6 +14,8 @@ from collections.abc import Iterator
 import pytest
 from test_support.web_state import FakeState
 
+from vibesensor.history.history_db import HistoryDB
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
@@ -57,6 +59,30 @@ def _isolate_git_environment() -> Iterator[None]:
         for name in [key for key in os.environ if key.startswith("GIT_")]:
             mp.delenv(name)
         yield
+
+
+@pytest.fixture(autouse=True)
+def _close_history_dbs() -> Iterator[None]:
+    """Close every ``HistoryDB`` a test opened, when the test ends.
+
+    Many tests open a database on ``tmp_path`` and drop it; one held in a reference
+    cycle stayed open until a later garbage collection, whose ``ResourceWarning``
+    landed on an unrelated test. ``filterwarnings`` makes such a warning an error.
+    """
+    opened: list[HistoryDB] = []
+    original_init = HistoryDB.__init__
+
+    def _tracking_init(self: HistoryDB, *args: object, **kwargs: object) -> None:
+        original_init(self, *args, **kwargs)  # type: ignore[arg-type]
+        opened.append(self)
+
+    # Its own MonkeyPatch, not the ``monkeypatch`` fixture: a test's patches are
+    # then undone before the test's other fixtures are torn down, as usual.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(HistoryDB, "__init__", _tracking_init)
+        yield
+    for db in opened:
+        db.close()
 
 
 # ---------------------------------------------------------------------------

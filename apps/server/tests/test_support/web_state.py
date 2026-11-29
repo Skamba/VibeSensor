@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, create_autospec
 
 from test_support.power import sensorless_power_monitor
 from vibesensor.clock.browser_clock import BrowserClockCorrector
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.exports import HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
@@ -31,7 +32,6 @@ from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.firmware.esp_flash_types import EspFlashStatus
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import UpdateJobStatus, UsbInternetStatus
-from vibesensor.web.health_state import RuntimeHealthState
 from vibesensor.web.history_services import (
     ProjectedHistoryExportService,
     ProjectedHistoryRunService,

@@ -34,7 +34,7 @@ concrete classes, and wire services with plain constructor calls in
 
 `apps/server/pyproject.toml` (`[tool.importlinter]`) enforces one layer order,
 top to bottom: `cli`/`simulator` > `app` > `web` > `analysis` > `report` >
-`history` > `summary` > `recording` > `live` > `ingest`/`dsp` > `power`/
+`history` > `summary` > `health` > `recording` > `live` > `ingest`/`dsp` > `power`/
 `settings`/`updates`/`hotspot` > `clock`/`speed` > `domain`/`common`. A
 package imports only packages below it, so no package import cycle can return;
 the contract's `ignore_imports` names the one known exception (recording
@@ -351,7 +351,7 @@ image-build path and artifact validation.
 
 ## Observability
 
-When `logging.app_log_path` is configured, the backend writes structured JSON
+When `storage.app_log_path` is configured, the backend writes structured JSON
 application logs instead of plain text. Each HTTP response now echoes an
 `X-Request-ID` header, and matching request-scoped log entries carry the same
 `request_id` field so operators can correlate a client-visible failure with the

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from vibesensor.common.exceptions import UpdateCleanupError, UpdateError
+from vibesensor.common.structured_logging import log_extra
 from vibesensor.updates.job import UpdateJob
 from vibesensor.updates.models import (
     UpdateJobStatus,
@@ -15,6 +17,8 @@ from vibesensor.updates.models import (
 )
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.usb_status import UsbInternetStatusService
+
+LOGGER = logging.getLogger(__name__)
 
 
 class UpdateManager:
@@ -110,6 +114,18 @@ class UpdateManager:
             else:
                 self._status.fail_cancelled()
             raise
+        except Exception as exc:
+            # A bug or an error type the flow does not expect: the job still ends
+            # as failed with an issue and a traceback in the journal, and the
+            # task's exception is consumed here instead of waiting for the next job.
+            LOGGER.exception(
+                "update: unexpected error",
+                extra=log_extra(
+                    event="update_unexpected_error",
+                    update_phase=self._status.status.phase.value,
+                ),
+            )
+            self._status.fail_unexpected(exc)
         finally:
             self._status.clear_secrets()
             self._status.finish_cleanup()
@@ -124,4 +140,13 @@ async def _await_cancelled_workflow_cleanup(
         return exc
     except asyncio.CancelledError:
         return None
+    except Exception as exc:
+        LOGGER.exception(
+            "update: unexpected error while cleaning up a cancelled update",
+            extra=log_extra(event="update_unexpected_cleanup_error", update_phase="cleanup"),
+        )
+        return UpdateCleanupError(
+            f"Cleanup failed after cancellation: {type(exc).__name__}: {exc}",
+            phase="cleanup",
+        )
     return None

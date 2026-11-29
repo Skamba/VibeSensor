@@ -2,23 +2,27 @@
 
 This file is the human-facing operational guide for common VibeSensor incidents and release checks. Developer quick commands live in [.github/copilot-instructions.md](../.github/copilot-instructions.md).
 
-Prebuilt Pi access defaults (hotspot address, HTTP fallback, SSH defaults, and remote-simulator examples) live in [infra/pi-image/pi-gen/README.md](../infra/pi-image/pi-gen/README.md).
+Prebuilt Pi access defaults (hotspot address, HTTP port, SSH defaults, and remote-simulator examples) live in [infra/pi-image/pi-gen/README.md](../infra/pi-image/pi-gen/README.md).
 
 ## Quick health checks
 
-Local or Docker-backed stack:
+Local or Docker-backed stack (`config.dev.yaml` and `config.docker.yaml` use port `8000`):
 
 ```bash
 docker compose ps
-curl -sf http://127.0.0.1/api/health || curl -sf http://127.0.0.1:8000/api/health
+curl -sf http://127.0.0.1:8000/api/health
 ```
 
-Pi hotspot path:
+Pi hotspot path (port `80`):
 
 ```bash
-curl -sf http://10.4.0.1/api/health || curl -sf http://10.4.0.1:8000/api/health
-curl -sf http://10.4.0.1/api/sensors || curl -sf http://10.4.0.1:8000/api/sensors
+curl -sf http://10.4.0.1/api/health
+curl -sf http://10.4.0.1/api/sensors
 ```
+
+The server listens only on `server.port`. If it cannot bind that port, it
+exits with the bind error in the journal (`journalctl -u vibesensor`) and
+systemd retries; it never moves to another port.
 
 When interpreting `/api/health`, check `startup_state`, `startup_phase`, and
 `background_task_failures` before chasing downstream symptoms. A healthy boot
@@ -79,7 +83,7 @@ URL, proxy host, and request `Host` header before changing server config.
 
 The console (`docker compose logs`, `journalctl -u vibesensor.service`) shows one
 line per event: `<UTC timestamp> [level] message [logger] key=value ...`. When
-`logging.app_log_path` is set (on the Pi: `/var/lib/vibesensor/app.log`), the same events are written as one JSON object per
+`storage.app_log_path` is set (on the Pi: `/var/lib/vibesensor/app.log`), the same events are written as one JSON object per
 line with `timestamp`, `level`, `logger`, `message`, `event`, `request_id` (for
 request-scoped events), `exception` (when present), and the event's extra fields.
 
@@ -227,6 +231,37 @@ sudo systemctl restart vibesensor-hotspot.service
 sudo systemctl restart vibesensor.service
 ```
 
+## The server restarted by itself
+
+The server ends its own process, with exit status 1, in two cases. systemd
+(`Restart=on-failure`, 2 s later) then starts a fresh one. A recording in
+progress is cut off and recovered at that start, like after a power cut.
+
+- **A critical task keeps failing.** Sensor ingest (`udp-data-consumer`), the
+  processing loop (`processing-loop`) and sample persistence (`metrics-log`)
+  are restarted in place after any error, with a growing delay. After three
+  restarts in a row the journal logs `Critical task <name> keeps failing;
+  exiting so the service manager restarts the server.` The tracebacks of the
+  failures are the `Managed task <name> failed; restarting in ...` lines above
+  it. The other tasks (live view, GPS, OBD, clock and power watchers) are
+  retried every 60 s and never end the process; while one waits for its
+  restart it is listed in `background_task_failures`.
+- **The server hung.** A watchdog thread checks every 5 s that the event loop
+  and the processing loop still advance. When one stands still for 120 s the
+  journal logs `Liveness watchdog: the event loop made no progress for 120 s`
+  (or `the processing loop`), preceded by the stack of every thread, which
+  shows where it was stuck.
+
+```bash
+sudo journalctl -u vibesensor.service --no-pager | grep -E "keeps failing|Liveness watchdog"
+systemctl show vibesensor.service -p NRestarts
+```
+
+A server that restarts in a loop right after an update is reverted by the boot
+check on its third start ("Update and revert checks" below). The watchdog does
+not see a process that is stopped as a whole or a Pi that hangs; the Pi's
+hardware watchdog covers that.
+
 ## Diagnose GPS timeout or missing speed
 
 1. Confirm whether GPS is even enabled in the active config (`gps.gps_enabled`).
@@ -337,13 +372,42 @@ sudo journalctl -u vibesensor.service -n 200 --no-pager
 
 4. Review the live console output first with `journalctl` above. If file
    logging is enabled, inspect the matching structured JSON app log configured
-   by `logging.app_log_path`, especially `post_analysis_step` and
+   by `storage.app_log_path`, especially `post_analysis_step` and
    `post_analysis_failed` events around the same time.
 5. Before any manual DB recovery, copy `/var/lib/vibesensor/history.db` off the
    device (or snapshot the card) so the original evidence is preserved.
 6. If the device lost power and now reports repeated write failures, treat that
    as storage integrity or free-space triage first, then rerun the health checks
    before attempting new recordings.
+
+### The history is empty and `history_db_quarantined` lists an entry
+
+The server could not open `history.db` at a start (the file was damaged, or
+written by a version with another schema), moved it aside and started with an
+empty history, so that the UI stays reachable. The journal has two `CRITICAL`
+lines from `vibesensor.history.db_quarantine` naming the reason and the
+directory. Each entry of `/var/lib/vibesensor/history-db-backups/` is one such
+database with the raw captures of its runs; only the newest two are kept.
+`/api/health` lists them and reports the `database` subsystem as `degraded`
+until the directory is empty. `status` stays as it was.
+
+- Reason `unreadable`: the file is not a usable SQLite database. Copy the
+  entry off the device if the runs matter; `sqlite3 history.db ".recover"` on
+  another machine may save part of it.
+- Reason `newer-schema-vN` / `unsupported-schema-vN`: the database belongs to
+  another release. To get it back, install that release (or revert to it),
+  then put the files back:
+
+```bash
+sudo systemctl stop vibesensor.service
+cd /var/lib/vibesensor
+sudo mkdir -p set-aside && sudo mv history.db* raw-runs set-aside/ 2>/dev/null
+sudo mv history-db-backups/<entry>/* .
+sudo rmdir history-db-backups/<entry>
+sudo systemctl start vibesensor.service
+```
+
+- To acknowledge and discard: `sudo rm -r /var/lib/vibesensor/history-db-backups`.
 
 ## Update and revert checks
 
@@ -371,7 +435,9 @@ sudo journalctl -u vibesensor.service -n 200 --no-pager
    longer need a reflash.
 5. After the restart, the boot check (the new slot's `bin/vibesensor-server`
    launcher) reverts automatically to the previous slot when the new version exits
-   twice before becoming healthy, or does not work within 60 s. "Works" means
+   twice before becoming healthy, or does not work within 150 s (more for a
+   large history DB: 1 s per 10 MiB, for its startup check; the update log names
+   the deadline). "Works" means
    `/api/health` answers with `startup_state: ready`, no `startup_error`, no failed
    startup tasks, no database corruption, and `processing_state: ok`. The overall
    `status` does not count: `warn` or `degraded` from sensors or the device
@@ -425,6 +491,30 @@ sudo journalctl -u vibesensor.service -n 200 --no-pager
    through a pipe. NetworkManager stores the PSK in the root-only profile, so
    the watchdog's later `nmcli connection up` needs no password.
 9. If emergency patching was used to restore service, follow up with the repo fix, validation, and a successful updater rerun so the device returns to wheel-managed state.
+
+### Renamed `logging` config section
+
+The config section that holds `history_db_path` and `app_log_path` is called
+`storage`; older releases called it `logging`. Updates never rewrite
+`/etc/vibesensor/config.yaml`, and this release refuses a config that has only
+a `logging` section. The update's smoke test loads the device's own config, so
+such an update fails before it switches, with "config section 'logging' is now
+called 'storage'" in its issue detail. Before updating a device installed from
+an older image or `install_pi.sh`, add a `storage` section with the same keys
+and keep the `logging` one, so the running release and a revert still find the
+DB:
+
+```yaml
+logging:
+  history_db_path: /var/lib/vibesensor/history.db
+storage:
+  history_db_path: /var/lib/vibesensor/history.db
+```
+
+Check it with the new release's `vibesensor-config-preflight` (or simply start
+the update). Once the device runs a release that reads `storage` and you do not
+expect to revert, drop the `logging` section; until then each release ignores
+the other's section with a warning.
 
 ## Root runs only root-owned code
 

@@ -21,6 +21,7 @@ from test_support.udp_transports import DiscardTransport
 
 from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.tire_spec import TireSpec
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_packing import pack_data, pack_hello
@@ -34,7 +35,6 @@ from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.view_model import QualityCheck, ReportView, build_report_view
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.web.health_snapshot import build_system_health_snapshot
-from vibesensor.web.health_state import RuntimeHealthState
 
 _FRAME_N = 256
 _SAMPLE_RATE_HZ = 800

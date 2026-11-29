@@ -59,6 +59,7 @@ function makeHealthPayload() {
     startup_warnings: [],
     background_task_failures: {},
     db_corruption_detected: false,
+    history_db_quarantined: [],
     processing_state: "idle",
     processing_failures: 0,
     processing_failure_categories: {},

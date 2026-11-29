@@ -45,7 +45,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     configure_logging(None)
     config = load_config(config_path)
     bootstrap_settings = load_bootstrap_env_settings()
-    configure_logging(config.logging.app_log_path)
+    configure_logging(config.storage.app_log_path)
     runtime = build_runtime(config)
     lifecycle = LifecycleManager(
         runtime=runtime.lifecycle,

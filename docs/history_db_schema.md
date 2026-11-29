@@ -26,8 +26,11 @@ default `data/history.db` next to the config file, and
   the `settings_snapshot` table to `settings/settings_store.py` (`SettingsSnapshotStore`),
   which reads and writes it through this database's connections and locks.
   Async callers (route handlers, history use cases) offload calls with `asyncio.to_thread`.
-- `db_schema.py`: schema DDL, `SCHEMA_VERSION`, open-time schema enforcement, quick check, and
-  incompatible-schema backup/run-summary export.
+- `db_schema.py`: schema DDL, `SCHEMA_VERSION`, open-time schema enforcement (any other
+  version raises `IncompatibleHistoryDatabaseError`) and quick check.
+- `db_quarantine.py`: `open_history_db`, the way the server opens the database. A file this
+  version cannot open is moved to `history-db-backups/` and an empty database takes its place
+  ("A database this version cannot open" below).
 - `db_projection.py`: row-to-record projection for history list/detail reads.
 - `sample_store.py`: row-serialization helpers for `samples_v2`. Reads decode a batch of rows
   a column at a time (msgspec decodes each row's `top_peaks` JSON straight into `StrengthPeak`);
@@ -168,20 +171,48 @@ Schema versioning uses SQLite's `PRAGMA user_version`. The current schema is the
 only supported runtime schema. On startup `HistoryDB` checks
 the stored integer version:
 
-| Stored version | Action |
+| Stored version | `HistoryDB` |
 |----------------|--------|
-| `0` on a fresh DB with no user tables | Create all tables, stamp `user_version = 15` |
-| `0` with a legacy `schema_meta` table present | Back up the DB, attempt a best-effort run-summary export, then raise `RuntimeError` without requiring destructive deletion |
-| `0` with unexpected user tables | Back up the DB, attempt a best-effort run-summary export, then raise `RuntimeError` |
+| `0` on a fresh DB with no user tables | Creates all tables, stamps `user_version = 15` |
+| `0` with a legacy `schema_meta` table present | Raises `IncompatibleHistoryDatabaseError` (`legacy-schema-meta`) |
+| `0` with unexpected user tables | Raises `IncompatibleHistoryDatabaseError` (`unexpected-user-tables`) |
 | `15` | No action needed beyond ensuring current tables/indexes exist |
-| Any older value, including `11`-`14` | Back up the DB, attempt a best-effort run-summary export, then raise `RuntimeError` |
-| Newer than `15` | Back up the DB, attempt a best-effort run-summary export, then raise `RuntimeError` (downgrade not supported) |
+| Any older value, including `11`-`14` | Raises `IncompatibleHistoryDatabaseError` (`unsupported-schema`) |
+| Newer than `15` | Raises `IncompatibleHistoryDatabaseError` (`newer-schema`; downgrade not supported) |
 
-There are no in-place migrations from older history DB versions. Before
-rejecting a populated non-current database, `HistoryDB` writes a backup copy under
-`history-db-backups/` next to the live database and, when a readable `runs` table
-exists, exports a best-effort JSONL summary of stored runs. The server then
-raises a clear error; reset or reinstall to create a fresh current-schema DB.
+There are no in-place migrations from older history DB versions, and `HistoryDB`
+itself never changes a file it rejects.
+
+### A database this version cannot open
+
+The server opens the database through `open_history_db`
+(`history/db_quarantine.py`). When the file is rejected as above, is not a
+SQLite database at all, or is malformed beyond opening (`SQLITE_NOTADB`,
+`SQLITE_CORRUPT`; a power cut on a worn SD card can do this), the server would
+otherwise fail every start and be restarted by systemd forever. Instead it:
+
+1. moves `history.db`, its `-wal`/`-shm` files and the `raw-runs/` directory
+   into a new directory `history-db-backups/<stem>.<reason>-<UTC time>/` next
+   to the database. `<reason>` is `unreadable` or the code above with the
+   stored version, e.g. `newer-schema-v16`. A move costs no disk space;
+2. keeps only the newest two entries of `history-db-backups/` and deletes
+   older ones, so repeating this can never fill the disk;
+3. creates an empty current-schema database and starts. Runs, car and sensor
+   settings start empty;
+4. logs both steps at `CRITICAL`, lists the entries of `history-db-backups/` in
+   `/api/health` as `history_db_quarantined`, and marks the `database`
+   subsystem `degraded` (`history_db_quarantined`) for as long as an entry
+   exists. The overall `status` is not affected: the updater's boot check
+   must not revert an update over a history the previous version cannot use
+   either.
+
+Other failures (no permission, a full or read-only disk, a locked file) are
+not a reason to set the database aside: they are raised and the start fails.
+A database that opens but fails `PRAGMA quick_check` is not moved either; it
+stays readable with writes disabled (`db_corruption_detected`).
+
+To restore a quarantined database see "Diagnose storage or history DB write
+problems" in [operational-runbooks.md](operational-runbooks.md).
 
 ## Performance settings
 
@@ -233,20 +264,6 @@ The 1 GiB floor leaves room for an update's 600 MB download and many drives (a
 Run deletion removes sample rows through the `ON DELETE CASCADE` foreign key on
 `samples_v2`, plus the raw-capture sidecar directory.
 
-## Retired whole-run data
-
-Older versions also ran a dense "whole-run" post-analysis and stored its
-sidecars under `whole-run-artifacts/<run_id>/` plus a
-`runs.whole_run_artifact_manifest_json` column. That pipeline was removed
-without a schema-version bump so existing v15 databases keep opening:
-
-- the column is no longer in the DDL; databases created before the removal
-  keep it as an unused nullable column that nothing reads or writes
-- `HistoryDB` deletes any leftover `whole-run-artifacts/` directory when it opens
-- analyses stored before then carry an older `_schema_version` and are
-  re-analysed on startup (see below), so retired `whole_run_*` fields never
-  reach readers
-
 ## Outdated stored analyses
 
 `runs.analysis_json` carries `_schema_version`
@@ -260,3 +277,6 @@ version differs back to `analyzing` with its analysis cleared, and the startup
 re-queue of `analyzing` runs re-analyses them from their stored samples (and raw
 capture, when still present). Readers treat an analysis with any other version
 as unsupported.
+
+A database created by an older version may still have an unused nullable
+`runs.whole_run_artifact_manifest_json` column. Nothing reads or writes it.

@@ -214,6 +214,7 @@ const healthStatusPayloadSchema = v.looseObject({
   db_max_write_duration_s: finiteNumberSchema,
   degradation_reasons: v.array(v.string()),
   frame_size_mismatch_count: integerSchema,
+  history_db_quarantined: v.array(v.string()),
   ingest: healthIngestSchema,
   intake_stats: healthIntakeStatsSchema,
   max_tick_duration_s: finiteNumberSchema,

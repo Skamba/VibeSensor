@@ -13,6 +13,7 @@ import numpy as np
 from test_support.power import sensorless_power_monitor
 from vibesensor.app.lifecycle import LifecycleManager, LifecycleRuntime
 from vibesensor.clock.run_times import RunTimeCorrector
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
@@ -26,7 +27,6 @@ from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.speed.obd.service import ObdService
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.manager import UpdateManager
-from vibesensor.web.health_state import RuntimeHealthState
 
 
 @dataclass(slots=True)
@@ -80,7 +80,7 @@ class StubUDPConfig:
 
 
 @dataclass(slots=True)
-class StubLoggingConfig:
+class StubStorageConfig:
     shutdown_analysis_timeout_s: float = 5.0
     history_db_path: str = ":memory:"
 
@@ -95,14 +95,14 @@ class StubGpsConfig:
 class StubConfig:
     processing: StubProcessingConfig
     udp: StubUDPConfig | None = None
-    logging: StubLoggingConfig | None = None
+    storage: StubStorageConfig | None = None
     gps: StubGpsConfig | None = None
 
     def __post_init__(self) -> None:
         if self.udp is None:
             self.udp = StubUDPConfig()
-        if self.logging is None:
-            self.logging = StubLoggingConfig()
+        if self.storage is None:
+            self.storage = StubStorageConfig()
         if self.gps is None:
             self.gps = StubGpsConfig()
 
@@ -207,6 +207,11 @@ def build_registry_with_hello(
     return registry, hello.sensor_id
 
 
+def fail_on_process_exit(reason: str) -> None:
+    """``exit_process`` for lifecycle tests: the real one would end the pytest process."""
+    raise AssertionError(f"the server would have ended its process: {reason}")
+
+
 def build_runtime(**overrides: Any):
     config = overrides.pop("config", StubConfig(processing=StubProcessingConfig()))
     registry = overrides.pop("registry", StubRegistry())
@@ -234,10 +239,10 @@ def build_runtime(**overrides: Any):
     health_state = RuntimeHealthState()
     lifecycle_runtime = LifecycleRuntime(
         health_state=health_state,
-        history_db_path=config.logging.history_db_path,
+        history_db_path=config.storage.history_db_path,
         udp_data_host=config.udp.data_host,
         udp_data_port=config.udp.data_port,
-        shutdown_analysis_timeout_s=config.logging.shutdown_analysis_timeout_s,
+        shutdown_analysis_timeout_s=config.storage.shutdown_analysis_timeout_s,
         registry=registry,
         processor=processor,
         ingest_diagnostics=ingest_diagnostics,
@@ -264,7 +269,11 @@ def build_runtime(**overrides: Any):
         run_times=run_times,
         power_monitor=overrides.pop("power_monitor", sensorless_power_monitor()),
     )
-    lifecycle = LifecycleManager(runtime=lifecycle_runtime, start_udp_receiver=AsyncMock())
+    lifecycle = LifecycleManager(
+        runtime=lifecycle_runtime,
+        start_udp_receiver=AsyncMock(),
+        exit_process=fail_on_process_exit,
+    )
     for name, value in overrides.items():
         setattr(lifecycle_runtime, name, value)
     return lifecycle_runtime, lifecycle
