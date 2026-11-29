@@ -18,6 +18,9 @@ board-specific assumptions earlier.
   the sensor FIFO on a dithered poll interval, stamps every sample on the ESP
   clock and resamples onto an exact 800 Hz grid (see "Sample timing" below)
 - FIFO overflows are counted, with the samples they lost, and start a new frame
+- The task watchdog (15 s) covers both the loop task and the sampling task: a
+  sensor that stops sampling resets itself instead of staying connected
+  without data (see `HARDENING.md`)
 - Bounded sample handoff queue decouples sensor acquisition from Wi-Fi, ACK, LED,
   and status/reporting work in the main loop
 - No synthetic vibration injection in production builds

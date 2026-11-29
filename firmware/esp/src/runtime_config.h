@@ -139,6 +139,14 @@ constexpr int kSamplingTaskCore = VIBESENSOR_SAMPLING_TASK_CORE;
 constexpr uint32_t kSamplingPollIntervalUs =
     static_cast<uint32_t>(VIBESENSOR_SAMPLING_POLL_INTERVAL_US);
 constexpr uint32_t kSamplingPollJitterUs = static_cast<uint32_t>(VIBESENSOR_SAMPLING_POLL_JITTER_US);
+// The sampling task waits at most this long for its poll timer before it polls
+// anyway and re-arms the timer (see run_sampling_poll in runtime_sampling.cpp).
+constexpr uint32_t kSamplingPollWaitTimeoutMs = 250;
+// Task watchdog timeout for the loop task and the sampling task: a task that
+// stops for this long resets the sensor.
+constexpr uint32_t kTaskWatchdogTimeoutMs = 15000;
+// When the sampling task cannot be started the sensor restarts after this delay.
+constexpr uint32_t kSamplingStartFailureRestartDelayMs = 2000;
 constexpr uint8_t kAdxlRateCode = adxl345_rate_code(kSampleRateHz);
 constexpr size_t kSampleHandoffQueueSamples = static_cast<size_t>(kFrameSamples) * 2U;
 constexpr size_t kMaxTxFramesPerLoop = 2;
@@ -187,6 +195,11 @@ static_assert(static_cast<uint64_t>(kSamplingPollIntervalUs + kSamplingPollJitte
                       kSampleRateHz <=
                   16ULL * 1000000ULL,
               "the longest sampling poll interval must stay within half the ADXL345 FIFO");
+static_assert(static_cast<uint64_t>(kSamplingPollWaitTimeoutMs) * 1000ULL >=
+                  4ULL * (kSamplingPollIntervalUs + kSamplingPollJitterUs),
+              "the sampling poll wait timeout must stay well above the longest poll interval");
+static_assert(kSamplingPollWaitTimeoutMs * 4U <= kTaskWatchdogTimeoutMs,
+              "the sampling poll wait timeout must stay well below the task watchdog timeout");
 static_assert(kSampleHandoffQueueSamples >= static_cast<size_t>(kFrameSamples),
               "sample handoff queue must hold at least one frame of samples");
 
