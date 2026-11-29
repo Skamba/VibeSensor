@@ -1,4 +1,4 @@
-import type { GuidedPhase, LoggingStatusPayload } from "../../api/types";
+import type { GuidedPhase, RecordingStatusPayload } from "../../api/types";
 import type { FuelType } from "../../capabilities";
 import type { CarSelectionState } from "../../car_selection";
 import type { Feedback } from "../../components/feedback";
@@ -84,7 +84,7 @@ export interface RecordingModel {
   setupMode: boolean;
 }
 
-export const IDLE_STATUS: LoggingStatusPayload = {
+export const IDLE_STATUS: RecordingStatusPayload = {
   enabled: false,
   run_id: null,
   write_error: null,
@@ -127,8 +127,8 @@ export function formatElapsed(
 
 /** Changes in these fields add or finish a run, so History must reload. */
 export function runsAffected(
-  previous: LoggingStatusPayload,
-  next: LoggingStatusPayload,
+  previous: RecordingStatusPayload,
+  next: RecordingStatusPayload,
 ): boolean {
   return (
     previous.enabled !== next.enabled ||
@@ -140,7 +140,7 @@ export function runsAffected(
 }
 
 /** No run going and nothing just recorded: readiness is what matters. */
-export function isIdle(status: LoggingStatusPayload): boolean {
+export function isIdle(status: RecordingStatusPayload): boolean {
   return (
     !status.enabled &&
     !status.analysis_in_progress &&
@@ -153,7 +153,7 @@ export function liveHealth(
   input: {
     clients: readonly AdaptedClient[];
     locationOf: (client: AdaptedClient) => string;
-    status: LoggingStatusPayload;
+    status: RecordingStatusPayload;
     carActive: boolean;
     speedUnit: SpeedUnit;
   },
@@ -451,7 +451,7 @@ export function speedText(
   };
 }
 
-function runIdText(status: LoggingStatusPayload, t: Translate): string {
+function runIdText(status: RecordingStatusPayload, t: Translate): string {
   if (status.enabled && status.run_id) {
     return t("dashboard.logging.run_id", { runId: status.run_id });
   }
@@ -547,7 +547,7 @@ function panel(
 }
 
 export interface RecordingInputs {
-  status: LoggingStatusPayload;
+  status: RecordingStatusPayload;
   pending: PendingAction;
   /** Set while no car is active (including while cars are loading). */
   carBlock: "no_cars" | "no_active" | null;
@@ -718,7 +718,7 @@ export interface DriveAlerts {
 const SENSOR_SILENT_NOTICE_S = 5;
 
 export function driveAlerts(
-  input: { status: LoggingStatusPayload; keepAwake: KeepAwakeMode },
+  input: { status: RecordingStatusPayload; keepAwake: KeepAwakeMode },
   t: Translate,
   formatInt: FormatInt,
 ): DriveAlerts {
@@ -969,7 +969,7 @@ export interface ActionBarModel {
  */
 export function actionBarModel(
   input: {
-    status: LoggingStatusPayload;
+    status: RecordingStatusPayload;
     pending: PendingAction;
     recording: RecordingModel;
     setup: SetupModel | null;
@@ -1182,7 +1182,7 @@ function brakeProgress(stops: number, t: Translate): string {
  * (docs/user_journeys.md §5.3).
  */
 export function guidedTestModel(
-  status: LoggingStatusPayload,
+  status: RecordingStatusPayload,
   unit: SpeedUnit,
   busy: boolean,
   fuelType: FuelType,

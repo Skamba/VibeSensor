@@ -68,6 +68,7 @@ Enforced by the import-linter contracts in `apps/server/pyproject.toml` (annotat
 - `apps/ui/src/pages/<page>/`: page component, page store, pure helpers; pages never import each other.
 - `apps/ui/src/live_store.ts` + `live_transport.ts`: live data the pages share and the WebSocket feed that fills it.
 - `apps/ui/src/api/http.ts`, `apps/ui/src/ws.ts`, generated contracts, validators: canonical transport/contract seams.
+- `apps/ui/src/api/<group>.ts`: one module per server route group (`settings`, `speed_source`, `recording`, `history`, `clients`, `car_library`, `update`, `esp_flash`, `system`), typed with the aliases in `api/types.ts`.
 - Contract sync details: `apps/ui/README.md`.
 
 ## Firmware and Pi image

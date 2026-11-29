@@ -1,4 +1,4 @@
-import type { LoggingStatusPayload } from "../../api/types";
+import type { RecordingStatusPayload } from "../../api/types";
 import {
   CAPABILITY_FAMILIES,
   type Capabilities,
@@ -16,7 +16,9 @@ import { fmt, formatSpeed, type SpeedUnit } from "../../format";
 type Translate = (key: string, vars?: Record<string, unknown>) => string;
 type FormatInt = (value: number) => string;
 
-export type Readiness = NonNullable<LoggingStatusPayload["capture_readiness"]>;
+export type Readiness = NonNullable<
+  RecordingStatusPayload["capture_readiness"]
+>;
 export type ReadinessCheck = Readiness["checks"][number];
 /** The server's reason codes (`ReadinessReason` in `domain/capture_readiness.py`). */
 export type ReadinessReason = NonNullable<ReadinessCheck["reason_key"]>;

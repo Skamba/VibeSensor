@@ -1,12 +1,12 @@
 import { batch, computed, effect, signal } from "@preact/signals";
 
 import {
-  getLoggingStatus,
+  getRecordingStatus,
   markGuidedPhase,
-  startLoggingRun,
-  stopLoggingRun,
-} from "../../api/logging";
-import type { GuidedPhase, LoggingStatusPayload } from "../../api/types";
+  startRecordingRun,
+  stopRecordingRun,
+} from "../../api/recording";
+import type { GuidedPhase, RecordingStatusPayload } from "../../api/types";
 import {
   errorMessage,
   isDemoMode,
@@ -75,7 +75,7 @@ import { capabilityModel } from "./readiness";
 
 const STATUS_POLL_MS = 2_000;
 
-const status = signal<LoggingStatusPayload>(IDLE_STATUS);
+const status = signal<RecordingStatusPayload>(IDLE_STATUS);
 const pending = signal<PendingAction>(null);
 const loggingError = signal<LoggingError | null>(null);
 const nowMs = signal(Date.now());
@@ -87,7 +87,7 @@ const guidedBusy = signal(false);
 
 const formatInt = (value: number) => formatIntLocale(value, lang.value);
 
-function applyStatus(next: LoggingStatusPayload): void {
+function applyStatus(next: RecordingStatusPayload): void {
   const previous = status.peek();
   status.value = next;
   statusReceivedAtMs.value = Date.now();
@@ -113,7 +113,7 @@ const statusPoll = poll({
   intervalMs: STATUS_POLL_MS,
   load: () => {
     checkedReadinessInputs = readinessInputs.peek();
-    return getLoggingStatus();
+    return getRecordingStatus();
   },
   onData: (next) => {
     batch(() => {
@@ -170,7 +170,7 @@ effect(() => {
 
 async function runAction(
   action: Exclude<PendingAction, null>,
-  request: () => Promise<LoggingStatusPayload>,
+  request: () => Promise<RecordingStatusPayload>,
 ): Promise<void> {
   if (pending.peek()) {
     return;
@@ -208,7 +208,7 @@ export function startRecording(): Promise<void> {
   startKeepAwake();
   return runAction("starting", async () => {
     await reportClock();
-    return await startLoggingRun();
+    return await startRecordingRun();
   });
 }
 
@@ -219,7 +219,7 @@ export function startRecording(): Promise<void> {
  */
 function stopRecording(): Promise<void> {
   return runAction("stopping", async () => {
-    const stopped = await stopLoggingRun();
+    const stopped = await stopRecordingRun();
     void reportClock();
     return stopped;
   });

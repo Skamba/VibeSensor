@@ -6,7 +6,7 @@ import type {
   HistoryEntry,
   HistoryListPayload,
   LocationOption,
-  LoggingStatusPayload,
+  RecordingStatusPayload,
   UsbInternetStatusPayload,
 } from "../src/api/types";
 import {
@@ -238,7 +238,7 @@ function defaultSettingsPayload(path: string): CarsPayload | object {
 }
 
 type CaptureReadinessCheck = NonNullable<
-  LoggingStatusPayload["capture_readiness"]
+  RecordingStatusPayload["capture_readiness"]
 >["checks"][number];
 
 type CaptureReadinessCheckInput = {
@@ -269,7 +269,7 @@ function readinessCheck(
 
 export function buildCaptureReadiness(
   input: CaptureReadinessInput,
-): NonNullable<LoggingStatusPayload["capture_readiness"]> {
+): NonNullable<RecordingStatusPayload["capture_readiness"]> {
   const overall =
     input.overall ??
     (input.isReady
@@ -295,7 +295,7 @@ export async function installCommonRoutes(
   options: CommonRouteOptions = {},
 ): Promise<void> {
   await page.route("**/api/recording/status", async (route) => {
-    await fulfillJson<LoggingStatusPayload>(route, {
+    await fulfillJson<RecordingStatusPayload>(route, {
       enabled: false,
       run_id: null,
       write_error: null,

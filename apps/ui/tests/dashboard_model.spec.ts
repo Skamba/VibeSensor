@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import type { CarRecord, LoggingStatusPayload } from "../src/api/types";
+import type { CarRecord, RecordingStatusPayload } from "../src/api/types";
 import {
   classifyFreshness,
   driveAlerts,
@@ -63,8 +63,8 @@ function client(overrides: Partial<AdaptedClient> = {}): AdaptedClient {
 }
 
 function status(
-  overrides: Partial<LoggingStatusPayload> = {},
-): LoggingStatusPayload {
+  overrides: Partial<RecordingStatusPayload> = {},
+): RecordingStatusPayload {
   return { ...IDLE_STATUS, ...overrides };
 }
 
@@ -342,7 +342,7 @@ describe("recording card", () => {
   });
 
   test("a run that stopped by itself says why, until the next run starts", () => {
-    const notice = (overrides: Partial<LoggingStatusPayload>) =>
+    const notice = (overrides: Partial<RecordingStatusPayload>) =>
       driveAlerts({ status: status(overrides), keepAwake: "off" }, t, formatInt)
         .stopNotice;
     expect(notice({ last_stop_reason: "max_duration" })).toEqual({
@@ -580,7 +580,7 @@ describe("action bar", () => {
   ]);
   const bar = (
     input: {
-      status?: Partial<LoggingStatusPayload>;
+      status?: Partial<RecordingStatusPayload>;
       pending?: "starting" | "stopping" | null;
       setup?: ReturnType<typeof setupModel>;
       error?: { kind: "error" | "unavailable"; message: string } | null;
@@ -708,7 +708,7 @@ describe("run health", () => {
   const locationOf = (c: AdaptedClient) => c.location_code ?? "";
   const health = (
     clients: AdaptedClient[],
-    overrides: Partial<LoggingStatusPayload> = {},
+    overrides: Partial<RecordingStatusPayload> = {},
     carActive = true,
   ) =>
     liveHealth(
@@ -1152,7 +1152,7 @@ describe("capability line", () => {
 });
 
 describe("guidedTestModel", () => {
-  const recordingRun: LoggingStatusPayload = {
+  const recordingRun: RecordingStatusPayload = {
     ...IDLE_STATUS,
     enabled: true,
     run_id: "run-1",
@@ -1433,7 +1433,7 @@ describe("guidedTestModel", () => {
   });
 
   test("asks before Stop only while a guided step is in progress", () => {
-    const model = (status: LoggingStatusPayload) =>
+    const model = (status: RecordingStatusPayload) =>
       guidedTestModel(status, "kmh", false, null, t);
 
     expect(stopConfirmation(model(recordingRun), t)).toBeNull();

@@ -1,13 +1,10 @@
 import { apiJson } from "./http";
-import type * as Local from "../api/types";
-import type * as Transport from "./types";
+import type { ClientLocationsResponse } from "./types";
 
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
 
-export async function getClientLocations(): Promise<Local.ClientLocationsResponse> {
-  return await apiJson<Transport.ClientLocationsResponse>(
-    "/api/client-locations",
-  );
+export async function getClientLocations(): Promise<ClientLocationsResponse> {
+  return await apiJson<ClientLocationsResponse>("/api/client-locations");
 }
 
 export async function setClientLocation(
