@@ -194,8 +194,7 @@ includes the updater-status codec benchmark. Saved runs land in
 Configuration is YAML-based. Runtime defaults live in `vibesensor/app/config_defaults.py`, and `load_config()` applies precedence `DEFAULT_CONFIG -> selected YAML override file -> typed validation/clamping`. Run `vibesensor-config-preflight --dump-defaults` to see all available keys with defaults, or run `vibesensor-config-preflight apps/server/config.dev.yaml` / `apps/server/config.docker.yaml` to inspect a resolved override file.
 
 Use [docs/configuration_reference.md](../../docs/configuration_reference.md) for
-the key-by-key operator reference across the `ap`, `server`, `udp`, `logging`,
-`gps`, and `recording` sections.
+the key-by-key operator reference.
 
 Those YAML files cover deployment/process settings. User-facing runtime
 preferences are stored separately through the focused persisted settings
@@ -256,12 +255,14 @@ Those update-related variables are intended for controlled packaging, staging,
 or recovery scenarios rather than day-to-day dashboard use.
 
 The server writes its runtime files next to the history database
-(`logging.history_db_path`; `apps/server/data/` with the dev and Docker
-configs, `/var/lib/vibesensor/` on the Pi):
+(the history DB path setting in
+[docs/configuration_reference.md](../../docs/configuration_reference.md);
+`apps/server/data/` with the dev and Docker configs, `/var/lib/vibesensor/` on
+the Pi):
 
 - `history.db` (plus `-wal`/`-shm`): run history and settings.
 - `raw-runs/<run_id>/`: each run's raw accelerometer capture.
-- `app.log`: the application log (`logging.app_log_path`).
+- `app.log`: the application log.
 - `clock_state.json`, `power_state.json`: per-boot clock and power state.
 - `history-db-backups/`: backup of a database the server could not open at start-up.
 

@@ -54,13 +54,7 @@ One package per feature under `apps/server/vibesensor/`; each owns its types, lo
 
 ## Backend package rules
 
-Enforced by the import-linter contracts in `apps/server/pyproject.toml` (annotation-only `TYPE_CHECKING` imports are exempt):
-
-| Rule | Meaning |
-|---|---|
-| Layers: `cli`/`simulator` > `app` > `web` > feature packages > `domain`/`common` | Feature packages never import `web`, `app`, or `cli`; `domain` and `common` import no feature package. |
-| Live path stays light | `ingest`, `live`, and `dsp` never import `analysis`, `history`, `recording`, `report`, or `summary`. |
-| Reports never run analysis | `report` never imports `analysis`; it renders stored summaries. |
+One import-linter `layers` contract in `apps/server/pyproject.toml` orders every package; a package imports only packages below it (annotation-only `TYPE_CHECKING` imports are exempt). The order is written out once, under "Backend/domain boundaries" in `.github/copilot-instructions.md`; `make lint` enforces it.
 
 ## UI ownership
 

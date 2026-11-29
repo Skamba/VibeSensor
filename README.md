@@ -78,7 +78,7 @@ tools/         Utilities (config checks, tests, support scripts)
 artifacts/     Build/runtime artifacts (non-source)
 ```
 
-Each component has its own README with setup instructions and details.
+`apps/server/`, `apps/ui/`, `firmware/esp/`, `hardware/` and `infra/pi-image/pi-gen/` each have a README with setup instructions and details.
 
 ## Docs Index
 
@@ -362,10 +362,9 @@ git config core.hooksPath .githooks
 Current behavior:
 
 - Hooks are safe to enable in normal development.
-- The privacy guard scans staged and pushed additions for high-confidence secret
-  material and sensitive local-only files.
-- Hooks prefer `.venv/bin/python` after `make setup`, then fall back to `python3`
-  or `python` for bootstrap-only checkouts.
+- The pre-commit and pre-push hooks run [gitleaks](https://github.com/gitleaks/gitleaks)
+  when it is installed and otherwise print a warning and skip the scan; see
+  [CONTRIBUTING.md](CONTRIBUTING.md#hooks-and-local-safeguards).
 - Use [CONTRIBUTING.md](CONTRIBUTING.md) for the supported local validation and CI reproduction workflow.
 
 ## License

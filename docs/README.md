@@ -1,7 +1,20 @@
 # Documentation Index
 
-Every user-facing documentation file in the repository and a short description
-of what it covers.
+The documentation files in the repository and a short description of what
+each covers.
+
+## Glossary
+
+One thing has several names in the code. A rename of "client" to "sensor" is
+planned; until then:
+
+| Term | Meaning |
+|------|---------|
+| client, sensor, sensor node | One ESP32 + accelerometer unit. Never a browser or a WebSocket subscriber. |
+| `client_id`, MAC, `sensors_by_mac` key | The sensor's 6-byte MAC address, written as 12 hex characters. |
+| run, recording | One capture from Start to Stop, with its samples and analysis. |
+| strength bucket, band | The severity band `l0`-`l5` of a vibration strength in dB (`docs/metrics.md`). |
+| `samples_v2` | The only samples table; the suffix is historical. |
 
 ## AI Guidance
 
@@ -10,7 +23,7 @@ links onward to the scoped instruction files and repo map below.
 
 | File | Description |
 |------|-------------|
-| `.github/copilot-instructions.md` | AI entry point: high-level orientation, instruction sources, and common commands. |
+| `.github/copilot-instructions.md` | AI entry point: guidance stack, repo invariants, validation router, and PR/CI flow. |
 | `docs/ai/repo-map.md` | Detailed repo layout, entry points, and module ownership. |
 | `.github/instructions/general.instructions.md` | Shared workflow, validation, and execution guardrails for AI work. |
 | `.github/instructions/backend.instructions.md` | Backend-specific coding rules and deltas for AI work. |
@@ -19,6 +32,7 @@ links onward to the scoped instruction files and repo map below.
 | `.github/instructions/firmware.instructions.md` | Firmware-specific rules and validation deltas for `firmware/esp/**`. |
 | `.github/instructions/pi-image.instructions.md` | Pi-image-specific rules and validation deltas for `infra/pi-image/**`. |
 | `.github/instructions/tests.instructions.md` | Backend test-specific conventions and commands for `apps/server/tests/**`. |
+| `AGENTS.md`, `apps/server/AGENTS.md`, `apps/ui/AGENTS.md`, `firmware/esp/AGENTS.md`, `infra/pi-image/AGENTS.md` | Short per-area pointers for agents that read `AGENTS.md`; they defer to the files above. |
 
 ## Product & user journeys
 
@@ -42,12 +56,6 @@ links onward to the scoped instruction files and repo map below.
 | `docs/metrics.md` | Vibration metric definitions and unit rules. |
 | `docs/metrics_to_report_mapping.md` | How metrics map to report sections. |
 | `docs/protocol.md` | UDP and WebSocket protocol details between ESP32 and server. |
-
-## Design records
-
-| File | Status | Description |
-|------|--------|-------------|
-| `docs/designs/final-report-redesign.md` | Superseded | An earlier report/PDF design (appendices, "Action status"); see `docs/report_pipeline.md`. |
 
 ## Infrastructure & Operations
 
@@ -75,6 +83,7 @@ HTTP/WebSocket error semantics. Pair it with `apps/ui/README.md` §
 | File | Description |
 |------|-------------|
 | `docs/testing.md` | Test layout plus backend, frontend, firmware, and Pi-image validation quick paths. |
+| `docs/simulator_realism.md` | Physics, sources and limits of the simulator the accuracy benchmark drives. |
 
 ## READMEs (setup and orientation)
 
@@ -83,10 +92,12 @@ HTTP/WebSocket error semantics. Pair it with `apps/ui/README.md` §
 | `README.md` | Project overview and quickstart. |
 | `docs/README.md` | This documentation inventory. |
 | `CONTRIBUTING.md` | Development workflow and setup paths. |
+| `SECURITY.md` | How to report a vulnerability. |
+| `TECHNICAL_DEBT_LOG.md` | Dated log of technical-debt reviews, what was paid, and owner decisions. |
 | `apps/server/README.md` | Backend setup, deployment, and CLI usage. |
 | `apps/ui/README.md` | Frontend setup and build workflow. |
 | `firmware/esp/README.md` | ESP32 firmware setup and flashing. |
-| `firmware/esp/HARDENING.md` | Firmware security hardening notes. |
+| `firmware/esp/HARDENING.md` | Historical log of firmware reliability fixes; not current guidance. |
 | `hardware/README.md` | Hardware components and wiring. |
 | `infra/pi-image/pi-gen/README.md` | Raspberry Pi image build flow. |
 
