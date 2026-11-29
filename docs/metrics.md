@@ -546,27 +546,24 @@ only would put that sensor's floor apart from the others'. A 3-sample median
 filter on the live path once did: it lowered a lossy sensor's floor by about
 2 dB and raised its strength above floor as much.
 
-## Severity Bands (l1–l5)
+## Severity Bands (l0–l5)
 
 Severity classification is performed solely by `bucket_for_strength(vibration_strength_db)` in
-`apps/server/vibesensor/dsp/strength_bands.py`.
+`apps/server/vibesensor/dsp/strength_bands.py`; the thresholds are its `BANDS` tuple.
 
 | Band | Minimum dB |
 |------|-----------|
-| l1   | 10.0      |
+| l0   | 0.0       |
+| l1   | 8.0       |
 | l2   | 16.0      |
-| l3   | 22.0      |
-| l4   | 28.0      |
-| l5   | 34.0      |
+| l3   | 26.0      |
+| l4   | 36.0      |
+| l5   | 46.0      |
 
-`bucket_for_strength()` returns the highest band whose `min_db` threshold is met, or `None` if
-below all thresholds.
+`bucket_for_strength()` returns the highest band whose `min_db` threshold is met. It always
+returns a band key: values below 0 dB are `l0`.
 
-Hysteresis and persistence logic is handled in `severity.severity_from_peak()`:
-
-- `HYSTERESIS_DB = 2.0` — dB subtracted from active band threshold on decay check
-- `PERSISTENCE_TICKS = 3` — ticks a new band must be seen before promotion
-- `DECAY_TICKS = 5` — ticks below threshold before demotion
+There is no band hysteresis or persistence: each value is classified on its own.
 
 ## Run persistence fields
 
