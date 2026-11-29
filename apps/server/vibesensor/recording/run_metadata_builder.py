@@ -16,8 +16,6 @@ from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_schema import (
     FFT_WINDOW_TYPE,
     PEAK_PICKER_METHOD,
-    RUN_METADATA_TYPE,
-    RUN_SCHEMA_VERSION,
     RunCarMetadata,
     RunGuidedPhase,
     RunMetadata,
@@ -69,8 +67,6 @@ def create_run_metadata(
 ) -> RunMetadata:
     """The metadata of a newly recorded run, with the current analysis versions."""
     return RunMetadata(
-        record_type=RUN_METADATA_TYPE,
-        schema_version=RUN_SCHEMA_VERSION,
         run_id=run_id,
         start_time_utc=start_time_utc,
         end_time_utc=end_time_utc,

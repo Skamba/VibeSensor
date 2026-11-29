@@ -97,7 +97,6 @@ class StoredHistoryRun:
     metadata: RunMetadata
     created_at: str
     sample_count: int
-    case_id: str | None = None
     analysis: PersistedAnalysis | None = None
     raw_capture_manifest: RawCaptureManifest | None = None
     lifecycle: RunArtifactLifecycle | None = None
@@ -119,8 +118,6 @@ class StoredHistoryRun:
             "created_at": self.created_at,
             "sample_count": self.sample_count,
         }
-        if self.case_id is not None:
-            payload["case_id"] = self.case_id
         if self.analysis is not None:
             payload["analysis"] = cast(JsonObject, dict(self.analysis.payload))
         if self.raw_capture_manifest is not None:

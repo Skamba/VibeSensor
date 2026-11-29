@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from test_support.analysis import sample_columns_of, stored_peaks_of
+from test_support.analysis import sample_columns_of, sensor_frames_from_mappings, stored_peaks_of
 from test_support.raw_capture_assertions import warning_codes
 from test_support.raw_capture_fixtures import (
     post_analysis_metadata,
@@ -37,7 +37,6 @@ from vibesensor.recording.raw_capture import (
     RawRunCapture,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_LOSS_POLICY,
     WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
@@ -171,7 +170,6 @@ def test_build_post_analysis_input_uses_corrected_observed_sample_rate(
     assert [warning.code for warning in result.raw_replay.warnings] == [
         WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE
     ]
-    assert result.raw_replay_window_coverages[0].reason == "sample_rate_mismatch"
 
 
 def _sample_t_s(*, raw_start_offset_us: int, sample_end: int) -> float:
@@ -304,10 +302,7 @@ def test_build_post_analysis_input_marks_gap_windows_partial_and_falls_back() ->
         WARNING_CODE_RAW_REPLAY_TIMING_FALLBACK,
         WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
     ]
-    assert [coverage.coverage_state for coverage in result.raw_replay_window_coverages] == [
-        "complete",
-        "partial",
-    ]
+    assert result.raw_replay.complete_window_count == 1
     assert result.samples.vibration_strength_db[1] == 12.0
     # The partial window's sample keeps its stored peaks.
     peaks = result.diagnostics_run.peaks
@@ -470,7 +465,6 @@ def test_build_post_analysis_input_marks_no_valid_bin_fft_windows_unusable() -> 
     assert result.raw_replay.fft_unusable_window_count == 1
     assert result.raw_replay.replay_confidence == "fallback"
     assert result.raw_replay.raw_capture_mode == "summary_only"
-    assert result.raw_replay_window_coverages[0].reason == "fft_no_valid_bins"
     assert WARNING_CODE_RAW_REPLAY_FFT_UNUSABLE in warning_codes(result.raw_replay.warnings)
     assert math.isnan(rebuilt.vibration_strength_db[0])
     assert result.diagnostics_run.peaks.row.size == 0

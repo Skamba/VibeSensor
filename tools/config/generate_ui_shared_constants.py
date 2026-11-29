@@ -95,6 +95,54 @@ def _render_export(name: str, value: object) -> str:
     return f"export const {name} = {json.dumps(value, indent=2)} as const;\n"
 
 
+_REFERENCE_GRADES = ("missing", "estimate", "checked")
+
+
+def _reference_provenances() -> tuple[tuple[str, ...], dict[str, str]]:
+    """The weak provenances, and one provenance of each grade the rule tells apart."""
+    from vibesensor.domain.car import WEAK_FIELD_CONFIDENCES
+
+    weak = tuple(sorted(WEAK_FIELD_CONFIDENCES))
+    return weak, {
+        "missing": "missing",
+        "estimate": weak[0],
+        "checked": "official_exact",
+    }
+
+
+def _render_car_capture_capabilities() -> str:
+    """What a car's references let a run test, for every car the rule tells apart.
+
+    The table of ``vibesensor.domain.capture_readiness.capture_capabilities`` for
+    a car alone (no speed source, no OBD-II), keyed
+    ``<fuel>|<tire>|<final drive>|<top gear>``; each row is wheel, driveline,
+    engine. The car pages look a car up here instead of restating the rule.
+    """
+    from vibesensor.domain.capture_readiness import capture_capabilities
+
+    _weak, provenance_of = _reference_provenances()
+    lines = ["export const carCaptureCapabilities = {"]
+    for fuel in ("ICE", "PHEV", "EV"):
+        for tire in ("missing", "checked"):
+            for final_drive in _REFERENCE_GRADES:
+                for top_gear in _REFERENCE_GRADES:
+                    capabilities = capture_capabilities(
+                        tire=provenance_of[tire],
+                        final_drive=provenance_of[final_drive],
+                        top_gear=provenance_of[top_gear],
+                        fuel_type=fuel,
+                    )
+                    row = [
+                        capabilities.wheel,
+                        capabilities.driveline,
+                        capabilities.engine,
+                    ]
+                    key = f"{fuel}|{tire}|{final_drive}|{top_gear}"
+                    lines.append(f"  {json.dumps(key)}: {json.dumps(row)},")
+    lines.append("} as const;\n")
+    return "\n".join(lines)
+
+
 def render_ui_shared_constants_module() -> str:
     location_codes = _load_string_dict_constant(LOCATIONS_PATH, "LOCATION_CODES")
     analysis_settings = _load_numeric_dict_constant(
@@ -138,6 +186,12 @@ def render_ui_shared_constants_module() -> str:
                 LOCATION_SCORING_PATH, "NEAR_TIE_DOMINANCE_THRESHOLD"
             ),
         )
+        + "\n"
+        # Library confidences that make a car reference an estimate
+        # (``domain.car.reference_is_estimate``).
+        + _render_export("weakReferenceProvenances", list(_reference_provenances()[0]))
+        + "\n"
+        + _render_car_capture_capabilities()
     )
 
 

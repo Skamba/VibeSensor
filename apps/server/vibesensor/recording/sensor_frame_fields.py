@@ -36,7 +36,6 @@ __all__ = [
     "sensor_frame_peaks_from_row_value",
     "sensor_frame_top_peak_amp_from_row_value",
     "sensor_frame_from_mapping",
-    "sensor_frames_from_mappings",
     "sensor_frame_from_row",
     "sensor_frames_from_canonical_rows",
     "storage_float_column",
@@ -711,8 +710,3 @@ def _finite_or_none(value: float | None) -> float | None:
     if value is None:
         return None
     return value if _ISFINITE(value) else None
-
-
-def sensor_frames_from_mappings(rows: Sequence[Mapping[str, object]]) -> list[SensorFrame]:
-    """Decode raw object payloads into canonical typed sample objects."""
-    return [sensor_frame_from_mapping(row) for row in rows]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
+from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
 from vibesensor.settings.services import build_settings_services
 
 
@@ -13,10 +13,7 @@ def test_derivation_service_has_no_references_without_active_car() -> None:
 
     assert snapshot.tire_width_mm == 0.0
     assert snapshot.final_drive_ratio == 0.0
-    assert (
-        snapshot.tire_deflection_factor
-        == AnalysisSettingsSnapshot.DEFAULTS["tire_deflection_factor"]
-    )
+    assert snapshot.tire_deflection_factor == ANALYSIS_SETTINGS_DEFAULTS["tire_deflection_factor"]
     assert service.active_car_snapshot() is None
 
 

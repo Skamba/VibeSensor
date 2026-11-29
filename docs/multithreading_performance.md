@@ -151,7 +151,7 @@ path caps the loop's duty cycle at 50%. Even at a 5–10× slower Raspberry Pi
   diagnostic matrix.
 - The analysis reads the drive as columns (`DriveTable`, "Drive table" in
   `docs/analysis_pipeline.md`): the noise baseline, engine reference, order
-  session, peak bins, peak table and diagnosis read one array per field and
+  session, peak bins and diagnosis read one array per field and
   the analysed peaks as one flat table, built once, instead of re-deriving
   each sample's peaks, floor, speed bin and label stage by stage. A run's
   peaks are columns (`SamplePeaks`) from the start: the raw replay rebuilds

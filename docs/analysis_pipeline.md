@@ -126,7 +126,7 @@ load/store boundary around the injected analysis dependency.
 `analyze_run()` in `run_analysis.py` runs the compact
 summary/report-facing analysis over summary-style samples in one function:
 run preparation, sensor analysis and run suitability, `build_findings()`, then
-the `AnalysisResult` with its `TestRun` and `DiagnosticCase`. `execute_post_analysis()` stores the result as the
+the `AnalysisResult` with its `TestRun`. `execute_post_analysis()` stores the result as the
 run's persisted analysis.
 
 | # | Step | Key Function(s) | Module | Purpose |
@@ -135,15 +135,14 @@ run's persisted analysis.
 | 2 | Context preparation | `build_sensor_analysis`, `find_loose_mounts` | `run_analysis.py`, `run_analysis_projection.py`, `mount_tilt.py` | Sensor locations, per-location intensity and loose mounts from run metadata and prepared run data |
 | 3 | Run preparation | `prepare_run_data`, `compute_run_timing`, `build_drive_table`, `run_noise_baseline_g_from_table` | run_data_preparation, statistics, `drive_table.py`, `_sample_metrics.py` | Extract timing, speed stats, phase segmentation, and speed context; build the drive table (below) |
 | 4 | Phase segmentation | `segment_run_phases`, `phase_summary`, `speed_stats_by_phase` | phase_segmentation, speed_profile_helpers | Classify each sample into a driving phase (IDLE / ACCEL / CRUISE / DECEL / BRAKING / COAST_DOWN / SPEED_UNKNOWN); see "Braking" below |
-| 5 | Acceleration statistics | `compute_accel_statistics` | statistics | Per-axis and magnitude accel stats, saturation detection |
+| 5 | Sensor saturation | `count_saturated_samples` | statistics | Count the samples with an axis at the sensor's limit, for run suitability |
 | 6 | Findings | `build_findings` | findings, `peaks/findings.py`, `orders/pipeline.py` | Order tracking, pattern matching, scoring, localisation, and top-cause candidates |
 | 7 | Origin & test plan | `VibrationOrigin.from_ranked_findings`, `build_phase_timeline` | `run_analysis.py`, `run_analysis_projection.py` | Determine most likely vibration source, generate timeline |
 | 8 | Top-cause selection | `select_top_causes`, `group_findings_by_source` | top_cause_selection | Rank findings by phase-adjusted score, group by source, apply drop-off threshold |
 | 9 | Run suitability | `RunSuitability.evaluate` | `run_analysis.py`, `domain/run_suitability.py` | Check reference completeness plus data-quality and run-condition checks. The speed check passes only for a live speed that varied; a near-constant or typed-in speed warns. Post-analysis also warns frame integrity when the raw-capture replay coverage was incomplete (`with_incomplete_raw_replay`) |
 | 10 | Location analysis | `LocationAnalysisResult` | location_analysis | Per-location vibration intensity and spatial analysis |
-| 11 | App-result construction | `analyze_run`, `rank_by_felt` | `run_analysis.py`, `felt_ranking.py` | Assemble `AnalysisResult`, `TestRun`, `DiagnosticCase`, diagnostics-local artifacts, and the rehydrated metadata payload needed for later boundary serialization; rank the top causes by what the driver feels where a cabin or trunk sensor measured ("What the driver feels" in `docs/metrics.md`) |
-| 12 | Peak table | `top_peaks_table_rows`, `annotate_peak_rows_with_order_labels` | `peaks/table.py` | Rank persistent spectral peaks and label them with matched order findings; persisted as `plots.peaks_table` for the PDF report |
-| 13 | Boundary serialization | `analysis_result_to_summary` | `analysis/summary_payload.py` | Convert the app-level `AnalysisResult` into the persisted `AnalysisSummary` payload only at explicit edges |
+| 11 | App-result construction | `analyze_run`, `rank_by_felt` | `run_analysis.py`, `felt_ranking.py` | Assemble `AnalysisResult`, `TestRun`, diagnostics-local artifacts, and the rehydrated metadata payload needed for later boundary serialization; rank the top causes by what the driver feels where a cabin or trunk sensor measured ("What the driver feels" in `docs/metrics.md`) |
+| 12 | Boundary serialization | `analysis_result_to_summary` | `analysis/summary_payload.py` | Convert the app-level `AnalysisResult` into the persisted `AnalysisSummary` payload only at explicit edges |
 
 ### Drive table
 
@@ -158,7 +157,7 @@ and sensors read it instead of the samples: the noise baseline, the engine
 reference coverage (`effective_engine_rpm`, also the order session's engine
 reference and the diagnosis's RPM readings), the order session (drive facts,
 reference frequencies, fixed and ringing tones, peak tables), the persistent
-peak bins, the peak table and the diagnosis (location floors, unexplained
+peak bins and the diagnosis (location floors, unexplained
 vibration, spectrum). The findings take the IDLE-filtered rows with
 `DriveTable.subset`. The table takes its peaks, with each one's local floor,
 from the run's `SamplePeaks` (`DiagnosticsRunInput.peaks`).
@@ -230,10 +229,7 @@ Input: PostAnalysisRunInput (summary rows, FFT peaks recomputed from raw capture
   │    ├─ finalize_findings() → enriched domain Finding objects
   │    └─ select_top_causes() → ranked top causes
   │
-  ├─ run_analysis.analyze_run() → AnalysisResult/TestRun/DiagnosticCase
-  │
-  ├─ peaks.table.top_peaks_table_rows() → labeled peak table rows
-  │    └─ serialize_peak_table() → persisted `plots.peaks_table`
+  ├─ run_analysis.analyze_run() → AnalysisResult/TestRun
   │
   └─ history_db.store_analysis() → PersistedAnalysis/report-facing summary
 ```
@@ -268,7 +264,7 @@ on demand (`report/view_model.py`, rendered by `report/pdf.py`; see
 `docs/report_pipeline.md`).
 
 Persisted post-stop analysis strength/intensity outputs are in dB. The one
-exception is the `diagnosis` block (`analysis/diagnosis.py`), which reports
+exception is the `diagnosis` block (`analysis/diagnosis/`), which reports
 amplitude at the diagnosed order in mg next to its dB above the location's
 noise floor, the same floor `vibration_strength_db` stands over (see
 `docs/metrics.md`). Raw ingest/sample acceleration fields may
@@ -357,10 +353,18 @@ axle it is reported unlocated.
 
 ### The diagnosis block
 
-`analysis/diagnosis.py:build_diagnosis()` runs once per run, after findings and
+`analysis/diagnosis/build.py:build_diagnosis()` runs once per run, after findings and
 top causes exist, and is persisted as `summary["diagnosis"]`
 (`summary/diagnosis_contracts.py`). It is the single verdict the History UI and
-the PDF both show:
+the PDF both show. `build_diagnosis` orchestrates the package's rules, one
+module per concern: `references.py` (the run's order references, their
+provenance and capabilities), `alternatives.py` (engine orders on a road-speed
+order's rhythm), `amplitudes.py` (per-location amplitudes, floors, ratios),
+`order_evidence.py` (matched speeds, frequency, braking, presence),
+`order_rows.py` (the worksheet's order rows), `verdict.py` (verdict, level and
+weak reasons), `zones.py` (zone and driveline parts), `source_checks.py`,
+`speed_dependence.py` (guided steps and the coast-down), `felt.py` and
+`charts.py` (the PDF's chart data). The block:
 
 - `verdict`: `fault` (Strong/Moderate candidate), `weak_evidence` (Weak
   candidate), or `no_fault` (no candidate, or a Weak candidate fainter than the
@@ -436,7 +440,7 @@ the PDF both show:
   turn at wheel speed and show at the wheel order); next to `propshaft_rear`
   it is the AWD car's front propshaft (if fitted) and front differential
   pinion. Empty for an EV, without
-  a layout, or for another source (`_driveline_parts` in `diagnosis.py`).
+  a layout, or for another source (`driveline_parts` in `diagnosis/zones.py`).
 - `unexplained_vibration`: a `no_fault` run with no candidate where a sensor
   still felt a vibration in the elevated strength band (see `docs/metrics.md`):
   where it stood out most and its level (`{location, amplitude_mg}`), else `null`.

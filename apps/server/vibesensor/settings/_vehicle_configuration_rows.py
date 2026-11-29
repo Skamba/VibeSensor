@@ -157,7 +157,6 @@ def vehicle_configuration_from_row(row: VehicleConfigurationRow) -> VehicleConfi
         fuel_type=row["fuel_type"],
         drivetrain=drivetrain_value,
         drivetrain_metadata=_metadata_from_row(row["drivetrain"]),
-        transmission_code=row["transmission"].get("code"),
         transmission_name=row["transmission"]["name"],
         transmission_metadata=_metadata_from_row(row["transmission"]),
         top_gear_ratio=(ratios["top_gear_ratio"]["value"] if "top_gear_ratio" in ratios else None),

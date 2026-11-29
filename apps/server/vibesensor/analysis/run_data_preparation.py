@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 
 from vibesensor.analysis._sample_metrics import run_noise_baseline_g_from_table
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
@@ -38,8 +37,6 @@ class PreparedRunData:
     """Timing, speed and phase context of one run, computed once by :func:`prepare_run_data`."""
 
     run_id: str
-    start_ts: datetime | None
-    end_ts: datetime | None
     duration_s: float
     raw_sample_rate_hz: float | None
     speed_values: list[float]
@@ -87,7 +84,7 @@ def prepare_run_data(
 
     *peaks* are the samples' peaks.
     """
-    run_id, start_ts, end_ts, duration_s = compute_run_timing(context, samples)
+    run_id, duration_s = compute_run_timing(context, samples)
     (
         speed_values,
         speed_stats,
@@ -108,8 +105,6 @@ def prepare_run_data(
 
     return PreparedRunData(
         run_id=run_id,
-        start_ts=start_ts,
-        end_ts=end_ts,
         duration_s=duration_s,
         raw_sample_rate_hz=context.raw_sample_rate_hz,
         speed_values=speed_values,

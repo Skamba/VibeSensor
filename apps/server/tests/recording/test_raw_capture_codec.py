@@ -95,7 +95,7 @@ def test_raw_capture_manifest_omits_unset_optional_fields() -> None:
     assert payload["sensor_losses"] == []
 
 
-def test_raw_capture_manifest_decodes_schema_v1_payload() -> None:
+def test_raw_capture_manifest_decodes_the_first_releases_payload() -> None:
     """Manifests persisted by the first raw-capture release still decode."""
 
     v1_payload = {
@@ -124,7 +124,6 @@ def test_raw_capture_manifest_decodes_schema_v1_payload() -> None:
 
     manifest = RawCaptureManifest.from_mapping(v1_payload)
 
-    assert manifest.schema_version == 1
     assert manifest.losses == RawCaptureLossStats()
     assert manifest.sensor_losses == ()
     sensor = manifest.sensors[0]

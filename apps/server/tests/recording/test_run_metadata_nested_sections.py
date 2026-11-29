@@ -1,31 +1,11 @@
 from __future__ import annotations
 
-from vibesensor.domain.diagnostic_case import Symptom
 from vibesensor.recording.run_metadata import (
-    reference_tire_circumference,
     run_finalization_stages_from_payload,
     run_raw_capture_finalize_from_payload,
     run_sensor_snapshot_to_json_object,
     run_sensor_snapshots_from_payload,
-    symptom_from_payload,
-    symptom_to_json_object,
 )
-
-
-def test_metadata_sections_decode_reference_context_and_symptom() -> None:
-    symptom = symptom_from_payload(
-        {"description": "whine", "onset": "above 60 km/h", "context": "under load"}
-    )
-
-    assert symptom is not None
-    assert symptom.description == "whine"
-    assert reference_tire_circumference({"tire_circumference_m": "2.12"}) == 2.12
-    assert symptom_to_json_object(symptom) == {
-        "description": "whine",
-        "onset": "above 60 km/h",
-        "context": "under load",
-    }
-    assert symptom_to_json_object(Symptom.unspecified()) is None
 
 
 def test_metadata_sections_decode_sensor_snapshot_map_and_list_payloads() -> None:

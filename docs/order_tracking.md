@@ -795,7 +795,7 @@ diagnosis.
 | Corroboration count for the zone credit and bonus (`OrderMatchAccumulator.corroboration`) | the heard sensors, each but the clearest counted in full only from 0.1 over the heard bar (a share of 0.6) |
 | Zone evidence rate (`_zone_credit()`) | effective match rate × the share of matches at the heard sensors that are heard (`heard_share`) |
 | Tracking slope (step 4) | heard matches |
-| `presence_ratio`, per-location `presence` (`analysis/diagnosis.py`) | heard matches over the moving samples |
+| `presence_ratio`, per-location `presence` (`order_presence_ratio` in `analysis/diagnosis/order_evidence.py`) | heard matches over the moving samples |
 | Coast-down `speed_dependence`: the order's main location and the matches counted during and outside the coast-down | heard matches |
 | Matched speed range (`speed_min_kmh` / `speed_max_kmh`) | heard matches (all, when none is heard) |
 | Enough matches and matched time for a finding (`OrderMatchAccumulator.is_eligible()`) | the evidence: heard matches (all, when none is heard) |

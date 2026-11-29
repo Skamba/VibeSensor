@@ -6,8 +6,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from vibesensor.domain.driving_segment import DrivingPhaseSegment
-
 __all__ = ["DrivingPhaseSummary"]
 
 
@@ -24,7 +22,6 @@ class DrivingPhaseSummary:
     cruise_pct: float = 0.0
     idle_pct: float = 0.0
     speed_unknown_pct: float = 0.0
-    phase_type_summaries: tuple[DrivingPhaseSegment, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.phase_counts, MappingProxyType):

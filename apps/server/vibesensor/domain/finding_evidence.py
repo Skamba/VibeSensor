@@ -42,7 +42,6 @@ class Signature:
     key: str
     source: VibrationSource
     label: str
-    observation_ids: tuple[str, ...] = ()
     support_score: float = 0.0
 
     @classmethod
@@ -51,7 +50,6 @@ class Signature:
         label: str,
         *,
         source: VibrationSource,
-        observation_ids: tuple[str, ...] = (),
         support_score: float = 0.0,
     ) -> Signature:
         key = label.strip().lower().replace("/", "_").replace(" ", "_") or "unknown_signature"
@@ -59,6 +57,5 @@ class Signature:
             key=key,
             source=source,
             label=label.strip() or "unknown signature",
-            observation_ids=observation_ids,
             support_score=support_score,
         )

@@ -267,7 +267,10 @@ def summarize_records(
     lang: str | None = None,
 ) -> AnalysisSummary:
     """Analyse run-log style records (metadata, samples, optional run end) in memory."""
-    metadata = next(record for record in records if record.get("record_type") == "run_metadata")
+    # The metadata record is the one marked so, or the one carrying no record type.
+    metadata = next(
+        record for record in records if record.get("record_type", "run_metadata") == "run_metadata"
+    )
     end = next((record for record in records if record.get("record_type") == "run_end"), None)
     if end is not None and end.get("end_time_utc") and not metadata.get("end_time_utc"):
         metadata = {**metadata, "end_time_utc": end["end_time_utc"]}

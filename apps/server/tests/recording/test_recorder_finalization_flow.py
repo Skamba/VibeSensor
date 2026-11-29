@@ -64,7 +64,6 @@ class _FinalizeSkippedHistoryDB(_DelegatingHistoryDB):
         run_id: str,
         end_time_utc: str,
         metadata=None,
-        case_id=None,
     ) -> bool:
         return False
 

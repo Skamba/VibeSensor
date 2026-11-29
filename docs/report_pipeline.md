@@ -6,7 +6,7 @@ The PDF report has two phases:
 
 1. **Post-stop analysis** (`vibesensor.analysis.post_analysis_executor` +
    `vibesensor.analysis`) runs once when a recording ends and persists the
-   `PersistedAnalysis`. Its `diagnosis` block (`analysis/diagnosis.py`, contract
+   `PersistedAnalysis`. Its `diagnosis` block (the `analysis/diagnosis/` package, contract
    in `summary/diagnosis_contracts.py`) is the single verdict that both the
    History UI and the PDF show: verdict, confidence level, order label, zone,
    mg amplitudes per location, amplitude vs speed, recurring-peak spectrum,

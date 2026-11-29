@@ -39,10 +39,6 @@ class LocationAnalysisResult:
     top_location: str
     second_location: str | None
     partial_coverage: bool
-    corroborated_by_n_sensors: int
-    top_location_samples: int = 0
-    second_location_samples: int = 0
-    per_bin_results: tuple[LocationAnalysisResult, ...] = ()
 
     @property
     def display_location(self) -> str:
@@ -111,11 +107,6 @@ def score_locations_in_bin(
         for code in codes[np.argsort(first, kind="stable")].tolist()
     }
     per_loc_sample_counts = {name: len(values) for name, values in per_loc_scores.items()}
-    corroborated_scored = corroborated[scored]
-    per_loc_corroborated_counts = {
-        names[code]: int(corroborated_scored[scored_location == code].max())
-        for code in codes.tolist()
-    }
 
     ranked = sorted(
         ((loc, sum(vals) / len(vals)) for loc, vals in per_loc_scores.items() if vals),
@@ -143,11 +134,7 @@ def score_locations_in_bin(
             ranked_for_winner = wheel_ranked + (others[:1] if len(wheel_ranked) == 1 else [])
 
     top_loc, top_amp = ranked_for_winner[0]
-    top_count = int(per_loc_sample_counts.get(top_loc, 0))
     second_loc = ranked_for_winner[1][0] if len(ranked_for_winner) > 1 else top_loc
-    second_count = (
-        int(per_loc_sample_counts.get(second_loc, 0)) if len(ranked_for_winner) > 1 else top_count
-    )
     second_amp = ranked_for_winner[1][1] if len(ranked_for_winner) > 1 else top_amp
     dominance = (
         (top_amp / second_amp)
@@ -159,7 +146,6 @@ def score_locations_in_bin(
     total_samples = sum(per_loc_sample_counts.values())
     ambiguous = len(ranked_for_winner) > 1 and dominance < NEAR_TIE_DOMINANCE_THRESHOLD
     partial_coverage = bool(connected_locations is not None and top_loc not in connected_locations)
-    top_corroborated_by_n_sensors = per_loc_corroborated_counts.get(top_loc, 1)
     no_wheel_sensors = prefer_wheel and not has_any_wheel_location(
         loc for loc, amp in ranked_for_winner if amp > 0
     )
@@ -201,9 +187,6 @@ def score_locations_in_bin(
         top_location=top_loc,
         second_location=second_loc if len(ranked_for_winner) > 1 else None,
         partial_coverage=partial_coverage,
-        corroborated_by_n_sensors=top_corroborated_by_n_sensors,
-        top_location_samples=top_count,
-        second_location_samples=second_count,
     )
 
 

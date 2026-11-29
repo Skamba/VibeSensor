@@ -8,6 +8,7 @@ from vibesensor.common.type_checks import NUMERIC_TYPES
 from vibesensor.common.units import SECONDS_PER_MINUTE
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.engine_profile import UNKNOWN_ENGINE_ORDERS, EngineOrder
+from vibesensor.domain.order_reference import order_reference_spec_from_snapshot
 from vibesensor.domain.speed_source import SpeedSource
 from vibesensor.dsp.order_bands import build_order_bands, vehicle_orders_hz
 from vibesensor.live.payload_types import (
@@ -16,7 +17,6 @@ from vibesensor.live.payload_types import (
     RotationalSpeedsPayload,
     RotationalSpeedValuePayload,
 )
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 from vibesensor.speed.speed_source_config import ResolvedSpeedSource
 
 

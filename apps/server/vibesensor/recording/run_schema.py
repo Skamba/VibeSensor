@@ -1,4 +1,4 @@
-"""Shared JSONL run-schema constants and canonical typed metadata contract."""
+"""Run-schema constants and the canonical typed run metadata contract."""
 
 from __future__ import annotations
 
@@ -8,13 +8,11 @@ from typing import Literal
 from vibesensor.common.json_types import JsonObject
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarOrderReferenceStatus
-from vibesensor.domain.diagnostic_case import Symptom
 from vibesensor.domain.drive_layout import Axle, final_drive_axle_for, has_propshaft
 from vibesensor.domain.engine_profile import EngineProfile
-from vibesensor.domain.order_reference import OrderReferenceSpec
+from vibesensor.domain.order_reference import OrderReferenceSpec, order_reference_spec_from_snapshot
 from vibesensor.domain.vehicle_configuration import VehicleDrivetrain, VehicleFuelType
 from vibesensor.power.monitor import PowerIssue
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 
 __all__ = [
     "FFT_WINDOW_TYPE",
@@ -23,8 +21,6 @@ __all__ = [
     "RunGuidedPhase",
     "PEAK_PICKER_METHOD",
     "RawCaptureFinalizeStatus",
-    "RUN_METADATA_TYPE",
-    "RUN_SCHEMA_VERSION",
     "RunRawCaptureFinalize",
     "RunFinalizationStageResult",
     "RunFinalizationStageStatus",
@@ -34,8 +30,6 @@ __all__ = [
     "RunStartClock",
 ]
 
-RUN_SCHEMA_VERSION = "v2-jsonl"
-RUN_METADATA_TYPE = "run_metadata"
 FFT_WINDOW_TYPE = "hann"
 PEAK_PICKER_METHOD = "canonical_strength_metrics_module"
 
@@ -161,8 +155,6 @@ class RunStartClock:
 class RunMetadata:
     """Typed persisted run metadata with explicit run-context ownership."""
 
-    record_type: str
-    schema_version: str
     run_id: str
     start_time_utc: str
     end_time_utc: str | None
@@ -185,12 +177,8 @@ class RunMetadata:
     sensor_snapshots: tuple[RunSensorMetadata, ...] = field(default_factory=tuple)
     raw_capture_finalize: RunRawCaptureFinalize | None = None
     finalization_stages: tuple[RunFinalizationStageResult, ...] = field(default_factory=tuple)
-    case_id: str = ""
-    sensor_mac: str | None = None
-    symptom: Symptom | None = None
     report_date: str | None = None
     language: str = "en"
-    wheel_circumference_m: float | None = None
     recorded_utc_offset_seconds: int | None = None
     guided_phases: tuple[RunGuidedPhase, ...] = field(default_factory=tuple)
     # The run started before the Pi clock was set (no NTP, no browser report), so
@@ -279,8 +267,6 @@ class RunMetadata:
         spec = self.order_reference_spec
         if spec is not None and spec.supports_wheel_reference:
             return spec.tire_circumference_m
-        if self.wheel_circumference_m is not None and self.wheel_circumference_m > 0:
-            return self.wheel_circumference_m
         return None
 
     @property

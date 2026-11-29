@@ -40,7 +40,6 @@ def test_stop_recording_does_not_block_on_post_analysis(
                 "findings": [],
                 "top_causes": [],
                 "analysis_metadata": {},
-                "case_id": "mock-case",
             }
         )
 
@@ -85,9 +84,7 @@ def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
 
     def _slow_analysis_runner(_run):
         assert allow_summary_finish.wait(timeout=5.0)
-        return make_persisted_analysis(
-            {"findings": [], "top_causes": [], "analysis_metadata": {}, "case_id": "mock-case"}
-        )
+        return make_persisted_analysis({"findings": [], "top_causes": [], "analysis_metadata": {}})
 
     monkeypatch.setattr(
         "vibesensor.recording.recorder.build_post_analysis_summary",

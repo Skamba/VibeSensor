@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import ClassVar, Literal
+from typing import Literal
 
-__all__ = ["AnalysisSettingsSnapshot"]
+__all__ = [
+    "ANALYSIS_SETTINGS_BOUNDS",
+    "ANALYSIS_SETTINGS_DEFAULTS",
+    "ANALYSIS_SETTINGS_NON_NEGATIVE_KEYS",
+    "ANALYSIS_SETTINGS_POSITIVE_REQUIRED_KEYS",
+    "ANALYSIS_SETTINGS_REFERENCE_KEYS",
+    "AnalysisSettingsSnapshot",
+]
 
 ANALYSIS_SETTINGS_POSITIVE_REQUIRED_KEYS: frozenset[str] = frozenset(
     {
@@ -73,15 +80,6 @@ class AnalysisSettingsSnapshot:
     Tire and ratio fields are 0.0 when the car does not provide them; only the
     tuning values (uncertainties, tire deflection) have defaults.
     """
-
-    # -- Validation constants (single source of truth) -------------------------
-
-    POSITIVE_REQUIRED_KEYS: ClassVar[frozenset[str]] = ANALYSIS_SETTINGS_POSITIVE_REQUIRED_KEYS
-    NON_NEGATIVE_KEYS: ClassVar[frozenset[str]] = ANALYSIS_SETTINGS_NON_NEGATIVE_KEYS
-    _BOUNDS: ClassVar[dict[str, tuple[float, float]]] = ANALYSIS_SETTINGS_BOUNDS
-    DEFAULTS: ClassVar[dict[str, float]] = ANALYSIS_SETTINGS_DEFAULTS
-
-    # -- Instance fields -------------------------------------------------------
 
     tire_width_mm: float = 0.0
     tire_aspect_pct: float = 0.0

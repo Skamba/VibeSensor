@@ -268,7 +268,6 @@ def project_stored_run(
 ) -> StoredHistoryRun:
     (
         rid,
-        case_id,
         status_raw,
         start,
         end,
@@ -316,7 +315,6 @@ def project_stored_run(
     )
     return StoredHistoryRun(
         run_id=normalized_run_id,
-        case_id=str(case_id) if case_id is not None else None,
         status=status,
         start_time_utc=str(start),
         end_time_utc=str(end) if end is not None else None,

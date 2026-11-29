@@ -17,6 +17,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from test_support.analysis import sensor_frames_from_mappings
 from test_support.history_db_lifecycle import create_recording_run
 from test_support.report_helpers import report_sample
 
@@ -25,7 +26,6 @@ from vibesensor.common.time_utils import parse_iso8601
 from vibesensor.history.exports import HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.run_schema import RunStartClock
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.web.history_services import ProjectedHistoryExportService
 
 _BOOT = "boot-a"

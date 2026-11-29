@@ -5,12 +5,14 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING, TypedDict
 
 from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.tire_spec import AxleTireSetup, TireSpec, TireSpeedAxle
 
 if TYPE_CHECKING:
+    from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
     from vibesensor.domain.drive_layout import Axle
 
 __all__ = [
@@ -20,6 +22,7 @@ __all__ = [
     "normalize_order_reference_mapping",
     "order_reference_mapping_from_spec",
     "order_reference_spec_from_mapping",
+    "order_reference_spec_from_snapshot",
     "wheel_hz_from_speed_kmh",
 ]
 
@@ -318,6 +321,21 @@ def order_reference_spec_from_mapping(
         tire_diameter_uncertainty_pct=_f("tire_diameter_uncertainty_pct"),
         final_drive_uncertainty_pct=_f("final_drive_uncertainty_pct"),
         gear_uncertainty_pct=_f("gear_uncertainty_pct"),
+    )
+
+
+@lru_cache(maxsize=8)
+def order_reference_spec_from_snapshot(
+    snapshot: AnalysisSettingsSnapshot,
+) -> OrderReferenceSpec | None:
+    """Build an order-reference spec from a typed analysis-settings snapshot.
+
+    Cached: both are frozen, and the live tick and the post-stop analysis ask
+    for the same car's spec for every sample.
+    """
+
+    return order_reference_spec_from_mapping(
+        {key: getattr(snapshot, key) for key in ORDER_REFERENCE_KEYS},
     )
 
 

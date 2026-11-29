@@ -44,10 +44,6 @@ type RawCaptureClockProofState = Literal[
     "missing_registry_record",
 ]
 
-_RAW_CAPTURE_SCHEMA_VERSION = 7
-_RAW_CAPTURE_STORAGE_TYPE = "run-directory-v1"
-_RAW_CAPTURE_MODE = "full_run"
-
 
 @dataclass(frozen=True, slots=True)
 class RawCaptureChunk:
@@ -169,7 +165,7 @@ class RawCaptureSensorManifest(JsonContract):
     @model_validator(mode="before")
     @classmethod
     def _default_declared_sample_rate(cls, data: object) -> object:
-        # Manifests before schema v6 carry no declared rate; the stored rate was it.
+        # Older manifests carry no declared rate; the stored rate was it.
         if isinstance(data, dict) and not data.get("declared_sample_rate_hz"):
             return {**data, "declared_sample_rate_hz": data.get("sample_rate_hz") or None}
         return data
@@ -177,7 +173,12 @@ class RawCaptureSensorManifest(JsonContract):
 
 @dataclass(frozen=True, slots=True)
 class RawCaptureManifest(JsonContract):
-    """Compact manifest persisted on a run record for one raw artifact bundle."""
+    """Compact manifest persisted on a run record for one raw artifact bundle.
+
+    Manifests carry no version: a field added later has a default, and the
+    ``schema_version``, ``storage_type`` and ``capture_mode`` older manifests
+    stored are ignored.
+    """
 
     run_id: str
     relative_dir: str
@@ -188,9 +189,6 @@ class RawCaptureManifest(JsonContract):
     run_start_monotonic_us: int | None = None
     sensor_losses: tuple[RawCaptureSensorLossStats, ...] = ()
     losses: RawCaptureLossStats = field(default_factory=RawCaptureLossStats)
-    schema_version: int = _RAW_CAPTURE_SCHEMA_VERSION
-    storage_type: str = _RAW_CAPTURE_STORAGE_TYPE
-    capture_mode: str = _RAW_CAPTURE_MODE
 
     def sensor_manifest(self, client_id: str) -> RawCaptureSensorManifest | None:
         for sensor in self.sensors:

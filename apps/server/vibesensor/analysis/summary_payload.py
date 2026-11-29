@@ -7,13 +7,13 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from vibesensor.analysis._sample_metrics import noise_baseline_db
-from vibesensor.analysis.diagnosis import build_diagnosis
+from vibesensor.analysis.diagnosis.build import build_diagnosis
 from vibesensor.analysis.mount_tilt import loose_mount_warnings
 from vibesensor.analysis.phase_segmentation import PhaseSegment
 from vibesensor.common.json_types import JsonValue
 from vibesensor.common.json_utils import as_float_or_none as _as_float
 from vibesensor.common.json_utils import i18n_ref, payload_object_from_json, payload_value_from_json
-from vibesensor.common.time_utils import format_duration_mm_ss, utc_now_iso
+from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
@@ -26,7 +26,6 @@ from vibesensor.summary.contracts import (
     SpeedStatsResponse,
     SuspectedVibrationOriginPayload,
 )
-from vibesensor.summary.data_quality_payload import AccelStatisticsLike, build_data_quality_dict
 from vibesensor.summary.finding_fields import finding_payload_from_domain
 from vibesensor.summary.location_intensity_payload import serialize_location_intensity_rows
 from vibesensor.summary.origin_fields import build_origin_explanation
@@ -38,13 +37,6 @@ if TYPE_CHECKING:
     from vibesensor.analysis.run_analysis import AnalysisResult
 
 __all__ = ["analysis_result_to_summary"]
-
-
-def _amp_metric_values(accel_stats: AccelStatisticsLike) -> list[float]:
-    raw_values = accel_stats.get("amp_metric_values")
-    if not isinstance(raw_values, list):
-        return []
-    return [float(value) for value in raw_values if isinstance(value, (int, float))]
 
 
 def _serialized_top_causes(result: AnalysisResult) -> tuple[DomainFinding, ...]:
@@ -167,7 +159,6 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
         "run_id": prepared.run_id,
         "rows": len(result.samples),
         "duration_s": prepared.duration_s,
-        "record_length": format_duration_mm_ss(prepared.duration_s),
         "lang": result.language,
         "report_date": utc_now_iso() if end_time_utc is None else end_time_utc,
         "start_time_utc": _json_str(metadata.get("start_time_utc")),
@@ -228,19 +219,9 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
         },
         "phase_info": _phase_info_payload(prepared.phase_info),
         "sensor_locations": list(result.sensor_locations),
-        "sensor_locations_connected_throughout": sorted(result.connected_locations),
         "sensor_count_used": len(result.sensor_locations),
         "sensor_intensity_by_location": serialize_location_intensity_rows(
             result.sensor_intensity_by_location
         ),
         "run_suitability": run_suitability_payload(result.run_suitability),
-        "data_quality": build_data_quality_dict(
-            result.samples,
-            prepared.speed_values,
-            prepared.speed_stats,
-            prepared.speed_non_null_pct,
-            result.accel_stats,
-            _amp_metric_values(result.accel_stats),
-        ),
-        "plots": {"peaks_table": result.peaks_table},
     }

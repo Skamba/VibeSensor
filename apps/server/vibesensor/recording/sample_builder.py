@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
+from vibesensor.domain.order_reference import order_reference_spec_from_snapshot
 from vibesensor.dsp.strength_bands import bucket_for_strength
 from vibesensor.live.analysis_time_range import AnalysisTimeRange
 from vibesensor.recording.sample_speed_context import (
@@ -18,7 +19,6 @@ from vibesensor.recording.sample_strength_metrics import (
     extract_strength_data,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:

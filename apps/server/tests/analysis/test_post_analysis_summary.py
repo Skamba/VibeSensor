@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 
 import pytest
-from test_support.analysis import sample_columns_of, stored_peaks_of
+from test_support.analysis import sample_columns_of, sensor_frames_from_mappings, stored_peaks_of
 from test_support.raw_capture_fixtures import (
     post_analysis_metadata,
     sine_xyz_i16,
@@ -31,8 +31,7 @@ from vibesensor.recording.raw_capture import (
     RawCaptureSensorManifest,
     RawRunCapture,
 )
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
-from vibesensor.report.i18n import tr
+from vibesensor.report.i18n import resolve_i18n, tr
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_FINALIZE_DEGRADED,
     WARNING_CODE_SPEED_MISSING,
@@ -72,6 +71,13 @@ def _run(
 
 def _check(summary: dict, check_key: str) -> dict:
     return next(check for check in summary["run_suitability"] if check["check_key"] == check_key)
+
+
+def _worded(check: dict, lang: str = "en") -> str:
+    """The check's stored explanation, worded in *lang* as a reader words it."""
+    return resolve_i18n(
+        lang, check["explanation"], tr=lambda key, **params: tr(lang, key, **params)
+    )
 
 
 def _raw_capture(run_id: str, *, sample_count: int = 160) -> RawRunCapture:
@@ -132,9 +138,13 @@ def test_thinned_long_run_records_the_sampling_and_warns() -> None:
     assert metadata["sampling_event_sample_count"] == 1
     check = _check(summary, "SUITABILITY_CHECK_ANALYSIS_SAMPLING")
     assert check["state"] == "warn"
-    assert check["explanation"] == tr(
-        "en", "SUITABILITY_ANALYSIS_SAMPLING_STRIDE_WARNING", stride="3"
-    )
+    # Stored as a reference, so History and the PDF word it in the reader's language.
+    assert check["explanation"] == {
+        "_i18n_key": "SUITABILITY_ANALYSIS_SAMPLING_STRIDE_WARNING",
+        "stride": "3",
+    }
+    assert "3" in _worded(check, "nl")
+    assert _worded(check, "nl") != _worded(check, "en")
 
 
 def test_degraded_raw_capture_finalize_is_kept_and_warned() -> None:
@@ -222,8 +232,8 @@ def test_a_raw_capture_shorter_than_a_second_fails_the_duration_check() -> None:
     check = _check(summary, "SUITABILITY_CHECK_RUN_DURATION")
     assert check["state"] == "warn"
     # 160 raw samples at 800 Hz is 0.2 s; a second of raw data (800 samples) is needed.
-    assert "only preserved 160 raw sample(s)" in check["explanation"]
-    assert "at least 800 are needed" in check["explanation"]
+    assert "only preserved 160 raw sample(s)" in _worded(check)
+    assert "at least 800 are needed" in _worded(check)
 
 
 def _frame_integrity_line(summary: dict, lang: str = "en") -> tuple[bool, str]:
@@ -277,8 +287,8 @@ def test_without_a_known_duration_too_few_summary_rows_fail_the_duration_check()
 
     check = _check(summary, "SUITABILITY_CHECK_RUN_DURATION")
     assert check["state"] == "warn"
-    assert "Only 1 summary row(s)" in check["explanation"]
-    assert "at least 2 are needed" in check["explanation"]
+    assert "Only 1 summary row(s)" in _worded(check)
+    assert "at least 2 are needed" in _worded(check)
 
 
 def test_rows_without_stored_strength_get_it_from_peak_and_floor() -> None:

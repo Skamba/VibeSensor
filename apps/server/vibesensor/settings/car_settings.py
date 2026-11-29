@@ -7,7 +7,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
-from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
+from vibesensor.domain.analysis_settings import (
+    ANALYSIS_SETTINGS_DEFAULTS,
+    AnalysisSettingsSnapshot,
+)
 from vibesensor.domain.car import Car, CarOrderReferenceStatus, CarSnapshot
 from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_from_mapping
 from vibesensor.settings.analysis_settings_schema import sanitize_analysis_settings
@@ -53,7 +56,7 @@ def analysis_settings_snapshot_from_aspects(
     aspects: Mapping[str, object] | None,
 ) -> AnalysisSettingsSnapshot:
     """A car's analysis settings over the defaults (all defaults without aspects)."""
-    values: dict[str, object] = dict(AnalysisSettingsSnapshot.DEFAULTS)
+    values: dict[str, object] = dict(ANALYSIS_SETTINGS_DEFAULTS)
     if aspects:
         values.update(sanitize_analysis_settings(aspects))
     return analysis_settings_snapshot_from_mapping(values)

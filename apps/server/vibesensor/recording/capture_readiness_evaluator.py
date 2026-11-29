@@ -11,12 +11,10 @@ from vibesensor.domain.capture_readiness import (
     CaptureReadiness,
     CaptureReadinessCheck,
     CaptureReadinessPolicy,
-    DrivelineCapability,
-    EngineCapability,
-    WheelCapability,
+    capture_capabilities,
 )
-from vibesensor.domain.car import WEAK_FIELD_CONFIDENCES
-from vibesensor.domain.order_reference import OrderReferenceSpec
+from vibesensor.domain.car import reference_provenance
+from vibesensor.domain.order_reference import order_reference_spec_from_snapshot
 from vibesensor.recording.capture_readiness_observation import (
     CaptureReadinessObservation,
     CaptureReadinessSensorObservation,
@@ -28,7 +26,6 @@ from vibesensor.recording.capture_readiness_state import (
     SpeedObservation,
     is_finite_number,
 )
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 
 __all__ = ["CaptureReadinessTracker", "evaluate_capture_readiness"]
 
@@ -79,50 +76,26 @@ def _capabilities(
         return None
     spec = order_reference_spec_from_snapshot(observation.run_context.analysis_settings)
     status = car.order_reference_status
-    weak_final_drive = (
-        status is not None and status.final_drive_ratio_confidence in WEAK_FIELD_CONFIDENCES
-    )
-    weak_top_gear = (
-        status is not None and status.current_gear_ratio_confidence in WEAK_FIELD_CONFIDENCES
-    )
     speed = observation.speed
-    manual = speed is not None and speed_typed_in(speed.source)
-    wheel: WheelCapability
-    driveline: DrivelineCapability
-    if spec is None:
-        wheel = driveline = "missing_tire"
-    else:
-        wheel = "manual_speed" if manual else "ok"
-        if not spec.supports_driveshaft_reference:
-            driveline = "missing_final_drive"
-        elif manual:
-            driveline = "manual_speed"
-        else:
-            driveline = "estimated_final_drive" if weak_final_drive else "ok"
-    engine: EngineCapability
-    if car.fuel_type == "EV":
-        engine = "not_applicable"
-    elif _obd_rpm_fresh(policy, observation):
-        engine = "measured"
-    elif spec is None:
-        engine = "missing_tire"
-    elif not spec.supports_engine_reference:
-        engine = _missing_engine_ratios(spec)
-    elif manual:
-        engine = "manual_speed"
-    elif car.fuel_type == "PHEV":
-        engine = "hybrid_estimated"
-    else:
-        engine = "estimated_ratios" if weak_final_drive or weak_top_gear else "estimated_top_gear"
-    return CaptureCapabilities(wheel=wheel, driveline=driveline, engine=engine)
-
-
-def _missing_engine_ratios(spec: OrderReferenceSpec) -> EngineCapability:
-    no_final_drive = not spec.supports_driveshaft_reference
-    no_top_gear = not spec.has_engine_reference
-    if no_final_drive and no_top_gear:
-        return "missing_ratios"
-    return "missing_final_drive" if no_final_drive else "missing_top_gear"
+    return capture_capabilities(
+        tire=reference_provenance(
+            None if spec is None else spec.tire_circumference_m,
+            status.tire_dimensions_confidence if status is not None else None,
+        ),
+        final_drive=reference_provenance(
+            spec.final_drive_ratio
+            if spec is not None and spec.supports_driveshaft_reference
+            else None,
+            status.final_drive_ratio_confidence if status is not None else None,
+        ),
+        top_gear=reference_provenance(
+            spec.current_gear_ratio if spec is not None and spec.has_engine_reference else None,
+            status.current_gear_ratio_confidence if status is not None else None,
+        ),
+        fuel_type=car.fuel_type,
+        manual_speed=speed is not None and speed_typed_in(speed.source),
+        rpm_measured=_obd_rpm_fresh(policy, observation),
+    )
 
 
 def _obd_rpm_fresh(
