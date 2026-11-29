@@ -243,7 +243,10 @@ async def test_data_loop_t0_follows_the_sample_clock_not_transmit_jitter() -> No
     stop_event = asyncio.Event()
 
     task = asyncio.create_task(data_loop(sim, stop_event))
-    await asyncio.sleep(0.4)
+    # Three frames, however long a loaded machine takes to send them.
+    async with asyncio.timeout(10.0):
+        while len(data.sent) < 3:
+            await asyncio.sleep(0.01)
     stop_event.set()
     await task
 
