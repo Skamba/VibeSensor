@@ -16,7 +16,7 @@ from vibesensor.domain.capture_readiness import (
     WheelCapability,
 )
 from vibesensor.domain.car import WEAK_FIELD_CONFIDENCES
-from vibesensor.domain.order_reference import OrderReferenceSpec
+from vibesensor.domain.order_reference import OrderReferenceSpec, order_reference_spec_from_snapshot
 from vibesensor.recording.capture_readiness_observation import (
     CaptureReadinessObservation,
     CaptureReadinessSensorObservation,
@@ -28,7 +28,6 @@ from vibesensor.recording.capture_readiness_state import (
     SpeedObservation,
     is_finite_number,
 )
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 
 __all__ = ["CaptureReadinessTracker", "evaluate_capture_readiness"]
 

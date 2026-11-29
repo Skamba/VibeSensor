@@ -10,10 +10,9 @@ from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarOrderReferenceStatus
 from vibesensor.domain.drive_layout import Axle, final_drive_axle_for, has_propshaft
 from vibesensor.domain.engine_profile import EngineProfile
-from vibesensor.domain.order_reference import OrderReferenceSpec
+from vibesensor.domain.order_reference import OrderReferenceSpec, order_reference_spec_from_snapshot
 from vibesensor.domain.vehicle_configuration import VehicleDrivetrain, VehicleFuelType
 from vibesensor.power.monitor import PowerIssue
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 
 __all__ = [
     "FFT_WINDOW_TYPE",
