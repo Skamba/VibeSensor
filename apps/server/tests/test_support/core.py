@@ -126,6 +126,27 @@ def standard_metadata(*, language: str = "en", **overrides: Any) -> dict[str, An
     return canonicalize_run_context_metadata(meta)
 
 
+def _tire_aspects_for_circumference(circumference_m: float) -> dict[str, float]:
+    """Tire dimensions whose rolling circumference is *circumference_m*.
+
+    The test car's own tires for ``TIRE_CIRC``; otherwise a 205/55 tire on the
+    rim that gives the circumference at the default deflection.
+    """
+    if circumference_m == TIRE_CIRC:
+        return {
+            key: TEST_CAR_ASPECTS[key] for key in ("tire_width_mm", "tire_aspect_pct", "rim_in")
+        }
+    width_mm, aspect_pct = 205.0, 55.0
+    diameter_mm = (
+        circumference_m * 1000.0 / (math.pi * ANALYSIS_SETTINGS_DEFAULTS["tire_deflection_factor"])
+    )
+    return {
+        "tire_width_mm": width_mm,
+        "tire_aspect_pct": aspect_pct,
+        "rim_in": (diameter_mm - 2.0 * width_mm * aspect_pct / 100.0) / 25.4,
+    }
+
+
 def canonicalize_run_context_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     """Project flat test metadata inputs into the canonical nested run-context shape."""
     normalized = dict(metadata)
@@ -136,16 +157,11 @@ def canonicalize_run_context_metadata(metadata: dict[str, Any]) -> dict[str, Any
         value = normalized.pop(key, None)
         if value is not None:
             settings_snapshot[key] = value
+    tire_circumference_m = normalized.pop("tire_circumference_m", None)
+    if tire_circumference_m is not None and "tire_width_mm" not in settings_snapshot:
+        settings_snapshot.update(_tire_aspects_for_circumference(tire_circumference_m))
     if settings_snapshot:
         normalized["analysis_settings_snapshot"] = settings_snapshot
-
-    raw_reference = normalized.get("reference_context")
-    reference_context = dict(raw_reference) if isinstance(raw_reference, Mapping) else {}
-    tire_circumference_m = normalized.pop("tire_circumference_m", None)
-    if tire_circumference_m is not None:
-        reference_context["tire_circumference_m"] = tire_circumference_m
-    if reference_context:
-        normalized["reference_context"] = reference_context
 
     raw_car = normalized.get("active_car_snapshot")
     active_car_snapshot = dict(raw_car) if isinstance(raw_car, Mapping) else {}

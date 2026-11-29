@@ -80,21 +80,6 @@ def test_history_insights_complete_response_includes_status_and_run_id() -> None
     assert payload["run_id"] == "run-1"
 
 
-def test_history_insights_preserves_analysis_case_id() -> None:
-    metadata = make_metadata()
-    samples = [sample(i) for i in range(5)]
-    analysis = summarize_mappings(metadata, samples, lang="en")
-    analysis["case_id"] = "case-123"
-    app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
-    )
-
-    with TestClient(app) as client:
-        payload = client.get("/api/history/run-1/insights").json()
-
-    assert payload["case_id"] == "case-123"
-
-
 def test_history_insights_give_each_intensity_row_its_location_code() -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]

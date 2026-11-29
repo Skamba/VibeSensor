@@ -46,8 +46,7 @@ class RunSetup:
     """Immutable setup context for one diagnostic run.
 
     Captures how the run was conducted: which sensors were used, how speed
-    was acquired, and firmware/sample-rate configuration.  Does NOT contain
-    ``Car`` — car is case-scoped context owned by ``DiagnosticCase``.
+    was acquired, and firmware/sample-rate configuration.
     """
 
     sensors: tuple[Sensor, ...] = ()
@@ -66,7 +65,7 @@ class RunCapture:
 
     RunCapture is the bridge between capture lifecycle (Run) and analyzed
     diagnostic meaning (TestRun). It holds captured evidence and setup
-    context, interpreted within the case-scoped Car context.
+    context.
     Raw samples stay in the DSP/recording subsystem as arrays; they are not
     modelled as per-sample domain objects.
     """

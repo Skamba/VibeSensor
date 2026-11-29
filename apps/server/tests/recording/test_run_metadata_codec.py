@@ -11,63 +11,24 @@ from vibesensor.recording.run_metadata import (
 from vibesensor.recording.run_schema import RunGuidedPhase
 
 
-def test_run_metadata_codec_roundtrip_uses_nested_symptom_and_reference_context() -> None:
+def test_run_metadata_codec_drops_keys_older_versions_stored() -> None:
     metadata = run_metadata_from_mapping(
         {
             "run_id": "run-1",
             "start_time_utc": "2026-01-01T00:00:00Z",
             "sensor_model": "ADXL345",
-            "symptom": {
-                "description": "whine under load",
-                "onset": "after 60 km/h",
-                "context": "during acceleration",
-            },
+            "case_id": "case-1",
+            "sensor_mac": "aabbccddeeff",
+            "symptom": {"description": "whine under load"},
             "reference_context": {"tire_circumference_m": 2.2},
         }
     )
-
-    assert metadata.symptom is not None
-    assert metadata.symptom.description == "whine under load"
-    assert metadata.symptom.onset == "after 60 km/h"
-    assert metadata.symptom.context == "during acceleration"
-    assert metadata.wheel_circumference_m == 2.2
 
     payload = run_metadata_to_json_object(metadata)
 
-    assert payload["symptom"] == {
-        "description": "whine under load",
-        "onset": "after 60 km/h",
-        "context": "during acceleration",
-    }
-    assert payload["reference_context"] == {"tire_circumference_m": 2.2}
-    assert "symptom_onset" not in payload
-    assert "symptom_context" not in payload
-    assert "tire_circumference_m" not in payload
-
-
-def test_run_metadata_json_roundtrip_preserves_nested_fields() -> None:
-    metadata = run_metadata_from_mapping(
-        {
-            "run_id": "run-msgspec",
-            "start_time_utc": "2026-01-01T00:00:00Z",
-            "sensor_model": "ADXL345",
-            "symptom": {
-                "description": "whine under load",
-                "onset": "after 60 km/h",
-                "context": "during acceleration",
-            },
-            "reference_context": {"tire_circumference_m": 2.2},
-        }
-    )
-
-    decoded = run_metadata_from_json(safe_json_dumps(run_metadata_to_json_object(metadata)))
-
-    assert decoded.run_id == "run-msgspec"
-    assert decoded.symptom is not None
-    assert decoded.symptom.description == "whine under load"
-    assert decoded.symptom.onset == "after 60 km/h"
-    assert decoded.symptom.context == "during acceleration"
-    assert decoded.wheel_circumference_m == 2.2
+    assert metadata.run_id == "run-1"
+    assert metadata.tire_circumference_m is None
+    assert not {"case_id", "sensor_mac", "symptom", "reference_context"} & payload.keys()
 
 
 def test_run_metadata_from_json_tolerates_legacy_non_string_record_type() -> None:

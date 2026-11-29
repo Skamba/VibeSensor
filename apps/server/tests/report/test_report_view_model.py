@@ -863,7 +863,7 @@ def test_no_fault_without_any_reference_does_not_imply_the_car_is_fine() -> None
         (
             "en",
             {
-                "Tire size": "circumference 1.984 m (entered by you)",
+                "Tire size": "285/30R21, circumference 1.984 m (entered by you)",
                 "Final drive": "3.15 (car library, model-family estimate)",
                 "Top gear ratio": "not provided",
                 "Engine RPM": "not available",
@@ -872,7 +872,7 @@ def test_no_fault_without_any_reference_does_not_imply_the_car_is_fine() -> None
         (
             "nl",
             {
-                "Bandenmaat": "omtrek 1,984 m (door jou ingevoerd)",
+                "Bandenmaat": "285/30R21, omtrek 1,984 m (door jou ingevoerd)",
                 "Eindoverbrenging": "3,15 (autobibliotheek, schatting voor de modelreeks)",
                 "Hoogste versnelling": "niet opgegeven",
                 "Motortoerental": "niet beschikbaar",

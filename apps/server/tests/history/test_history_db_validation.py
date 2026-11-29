@@ -18,11 +18,10 @@ from vibesensor.summary.contracts import AnalysisSummary
 
 
 def test_create_run_sanitizes_non_finite_metadata(db: HistoryDB) -> None:
-    create_recording_run(db, "run-nan", reference_context={"tire_circumference_m": float("nan")})
+    create_recording_run(db, "run-nan", accel_scale_g_per_lsb=float("nan"))
     run = db.get_run("run-nan")
     assert run is not None
-    assert run.metadata.wheel_circumference_m is None
-    assert run.metadata.tire_circumference_m is None
+    assert run.metadata.accel_scale_g_per_lsb is None
 
 
 def test_list_runs_clamps_negative_limit_to_all_rows(db: HistoryDB) -> None:

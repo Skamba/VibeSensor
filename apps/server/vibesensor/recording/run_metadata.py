@@ -12,7 +12,6 @@ from vibesensor.common.json_types import JsonObject, is_json_object
 from vibesensor.common.json_utils import as_float_or_none, as_int_or_none
 from vibesensor.common.scalars import text_or_none
 from vibesensor.common.time_utils import coerce_utc_offset_seconds
-from vibesensor.domain.diagnostic_case import Symptom
 from vibesensor.domain.engine_profile import engine_profile_payload
 from vibesensor.power.monitor import POWER_ISSUES, PowerIssue
 from vibesensor.recording.run_schema import (
@@ -102,12 +101,8 @@ def run_metadata_from_mapping(data: Mapping[str, object]) -> RunMetadata:
         ),
         finalization_stages=run_finalization_stages_from_payload(data.get("finalization_stages")),
         guided_phases=run_guided_phases_from_payload(data.get("guided_phases")),
-        case_id=_text(data, "case_id"),
-        sensor_mac=text_or_none(data.get("sensor_mac")),
-        symptom=symptom_from_payload(data.get("symptom")),
         report_date=text_or_none(data.get("report_date")),
         language=language.lower() if language is not None else "en",
-        wheel_circumference_m=reference_tire_circumference(data.get("reference_context")),
         recorded_utc_offset_seconds=coerce_utc_offset_seconds(
             data.get("recorded_utc_offset_seconds")
         ),
@@ -142,8 +137,6 @@ def run_metadata_to_json_object(metadata: RunMetadata) -> JsonObject:
         "peak_picker_method": metadata.peak_picker_method,
         "accel_scale_g_per_lsb": metadata.accel_scale_g_per_lsb,
         "incomplete_for_order_analysis": metadata.incomplete_for_order_analysis,
-        "case_id": metadata.case_id,
-        "sensor_mac": metadata.sensor_mac,
         "report_date": metadata.report_date,
         "language": metadata.language,
     }
@@ -172,10 +165,6 @@ def run_metadata_to_json_object(metadata: RunMetadata) -> JsonObject:
         payload["finalization_stages"] = [
             stage.to_json_object() for stage in metadata.finalization_stages
         ]
-    if (symptom := symptom_to_json_object(metadata.symptom)) is not None:
-        payload["symptom"] = symptom
-    if metadata.wheel_circumference_m is not None:
-        payload["reference_context"] = {"tire_circumference_m": metadata.wheel_circumference_m}
     if (start_clock := metadata.start_clock) is not None:
         payload["start_clock"] = {
             "boot_id": start_clock.boot_id,
@@ -183,34 +172,6 @@ def run_metadata_to_json_object(metadata: RunMetadata) -> JsonObject:
         }
     if metadata.power_issues:
         payload["power_issues"] = list(metadata.power_issues)
-    return payload
-
-
-def reference_tire_circumference(payload: object) -> float | None:
-    """The tire circumference a stored ``reference_context`` carries."""
-    if not isinstance(payload, Mapping):
-        return None
-    return as_float_or_none(payload.get("tire_circumference_m"))
-
-
-def symptom_from_payload(payload: object) -> Symptom | None:
-    if not isinstance(payload, Mapping) or not (description := _text(payload, "description")):
-        return None
-    return Symptom(
-        description=description,
-        onset=_text(payload, "onset"),
-        context=_text(payload, "context"),
-    )
-
-
-def symptom_to_json_object(symptom: Symptom | None) -> JsonObject | None:
-    if symptom is None or symptom.is_unspecified:
-        return None
-    payload: JsonObject = {"description": symptom.description}
-    if symptom.onset.strip():
-        payload["onset"] = symptom.onset
-    if symptom.context.strip():
-        payload["context"] = symptom.context
     return payload
 
 

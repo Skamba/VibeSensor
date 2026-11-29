@@ -8,7 +8,6 @@ from test_support.analysis import sample_columns_of, sample_peaks_of
 from vibesensor.analysis._run_input import build_diagnostics_run_input
 from vibesensor.analysis.run_analysis import analyze_run
 from vibesensor.analysis.summary_payload import analysis_result_to_summary
-from vibesensor.domain.diagnostic_case import DiagnosticCase
 from vibesensor.domain.driving_segment import DrivingPhase, DrivingPhaseInterval, DrivingSegment
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
@@ -82,7 +81,7 @@ class TestTestRunQueries:
             findings=(reference_only,), top_causes=(reference_only,)
         ).effective_top_causes() == (reference_only,)
 
-    def test_run_analysis_builds_test_run_and_diagnostic_case(self) -> None:
+    def test_run_analysis_builds_the_test_run(self) -> None:
         metadata = {
             "run_id": "domain-case-guard",
             "active_car_snapshot": {"name": "Guard Car", "type": "sedan"},
@@ -112,10 +111,6 @@ class TestTestRunQueries:
         assert isinstance(result.test_run, TestRun)
         assert result.test_run.run_id == summary["run_id"] == "domain-case-guard"
         assert len(result.test_run.findings) == len(summary["findings"])
-        assert isinstance(result.diagnostic_case, DiagnosticCase)
-        assert result.diagnostic_case.test_runs == (result.test_run,)
-        assert result.diagnostic_case.car is not None
-        assert result.diagnostic_case.car.name == "Guard Car"
 
 
 class TestTestRunWithValueObjects:

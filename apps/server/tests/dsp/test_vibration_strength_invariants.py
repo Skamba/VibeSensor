@@ -10,7 +10,6 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from vibesensor.dsp.vibration_strength import (
-    compute_db_or_none,
     vibration_strength_db_scalar,
 )
 
@@ -156,18 +155,3 @@ def test_strength_db_scalar_handles_subnormal_and_boundary_cases(
         assert result >= 0.0
     else:
         assert result <= 0.0
-
-
-@settings(deadline=None, max_examples=200)
-@given(peak=_valid_strength_value_strategy(), floor=_valid_strength_value_strategy())
-def test_public_db_wrappers_match_scalar_contract(peak: float, floor: float) -> None:
-    expected = vibration_strength_db_scalar(
-        peak_band_rms_amp_g=peak,
-        floor_amp_g=floor,
-    )
-    assert compute_db_or_none(peak, floor) == pytest.approx(expected)
-
-
-def test_compute_db_or_none_preserves_none_contract() -> None:
-    assert compute_db_or_none(None, 0.01) is None
-    assert compute_db_or_none(0.01, None) is None

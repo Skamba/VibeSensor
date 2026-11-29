@@ -99,7 +99,7 @@ _RUN_LIST_COLUMNS = (
     "r.metadata_json, r.analysis_json, r.raw_capture_manifest_json"
 )
 _STORED_RUN_COLUMNS = (
-    "run_id, case_id, status, start_time_utc, end_time_utc, "
+    "run_id, status, start_time_utc, end_time_utc, "
     "metadata_json, raw_capture_manifest_json, "
     "analysis_json, error_message, created_at, "
     "sample_count, analysis_started_at, analysis_completed_at"
@@ -268,7 +268,6 @@ class HistoryDB:
         run_id: str,
         start_time_utc: str,
         metadata: RunMetadata,
-        case_id: str | None = None,
     ) -> None:
         metadata_payload = run_metadata_to_json_object(metadata)
         missing = {
@@ -284,11 +283,10 @@ class HistoryDB:
             )
         with self._write() as cur:
             cur.execute(
-                "INSERT INTO runs (run_id, case_id, status, start_time_utc, metadata_json, "
-                "car_name, created_at) VALUES (?, ?, 'recording', ?, ?, ?, ?)",
+                "INSERT INTO runs (run_id, status, start_time_utc, metadata_json, "
+                "car_name, created_at) VALUES (?, 'recording', ?, ?, ?, ?)",
                 (
                     run_id,
-                    case_id,
                     start_time_utc,
                     safe_json_dumps(metadata_payload),
                     metadata.car_name,
@@ -373,7 +371,6 @@ class HistoryDB:
         run_id: str,
         end_time_utc: str,
         metadata: RunMetadata | None = None,
-        case_id: str | None = None,
     ) -> bool:
         now = utc_now_iso()
         with self._write() as cur:
@@ -395,9 +392,6 @@ class HistoryDB:
                     safe_json_dumps(run_metadata_to_json_object(metadata)),
                     metadata.car_name,
                 ]
-            if case_id is not None:
-                assignments.insert(0, "case_id = ?")
-                params.insert(0, case_id)
             params.append(run_id)
             cur.execute(f"UPDATE runs SET {', '.join(assignments)} WHERE run_id = ?", params)
             return int(cur.rowcount) > 0

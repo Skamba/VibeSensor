@@ -15,38 +15,13 @@ __all__ = [
     "FindingEvidenceMetrics",
     "LocationHotspotPayload",
     "MatchedPoint",
-    "PeakTableRow",
     "PhaseEvidence",
     "PhaseSpeedBreakdownRow",
-    "PlotDataResult",
     "SensorLevel",
     "SpeedBreakdownRow",
 ]
 
 _IGNORE_EXTRA = ConfigDict(extra="ignore")
-
-
-@with_config(_IGNORE_EXTRA)
-class PeakTableRow(TypedDict):
-    """Typed HTTP contract for one ranked peak table row."""
-
-    rank: int
-    frequency_hz: float
-    order_label: str
-    max_intensity_db: float | None
-    median_intensity_db: float | None
-    p95_intensity_db: float | None
-    run_noise_baseline_db: float | None
-    median_vs_run_noise_ratio: float
-    p95_vs_run_noise_ratio: float
-    strength_floor_db: float | None
-    strength_db: float | None
-    presence_ratio: float
-    burstiness: float
-    persistence_score: float
-    suspected_source: str
-    peak_classification: str
-    typical_speed_band: str
 
 
 @with_config(_IGNORE_EXTRA)
@@ -122,8 +97,6 @@ class FindingEvidenceMetrics(TypedDict, total=False):
     max_intensity_db: float | None
     burstiness: float | None
     run_noise_baseline_db: float | None
-    median_relative_to_run_noise: float | None
-    p95_relative_to_run_noise: float | None
     sample_count: int | None
     total_samples: int | None
     spatial_concentration: float | None
@@ -151,14 +124,3 @@ class PhaseSpeedBreakdownRow(TypedDict):
     max_speed_kmh: float | None
     mean_vibration_strength_db: float | None
     max_vibration_strength_db: float | None
-
-
-@with_config(_IGNORE_EXTRA)
-class PlotDataResult(TypedDict):
-    """Typed HTTP contract for the ``plots`` section of a run summary.
-
-    Only the ranked peak table is produced. Runs persisted by older versions may
-    still carry additional plot series; they are ignored on validation.
-    """
-
-    peaks_table: list[PeakTableRow]

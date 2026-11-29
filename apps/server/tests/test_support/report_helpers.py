@@ -51,14 +51,12 @@ def minimal_summary(**overrides: Any) -> dict:
         "lang": "en",
         "metadata": {},
         "report_date": "",
-        "record_length": "",
         "duration_s": 0.0,
         "raw_sample_rate_hz": None,
         "start_time_utc": "",
         "end_time_utc": "",
         "warnings": [],
         "sensor_locations": [],
-        "sensor_locations_connected_throughout": [],
         "sensor_intensity_by_location": [],
         "sensor_count_used": 0,
         "most_likely_origin": {},
@@ -68,7 +66,6 @@ def minimal_summary(**overrides: Any) -> dict:
         "speed_stats": {"min_kmh": None, "max_kmh": None},
         "phase_info": {"phase_pcts": {}},
         "run_suitability": [],
-        "plots": {},
     }
     base.update(overrides)
     raw_metadata = base.get("metadata")

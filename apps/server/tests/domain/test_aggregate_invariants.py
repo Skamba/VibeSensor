@@ -2,7 +2,6 @@
 
 Tests cross-object behaviors:
 - TestRun top_causes ⊆ findings invariant
-- DiagnosticCase case lifecycle
 - Finding identity normalisation
 """
 
@@ -10,7 +9,6 @@ from __future__ import annotations
 
 import pytest
 
-from vibesensor.domain.diagnostic_case import DiagnosticCase
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import FindingKind, VibrationSource
 from vibesensor.domain.run_capture import ConfigurationSnapshot, RunCapture
@@ -66,54 +64,6 @@ def _failing_suitability() -> RunSuitability:
     return RunSuitability(
         checks=(SuitabilityCheck(check_key="test", state="fail"),),
     )
-
-
-# ── Case lifecycle ───────────────────────────────────────────────────────────
-
-
-class TestCaseLifecycle:
-    def test_case_start_with_default_symptom(self) -> None:
-        """DiagnosticCase.start() with no symptoms creates unspecified symptom."""
-        case = DiagnosticCase.start()
-        assert len(case.symptoms) == 1
-        assert case.symptoms[0].is_unspecified
-
-    def test_add_run_snapshots_accessible_via_capture(self) -> None:
-        """Snapshots are accessible via capture.setup.configuration_snapshot."""
-        snap_a = ConfigurationSnapshot(sensor_model="MPU6050")
-        snap_b = ConfigurationSnapshot(sensor_model="ADXL345")
-
-        case = DiagnosticCase.start()
-        case = case.add_run(_run("run-1", snapshot=snap_a))
-        case = case.add_run(_run("run-2", snapshot=snap_b))
-
-        assert case.test_runs[0].capture.setup.configuration_snapshot == snap_a
-        assert case.test_runs[1].capture.setup.configuration_snapshot == snap_b
-
-    def test_add_run_appends_without_mutating_previous_case(self) -> None:
-        first = _run(
-            "run-1",
-            findings=(_finding("F001"),),
-            suitability=_passing_suitability(),
-        )
-        second = _run(
-            "run-2",
-            findings=(_finding("F002", source="driveline", location="center"),),
-            suitability=_failing_suitability(),
-        )
-
-        initial_case = DiagnosticCase.start()
-        first_case = initial_case.add_run(first)
-        latest_case = first_case.add_run(second)
-
-        assert initial_case.test_runs == ()
-        assert first_case.test_runs == (first,)
-        assert latest_case.test_runs == (first, second)
-        latest_run = latest_case.test_runs[-1]
-        assert latest_run.primary_finding is not None
-        assert latest_run.primary_finding.suspected_source is VibrationSource.DRIVELINE
-        assert latest_run.primary_finding.strongest_location == "center"
-        assert latest_run.suitability == _failing_suitability()
 
 
 # ── Impossible aggregate state tests ────────────────────────────────────────

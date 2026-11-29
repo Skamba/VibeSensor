@@ -8,7 +8,6 @@ from typing import Literal
 from vibesensor.common.json_types import JsonObject
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarOrderReferenceStatus
-from vibesensor.domain.diagnostic_case import Symptom
 from vibesensor.domain.drive_layout import Axle, final_drive_axle_for, has_propshaft
 from vibesensor.domain.engine_profile import EngineProfile
 from vibesensor.domain.order_reference import OrderReferenceSpec
@@ -185,12 +184,8 @@ class RunMetadata:
     sensor_snapshots: tuple[RunSensorMetadata, ...] = field(default_factory=tuple)
     raw_capture_finalize: RunRawCaptureFinalize | None = None
     finalization_stages: tuple[RunFinalizationStageResult, ...] = field(default_factory=tuple)
-    case_id: str = ""
-    sensor_mac: str | None = None
-    symptom: Symptom | None = None
     report_date: str | None = None
     language: str = "en"
-    wheel_circumference_m: float | None = None
     recorded_utc_offset_seconds: int | None = None
     guided_phases: tuple[RunGuidedPhase, ...] = field(default_factory=tuple)
     # The run started before the Pi clock was set (no NTP, no browser report), so
@@ -279,8 +274,6 @@ class RunMetadata:
         spec = self.order_reference_spec
         if spec is not None and spec.supports_wheel_reference:
             return spec.tire_circumference_m
-        if self.wheel_circumference_m is not None and self.wheel_circumference_m > 0:
-            return self.wheel_circumference_m
         return None
 
     @property

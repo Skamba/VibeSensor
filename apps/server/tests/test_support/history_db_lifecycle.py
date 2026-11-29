@@ -91,11 +91,10 @@ def create_recording_run(
     *,
     started_at: str = "2026-01-01T00:00:00Z",
     metadata: RunMetadata | None = None,
-    case_id: str | None = None,
     **metadata_overrides: object,
 ) -> RunMetadata:
     metadata_obj = metadata or make_run_metadata(run_id, **metadata_overrides)
-    db.create_run(run_id, started_at, metadata_obj, case_id=case_id)
+    db.create_run(run_id, started_at, metadata_obj)
     return metadata_obj
 
 
@@ -106,7 +105,6 @@ def create_analyzing_run(
     started_at: str = "2026-01-01T00:00:00Z",
     finalized_at: str = "2026-01-01T00:01:00Z",
     metadata: RunMetadata | None = None,
-    case_id: str | None = None,
     **metadata_overrides: object,
 ) -> RunMetadata:
     metadata_obj = create_recording_run(
@@ -116,7 +114,7 @@ def create_analyzing_run(
         metadata=metadata,
         **metadata_overrides,
     )
-    db.finalize_run(run_id, finalized_at, metadata=metadata_obj, case_id=case_id)
+    db.finalize_run(run_id, finalized_at, metadata=metadata_obj)
     return metadata_obj
 
 
@@ -128,7 +126,6 @@ def create_completed_run(
     finalized_at: str = "2026-01-01T00:01:00Z",
     metadata: RunMetadata | None = None,
     analysis: AnalysisSummary | None = None,
-    case_id: str | None = None,
     metadata_overrides: dict[str, object] | None = None,
     analysis_overrides: dict[str, object] | None = None,
 ) -> AnalysisSummary:
@@ -138,7 +135,6 @@ def create_completed_run(
         started_at=started_at,
         finalized_at=finalized_at,
         metadata=metadata,
-        case_id=case_id,
         **(metadata_overrides or {}),
     )
     analysis_obj = analysis or make_analysis_summary(run_id, **(analysis_overrides or {}))

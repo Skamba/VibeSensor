@@ -79,8 +79,6 @@ export interface components {
         AnalysisSummary: {
             accel_scale_g_per_lsb: number | null;
             analysis_metadata?: components["schemas"]["PayloadObject"];
-            case_id?: string | null;
-            data_quality: components["schemas"]["DataQualityResponse"];
             diagnosis: components["schemas"]["DiagnosisPayload"];
             duration_s: number;
             end_time_utc?: string | null;
@@ -99,9 +97,7 @@ export interface components {
             phase_segments: components["schemas"]["PhaseSegmentSummaryResponse"][];
             phase_speed_breakdown: components["schemas"]["PhaseSpeedBreakdownRow"][];
             phase_timeline: components["schemas"]["PhaseTimelineEntryResponse"][];
-            plots?: components["schemas"]["PlotDataResult"] | null;
             raw_sample_rate_hz: number | null;
-            record_length: string;
             report_date?: string | null;
             rows: number;
             run_id: string;
@@ -110,7 +106,6 @@ export interface components {
             sensor_count_used: number;
             sensor_intensity_by_location: components["schemas"]["LocationIntensitySummaryResponse"][];
             sensor_locations: string[];
-            sensor_locations_connected_throughout: string[];
             sensor_model?: string | null;
             speed_breakdown: components["schemas"]["SpeedBreakdownRow"][];
             speed_breakdown_skipped_reason: components["schemas"]["PayloadObject"] | null;
@@ -293,46 +288,6 @@ export interface components {
             clients: components["schemas"]["ClientApiRow"][];
         };
         ConfidenceLevelValue: "strong" | "moderate" | "weak";
-        /** Response body for acceleration sanity diagnostics. */
-        DataQualityAccelSanityResponse: {
-            saturation_count: number | null;
-            sensor_limit: number | null;
-            x_mean: number | null;
-            x_variance: number | null;
-            y_mean: number | null;
-            y_variance: number | null;
-            z_mean: number | null;
-            z_variance: number | null;
-        };
-        /** Response body for grouped outlier summaries. */
-        DataQualityOutliersResponse: {
-            accel_magnitude: components["schemas"]["OutlierSummaryResponse"];
-            amplitude_metric: components["schemas"]["OutlierSummaryResponse"];
-        };
-        /** Response body for required-field missing percentages. */
-        DataQualityRequiredMissingPctResponse: {
-            accel_x: number;
-            accel_y: number;
-            accel_z: number;
-            speed_kmh: number;
-            t_s: number;
-        };
-        /** Response body for run-level data-quality diagnostics. */
-        DataQualityResponse: {
-            accel_sanity: components["schemas"]["DataQualityAccelSanityResponse"];
-            outliers: components["schemas"]["DataQualityOutliersResponse"];
-            required_missing_pct: components["schemas"]["DataQualityRequiredMissingPctResponse"];
-            speed_coverage: components["schemas"]["DataQualitySpeedCoverageResponse"];
-        };
-        /** Response body for summarized speed-coverage statistics. */
-        DataQualitySpeedCoverageResponse: {
-            count_non_null: number;
-            max_kmh: number | null;
-            mean_kmh: number | null;
-            min_kmh: number | null;
-            non_null_pct: number;
-            stddev_kmh: number | null;
-        };
         /** Response body confirming deletion of a history run. */
         DeleteHistoryRunResponse: {
             run_id: string;
@@ -516,9 +471,7 @@ export interface components {
             mean_noise_floor_db?: number | null;
             mean_relative_error?: number | null;
             median_intensity_db?: number | null;
-            median_relative_to_run_noise?: number | null;
             p95_intensity_db?: number | null;
-            p95_relative_to_run_noise?: number | null;
             per_phase_confidence?: {
                 [key: string]: number;
             } | null;
@@ -790,9 +743,7 @@ export interface components {
         HistoryInsightsResponse: {
             accel_scale_g_per_lsb: number | null;
             analysis_metadata?: components["schemas"]["PayloadObject"];
-            case_id?: string | null;
             checks: components["schemas"]["HistoryChecksResponse"];
-            data_quality: components["schemas"]["DataQualityResponse"];
             diagnosis: components["schemas"]["DiagnosisPayload"];
             duration_s: number;
             end_time_utc?: string | null;
@@ -812,9 +763,7 @@ export interface components {
             phase_segments: components["schemas"]["PhaseSegmentSummaryResponse"][];
             phase_speed_breakdown: components["schemas"]["PhaseSpeedBreakdownRow"][];
             phase_timeline: components["schemas"]["PhaseTimelineEntryResponse"][];
-            plots?: components["schemas"]["PlotDataResult"] | null;
             raw_sample_rate_hz: number | null;
-            record_length: string;
             report_date?: string | null;
             rows: number;
             run_id: string;
@@ -823,7 +772,6 @@ export interface components {
             sensor_count_used: number;
             sensor_intensity_by_location: components["schemas"]["LocationIntensitySummaryResponse"][];
             sensor_locations: string[];
-            sensor_locations_connected_throughout: string[];
             sensor_model?: string | null;
             speed_breakdown: components["schemas"]["SpeedBreakdownRow"][];
             speed_breakdown_skipped_reason: components["schemas"]["PayloadObject"] | null;
@@ -1123,36 +1071,8 @@ export interface components {
             speed_max_kmh: number | null;
             speed_min_kmh: number | null;
         };
-        /** Response body for an outlier-summary bucket. */
-        OutlierSummaryResponse: {
-            count: number;
-            lower_bound: number | null;
-            outlier_count: number;
-            outlier_pct: number;
-            upper_bound: number | null;
-        };
         PayloadObject: components["schemas"]["JsonSchemaObject"];
         PayloadValue: components["schemas"]["JsonSchemaValue"];
-        /** Typed HTTP contract for one ranked peak table row. */
-        PeakTableRow: {
-            burstiness: number;
-            frequency_hz: number;
-            max_intensity_db: number | null;
-            median_intensity_db: number | null;
-            median_vs_run_noise_ratio: number;
-            order_label: string;
-            p95_intensity_db: number | null;
-            p95_vs_run_noise_ratio: number;
-            peak_classification: string;
-            persistence_score: number;
-            presence_ratio: number;
-            rank: number;
-            run_noise_baseline_db: number | null;
-            strength_db: number | null;
-            strength_floor_db: number | null;
-            suspected_source: string;
-            typical_speed_band: string;
-        };
         /** HTTP contract for optional driving-phase evidence attached to a finding. */
         PhaseEvidence: {
             cruise_fraction?: number | null;
@@ -1208,15 +1128,6 @@ export interface components {
             speed_max_kmh: number | null;
             speed_min_kmh: number | null;
             start_t_s: number | null;
-        };
-        /**
-         * Typed HTTP contract for the ``plots`` section of a run summary.
-         *
-         * Only the ranked peak table is produced. Runs persisted by older versions may
-         * still carry additional plot series; they are ignored on validation.
-         */
-        PlotDataResult: {
-            peaks_table: components["schemas"]["PeakTableRow"][];
         };
         /** The Pi's supply voltage and SoC temperature, as ``/api/health`` reports them. */
         PowerSnapshot: {

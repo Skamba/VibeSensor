@@ -34,7 +34,6 @@ def test_start_append_stop_produces_complete_run_in_db(
             {
                 **fake_analysis,
                 "analysis_metadata": {},
-                "case_id": "mock-case",
             }
         ),
     )

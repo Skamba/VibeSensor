@@ -90,7 +90,6 @@ def build_post_analysis_summary(run: PostAnalysisRunInput) -> PersistedAnalysis:
 
     result = analyze_run(run.diagnostics_run, lang=run.language, file_name=run.run_id)
     summary_payload = analysis_result_to_summary(result)
-    summary_payload["case_id"] = result.diagnostic_case.case_id
     replay = run.raw_replay
     if any(
         warning.code == WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE for warning in replay.warnings

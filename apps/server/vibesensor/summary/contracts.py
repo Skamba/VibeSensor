@@ -14,12 +14,7 @@ from typing import Literal, Required, TypedDict
 from pydantic import ConfigDict, with_config
 
 from vibesensor.common.json_types import JsonSchemaObject, JsonSchemaValue
-from vibesensor.summary.analysis_views import (
-    PhaseSpeedBreakdownRow,
-    PlotDataResult,
-    SpeedBreakdownRow,
-)
-from vibesensor.summary.data_quality_contracts import DataQualityResponse
+from vibesensor.summary.analysis_views import PhaseSpeedBreakdownRow, SpeedBreakdownRow
 from vibesensor.summary.diagnosis_contracts import DiagnosisPayload
 from vibesensor.summary.finding_payload_parts import FindingPayload
 
@@ -190,10 +185,8 @@ class AnalysisSummaryCoreResponse(TypedDict, total=False):
 
     file_name: Required[str]
     run_id: Required[str]
-    case_id: str | None
     rows: Required[int]
     duration_s: Required[float]
-    record_length: Required[str]
     lang: Required[str]
     report_date: str | None
     start_time_utc: str | None
@@ -222,12 +215,9 @@ class AnalysisSummaryCoreResponse(TypedDict, total=False):
     speed_stats_by_phase: Required[dict[str, SpeedStatsResponse]]
     phase_info: Required[PhaseInfoResponse]
     sensor_locations: Required[list[str]]
-    sensor_locations_connected_throughout: Required[list[str]]
     sensor_count_used: Required[int]
     sensor_intensity_by_location: Required[list[LocationIntensitySummaryResponse]]
     run_suitability: Required[list[RunSuitabilityCheck]]
-    data_quality: Required[DataQualityResponse]
-    plots: PlotDataResult | None
     analysis_metadata: PayloadObject
 
 

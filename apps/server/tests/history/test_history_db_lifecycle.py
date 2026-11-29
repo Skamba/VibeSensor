@@ -139,20 +139,6 @@ def test_create_run_does_not_auto_recover_recording(db: HistoryDB) -> None:
     assert old_run is not None and old_run.status.value == "recording"
 
 
-def test_create_run_persists_case_id(db: HistoryDB) -> None:
-
-    db.create_run(
-        "run-case-create",
-        "2026-01-01T00:00:00Z",
-        _metadata("run-case-create"),
-        case_id="case-123",
-    )
-
-    run = db.get_run("run-case-create")
-    assert run is not None
-    assert run.case_id == "case-123"
-
-
 def test_startup_quick_check_logs_corruption(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
@@ -302,25 +288,6 @@ def test_finalize_run_returns_false_when_already_analyzing(db: HistoryDB) -> Non
         )
         is False
     )
-
-
-def test_finalize_run_persists_case_id(db: HistoryDB) -> None:
-    create_recording_run(db, "run-case-finalize")
-
-    assert (
-        db.finalize_run(
-            "run-case-finalize",
-            "2026-01-01T00:05:00Z",
-            metadata=_metadata("run-case-finalize"),
-            case_id="case-456",
-        )
-        is True
-    )
-
-    run = db.get_run("run-case-finalize")
-    assert run is not None
-    assert run.status.value == "analyzing"
-    assert run.case_id == "case-456"
 
 
 def test_analyzing_run_health_reports_oldest_age(db: HistoryDB) -> None:

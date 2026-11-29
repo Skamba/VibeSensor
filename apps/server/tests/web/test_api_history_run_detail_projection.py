@@ -85,21 +85,6 @@ def test_history_run_detail_includes_raw_capture_quality() -> None:
     assert quality["queue_overflow_chunk_count"] == 120
 
 
-def test_history_run_detail_preserves_analysis_case_id() -> None:
-    metadata = make_metadata()
-    samples = [sample(i) for i in range(5)]
-    analysis = summarize_mappings(metadata, samples, lang="en")
-    analysis["case_id"] = "case-123"
-    app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
-    )
-
-    with TestClient(app) as client:
-        payload = client.get("/api/history/run-1").json()
-
-    assert payload["analysis"]["case_id"] == "case-123"
-
-
 def test_history_run_detail_includes_degraded_raw_capture_finalize_state() -> None:
     metadata = make_metadata(
         raw_capture_finalize={
@@ -267,7 +252,6 @@ def test_history_run_preserves_missing_optional_analysis_fields() -> None:
     metadata = make_metadata()
     samples = [sample(0)]
     analysis = summarize_mappings(metadata, samples, lang="en")
-    analysis.pop("plots", None)
     analysis.pop("analysis_metadata", None)
     db = FakeHistoryDB(metadata, samples, analysis)
     app = make_app_from_state(history_state(db))
@@ -285,5 +269,4 @@ def test_history_run_preserves_missing_optional_analysis_fields() -> None:
     assert getattr(route, "response_model_exclude_unset", False) is True
     assert "findings" in payload
     assert "samples" not in payload
-    assert "plots" not in payload
     assert "analysis_metadata" not in payload
