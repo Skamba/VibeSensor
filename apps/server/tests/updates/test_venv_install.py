@@ -18,14 +18,20 @@ from test_support.venv_slots import (
 
 from vibesensor.common.exceptions import UpdateReleaseError
 from vibesensor.updates.artifact_validation import wheel_artifact_problem
-from vibesensor.updates.boot_check import SERVER_APP
+from vibesensor.updates.boot_check import HEALTH_DEADLINE_S, SERVER_APP
 from vibesensor.updates.firmware.firmware_refresh import (
     FirmwareRefresher,
     FirmwareRefreshResult,
 )
 from vibesensor.updates.runner import CommandExecutionResult
 from vibesensor.updates.status.tracker import UpdateStatusTracker
-from vibesensor.updates.venv_install import SMOKE_PORT, ReleaseVenvInstaller
+from vibesensor.updates.venv_install import (
+    QUICK_CHECK_BYTES_PER_S,
+    SMOKE_PORT,
+    SMOKE_TIMEOUT_S,
+    ReleaseVenvInstaller,
+    boot_deadline_s,
+)
 from vibesensor.updates.venv_slots import VenvSlots
 
 RUNNING = "2025.6.14"
@@ -82,6 +88,8 @@ def _build_wheel(path: Path, *, version: str = NEW, requires_dist: tuple[str, ..
 
 def _installer(
     tmp_path: Path,
+    *,
+    history_db_path: Path | None = None,
 ) -> tuple[ReleaseVenvInstaller, VenvSlots, RecordingCommands, UpdateStatusTracker]:
     slots = VenvSlots(make_legacy_venv(tmp_path / ".venv"))
     tracker = build_update_status_harness(tmp_path / "update_status.json")
@@ -92,6 +100,7 @@ def _installer(
         slots=slots,
         smoke_config=tmp_path / "config.yaml",
         health_url="http://127.0.0.1:80/api/health",
+        history_db_path=history_db_path,
     )
     return installer, slots, commands, tracker
 
@@ -159,6 +168,34 @@ async def test_activate_switches_to_the_installed_slot_with_a_pending_boot_check
     assert pending is not None
     assert (pending.candidate, pending.previous) == (NEW, RUNNING)
     assert pending.health_url == "http://127.0.0.1:80/api/health"
+    assert pending.deadline_s == HEALTH_DEADLINE_S
+
+
+def test_boot_deadline_outlasts_the_smoke_test() -> None:
+    """A version the smoke test accepted must not be reverted for starting as slowly."""
+    assert boot_deadline_s(None) >= SMOKE_TIMEOUT_S + 30.0
+
+
+@pytest.mark.asyncio
+async def test_activate_gives_a_large_history_db_more_time_to_be_checked(
+    tmp_path: Path,
+) -> None:
+    """The startup quick_check reads the whole DB; the smoke test ran on an empty one."""
+    history_db = tmp_path / "history.db"
+    with history_db.open("wb") as handle:
+        handle.truncate(20 * QUICK_CHECK_BYTES_PER_S)  # sparse: no disk used
+    installer, slots, _commands, tracker = _installer(tmp_path, history_db_path=history_db)
+    await installer.install(_build_wheel(tmp_path / "vibesensor.whl"), WHEELHOUSE, NEW)
+
+    installer.activate(NEW)
+
+    pending = slots.pending_boot()
+    assert pending is not None
+    assert pending.deadline_s == HEALTH_DEADLINE_S + 20.0
+    assert boot_deadline_s(tmp_path / "missing.db") == HEALTH_DEADLINE_S
+    assert f"within {HEALTH_DEADLINE_S + 20.0:.0f} s of restarting" in "\n".join(
+        tracker.status.log_tail
+    )
 
 
 @pytest.mark.asyncio

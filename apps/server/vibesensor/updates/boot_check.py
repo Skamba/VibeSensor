@@ -38,7 +38,11 @@ CURRENT_LINK = "current"
 SLOTS_DIR = "slots"
 SERVER_APP = "vibesensor-server.app"
 MAX_CANDIDATE_STARTS = 2
-HEALTH_DEADLINE_S = 60.0
+# Counted from before the server is exec'ed. Longer than the release smoke test's
+# timeout (venv_install.SMOKE_TIMEOUT_S, 90 s): a version accepted by the smoke
+# test must not be reverted for starting as slowly here. The installer adds time
+# for checking a large history database (venv_install.boot_deadline_s).
+HEALTH_DEADLINE_S = 150.0
 _POLL_INTERVAL_S = 2.0
 
 

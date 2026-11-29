@@ -145,6 +145,12 @@ def _boot_state_path(config: AppConfig, name: str) -> Path | None:
     return Path(db_path).parent / name
 
 
+def _history_db_file(config: AppConfig) -> Path | None:
+    """The history DB's file (none for an in-memory DB)."""
+    db_path = config.logging.history_db_path
+    return None if str(db_path) == ":memory:" else Path(db_path)
+
+
 def build_runtime(config: AppConfig) -> AppRuntime:
     """Construct all services and return the lifecycle and route services."""
     health_state = RuntimeHealthState()
@@ -253,6 +259,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         ap_con_name=HOTSPOT_CON_NAME,
         wifi_ifname=HOTSPOT_IFNAME,
         server_port=config.server.port,
+        history_db_path=_history_db_file(config),
     )
     lifecycle = LifecycleRuntime(
         health_state=health_state,

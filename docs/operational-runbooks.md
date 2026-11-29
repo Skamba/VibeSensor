@@ -424,7 +424,9 @@ sudo systemctl start vibesensor.service
    longer need a reflash.
 5. After the restart, the boot check (the new slot's `bin/vibesensor-server`
    launcher) reverts automatically to the previous slot when the new version exits
-   twice before becoming healthy, or does not work within 60 s. "Works" means
+   twice before becoming healthy, or does not work within 150 s (more for a
+   large history DB: 1 s per 10 MiB, for its startup check; the update log names
+   the deadline). "Works" means
    `/api/health` answers with `startup_state: ready`, no `startup_error`, no failed
    startup tasks, no database corruption, and `processing_state: ok`. The overall
    `status` does not count: `warn` or `degraded` from sensors or the device
