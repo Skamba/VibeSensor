@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
+from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def analysis_client(fake_state):
 def test_get_returns_the_active_car_settings(analysis_client) -> None:
     result = analysis_client.get("/api/settings/analysis").json()
 
-    for key, default in AnalysisSettingsSnapshot.DEFAULTS.items():
+    for key, default in ANALYSIS_SETTINGS_DEFAULTS.items():
         assert result[key] == pytest.approx(default), key
     # Tire size and ratios have no defaults: a new car leaves them unknown.
     for key in ("tire_width_mm", "rim_in", "final_drive_ratio", "current_gear_ratio"):

@@ -15,7 +15,10 @@ from vibesensor.analysis.post_analysis_summary import build_post_analysis_summar
 from vibesensor.common.structured_logging import log_extra
 from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.common.type_checks import NUMERIC_TYPES
-from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
+from vibesensor.domain.analysis_settings import (
+    ANALYSIS_SETTINGS_DEFAULTS,
+    AnalysisSettingsSnapshot,
+)
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.recording.capture_readiness_evaluator import CaptureReadinessTracker
 from vibesensor.recording.capture_readiness_observation import observe_capture_readiness
@@ -218,7 +221,7 @@ class RunRecorder:
     def _analysis_settings_snapshot(self) -> AnalysisSettingsSnapshot:
         if self._settings_reader is not None:
             return self._settings_reader.analysis_settings_snapshot()
-        return analysis_settings_snapshot_from_mapping(AnalysisSettingsSnapshot.DEFAULTS)
+        return analysis_settings_snapshot_from_mapping(ANALYSIS_SETTINGS_DEFAULTS)
 
     def _run_metadata(self, run_id: str, start_time_utc: str) -> RunMetadata:
         session = self._recording_session

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, NotRequired, TypedDict, cast
 
 from pydantic import AfterValidator, StringConstraints
 
+from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
 from vibesensor.domain.car import CarOrderReferenceSourceStatus, CarOrderReferenceStatus
 from vibesensor.domain.drive_layout import Axle
 from vibesensor.domain.engine_profile import (
@@ -22,10 +23,7 @@ from vibesensor.domain.vehicle_configuration import (
     VehicleFieldConfidence,
     VehicleFuelType,
 )
-from vibesensor.settings.analysis_settings_schema import (
-    ANALYSIS_SETTINGS_DEFAULTS,
-    sanitize_analysis_settings,
-)
+from vibesensor.settings.analysis_settings_schema import sanitize_analysis_settings
 from vibesensor.settings.settings_types import (
     AnalysisSettingsPayload,
     analysis_settings_payload_from_mapping,
