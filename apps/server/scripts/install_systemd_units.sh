@@ -43,8 +43,11 @@ if [ ! -f "${ROOT_HELPER_SRC}/vibesensor_privileged_helper.py" ]; then
 fi
 # Stage a complete root-owned copy, then swap it in, so a running helper never
 # sees a half-installed directory and files removed from root-helpers/ go away.
+# The swap is one atomic exchange of the two directories: the helper directory
+# exists, complete, at every instant, so a power cut during an install leaves
+# either the old helpers or the new ones, never none.
 install -d -o root -g root -m 0755 "$(dirname "${ROOT_HELPER_DIR}")"
-rm -rf "${ROOT_HELPER_DIR}.new"
+rm -rf "${ROOT_HELPER_DIR}.new" "${ROOT_HELPER_DIR}.old"
 install -d -o root -g root -m 0755 "${ROOT_HELPER_DIR}.new"
 for helper in "${ROOT_HELPER_SRC}"/*; do
   # Regular files only (a dev checkout may hold a __pycache__ directory), never
@@ -53,12 +56,29 @@ for helper in "${ROOT_HELPER_SRC}"/*; do
     install -o root -g root -m 0755 "${helper}" "${ROOT_HELPER_DIR}.new/"
   fi
 done
-rm -rf "${ROOT_HELPER_DIR}.old"
+# Flush the staged files first: a rename that reaches the disk before their
+# contents would leave empty helpers after a power cut.
+sync
 if [ -d "${ROOT_HELPER_DIR}" ]; then
-  mv "${ROOT_HELPER_DIR}" "${ROOT_HELPER_DIR}.old"
+  # renameat2(RENAME_EXCHANGE); mv only learned --exchange in coreutils 9.5.
+  /usr/bin/python3 -I - "${ROOT_HELPER_DIR}.new" "${ROOT_HELPER_DIR}" <<'PY'
+import ctypes
+import os
+import sys
+
+AT_FDCWD = -100
+RENAME_EXCHANGE = 2
+libc = ctypes.CDLL(None, use_errno=True)
+staged, installed = (os.fsencode(path) for path in sys.argv[1:3])
+if libc.renameat2(AT_FDCWD, staged, AT_FDCWD, installed, RENAME_EXCHANGE) != 0:
+    errno = ctypes.get_errno()
+    raise OSError(errno, f"cannot exchange {sys.argv[1]} and {sys.argv[2]}: {os.strerror(errno)}")
+PY
+  # The previous helpers are now the ".new" directory.
+  rm -rf "${ROOT_HELPER_DIR}.new"
+else
+  mv "${ROOT_HELPER_DIR}.new" "${ROOT_HELPER_DIR}"
 fi
-mv "${ROOT_HELPER_DIR}.new" "${ROOT_HELPER_DIR}"
-rm -rf "${ROOT_HELPER_DIR}.old"
 # Earlier installs ran root helpers from apps/server/scripts (and before that
 # granted sudo on a wrapper, which never worked under NoNewPrivileges=true).
 # Remove those copies so nothing root-side is left in the install tree.
