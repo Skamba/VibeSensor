@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { LoggingStatusPayload } from "../src/api/types";
+import type { RecordingStatusPayload } from "../src/api/types";
 
 // Runs against the real server with a simulator streaming to it (see
 // playwright.real.config.ts). Nothing is mocked: every payload the pages
@@ -60,7 +60,7 @@ test("real server: record a simulated drive, then read its diagnosis in History"
     .poll(
       async () => {
         const response = await page.request.get("/api/recording/status");
-        const status = (await response.json()) as LoggingStatusPayload;
+        const status = (await response.json()) as RecordingStatusPayload;
         return status.elapsed_s ?? 0;
       },
       { timeout: 30_000 },
