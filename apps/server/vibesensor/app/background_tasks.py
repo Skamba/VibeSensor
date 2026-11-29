@@ -4,8 +4,9 @@ Two cooperating pieces with different jobs:
 
 - ``BackgroundTaskCoordinator`` owns the lifecycle-scoped AnyIO task group:
   it spawns named tasks, tracks which are alive, and cancels them on shutdown.
-- ``TaskSupervisor`` wraps one task body with restart/backoff policy and
-  records terminal failures in ``RuntimeHealthState``.
+- ``TaskSupervisor`` wraps one task body with restart/backoff policy, records
+  failures in ``RuntimeHealthState``, and ends the process when a critical
+  task cannot be kept running.
 
 ``LifecycleManager`` starts each supervised service as
 ``coordinator.start(lambda: supervisor.run(factory, name=...), name=...)``.
@@ -21,17 +22,21 @@ from contextlib import AbstractAsyncContextManager
 import anyio
 from anyio.abc import TaskGroup
 
+from vibesensor.app.process_exit import ExitProcess
 from vibesensor.common.failure_utils import bounded_failure_message
 from vibesensor.web.health_state import RuntimeHealthState
 
-__all__ = ["BackgroundTaskCoordinator", "TaskSupervisor", "task_failure_message"]
+__all__ = [
+    "BackgroundTaskCoordinator",
+    "TaskSupervisor",
+    "task_failure_message",
+]
 
 TaskFactory = Callable[[], Awaitable[object]]
-RestartableExceptions = tuple[type[Exception], ...]
 
 _TASK_RESTART_MAX_ATTEMPTS = 3
 _TASK_RESTART_BASE_DELAY_S = 1.0
-_TASK_RESTART_MAX_DELAY_S = 10.0
+_TASK_RESTART_MAX_DELAY_S = 60.0
 _TASK_RESTART_RESET_AFTER_S = 60.0
 
 
@@ -42,14 +47,27 @@ def task_failure_message(exc: BaseException) -> str:
 
 
 class TaskSupervisor:
-    """Run managed services with restart/backoff and terminal-failure recording."""
+    """Keep managed services running: restart with backoff, then exit or keep retrying.
+
+    A service that raises, or returns, is restarted after a delay that doubles
+    from ``base_delay_s`` up to ``max_delay_s``; while it waits, its failure is
+    listed in ``RuntimeHealthState.background_task_failures``. A service that
+    ran for ``reset_after_s`` starts again from the first delay.
+
+    After ``max_attempts`` restarts in a row a *critical* service ends the
+    process (``exit_process``): the server cannot do its job without it, and a
+    fresh process is the only repair left. Any other service keeps being
+    restarted every ``max_delay_s``.
+    """
 
     __slots__ = (
         "_base_delay_s",
+        "_exit_process",
         "_health_state",
         "_logger",
         "_max_attempts",
         "_max_delay_s",
+        "_monotonic",
         "_reset_after_s",
     )
 
@@ -58,77 +76,73 @@ class TaskSupervisor:
         *,
         health_state: RuntimeHealthState,
         logger: logging.Logger,
+        exit_process: ExitProcess,
         max_attempts: int = _TASK_RESTART_MAX_ATTEMPTS,
         base_delay_s: float = _TASK_RESTART_BASE_DELAY_S,
         max_delay_s: float = _TASK_RESTART_MAX_DELAY_S,
         reset_after_s: float = _TASK_RESTART_RESET_AFTER_S,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._health_state = health_state
         self._logger = logger
+        self._exit_process = exit_process
         self._max_attempts = max_attempts
         self._base_delay_s = base_delay_s
         self._max_delay_s = max_delay_s
         self._reset_after_s = reset_after_s
+        self._monotonic = monotonic
 
     def _restart_delay_s(self, restart_count: int) -> float:
         exponent = max(0, restart_count - 1)
         return float(min(self._max_delay_s, self._base_delay_s * (2**exponent)))
-
-    def _record_terminal_failure(
-        self,
-        *,
-        name: str,
-        exc: BaseException,
-    ) -> None:
-        message = task_failure_message(exc)
-        self._health_state.record_task_failure(name, message)
-        self._logger.error("Managed task %s failed: %s", name, message, exc_info=exc)
 
     async def run(
         self,
         task_factory: TaskFactory,
         *,
         name: str,
-        restartable_exceptions: RestartableExceptions = (),
+        critical: bool = False,
     ) -> None:
         """Run a supervised task inline inside the owning task group."""
 
         cancelled_exc_class = anyio.get_cancelled_exc_class()
         restart_count = 0
         while True:
-            started_at = time.monotonic()
+            started_at = self._monotonic()
             try:
                 await task_factory()
             except cancelled_exc_class:
                 raise
-            except restartable_exceptions as exc:
-                runtime_s = time.monotonic() - started_at
-                if runtime_s >= self._reset_after_s:
-                    restart_count = 0
-                if restart_count >= self._max_attempts:
-                    self._record_terminal_failure(name=name, exc=exc)
-                    return
-                restart_count += 1
-                delay_s = self._restart_delay_s(restart_count)
-                self._health_state.record_task_failure(name, task_failure_message(exc))
-                self._logger.error(
-                    ("Managed task %s failed with restartable error; restarting in %.1fs (%d/%d)."),
-                    name,
-                    delay_s,
-                    restart_count,
-                    self._max_attempts,
-                    exc_info=exc,
-                )
-                await anyio.sleep(delay_s)
-                self._health_state.clear_task_failure(name)
-                continue
             except Exception as exc:
-                self._record_terminal_failure(name=name, exc=exc)
+                failure: Exception = exc
+            else:
+                failure = RuntimeError(f"managed task {name} exited unexpectedly")
+            if self._monotonic() - started_at >= self._reset_after_s:
+                restart_count = 0
+            message = task_failure_message(failure)
+            self._health_state.record_task_failure(name, message)
+            if critical and restart_count >= self._max_attempts:
+                self._logger.error(
+                    "Critical task %s failed again after %d restarts: %s",
+                    name,
+                    restart_count,
+                    message,
+                    exc_info=failure,
+                )
+                self._exit_process(f"Critical task {name} keeps failing")
                 return
-
-            terminal = RuntimeError(f"managed task {name} exited unexpectedly")
-            self._record_terminal_failure(name=name, exc=terminal)
-            return
+            restart_count += 1
+            delay_s = self._restart_delay_s(restart_count)
+            self._logger.error(
+                "Managed task %s failed; restarting in %.1fs (restart %d): %s",
+                name,
+                delay_s,
+                restart_count,
+                message,
+                exc_info=failure,
+            )
+            await anyio.sleep(delay_s)
+            self._health_state.clear_task_failure(name)
 
 
 class BackgroundTaskCoordinator:

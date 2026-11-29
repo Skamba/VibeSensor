@@ -227,6 +227,11 @@ def build_registry_with_hello(
     return registry, hello.client_id
 
 
+def fail_on_process_exit(reason: str) -> None:
+    """``exit_process`` for lifecycle tests: the real one would end the pytest process."""
+    raise AssertionError(f"the server would have ended its process: {reason}")
+
+
 def build_runtime(**overrides: Any):
     config = overrides.pop("config", StubConfig(processing=StubProcessingConfig()))
     registry = overrides.pop("registry", StubRegistry())
@@ -284,7 +289,11 @@ def build_runtime(**overrides: Any):
         run_times=run_times,
         power_monitor=overrides.pop("power_monitor", sensorless_power_monitor()),
     )
-    lifecycle = LifecycleManager(runtime=lifecycle_runtime, start_udp_receiver=AsyncMock())
+    lifecycle = LifecycleManager(
+        runtime=lifecycle_runtime,
+        start_udp_receiver=AsyncMock(),
+        exit_process=fail_on_process_exit,
+    )
     for name, value in overrides.items():
         setattr(lifecycle_runtime, name, value)
     return lifecycle_runtime, lifecycle

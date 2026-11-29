@@ -220,6 +220,37 @@ sudo systemctl restart vibesensor-hotspot.service
 sudo systemctl restart vibesensor.service
 ```
 
+## The server restarted by itself
+
+The server ends its own process, with exit status 1, in two cases. systemd
+(`Restart=on-failure`, 2 s later) then starts a fresh one. A recording in
+progress is cut off and recovered at that start, like after a power cut.
+
+- **A critical task keeps failing.** Sensor ingest (`udp-data-consumer`), the
+  processing loop (`processing-loop`) and sample persistence (`metrics-log`)
+  are restarted in place after any error, with a growing delay. After three
+  restarts in a row the journal logs `Critical task <name> keeps failing;
+  exiting so the service manager restarts the server.` The tracebacks of the
+  failures are the `Managed task <name> failed; restarting in ...` lines above
+  it. The other tasks (live view, GPS, OBD, clock and power watchers) are
+  retried every 60 s and never end the process; while one waits for its
+  restart it is listed in `background_task_failures`.
+- **The server hung.** A watchdog thread checks every 5 s that the event loop
+  and the processing loop still advance. When one stands still for 120 s the
+  journal logs `Liveness watchdog: the event loop made no progress for 120 s`
+  (or `the processing loop`), preceded by the stack of every thread, which
+  shows where it was stuck.
+
+```bash
+sudo journalctl -u vibesensor.service --no-pager | grep -E "keeps failing|Liveness watchdog"
+systemctl show vibesensor.service -p NRestarts
+```
+
+A server that restarts in a loop right after an update is reverted by the boot
+check on its third start ("Update and revert checks" below). The watchdog does
+not see a process that is stopped as a whole or a Pi that hangs; the Pi's
+hardware watchdog covers that.
+
 ## Diagnose GPS timeout or missing speed
 
 1. Confirm whether GPS is even enabled in the active config (`gps.gps_enabled`).

@@ -320,9 +320,20 @@ task/timeout helpers:
   group and owns per-service cancel scopes for shutdown; a service is tracked
   and cancellable as soon as `start()` returns, so shutdown right after startup
   never waits on a service body that has not been scheduled yet
-- `TaskSupervisor` owns restart/backoff for long-lived runtime services such as
-  `processing-loop`, `ws-broadcast`, `gps-speed`, `obd-speed`, and the UDP data
-  consumer while still recording terminal failures into health state
+- `TaskSupervisor` restarts every long-lived runtime service that raises any
+  exception, or returns: it waits 1 s, then 2 s, 4 s and so on up to 60 s, and
+  starts the service again. While it waits, the failure is listed in
+  `background_task_failures` of `/api/health`. A service that ran for 60 s
+  starts again from the 1 s delay.
+- Three services are critical: `udp-data-consumer` (sensor ingest),
+  `processing-loop` and `metrics-log` (sample persistence). When one of them
+  fails again after three restarts in a row, the server process exits with
+  status 1 and systemd (`Restart=on-failure`) starts a fresh one. A recording
+  in progress is cut off there and recovered at the next start, like after a
+  power cut.
+- The other services (`ws-broadcast`, `gps-speed`, `obd-speed`, `clock-watch`,
+  `power-watch`) are never a reason to exit: they are restarted every 60 s for
+  as long as the server runs.
 - runtime shutdown closes ingress first, cancels those service scopes with a
   bounded wait, then drains `RunRecorder.shutdown_report()` and closes the
   worker pool / history DB

@@ -5,6 +5,8 @@ Owns:
 - Background task creation (via ``BackgroundTaskCoordinator`` +
   ``TaskSupervisor``) and cancellation
 - UDP data-transport startup and cleanup
+- The liveness watchdog that ends a server whose event loop or processing
+  loop has stopped (``liveness_watchdog.py``)
 - Graceful shutdown sequencing (ingress stop → task cancellation →
   managed-job cancellation → metrics/analysis drain → resource cleanup)
 
@@ -25,13 +27,13 @@ import anyio
 
 from vibesensor.app.background_tasks import (
     BackgroundTaskCoordinator,
-    RestartableExceptions,
     TaskSupervisor,
     task_failure_message,
 )
+from vibesensor.app.liveness_watchdog import LivenessWatchdog, LoopHeartbeat
+from vibesensor.app.process_exit import ExitProcess, exit_process_for_restart
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
-from vibesensor.live.runtime_failures import BroadcastTickLoopFailure
 from vibesensor.web.health_state import RuntimeHealthState
 
 if TYPE_CHECKING:
@@ -128,6 +130,8 @@ class LifecycleManager:
         "_background_tasks",
         "_data_transport",
         "_health_state",
+        "_liveness_watchdog",
+        "_loop_heartbeat",
         "_runtime",
         "_start_udp_receiver",
         "_task_supervisor",
@@ -138,6 +142,7 @@ class LifecycleManager:
         *,
         runtime: LifecycleRuntime,
         start_udp_receiver: StartUdpReceiver,
+        exit_process: ExitProcess = exit_process_for_restart,
     ) -> None:
         self._runtime = runtime
         self._health_state = runtime.health_state
@@ -146,9 +151,18 @@ class LifecycleManager:
         self._task_supervisor = TaskSupervisor(
             health_state=self._health_state,
             logger=LOGGER,
+            exit_process=exit_process,
         )
         self._background_tasks = BackgroundTaskCoordinator(
             logger=LOGGER,
+        )
+        self._loop_heartbeat = LoopHeartbeat()
+        self._liveness_watchdog = LivenessWatchdog(
+            signals={
+                "the event loop": lambda: self._loop_heartbeat.count,
+                "the processing loop": self._processing_progress,
+            },
+            exit_process=exit_process,
         )
 
     @property
@@ -182,6 +196,13 @@ class LifecycleManager:
         self._validate_startup()
         await self._background_tasks.open()
         await self._run_startup_phases()
+        self._background_tasks.start(self._loop_heartbeat.run, name="loop-heartbeat")
+        self._liveness_watchdog.start()
+
+    def _processing_progress(self) -> int:
+        """Ticks plus failed ticks: a loop that is failing is still running."""
+        state = self._runtime.processing_loop.state
+        return state.tick_count + state.processing_failure_count
 
     async def _run_startup_phases(self) -> None:
         """Execute the named startup phases in order with health-state tracking."""
@@ -203,19 +224,23 @@ class LifecycleManager:
             ("control_plane", r.control_plane.start),
             (
                 "processing-loop",
-                lambda: self._start_supervised(lambda: r.processing_loop.run(), "processing-loop"),
-            ),
-            (
-                "ws-broadcast",
                 lambda: self._start_supervised(
-                    lambda: r.ws_broadcaster.run(),
-                    "ws-broadcast",
-                    restartable_exceptions=(BroadcastTickLoopFailure,),
+                    lambda: r.processing_loop.run(),
+                    "processing-loop",
+                    critical=True,
                 ),
             ),
             (
+                "ws-broadcast",
+                lambda: self._start_supervised(lambda: r.ws_broadcaster.run(), "ws-broadcast"),
+            ),
+            (
                 "metrics-log",
-                lambda: self._start_supervised(lambda: r.run_recorder.run(), "metrics-log"),
+                lambda: self._start_supervised(
+                    lambda: r.run_recorder.run(),
+                    "metrics-log",
+                    critical=True,
+                ),
             ),
             (
                 "gps-speed",
@@ -251,21 +276,29 @@ class LifecycleManager:
             sync_clock_now=r.control_plane.send_sync_clock,
         )
         if consumer is not None:
-            await self._start_supervised(consumer.process_queue, "udp-data-consumer")
+            await self._start_supervised(
+                consumer.process_queue,
+                "udp-data-consumer",
+                critical=True,
+            )
 
     async def _start_supervised(
         self,
         coro_factory: Callable[[], Awaitable[object]],
         name: str,
         *,
-        restartable_exceptions: RestartableExceptions = (),
+        critical: bool = False,
     ) -> None:
+        """Start a supervised service.
+
+        *critical* marks the three the server is useless without (sensor
+        ingest, processing, sample persistence): when one cannot be kept
+        running the process exits so systemd starts a fresh one. The others
+        (live view, speed sources, clock and power watchers) are retried for as
+        long as the server runs.
+        """
         self._background_tasks.start(
-            lambda: self._task_supervisor.run(
-                coro_factory,
-                name=name,
-                restartable_exceptions=restartable_exceptions,
-            ),
+            lambda: self._task_supervisor.run(coro_factory, name=name, critical=critical),
             name=name,
         )
 
@@ -285,6 +318,7 @@ class LifecycleManager:
         """
         r = self._runtime
         issues: list[tuple[str, Exception]] = []
+        self._liveness_watchdog.stop()
         try:
             r.control_plane.close()
         except OSError as exc:

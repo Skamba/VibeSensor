@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import get_type_hints
 from unittest.mock import MagicMock, patch
 
+from test_support.runtime_lifecycle import fail_on_process_exit
+
 from vibesensor.app.lifecycle import LifecycleManager, LifecycleRuntime
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.web.health_state import RuntimeHealthState
@@ -49,7 +51,11 @@ def _make_lifecycle(db_path: str | None) -> tuple[LifecycleManager, RuntimeHealt
         power_monitor=MagicMock(),
     )
 
-    lifecycle = LifecycleManager(runtime=runtime, start_udp_receiver=MagicMock())
+    lifecycle = LifecycleManager(
+        runtime=runtime,
+        start_udp_receiver=MagicMock(),
+        exit_process=fail_on_process_exit,
+    )
     return lifecycle, health_state
 
 

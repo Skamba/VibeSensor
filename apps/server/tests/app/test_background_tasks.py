@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
+from collections.abc import Callable
 from unittest.mock import patch
 
 import anyio
@@ -14,160 +16,186 @@ from vibesensor.app.background_tasks import BackgroundTaskCoordinator, TaskSuper
 from vibesensor.web.health_state import RuntimeHealthState
 
 
-@pytest.mark.asyncio
-async def test_supervisor_restarts_failed_task_and_clears_health() -> None:
-    health_state = RuntimeHealthState()
-    supervisor = TaskSupervisor(
+def _supervisor(
+    health_state: RuntimeHealthState,
+    exits: list[str],
+    *,
+    monotonic: Callable[[], float] = time.monotonic,
+    **kwargs: float,
+) -> TaskSupervisor:
+    return TaskSupervisor(
         health_state=health_state,
         logger=logging.getLogger("vibesensor.app.lifecycle"),
-        base_delay_s=0.0,
-        max_delay_s=0.0,
+        exit_process=exits.append,
+        monotonic=monotonic,
+        **kwargs,
     )
+
+
+class _StopSupervisor(Exception):
+    """Raised by a fake sleep to end a supervisor loop that would run forever."""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [ValueError("boom"), KeyError("boom"), OSError("boom")])
+async def test_supervisor_restarts_task_after_any_exception_and_clears_health(
+    failure: Exception,
+) -> None:
+    """One odd datagram or one bad FFT input must not end a service for the drive."""
+    health_state = RuntimeHealthState()
+    exits: list[str] = []
+    supervisor = _supervisor(health_state, exits, base_delay_s=0.0, max_delay_s=0.0)
     restart_started = asyncio.Event()
     call_count = 0
-    original_sleep = asyncio.sleep
-
-    async def _fast_sleep(delay: float) -> None:
-        del delay
-        await original_sleep(0)
 
     async def task_factory() -> None:
         nonlocal call_count
         call_count += 1
         if call_count == 1:
-            raise RuntimeError("boom")
+            raise failure
         restart_started.set()
         await asyncio.Future()
 
-    with patch("vibesensor.app.background_tasks.anyio.sleep", side_effect=_fast_sleep):
-        task = asyncio.create_task(
-            supervisor.run(
-                task_factory,
-                name="ws-broadcast",
-                restartable_exceptions=(RuntimeError,),
-            )
-        )
-        try:
-            await asyncio.wait_for(restart_started.wait(), timeout=1.0)
-            assert call_count == 2
-            assert health_state.background_task_failures == {}
-        finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+    task = asyncio.create_task(supervisor.run(task_factory, name="udp-data-consumer"))
+    try:
+        await asyncio.wait_for(restart_started.wait(), timeout=1.0)
+        assert call_count == 2
+        assert health_state.background_task_failures == {}
+        assert exits == []
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 @pytest.mark.asyncio
-async def test_supervisor_treats_unexpected_exit_as_terminal_failure() -> None:
+async def test_supervisor_restarts_task_that_returns() -> None:
     health_state = RuntimeHealthState()
-    supervisor = TaskSupervisor(
-        health_state=health_state,
-        logger=logging.getLogger("vibesensor.app.lifecycle"),
-        base_delay_s=0.0,
-        max_delay_s=0.0,
-    )
+    exits: list[str] = []
+    supervisor = _supervisor(health_state, exits)
     call_count = 0
+    failures_during_backoff: list[dict[str, str]] = []
+
+    async def _fake_sleep(delay: float) -> None:
+        del delay
+        failures_during_backoff.append(dict(health_state.background_task_failures))
+        if call_count >= 2:
+            raise _StopSupervisor
 
     async def task_factory() -> None:
         nonlocal call_count
         call_count += 1
 
-    await supervisor.run(
-        task_factory,
-        name="metrics-log",
-        restartable_exceptions=(RuntimeError,),
-    )
+    with (
+        patch("vibesensor.app.background_tasks.anyio.sleep", side_effect=_fake_sleep),
+        pytest.raises(_StopSupervisor),
+    ):
+        await supervisor.run(task_factory, name="metrics-log")
 
-    assert call_count == 1
-    assert (
-        health_state.background_task_failures["metrics-log"]
-        == "managed task metrics-log exited unexpectedly"
-    )
+    assert call_count == 2
+    assert failures_during_backoff[0] == {
+        "metrics-log": "managed task metrics-log exited unexpectedly"
+    }
 
 
 @pytest.mark.asyncio
-async def test_supervisor_records_terminal_failure_after_max_attempts() -> None:
+async def test_critical_task_exits_process_after_restart_budget() -> None:
     health_state = RuntimeHealthState()
-    supervisor = TaskSupervisor(
-        health_state=health_state,
-        logger=logging.getLogger("vibesensor.app.lifecycle"),
-        max_attempts=0,
-    )
+    exits: list[str] = []
+    supervisor = _supervisor(health_state, exits, max_attempts=2, base_delay_s=0.0)
+    call_count = 0
 
     async def task_factory() -> None:
-        raise RuntimeError("boom")
+        nonlocal call_count
+        call_count += 1
+        raise ValueError("boom")
 
-    await supervisor.run(task_factory, name="processing-loop")
+    await supervisor.run(task_factory, name="processing-loop", critical=True)
 
+    assert call_count == 3  # the first run plus two restarts
+    assert exits == ["Critical task processing-loop keeps failing"]
     assert health_state.background_task_failures["processing-loop"] == "boom"
 
 
 @pytest.mark.asyncio
-async def test_supervisor_caps_restart_delay() -> None:
+async def test_non_critical_task_keeps_restarting_at_capped_delay_without_exit() -> None:
     health_state = RuntimeHealthState()
-    supervisor = TaskSupervisor(
-        health_state=health_state,
-        logger=logging.getLogger("vibesensor.app.lifecycle"),
-        max_attempts=10,
+    exits: list[str] = []
+    supervisor = _supervisor(
+        health_state,
+        exits,
+        max_attempts=2,
         base_delay_s=1.0,
-        max_delay_s=2.0,
+        max_delay_s=4.0,
     )
     sleep_calls: list[float] = []
 
     async def _fake_sleep(delay: float) -> None:
         sleep_calls.append(delay)
-        if len(sleep_calls) >= 3:
-            raise asyncio.CancelledError
+        if len(sleep_calls) >= 5:
+            raise _StopSupervisor
 
     async def task_factory() -> None:
         raise RuntimeError("boom")
 
     with (
         patch("vibesensor.app.background_tasks.anyio.sleep", side_effect=_fake_sleep),
-        pytest.raises(asyncio.CancelledError),
+        pytest.raises(_StopSupervisor),
     ):
-        await supervisor.run(
-            task_factory,
-            name="gps-speed",
-            restartable_exceptions=(RuntimeError,),
-        )
+        await supervisor.run(task_factory, name="gps-speed")
 
-    assert sleep_calls == [1.0, 2.0, 2.0]
+    assert sleep_calls == [1.0, 2.0, 4.0, 4.0, 4.0]
+    assert exits == []
+    assert health_state.background_task_failures["gps-speed"] == "boom"
 
 
 @pytest.mark.asyncio
-async def test_supervisor_does_not_restart_unclassified_exception() -> None:
+async def test_critical_task_that_ran_long_enough_gets_a_fresh_restart_budget() -> None:
     health_state = RuntimeHealthState()
-    supervisor = TaskSupervisor(
-        health_state=health_state,
-        logger=logging.getLogger("vibesensor.app.lifecycle"),
+    exits: list[str] = []
+    clock = iter([0.0, 100.0, 100.0, 200.0, 200.0, 201.0])
+    supervisor = _supervisor(
+        health_state,
+        exits,
+        monotonic=lambda: next(clock),
+        max_attempts=1,
         base_delay_s=0.0,
-        max_delay_s=0.0,
+        reset_after_s=60.0,
     )
     call_count = 0
 
     async def task_factory() -> None:
         nonlocal call_count
         call_count += 1
-        raise TypeError("bug")
+        raise ValueError("boom")
 
-    await supervisor.run(
-        task_factory,
-        name="obd-speed",
-        restartable_exceptions=(RuntimeError,),
-    )
+    await supervisor.run(task_factory, name="metrics-log", critical=True)
 
-    assert call_count == 1
-    assert health_state.background_task_failures["obd-speed"] == "bug"
+    # The second run's failure would use up the budget, had it not run for 100 s.
+    assert call_count == 3
+    assert exits == ["Critical task metrics-log keeps failing"]
+
+
+@pytest.mark.asyncio
+async def test_supervisor_does_not_treat_cancellation_as_failure() -> None:
+    health_state = RuntimeHealthState()
+    exits: list[str] = []
+    supervisor = _supervisor(health_state, exits)
+
+    task = asyncio.create_task(supervisor.run(asyncio.Event().wait, name="ws-broadcast"))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert health_state.background_task_failures == {}
+    assert exits == []
 
 
 @pytest.mark.asyncio
 async def test_start_records_failure_via_task_supervisor() -> None:
     health_state = RuntimeHealthState()
-    supervisor = TaskSupervisor(
-        health_state=health_state,
-        logger=logging.getLogger("vibesensor.app.lifecycle"),
-    )
+    supervisor = _supervisor(health_state, [])
     coordinator = BackgroundTaskCoordinator(
         logger=logging.getLogger("vibesensor.app.lifecycle"),
     )
@@ -187,7 +215,7 @@ async def test_start_records_failure_via_task_supervisor() -> None:
         await asyncio.sleep(0)
 
     assert health_state.background_task_failures["update-startup-recover"] == "boom"
-    assert coordinator.tasks == []
+    assert coordinator.tasks == ["update-startup-recover"]  # waiting to restart
     await coordinator.cancel_all(timeout_s=1.0)
     await coordinator.close()
 
@@ -317,10 +345,7 @@ async def test_start_after_cancel_all_is_cancelled_before_running() -> None:
 @pytest.mark.asyncio
 async def test_supervised_task_stopped_before_running_records_no_failure() -> None:
     health_state = RuntimeHealthState()
-    supervisor = TaskSupervisor(
-        health_state=health_state,
-        logger=logging.getLogger("vibesensor.app.lifecycle"),
-    )
+    supervisor = _supervisor(health_state, [])
     coordinator = BackgroundTaskCoordinator(
         logger=logging.getLogger("vibesensor.app.lifecycle"),
     )

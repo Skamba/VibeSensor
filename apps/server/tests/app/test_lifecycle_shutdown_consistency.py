@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from test_support.runtime_lifecycle import fail_on_process_exit
 
 from vibesensor.app.lifecycle import LifecycleManager, LifecycleRuntime
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
@@ -51,7 +52,11 @@ def _make_lifecycle(*, update_job_task: asyncio.Task[None] | None = None) -> Lif
         run_times=MagicMock(),
         power_monitor=MagicMock(),
     )
-    return LifecycleManager(runtime=runtime, start_udp_receiver=MagicMock())
+    return LifecycleManager(
+        runtime=runtime,
+        start_udp_receiver=MagicMock(),
+        exit_process=fail_on_process_exit,
+    )
 
 
 async def _stubborn_task() -> None:
