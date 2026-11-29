@@ -11,6 +11,8 @@ on:
 
 permissions:
   contents: write
+  # Read the CI runs of the commit being released.
+  actions: read
 
 concurrency:
   group: main-release-${{ github.ref }}
@@ -18,7 +20,12 @@ concurrency:
 
 jobs:
   release:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Only CI's push runs on main cover the whole suite (ci.yml, "Changed
+    # paths"); a pull-request run from a branch named main does not release.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch'
+      || (github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push') }}
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -44,6 +51,24 @@ jobs:
         run: |
           set -euo pipefail
           echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Require a green full CI run on the release commit
+        # A manual run does not come from a CI run, so check here: the exact
+        # commit being built must have a successful CI push run, which runs
+        # every job unfiltered.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.release_source.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          green_runs="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${RELEASE_SHA}&event=push&status=success" \
+            --jq '.total_count')"
+          if [ "${green_runs}" -lt 1 ]; then
+            echo "No successful CI push run for ${RELEASE_SHA}; not releasing an untested commit." >&2
+            exit 1
+          fi
 
       - name: Set up configured Python runtime
         id: setup-python

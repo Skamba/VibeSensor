@@ -150,7 +150,7 @@ cd apps/ui && npm run test:smoke
 | Unit | `npm run test:unit` | pure page models, payload decoders, poll/ws/live helpers, the spectrum renderer, `api/*` wrappers |
 | Smoke | `npm run test:smoke` | per-page user journeys (`tests/smoke.<page>.spec.ts`) against a real Vite dev server |
 
-- `make ui-typecheck` runs format/lint/type gates. UI commands need only Node; the generated contract TypeScript is committed (regenerate with `make sync-contracts`). Its output depends on the installed Pydantic version, so when a Pydantic release changes it, regenerate and raise the `pydantic` floor in `apps/server/pyproject.toml` to that release; the floor bump also refreshes CI's cached venv at once. That cache is keyed on that file plus the ISO week, so CI also rebuilds it weekly and picks up new dependency releases (pip resolves the floors at install time; the UI's npm caches follow `package-lock.json` and need no such refresh). If `make sync-contracts` rewrites files on a clean checkout, rerun `make setup`.
+- `make ui-typecheck` runs format/lint/type gates. UI commands need only Node; the generated contract TypeScript is committed (regenerate with `make sync-contracts`). Its output depends on the installed Pydantic version, and `apps/server/constraints.txt` pins that version for `make setup`, CI, Docker and the Pi wheelhouse alike. A new Pydantic arrives with `make update-constraints`; regenerate the contracts in the same change. CI's cached venv is keyed on `pyproject.toml`, the constraints file and the ISO week, so it rebuilds weekly to pick up new releases of the unpinned dev tools (the UI's npm caches follow `package-lock.json` and need no such refresh). If `make sync-contracts` rewrites files on a clean checkout, rerun `make setup`.
 - UI unit tests cover pure logic (each page's model, poll/ws/live helpers, the spectrum renderer) and the `api/*` wrappers; the latter use `apps/ui/tests/fetch_stub.ts`, which fails unrouted requests loudly.
 - Rendered behaviour belongs in the per-page Playwright journeys, which mock HTTP with `page.route` and the WebSocket with the fake socket in `tests/smoke.helpers.ts`.
 
@@ -195,13 +195,17 @@ Blocking jobs live in `.github/workflows/ci.yml`; each reuses the local make tar
 | `backend-tests` (2 shards) | backend paths | `make test` |
 | `frontend` | frontend paths | `make ui-typecheck`, `make ui-test` |
 | `ui-smoke` | frontend paths | `cd apps/ui && npm run test:smoke` |
-| `diagnosis-matrix` (8 shards) | analysis, dsp, domain, ingest, recording, report, simulator, summary or benchmark paths | `make test-diagnostic-matrix` |
+| `diagnosis-matrix` (8 shards) | any package the benchmark runs through (analysis, app, clock, common, data, domain, dsp, history, ingest, live, recording, report, settings, simulator, speed, summary), the dependency pins, or `tests/test_support/` | `make test-diagnostic-matrix` |
 | `integration` | backend or frontend paths | `make sync-contracts && git diff --exit-code`, `make test-e2e`, `python tools/tests/run_release_smoke.py` |
 | `firmware` | firmware paths | `python tools/firmware/generate_protocol_contract_fixtures.py --check`, `cd firmware/esp && pio test -e native`, `pio run -e m5stack_atom -e esp32-c3-devkitm-1` |
 
-The `changes` job uses `dorny/paths-filter`: backend paths are `apps/server/`, `tools/`, `infra/pi-image/`, shell scripts/hooks, `docs/protocol.md`, and `.github/actions/`; frontend paths are `apps/ui/`, `tools/ui/`, `tools/config/`; firmware paths are `firmware/`, `tools/firmware/`, and the UDP protocol modules. Docs-only changes run only the secret scan; editing `ci.yml` runs everything.
+The `changes` job uses `dorny/paths-filter`: backend paths are `apps/server/`, `tools/`, `infra/pi-image/`, shell scripts/hooks, `docs/protocol.md`, and `.github/actions/`; frontend paths are `apps/ui/`, `tools/ui/`, `tools/config/`; firmware paths are `firmware/`, `tools/firmware/`, and the UDP protocol modules. On a pull request, docs-only changes run only the secret scan; editing `ci.yml` runs everything. A push to `main` always runs every job, whatever it changed: the path filter compares a push only with the commit before it, so a filtered green run would not cover code an earlier push brought in.
 
-Other workflows: `codeql.yml` (Python + JS/TS analysis), `main-release.yml` (wheel, Pi dependency wheelhouse, and firmware release after green CI on `main`), and `weekly-pi-image.yml` (scheduled Pi image release; manual runs build an artifact and publish only when the `publish` input is set).
+Other workflows: `codeql.yml` (Python + JS/TS analysis), `main-release.yml` (wheel, Pi dependency wheelhouse, and firmware release), and `weekly-pi-image.yml` (scheduled Pi image release; manual runs build an artifact and publish only when the `publish` input is set).
+
+`main-release.yml` releases only a commit whose CI push run on `main` was green, and that run is the whole suite. It starts from such a run; a manual run checks the same thing through the GitHub API before it builds and stops if the commit has no green push run.
+
+The release's Pi wheelhouse is downloaded with `apps/server/constraints.txt`, the file CI installs with, so devices get the dependency versions the tests ran against (as armv7l builds; no CI job runs the suite on ARM).
 
 ## Coverage and characterization
 
