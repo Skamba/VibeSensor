@@ -9,7 +9,7 @@ from test_support.clock_sync import complete_clock_sync
 
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.recording.raw_capture import (
     RawCaptureChunk,
@@ -31,13 +31,13 @@ def _samples() -> np.ndarray:
 def _overfill_capture_queue(
     writer: RunRawCaptureWriter,
     *,
-    client_id: str,
+    sensor_id: str,
     start_t0_us: int,
     count: int = _QUEUE_OVERFILL_CHUNK_COUNT,
 ) -> None:
     for index in range(count):
         writer.capture_raw_samples(
-            client_id=client_id,
+            sensor_id=sensor_id,
             sample_rate_hz=800,
             t0_us=start_t0_us + index,
             samples=_samples(),
@@ -89,24 +89,24 @@ def _manifest_from_chunks(
     sensor_manifests: list[RawCaptureSensorManifest] = []
     total_samples = 0
     total_bytes = 0
-    for client_id, chunks in sorted(stored_chunks.items()):
+    for sensor_id, chunks in sorted(stored_chunks.items()):
         sample_count = sum(chunk.sample_count for chunk in chunks)
         bytes_written = sum(len(chunk.samples_i16le) for chunk in chunks)
         total_samples += sample_count
         total_bytes += bytes_written
         sensor_manifests.append(
             RawCaptureSensorManifest(
-                client_id=client_id,
+                sensor_id=sensor_id,
                 sample_rate_hz=chunks[0].sample_rate_hz,
-                data_file=f"{client_id}.raw.i16le",
-                index_file=f"{client_id}.index.jsonl",
+                data_file=f"{sensor_id}.raw.i16le",
+                index_file=f"{sensor_id}.index.jsonl",
                 sample_count=sample_count,
                 chunk_count=len(chunks),
                 bytes_written=bytes_written,
                 first_t0_us=chunks[0].t0_us,
                 last_t0_us=chunks[-1].t0_us,
                 clock_sync=(
-                    sensor_clock_sync.get(client_id) if sensor_clock_sync is not None else None
+                    sensor_clock_sync.get(sensor_id) if sensor_clock_sync is not None else None
                 ),
                 declared_sample_rate_hz=chunks[0].sample_rate_hz,
                 sample_rate_proof_state="observed_consistent",
@@ -121,8 +121,8 @@ def _manifest_from_chunks(
         created_at="2025-01-01T00:00:00Z",
         run_start_monotonic_us=run_start_monotonic_us,
         sensor_losses=tuple(
-            RawCaptureSensorLossStats(client_id=client_id, losses=loss_stats)
-            for client_id, loss_stats in sorted((sensor_losses or {}).items())
+            RawCaptureSensorLossStats(sensor_id=sensor_id, losses=loss_stats)
+            for sensor_id, loss_stats in sorted((sensor_losses or {}).items())
             if loss_stats.total_loss_event_count > 0
         ),
         losses=_merged_loss_stats(sensor_losses),
@@ -156,9 +156,9 @@ def test_raw_capture_writer_finalize_returns_manifest_with_persisted_loss_counts
             if not self.first_started.is_set():
                 self.first_started.set()
                 self.allow_first_write.wait()
-            if chunk.client_id == "sensor-b":
+            if chunk.sensor_id == "sensor-b":
                 raise OSError("simulated raw capture write failure")
-            self.stored_chunks.setdefault(chunk.client_id, []).append(chunk)
+            self.stored_chunks.setdefault(chunk.sensor_id, []).append(chunk)
             self.first_write_completed.set()
 
         def checkpoint_raw_capture(self, _run_id: str, **_anchors: object) -> None:
@@ -184,14 +184,14 @@ def test_raw_capture_writer_finalize_returns_manifest_with_persisted_loss_counts
     writer = RunRawCaptureWriter(
         history_db=history_db,
         logger=logging.getLogger(__name__),
-        sensor_sync_snapshotter=lambda client_ids: {
-            client_id: expected_sync[client_id] for client_id in client_ids
+        sensor_sync_snapshotter=lambda sensor_ids: {
+            sensor_id: expected_sync[sensor_id] for sensor_id in sensor_ids
         },
     )
     writer.start_run("run-losses", run_start_monotonic_us=1234)
 
     writer.capture_raw_samples(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=800,
         t0_us=1000,
         samples=_samples(),
@@ -199,19 +199,19 @@ def test_raw_capture_writer_finalize_returns_manifest_with_persisted_loss_counts
     assert history_db.first_started.wait(timeout=2.0)
 
     writer.capture_raw_samples(
-        client_id="sensor-b",
+        sensor_id="sensor-b",
         sample_rate_hz=800,
         t0_us=1100,
         samples=_samples(),
     )
     writer.capture_raw_samples(
-        client_id="sensor-c",
+        sensor_id="sensor-c",
         sample_rate_hz=0,
         t0_us=1200,
         samples=_samples(),
     )
-    writer.note_late_packet_loss(client_id="sensor-b")
-    _overfill_capture_queue(writer, client_id="sensor-a", start_t0_us=2000)
+    writer.note_late_packet_loss(sensor_id="sensor-b")
+    _overfill_capture_queue(writer, sensor_id="sensor-a", start_t0_us=2000)
 
     history_db.allow_first_write.set()
     assert history_db.first_write_completed.wait(timeout=2.0)
@@ -257,7 +257,7 @@ class _StoringHistoryDb:
         self.stored_chunks: dict[str, list[RawCaptureChunk]] = {}
 
     def append_raw_capture_chunk(self, _run_id: str, chunk: RawCaptureChunk) -> None:
-        self.stored_chunks.setdefault(chunk.client_id, []).append(chunk)
+        self.stored_chunks.setdefault(chunk.sensor_id, []).append(chunk)
 
     def checkpoint_raw_capture(self, _run_id: str, **_anchors: object) -> None:
         return None
@@ -284,12 +284,12 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
     its sample rate, only every 2 s. Its DATA syncs its clock before that HELLO
     (#4146); the chunks stamped in between are written once the rate is known,
     not dropped as invalid (Pi, 2026.10.4.41: 9 of 356 chunks, a degraded run)."""
-    client_id = "aabbccddee41"
+    sensor_id = "aabbccddee41"
     frame_samples = 200
     history_db = _StoringHistoryDb()
     writer = RunRawCaptureWriter(history_db=history_db, logger=logging.getLogger(__name__))
     writer.start_run("run-restart")
-    registry = ClientRegistry()
+    registry = SensorRegistry()
     data_rx = DataDatagramProtocol(
         registry=registry, processor=MagicMock(), raw_capture_sink=writer
     )
@@ -304,15 +304,15 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
             t0_us = seq * 250_000 + (offset_us if synced else 0)
             samples = np.full((frame_samples, 3), seq, dtype=np.int16)
             data_rx._process_datagram(
-                pack_data(bytes.fromhex(client_id), seq, t0_us, samples), addr
+                pack_data(bytes.fromhex(sensor_id), seq, t0_us, samples), addr
             )
 
     stream(1, synced=False)
-    complete_clock_sync(registry, client_id, offset_us=offset_us)
+    complete_clock_sync(registry, sensor_id, offset_us=offset_us)
     stream(7)
     registry.update_from_hello(
         HelloMessage(
-            client_id=bytes.fromhex(client_id),
+            sensor_id=bytes.fromhex(sensor_id),
             control_port=9075,
             sample_rate_hz=800,
             frame_samples=frame_samples,
@@ -325,8 +325,8 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
     result = writer.finalize_run("run-restart")
 
     assert result.manifest is not None
-    assert result.manifest.sensor_loss(client_id) is None
-    chunks = history_db.stored_chunks[client_id]
+    assert result.manifest.sensor_loss(sensor_id) is None
+    chunks = history_db.stored_chunks[sensor_id]
     assert [chunk.t0_us for chunk in chunks] == [
         frame * 250_000 + offset_us for frame in range(2, 14)
     ]
@@ -341,7 +341,7 @@ def test_chunks_of_a_sensor_that_never_announces_its_rate_count_as_invalid() -> 
 
     for index in range(25):
         writer.capture_raw_samples(
-            client_id="sensor-x", sample_rate_hz=None, t0_us=index, samples=_samples()
+            sensor_id="sensor-x", sample_rate_hz=None, t0_us=index, samples=_samples()
         )
     result = writer.finalize_run("run-unannounced")
 
@@ -444,13 +444,13 @@ def test_raw_capture_writer_finalize_returns_enqueue_timeout_when_queue_stays_fu
     )
     writer.start_run("run-enqueue-timeout")
     writer.capture_raw_samples(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=800,
         t0_us=1000,
         samples=_samples(),
     )
     assert history_db.first_started.wait(timeout=2.0)
-    _overfill_capture_queue(writer, client_id="sensor-b", start_t0_us=1100)
+    _overfill_capture_queue(writer, sensor_id="sensor-b", start_t0_us=1100)
 
     result = writer.finalize_run("run-enqueue-timeout")
 
@@ -503,13 +503,13 @@ def test_raw_capture_writer_shutdown_returns_false_when_queue_stays_full() -> No
     )
     writer.start_run("run-shutdown-full")
     writer.capture_raw_samples(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=800,
         t0_us=1000,
         samples=_samples(),
     )
     assert history_db.first_started.wait(timeout=2.0)
-    _overfill_capture_queue(writer, client_id="sensor-b", start_t0_us=1100)
+    _overfill_capture_queue(writer, sensor_id="sensor-b", start_t0_us=1100)
 
     assert writer.shutdown(timeout_s=0.1) is False
 

@@ -5,7 +5,7 @@ from threading import RLock
 from typing import Literal
 
 __all__ = [
-    "ClientIngestRuntimeSnapshot",
+    "SensorIngestRuntimeSnapshot",
     "IngestDiagnosticsCollector",
     "RawCaptureRuntimeSnapshot",
     "UdpIngestRuntimeSnapshot",
@@ -20,7 +20,7 @@ def _ms(value_s: float) -> float:
 
 
 @dataclass(frozen=True, slots=True)
-class ClientIngestRuntimeSnapshot:
+class SensorIngestRuntimeSnapshot:
     processed_packets: int = 0
     processed_samples: int = 0
     estimated_ingest_hz: float = 0.0
@@ -60,7 +60,7 @@ class WsPublishRuntimeSnapshot:
 
 
 @dataclass(slots=True)
-class _ClientState:
+class _SensorState:
     processed_packets: int = 0
     processed_samples: int = 0
     estimated_ingest_hz: float = 0.0
@@ -74,7 +74,7 @@ class IngestDiagnosticsCollector:
     """Own cross-cutting live ingest diagnostics across UDP, raw capture, and WS publish."""
 
     __slots__ = (
-        "_clients",
+        "_sensors",
         "_lock",
         "_raw_capture_current_depth",
         "_raw_capture_dropped_chunks",
@@ -97,7 +97,7 @@ class IngestDiagnosticsCollector:
 
     def __init__(self) -> None:
         self._lock = RLock()
-        self._clients: dict[str, _ClientState] = {}
+        self._sensors: dict[str, _SensorState] = {}
         self._udp_current_depth = 0
         self._udp_max_depth = 0
         self._udp_enqueued_datagrams = 0
@@ -116,8 +116,8 @@ class IngestDiagnosticsCollector:
         self._ws_last_publish_duration_s = 0.0
         self._ws_max_publish_duration_s = 0.0
 
-    def _client(self, client_id: str) -> _ClientState:
-        return self._clients.setdefault(client_id, _ClientState())
+    def _sensor(self, sensor_id: str) -> _SensorState:
+        return self._sensors.setdefault(sensor_id, _SensorState())
 
     def note_udp_queue_depth(self, depth: int) -> None:
         with self._lock:
@@ -139,7 +139,7 @@ class IngestDiagnosticsCollector:
     def note_udp_processed(
         self,
         *,
-        client_id: str,
+        sensor_id: str,
         sample_count: int,
         queue_age_s: float,
         ack_latency_s: float,
@@ -158,24 +158,24 @@ class IngestDiagnosticsCollector:
                 self._udp_max_ack_latency_s,
                 self._udp_last_ack_latency_s,
             )
-            client = self._client(client_id)
-            client.last_packet_queue_age_s = self._udp_last_packet_queue_age_s
-            client.last_ack_latency_s = self._udp_last_ack_latency_s
+            sensor = self._sensor(sensor_id)
+            sensor.last_packet_queue_age_s = self._udp_last_packet_queue_age_s
+            sensor.last_ack_latency_s = self._udp_last_ack_latency_s
             if count_for_ingest:
                 if (
-                    client.last_processed_mono_s is not None
-                    and processed_at_mono_s > client.last_processed_mono_s
+                    sensor.last_processed_mono_s is not None
+                    and processed_at_mono_s > sensor.last_processed_mono_s
                     and sample_count > 0
                 ):
-                    elapsed_s = processed_at_mono_s - client.last_processed_mono_s
-                    client.estimated_ingest_hz = float(sample_count) / elapsed_s
-                client.last_processed_mono_s = processed_at_mono_s
-                client.processed_packets += 1
-                client.processed_samples += max(0, int(sample_count))
+                    elapsed_s = processed_at_mono_s - sensor.last_processed_mono_s
+                    sensor.estimated_ingest_hz = float(sample_count) / elapsed_s
+                sensor.last_processed_mono_s = processed_at_mono_s
+                sensor.processed_packets += 1
+                sensor.processed_samples += max(0, int(sample_count))
 
-    def note_late_packet(self, *, client_id: str) -> None:
+    def note_late_packet(self, *, sensor_id: str) -> None:
         with self._lock:
-            self._client(client_id).late_packets += 1
+            self._sensor(sensor_id).late_packets += 1
 
     def note_raw_capture_queue_depth(self, depth: int) -> None:
         with self._lock:
@@ -246,10 +246,10 @@ class IngestDiagnosticsCollector:
                 max_publish_duration_ms=_ms(self._ws_max_publish_duration_s),
             )
 
-    def client_snapshots(self) -> dict[str, ClientIngestRuntimeSnapshot]:
+    def sensor_snapshots(self) -> dict[str, SensorIngestRuntimeSnapshot]:
         with self._lock:
             return {
-                client_id: ClientIngestRuntimeSnapshot(
+                sensor_id: SensorIngestRuntimeSnapshot(
                     processed_packets=state.processed_packets,
                     processed_samples=state.processed_samples,
                     estimated_ingest_hz=round(state.estimated_ingest_hz, 3),
@@ -257,7 +257,7 @@ class IngestDiagnosticsCollector:
                     last_packet_queue_age_ms=_ms(state.last_packet_queue_age_s),
                     last_ack_latency_ms=_ms(state.last_ack_latency_s),
                 )
-                for client_id, state in self._clients.items()
+                for sensor_id, state in self._sensors.items()
             }
 
 

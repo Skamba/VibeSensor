@@ -62,10 +62,10 @@ state. Current `main` is intentionally split more narrowly:
   (`SensorSettingsService`). A shared settings snapshot coordinator owns only
   the single stored snapshot's load/save/rollback mechanics.
   `build_settings_services()` in `vibesensor.settings.services` builds those
-  focused services around one coordinator. Client-facing sensor location
+  focused services around one coordinator. Sensor location
   assignment also delegates through `SensorSettingsService`.
   Routes and runtime collaborators take the focused settings service they
-  need rather than reaching into persistence internals; `web/clients.py`
+  need rather than reaching into persistence internals; `web/sensors.py`
   remains the only HTTP surface allowed to delegate location writes through
   `assign_sensor_location()`.
 - `vibesensor.app.composition.build_runtime()` is the composition root. It
@@ -212,11 +212,11 @@ services over one settings snapshot in `history.db`; runtime consumers read the
 derived current-context view rather than mutating persisted settings directly,
 and completed runs persist immutable per-run snapshots for later
 analysis/reporting. Persisted sensor display metadata also lives in that shared
-settings snapshot, while `ClientRegistry` remains the owner of live
+settings snapshot, while `SensorRegistry` remains the owner of live
 transport/connection state only.
 
-For live sensor presence, `ClientRegistry` keeps reporting `connected: true` on
-`/api/clients` and `/ws` for 10 s after the last packet, and keeps stale clients
+For live sensor presence, `SensorRegistry` keeps reporting `connected: true` on
+`/api/sensors` and `/ws` for 10 s after the last packet, and keeps stale sensors
 and their metadata for 120 s before evicting them (see
 `vibesensor/ingest/registry.py`).
 
@@ -340,7 +340,7 @@ is on the device, this README owns the backend-side service and config path.
 
   ```bash
   curl -sf http://10.4.0.1/api/health || curl -sf http://10.4.0.1:8000/api/health
-  curl -sf http://10.4.0.1/api/clients || curl -sf http://10.4.0.1:8000/api/clients
+  curl -sf http://10.4.0.1/api/sensors || curl -sf http://10.4.0.1:8000/api/sensors
   ```
 
 Use [docs/configuration_reference.md](../../docs/configuration_reference.md) for
@@ -383,11 +383,11 @@ Start here for the human-facing API overview, then use the generated contracts f
 Current route groups:
 
 - `health.py` — `/api/health` runtime, startup, and degradation snapshots.
-- `clients.py` — sensor inventory, location assignment, and identify/blink actions.
+- `sensors.py` — sensor inventory, location assignment, and identify/blink actions.
 - `settings/` — aggregated settings routes split across cars, speed source, OBD admin, UI preferences, and analysis micro-routers.
 - `recording.py` — recording lifecycle control and status.
 - `history.py` — saved runs, insights, reports, and exports.
-- `websocket.py` — `/ws` live update stream and selected-client updates.
+- `websocket.py` — `/ws` live update stream and selected-sensor updates.
 - `updates.py` — software updater and ESP flash workflows.
 - `car_library.py` — bundled car library: brands and their models (each with its body type and variants).
 

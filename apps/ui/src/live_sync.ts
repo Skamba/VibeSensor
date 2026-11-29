@@ -1,5 +1,5 @@
 import type {
-  SpectrumClientData,
+  SpectrumSensorData,
   SpectrumFrameData,
 } from "./transport/live_models";
 
@@ -28,10 +28,10 @@ function areNumberArraysEqual(
 
 function areStrengthPeaksEqual(
   left: ReadonlyArray<
-    SpectrumClientData["strength_metrics"]["top_peaks"][number]
+    SpectrumSensorData["strength_metrics"]["top_peaks"][number]
   >,
   right: ReadonlyArray<
-    SpectrumClientData["strength_metrics"]["top_peaks"][number]
+    SpectrumSensorData["strength_metrics"]["top_peaks"][number]
   >,
 ): boolean {
   if (left.length !== right.length) {
@@ -53,8 +53,8 @@ function areStrengthPeaksEqual(
 }
 
 function areStrengthMetricsEqual(
-  left: SpectrumClientData["strength_metrics"],
-  right: SpectrumClientData["strength_metrics"],
+  left: SpectrumSensorData["strength_metrics"],
+  right: SpectrumSensorData["strength_metrics"],
 ): boolean {
   return (
     left.vibration_strength_db === right.vibration_strength_db &&
@@ -65,9 +65,9 @@ function areStrengthMetricsEqual(
   );
 }
 
-function areSpectrumClientDataEqual(
-  left: SpectrumClientData,
-  right: SpectrumClientData,
+function areSpectrumSensorDataEqual(
+  left: SpectrumSensorData,
+  right: SpectrumSensorData,
 ): boolean {
   return (
     left.peak_mg === right.peak_mg &&
@@ -81,18 +81,18 @@ function areSpectrumFramesEqual(
   left: SpectrumFrameData,
   right: SpectrumFrameData,
 ): boolean {
-  const leftClientIds = Object.keys(left.clients);
-  const rightClientIds = Object.keys(right.clients);
-  if (leftClientIds.length !== rightClientIds.length) {
+  const leftSensorIds = Object.keys(left.sensors);
+  const rightSensorIds = Object.keys(right.sensors);
+  if (leftSensorIds.length !== rightSensorIds.length) {
     return false;
   }
-  for (const clientId of leftClientIds) {
-    const leftClient = left.clients[clientId];
-    const rightClient = right.clients[clientId];
+  for (const sensorId of leftSensorIds) {
+    const leftSensor = left.sensors[sensorId];
+    const rightSensor = right.sensors[sensorId];
     if (
-      !leftClient ||
-      !rightClient ||
-      !areSpectrumClientDataEqual(leftClient, rightClient)
+      !leftSensor ||
+      !rightSensor ||
+      !areSpectrumSensorDataEqual(leftSensor, rightSensor)
     ) {
       return false;
     }
@@ -124,20 +124,20 @@ export function mergeSpectra(
  * every reconnect, and whenever the selection changes while connected.
  */
 export function createSelectionSender(
-  send: (clientId: string | null) => void,
-): (ready: boolean, clientId: string | null) => void {
+  send: (sensorId: string | null) => void,
+): (ready: boolean, sensorId: string | null) => void {
   let cycle = 0;
   let wasReady = false;
   let lastSent: string | null = null;
-  return (ready, clientId) => {
+  return (ready, sensorId) => {
     if (ready && !wasReady) {
       cycle += 1;
     }
     wasReady = ready;
-    const key = `${cycle}:${clientId}`;
+    const key = `${cycle}:${sensorId}`;
     if (ready && key !== lastSent) {
       lastSent = key;
-      send(clientId);
+      send(sensorId);
     }
   };
 }

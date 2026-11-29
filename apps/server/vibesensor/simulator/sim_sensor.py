@@ -11,7 +11,7 @@ import numpy as np
 from scipy.signal import lfilter
 
 from vibesensor.common.units import MPS_TO_KMH
-from vibesensor.ingest.protocol_messages import client_id_mac
+from vibesensor.ingest.protocol_messages import sensor_id_mac
 from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB
 from vibesensor.simulator.adxl345_front_end import Adxl345FrontEnd
 from vibesensor.simulator.body_attitude import SensorAttitude
@@ -29,7 +29,7 @@ from vibesensor.simulator.road_vibration import RoadVibration, SensorMount, moun
 from vibesensor.simulator.sim_scene import normalize_wheel_slot
 from vibesensor.simulator.wheel_kinematics import CORNERS, DriveState, SimCar
 
-__all__ = ["SimClient", "make_client_id"]
+__all__ = ["SimSensor", "make_sensor_id"]
 
 _TWO_PI = 2.0 * np.pi
 
@@ -70,9 +70,9 @@ def _resonator(resonance: RoadResonance, sample_rate_hz: int) -> tuple[np.ndarra
 
 
 @dataclass(slots=True)
-class SimClient:
+class SimSensor:
     name: str
-    client_id: bytes
+    sensor_id: bytes
     control_port: int
     sample_rate_hz: int
     frame_samples: int
@@ -144,7 +144,7 @@ class SimClient:
     confounders: SensorConfounders | None = None
 
     def __post_init__(self) -> None:
-        seed = int.from_bytes(self.client_id, "little")
+        seed = int.from_bytes(self.sensor_id, "little")
         self.rng = np.random.default_rng(seed)
         self.resonance_rng = np.random.default_rng((seed, _RESONANCE_SEED_SALT))
         self.phase_offsets = np.asarray(self.rng.uniform(0.0, np.pi, size=3), dtype=np.float32)
@@ -176,7 +176,7 @@ class SimClient:
 
     @property
     def mac_address(self) -> str:
-        return client_id_mac(self.client_id)
+        return sensor_id_mac(self.sensor_id)
 
     @property
     def _device_clock_scale(self) -> float:
@@ -226,7 +226,7 @@ class SimClient:
 
     def summary(self) -> str:
         return (
-            f"{self.name} id={self.client_id.hex()} "
+            f"{self.name} id={self.sensor_id.hex()} "
             f"mac={self.mac_address} profile={self.profile_name} "
             f"amp={self.amp_scale:.2f} noise={self.noise_scale:.2f} "
             f"floor={self.noise_floor_std:.1f} "
@@ -452,7 +452,7 @@ class SimClient:
         return out.astype(np.float32)
 
 
-def make_client_id(seed: int) -> bytes:
+def make_sensor_id(seed: int) -> bytes:
     rng = random.Random(seed)
     return bytes(
         [

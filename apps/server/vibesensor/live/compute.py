@@ -16,7 +16,7 @@ from vibesensor.dsp.fft_analysis import (
 )
 from vibesensor.dsp.vibration_strength import empty_vibration_strength_metrics
 from vibesensor.live.models import MetricsComputationResult, MetricsSnapshot, ProcessorConfig
-from vibesensor.live.payload_types import ClientMetrics
+from vibesensor.live.payload_types import SensorMetrics
 
 if TYPE_CHECKING:
     from vibesensor.live.analysis_time_range import AnalysisTimeRange
@@ -65,7 +65,7 @@ class SignalMetricsComputer(SpectralAnalysisComputer):
         t0 = time.monotonic()
         fft_input = _fft_input(snapshot, self.fft_window)
 
-        metrics: ClientMetrics = {"combined": {"peaks": []}}
+        metrics: SensorMetrics = {"combined": {"peaks": []}}
         spectrum_by_axis: SpectrumByAxis = {}
         strength_metrics_dict = empty_vibration_strength_metrics()
         has_fft_data = fft_input is not None
@@ -92,7 +92,7 @@ class SignalMetricsComputer(SpectralAnalysisComputer):
                 strength_metrics_dict = strength_metrics
 
         return MetricsComputationResult(
-            client_id=snapshot.client_id,
+            sensor_id=snapshot.sensor_id,
             sample_rate_hz=snapshot.sample_rate_hz,
             ingest_generation=snapshot.ingest_generation,
             buffer_epoch=snapshot.buffer_epoch,

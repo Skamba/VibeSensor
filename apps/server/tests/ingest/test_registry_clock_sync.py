@@ -6,12 +6,12 @@ import numpy as np
 from test_support.clock_sync import complete_clock_sync
 
 from vibesensor.ingest.protocol_messages import AckMessage, DataMessage, HelloMessage
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 
 
 def _data(seq: int, t0_us: int) -> DataMessage:
     return DataMessage(
-        client_id=bytes.fromhex("aabbccddeeff"),
+        sensor_id=bytes.fromhex("aabbccddeeff"),
         seq=seq,
         t0_us=t0_us,
         sample_count=200,
@@ -19,10 +19,10 @@ def _data(seq: int, t0_us: int) -> DataMessage:
     )
 
 
-def _hello(registry: ClientRegistry, *, now_mono: float) -> bool:
+def _hello(registry: SensorRegistry, *, now_mono: float) -> bool:
     return registry.update_from_hello(
         HelloMessage(
-            client_id=bytes.fromhex("aabbccddeeff"),
+            sensor_id=bytes.fromhex("aabbccddeeff"),
             control_port=9010,
             sample_rate_hz=800,
             frame_samples=200,
@@ -35,8 +35,8 @@ def _hello(registry: ClientRegistry, *, now_mono: float) -> bool:
     )
 
 
-def _registry_with_sensor() -> ClientRegistry:
-    registry = ClientRegistry()
+def _registry_with_sensor() -> SensorRegistry:
+    registry = SensorRegistry()
     _hello(registry, now_mono=1.0)
     return registry
 
@@ -124,7 +124,7 @@ def test_sensor_reboot_forgets_its_clock_sync() -> None:
 def test_data_before_the_first_hello_starts_one_sync_exchange_at_a_time() -> None:
     """A sensor keeps streaming across a server restart and says HELLO only every 2 s;
     waiting for that HELLO cost a recording started at once ~1.6 s of raw capture."""
-    registry = ClientRegistry()
+    registry = SensorRegistry()
     addr = ("10.4.0.2", 50000)
 
     first = registry.update_from_data(_data(1, 2_000_000), addr, now_mono=1_000.0)
@@ -143,7 +143,7 @@ def test_data_before_the_first_hello_starts_one_sync_exchange_at_a_time() -> Non
 
     registry.update_from_hello(
         HelloMessage(
-            client_id=bytes.fromhex("aabbccddeeff"),
+            sensor_id=bytes.fromhex("aabbccddeeff"),
             control_port=9123,
             sample_rate_hz=800,
             frame_samples=200,
@@ -159,7 +159,7 @@ def test_data_before_the_first_hello_starts_one_sync_exchange_at_a_time() -> Non
 
 
 def _sync_exchange(
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     cmd_seq: int,
     *,
     send_s: float,
@@ -176,7 +176,7 @@ def _sync_exchange(
     registry.mark_sync_sent("aabbccddeeff", cmd_seq, sync_send_us=send_us, sync_applies_offset=True)
     return registry.update_from_ack(
         AckMessage(
-            client_id=bytes.fromhex("aabbccddeeff"),
+            sensor_id=bytes.fromhex("aabbccddeeff"),
             cmd_seq=cmd_seq,
             status=0,
             device_receive_us=device_us,
@@ -255,7 +255,7 @@ def test_sync_exchanges_beyond_twice_the_accepted_round_trip_are_skipped() -> No
 _RAW_TIMELINE_TOLERANCE_US_800HZ = 0.75 * 1_000_000 / 800
 
 
-def _applied_offset(registry: ClientRegistry) -> int:
+def _applied_offset(registry: SensorRegistry) -> int:
     record = registry.get("aabbccddeeff")
     assert record is not None
     assert record.sync_offset_us is not None

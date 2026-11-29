@@ -298,12 +298,12 @@ UDP datagrams between ESP32 nodes and the Pi:
 
 | Type | ID | Purpose |
 |------|----|---------|
-| HELLO | 1 | Client identity, name, firmware version, control port, sample rate, frame size, dropped-frame count, capabilities |
+| HELLO | 1 | Sensor identity, name, firmware version, control port, sample rate, frame size, dropped-frame count, capabilities |
 | DATA | 2 | Accelerometer sample frames with sequence numbers |
-| CMD | 3 | Server → client command (identify blink, clock sync) |
+| CMD | 3 | Server → sensor command (identify blink, clock sync) |
 | ACK | 4 | Command acknowledgment |
 | DATA_ACK | 5 | Data receipt acknowledgment |
-| HELLO_ACK | 6 | Server → client reply to HELLO; the sensor sends no DATA before it |
+| HELLO_ACK | 6 | Server → sensor reply to HELLO; the sensor sends no DATA before it |
 
 All multi-byte fields are little-endian. Loss detection uses sequence gaps.
 Full field layout: [docs/protocol.md](docs/protocol.md).
@@ -340,7 +340,7 @@ scenarios live in `apps/server/tests/test_support/`.
 
 - **Phone says "No internet"** — expected for offline AP; stay connected (choose
   "keep connection" / "use without internet") and open http://10.4.0.1
-- **No clients visible** — verify ESP joined SSID, Pi UDP ports 9000/9001 open,
+- **No sensors visible** — verify ESP joined SSID, Pi UDP ports 9000/9001 open,
   server bound on 0.0.0.0:80 (or 8000 in dev)
 - **High dropped frames** — reduce Wi-Fi contention, keep ESP close to Pi,
   check AP channel

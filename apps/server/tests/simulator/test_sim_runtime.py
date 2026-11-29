@@ -8,14 +8,14 @@ import pytest
 
 from vibesensor.ingest.protocol_packing import pack_hello_ack
 from vibesensor.ingest.protocol_parsing import parse_hello
-from vibesensor.simulator.sim_client import SimClient, make_client_id
-from vibesensor.simulator.sim_runtime import command_loop, run_client
+from vibesensor.simulator.sim_runtime import command_loop, run_sensor
+from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 
 
 @dataclass
-class _SummaryFailingClient:
+class _SummaryFailingSensor:
     name: str = "front-left"
-    client_id: bytes = b"\x01\x02\x03\x04\x05\x06"
+    sensor_id: bytes = b"\x01\x02\x03\x04\x05\x06"
     profile_name: str = "engine_idle"
     scene_mode: str = "road"
     scene_gain: float = 1.0
@@ -60,7 +60,7 @@ async def test_command_loop_propagates_unexpected_command_errors(
     monkeypatch.setattr("builtins.input", lambda _prompt: "list")
 
     with pytest.raises(RuntimeError, match="boom"):
-        await command_loop([_SummaryFailingClient()], stop_event)
+        await command_loop([_SummaryFailingSensor()], stop_event)
 
 
 async def test_sensors_on_one_host_each_announce_the_control_port_they_bound() -> None:
@@ -74,9 +74,9 @@ async def test_sensors_on_one_host_each_announce_the_control_port_they_bound() -
     server.setblocking(False)
     server_port = server.getsockname()[1]
     sims = [
-        SimClient(
+        SimSensor(
             name=f"sim-{index}",
-            client_id=make_client_id(index),
+            sensor_id=make_sensor_id(index),
             control_port=0,
             sample_rate_hz=800,
             frame_samples=200,
@@ -89,17 +89,17 @@ async def test_sensors_on_one_host_each_announce_the_control_port_they_bound() -
     ]
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    runs = [asyncio.create_task(run_client(sim, 0.05, stop)) for sim in sims]
+    runs = [asyncio.create_task(run_sensor(sim, 0.05, stop)) for sim in sims]
     try:
         announced: dict[bytes, int] = {}
         while len(announced) < len(sims):
             data, (_host, source_port) = await asyncio.wait_for(loop.sock_recvfrom(server, 4096), 5)
             hello = parse_hello(data)
             assert hello.control_port == source_port != 0
-            announced[hello.client_id] = hello.control_port
+            announced[hello.sensor_id] = hello.control_port
         assert len(set(announced.values())) == len(sims)
-        for client_id, control_port in announced.items():
-            await loop.sock_sendto(server, pack_hello_ack(client_id), ("127.0.0.1", control_port))
+        for sensor_id, control_port in announced.items():
+            await loop.sock_sendto(server, pack_hello_ack(sensor_id), ("127.0.0.1", control_port))
         async with asyncio.timeout(5):
             while not all(sim.handshake_complete for sim in sims):
                 await asyncio.sleep(0.01)

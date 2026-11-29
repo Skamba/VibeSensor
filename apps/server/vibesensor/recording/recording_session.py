@@ -33,7 +33,7 @@ from vibesensor.recording.run_sensor_snapshot import (
 from vibesensor.settings.sensor_config import SensorConfigPayload
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
@@ -48,7 +48,7 @@ class RunRecordingSessionService:
         self,
         *,
         lock: RLock,
-        registry: ClientRegistry,
+        registry: SensorRegistry,
         processor: SignalProcessor,
         settings_reader: CarSettingsService | None,
         sensor_metadata_reader: SensorSettingsService | None,
@@ -120,8 +120,8 @@ class RunRecordingSessionService:
             if current_run is None or current_run.run_id != run_id:
                 return tuple()
             return tuple(
-                self._run_sensor_snapshots[client_id]
-                for client_id in sorted(self._run_sensor_snapshots)
+                self._run_sensor_snapshots[sensor_id]
+                for sensor_id in sorted(self._run_sensor_snapshots)
             )
 
     def mark_guided_phase(self, phase: GuidedPhaseName | None) -> None:
@@ -215,29 +215,29 @@ class RunRecordingSessionService:
     def resolve_run_sensor_presentation(
         self,
         *,
-        client_id: str,
+        sensor_id: str,
         fallback_name: str,
         sample_rate_hz: int | None,
         firmware_version: str | None,
         sensors_by_mac: Mapping[str, SensorConfigPayload],
     ) -> tuple[str, str]:
         with self._lock:
-            snapshot = self._run_sensor_snapshots.get(client_id)
+            snapshot = self._run_sensor_snapshots.get(sensor_id)
             if snapshot is None:
                 snapshot = build_run_sensor_snapshot(
-                    sensor_id=client_id,
+                    sensor_id=sensor_id,
                     fallback_name=fallback_name,
                     sample_rate_hz=sample_rate_hz,
                     firmware_version=firmware_version,
                     sensors_by_mac=sensors_by_mac,
                 )
-                self._run_sensor_snapshots[client_id] = snapshot
+                self._run_sensor_snapshots[sensor_id] = snapshot
             return snapshot.display_name, snapshot.location_code
 
     def start_new_run(self) -> ActiveRunSnapshot:
-        for client_id in self._registry.active_client_ids():
-            self._processor.flush_client_buffer(
-                client_id,
+        for sensor_id in self._registry.active_sensor_ids():
+            self._processor.flush_sensor_buffer(
+                sensor_id,
                 reason="recording run start",
             )
         run_context = self.live_run_context_snapshot()
@@ -253,7 +253,7 @@ class RunRecordingSessionService:
         )
         self._active_run_context = run_context
         self._run_sensor_snapshots = capture_run_sensor_snapshots(
-            client_ids=self._registry.active_client_ids(),
+            sensor_ids=self._registry.active_sensor_ids(),
             registry=self._registry,
             sensor_metadata_reader=self._sensor_metadata_reader,
         )
@@ -282,31 +282,31 @@ class RunRecordingSessionService:
         self._run_ingest_drop_baseline = None
 
 
-def snapshot_server_queue_drops(registry: ClientRegistry) -> dict[str, int]:
+def snapshot_server_queue_drops(registry: SensorRegistry) -> dict[str, int]:
     """Each known sensor's server-side queue drops so far."""
     queue_drop_snapshot: dict[str, int] = {}
-    for client_id in sorted(
-        {snapshot.client_id.strip() for snapshot in registry.client_snapshots()}
+    for sensor_id in sorted(
+        {snapshot.sensor_id.strip() for snapshot in registry.sensor_snapshots()}
     ):
-        record = registry.get(client_id) if client_id else None
+        record = registry.get(sensor_id) if sensor_id else None
         if record is not None:
-            queue_drop_snapshot[client_id] = record.server_queue_drops
+            queue_drop_snapshot[sensor_id] = record.server_queue_drops
     return queue_drop_snapshot
 
 
 def udp_ingest_drop_sensor_losses(
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     *,
     baseline: dict[str, int] | None,
 ) -> dict[str, RawCaptureLossStats] | None:
     current = snapshot_server_queue_drops(registry)
-    client_ids = set(current) | set(baseline or {})
-    if not client_ids:
+    sensor_ids = set(current) | set(baseline or {})
+    if not sensor_ids:
         return None
     losses: dict[str, RawCaptureLossStats] = {}
-    for client_id in sorted(client_ids):
-        delta = max(0, current.get(client_id, 0) - (baseline or {}).get(client_id, 0))
+    for sensor_id in sorted(sensor_ids):
+        delta = max(0, current.get(sensor_id, 0) - (baseline or {}).get(sensor_id, 0))
         if delta <= 0:
             continue
-        losses[client_id] = RawCaptureLossStats(udp_ingest_queue_drop_count=delta)
+        losses[sensor_id] = RawCaptureLossStats(udp_ingest_queue_drop_count=delta)
     return losses or None

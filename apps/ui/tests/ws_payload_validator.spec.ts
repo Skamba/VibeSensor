@@ -5,7 +5,7 @@ import { validateLiveWsPayload } from "../src/ws_payload_validator";
 const basePayload: Omit<LiveWsPayload, "spectra"> = {
   schema_version: "1",
   server_time: "2026-01-01T00:00:00Z",
-  clients: [
+  sensors: [
     {
       id: "sensor-1",
       mac_address: "aa:bb:cc:dd:ee:ff",
@@ -22,7 +22,7 @@ const basePayload: Omit<LiveWsPayload, "spectra"> = {
       frame_loss_recent: false,
     },
   ],
-  selected_client_id: null,
+  selected_sensor_id: null,
   rotational_speeds: null,
   speed_mps: 12.5,
 };
@@ -47,7 +47,7 @@ function makeStrengthMetrics() {
 function makeRepresentativePayload(): LiveWsPayload {
   return {
     ...basePayload,
-    selected_client_id: "sensor-1",
+    selected_sensor_id: "sensor-1",
     rotational_speeds: {
       basis_speed_source: null,
       wheel: { rpm: 10, mode: null, reason: null },
@@ -65,7 +65,7 @@ function makeRepresentativePayload(): LiveWsPayload {
     spectra: {
       frame_fingerprint: "sensor-1:0:0:1",
       freq: [10, 20, 30],
-      clients: {
+      sensors: {
         "sensor-1": {
           combined_spectrum_amp_g: [0.1, 0.2, 0.3],
           peak_mg: 120,
@@ -99,11 +99,11 @@ const requiredFieldCases: readonly RequiredFieldCase[] = [
     getTarget: (payload) => payload as unknown as Record<string, unknown>,
   },
   {
-    label: "client row",
-    pathPrefix: "/clients/0",
+    label: "sensor row",
+    pathPrefix: "/sensors/0",
     field: "frame_samples",
     getTarget: (payload) =>
-      payload.clients[0] as unknown as Record<string, unknown>,
+      payload.sensors[0] as unknown as Record<string, unknown>,
   },
   {
     label: "rotational speed value",
@@ -114,21 +114,21 @@ const requiredFieldCases: readonly RequiredFieldCase[] = [
   },
   {
     label: "strength metrics",
-    pathPrefix: "/spectra/clients/sensor-1/strength_metrics",
+    pathPrefix: "/spectra/sensors/sensor-1/strength_metrics",
     field: "vibration_strength_db",
     getTarget: (payload) =>
       requireRecord(
-        payload.spectra?.clients?.["sensor-1"]?.strength_metrics,
+        payload.spectra?.sensors?.["sensor-1"]?.strength_metrics,
         "strength metrics",
       ),
   },
   {
     label: "strength peak",
-    pathPrefix: "/spectra/clients/sensor-1/strength_metrics/top_peaks/0",
+    pathPrefix: "/spectra/sensors/sensor-1/strength_metrics/top_peaks/0",
     field: "amp",
     getTarget: (payload) =>
       requireRecord(
-        payload.spectra?.clients?.["sensor-1"]?.strength_metrics
+        payload.spectra?.sensors?.["sensor-1"]?.strength_metrics
           ?.top_peaks?.[0],
         "strength peak",
       ),
@@ -143,7 +143,7 @@ describe("validateLiveWsPayload", () => {
         spectra: {
           frame_fingerprint: "sensor-1:0:0:1",
           freq: [10, 20, 30],
-          clients: {
+          sensors: {
             "sensor-1": {
               combined_spectrum_amp_g: [0.1, 0.2, 0.3],
               peak_mg: 100,
@@ -154,23 +154,23 @@ describe("validateLiveWsPayload", () => {
       }),
     ).toMatchObject({
       schema_version: "1",
-      clients: [{ id: "sensor-1" }],
+      sensors: [{ id: "sensor-1" }],
       spectra: { frame_fingerprint: "sensor-1:0:0:1" },
     });
   });
 
-  test("reports the failing client-row path", () => {
+  test("reports the failing sensor-row path", () => {
     expect(() =>
       validateLiveWsPayload({
         ...basePayload,
-        clients: [
+        sensors: [
           {
-            ...basePayload.clients[0],
+            ...basePayload.sensors[0],
             frames_total: "10",
           },
         ],
       }),
-    ).toThrow(/Invalid websocket payload: \/clients\/0\/frames_total/);
+    ).toThrow(/Invalid websocket payload: \/sensors\/0\/frames_total/);
   });
 
   test("reports malformed shared spectrum arrays", () => {
@@ -189,7 +189,7 @@ describe("validateLiveWsPayload", () => {
       validateLiveWsPayload({
         ...basePayload,
         spectra: {
-          clients: {
+          sensors: {
             "sensor-1": {
               combined_spectrum_amp_g: [0.1, 0.2, 0.3],
               peak_mg: 100,
@@ -209,7 +209,7 @@ describe("validateLiveWsPayload", () => {
         },
       }),
     ).toThrow(
-      /Invalid websocket payload: \/spectra\/clients\/sensor-1\/strength_metrics\/top_peaks\/0\/amp/,
+      /Invalid websocket payload: \/spectra\/sensors\/sensor-1\/strength_metrics\/top_peaks\/0\/amp/,
     );
   });
 
@@ -250,12 +250,12 @@ describe("validateLiveWsPayload", () => {
 
   test("accepts a representative payload built from schema-driven branches", () => {
     expect(validateLiveWsPayload(makeRepresentativePayload())).toMatchObject({
-      clients: [{ id: "sensor-1" }],
+      sensors: [{ id: "sensor-1" }],
       rotational_speeds: {
         order_bands: [{ key: "1x" }],
         wheel: { rpm: 10 },
       },
-      selected_client_id: "sensor-1",
+      selected_sensor_id: "sensor-1",
       spectra: {
         frame_fingerprint: "sensor-1:0:0:1",
       },

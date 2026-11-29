@@ -68,7 +68,7 @@ def render_contracts_header() -> str:
 
 
 def render_header() -> str:
-    hello_client_id = bytes.fromhex("a1b2c3d4e5f6")
+    hello_sensor_id = bytes.fromhex("a1b2c3d4e5f6")
     hello_control_port = 9123
     hello_sample_rate_hz = 800
     hello_frame_samples = 80
@@ -77,7 +77,7 @@ def render_header() -> str:
     hello_queue_overflow_drops = 7
     hello_capabilities = HELLO_CAP_EXPLICIT_ACK
     hello_packet = pack_hello(
-        client_id=hello_client_id,
+        sensor_id=hello_sensor_id,
         control_port=hello_control_port,
         sample_rate_hz=hello_sample_rate_hz,
         name=hello_name,
@@ -86,24 +86,24 @@ def render_header() -> str:
         queue_overflow_drops=hello_queue_overflow_drops,
         capabilities=hello_capabilities,
     )
-    hello_ack_packet = pack_hello_ack(hello_client_id)
+    hello_ack_packet = pack_hello_ack(hello_sensor_id)
 
-    data_client_id = bytes.fromhex("010203040506")
+    data_sensor_id = bytes.fromhex("010203040506")
     data_seq = 17
     data_t0_us = 123_456_789
     data_samples = np.array([[1, 2, 3], [4, 5, 6], [-2, -1, 0]], dtype=np.int16)
     data_packet = pack_data(
-        client_id=data_client_id,
+        sensor_id=data_sensor_id,
         seq=data_seq,
         t0_us=data_t0_us,
         samples=data_samples,
     )
 
-    cmd_client_id = bytes.fromhex("112233445566")
+    cmd_sensor_id = bytes.fromhex("112233445566")
     identify_cmd_seq = 42
     identify_duration_ms = 1500
     identify_packet = pack_cmd_identify(
-        cmd_client_id,
+        cmd_sensor_id,
         cmd_seq=identify_cmd_seq,
         duration_ms=identify_duration_ms,
     )
@@ -113,7 +113,7 @@ def render_header() -> str:
     sync_clock_applied_offset_us = -4_321
     sync_clock_round_trip_us = 6_789
     sync_clock_packet = pack_cmd_sync_clock(
-        cmd_client_id,
+        cmd_sensor_id,
         cmd_seq=sync_clock_cmd_seq,
         server_time_us=sync_clock_server_time_us,
         applied_offset_us=sync_clock_applied_offset_us,
@@ -122,24 +122,24 @@ def render_header() -> str:
     sync_clock_ack_receive_us = 876_543_210
     sync_clock_ack_send_us = 876_543_654
     sync_clock_ack_packet = pack_ack_sync_clock(
-        cmd_client_id,
+        cmd_sensor_id,
         cmd_seq=sync_clock_cmd_seq,
         device_receive_us=sync_clock_ack_receive_us,
         device_send_us=sync_clock_ack_send_us,
     )
 
-    ack_client_id = bytes.fromhex("aabbccddeeff")
+    ack_sensor_id = bytes.fromhex("aabbccddeeff")
     ack_cmd_seq = 99
     ack_status = 0
     ack_packet = pack_ack(
-        ack_client_id,
+        ack_sensor_id,
         cmd_seq=ack_cmd_seq,
         status=ack_status,
     )
 
     data_ack_last_seq_received = 123
     data_ack_packet = pack_data_ack(
-        data_client_id,
+        data_sensor_id,
         last_seq_received=data_ack_last_seq_received,
     )
 
@@ -155,7 +155,7 @@ def render_header() -> str:
 
 namespace vibesensor::test_support {{
 
-constexpr std::array<uint8_t, 6> kHelloClientId = {{{_format_u8_array(hello_client_id)}}};
+constexpr std::array<uint8_t, 6> kHelloSensorId = {{{_format_u8_array(hello_sensor_id)}}};
 constexpr uint16_t kHelloControlPort = {hello_control_port};
 constexpr uint16_t kHelloSampleRateHz = {hello_sample_rate_hz};
 constexpr uint16_t kHelloFrameSamples = {hello_frame_samples};
@@ -166,14 +166,14 @@ constexpr uint8_t kHelloCapabilities = {hello_capabilities};
 constexpr std::array<uint8_t, {len(hello_packet)}> kHelloPacket = {{{_format_u8_array(hello_packet)}}};
 constexpr std::array<uint8_t, {len(hello_ack_packet)}> kHelloAckPacket = {{{_format_u8_array(hello_ack_packet)}}};
 
-constexpr std::array<uint8_t, 6> kDataClientId = {{{_format_u8_array(data_client_id)}}};
+constexpr std::array<uint8_t, 6> kDataSensorId = {{{_format_u8_array(data_sensor_id)}}};
 constexpr uint32_t kDataSeq = {data_seq};
 constexpr uint64_t kDataT0Us = {data_t0_us}ULL;
 constexpr uint16_t kDataSampleCount = {data_samples.shape[0]};
 constexpr std::array<int16_t, {data_samples.size}> kDataSamples = {{{_format_i16_array(data_samples)}}};
 constexpr std::array<uint8_t, {len(data_packet)}> kDataPacket = {{{_format_u8_array(data_packet)}}};
 
-constexpr std::array<uint8_t, 6> kCommandClientId = {{{_format_u8_array(cmd_client_id)}}};
+constexpr std::array<uint8_t, 6> kCommandSensorId = {{{_format_u8_array(cmd_sensor_id)}}};
 constexpr uint32_t kIdentifyCmdSeq = {identify_cmd_seq};
 constexpr uint16_t kIdentifyDurationMs = {identify_duration_ms};
 constexpr std::array<uint8_t, {len(identify_packet)}> kIdentifyPacket = {{{_format_u8_array(identify_packet)}}};
@@ -187,7 +187,7 @@ constexpr uint64_t kSyncClockAckReceiveUs = {sync_clock_ack_receive_us}ULL;
 constexpr uint64_t kSyncClockAckSendUs = {sync_clock_ack_send_us}ULL;
 constexpr std::array<uint8_t, {len(sync_clock_ack_packet)}> kSyncClockAckPacket = {{{_format_u8_array(sync_clock_ack_packet)}}};
 
-constexpr std::array<uint8_t, 6> kAckClientId = {{{_format_u8_array(ack_client_id)}}};
+constexpr std::array<uint8_t, 6> kAckSensorId = {{{_format_u8_array(ack_sensor_id)}}};
 constexpr uint32_t kAckCmdSeq = {ack_cmd_seq};
 constexpr uint8_t kAckStatus = {ack_status};
 constexpr std::array<uint8_t, {len(ack_packet)}> kAckPacket = {{{_format_u8_array(ack_packet)}}};

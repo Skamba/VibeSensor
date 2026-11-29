@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-__all__ = ["default_client_name", "sanitize_client_name"]
+__all__ = ["default_sensor_name", "sanitize_sensor_name"]
 
 
-def sanitize_client_name(name: str) -> str:
+def sanitize_sensor_name(name: str) -> str:
     """Strip control chars and enforce the 32-byte display name cap."""
 
     clean = "".join(c for c in name if (o := ord(c)) >= 0x20 and o != 0x7F)
@@ -19,7 +19,7 @@ def sanitize_client_name(name: str) -> str:
     return encoded[:32].decode("utf-8", errors="ignore")
 
 
-def default_client_name(client_id: str) -> str:
+def default_sensor_name(sensor_id: str) -> str:
     """The name of a sensor that advertises none."""
 
-    return f"client-{client_id[-4:]}"
+    return f"sensor-{sensor_id[-4:]}"

@@ -13,7 +13,7 @@ from vibesensor.settings.sensor_config import SensorConfigPayload
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRecord, ClientRegistry
+    from vibesensor.ingest.registry import SensorRecord, SensorRegistry
     from vibesensor.settings.sensor_settings import SensorSettingsService
     from vibesensor.speed.source_coordinator import SpeedSourceService
 
@@ -28,7 +28,7 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class CaptureReadinessSensorObservation:
-    client_id: str
+    sensor_id: str
     location_code: str
     frames_dropped: int
     queue_overflow_drops: int
@@ -66,7 +66,7 @@ class CaptureReadinessObservation:
 
 def observe_capture_readiness(
     *,
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     run_context: RunContextSnapshot,
     speed_provider: SpeedSourceService,
     sensor_metadata_reader: SensorSettingsService | None = None,
@@ -85,39 +85,39 @@ def observe_capture_readiness(
 
 
 def _active_sensors(
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     *,
     sensors_by_mac: Mapping[str, SensorConfigPayload],
 ) -> tuple[CaptureReadinessSensorObservation, ...]:
     active_sensors: list[CaptureReadinessSensorObservation] = []
-    for client_id in registry.active_client_ids():
-        client = registry.get(client_id)
-        if client is not None:
-            active_sensors.append(_sensor_observation(client, sensors_by_mac=sensors_by_mac))
+    for sensor_id in registry.active_sensor_ids():
+        sensor = registry.get(sensor_id)
+        if sensor is not None:
+            active_sensors.append(_sensor_observation(sensor, sensors_by_mac=sensors_by_mac))
     return tuple(active_sensors)
 
 
 def _sensor_observation(
-    client: ClientRecord,
+    sensor: SensorRecord,
     *,
     sensors_by_mac: Mapping[str, SensorConfigPayload],
 ) -> CaptureReadinessSensorObservation:
     _, location_code = resolve_sensor_presentation(
-        sensor_id=client.client_id,
+        sensor_id=sensor.sensor_id,
         sensors_by_mac=sensors_by_mac,
-        fallback_name=client.name,
+        fallback_name=sensor.name,
     )
     return CaptureReadinessSensorObservation(
-        client_id=client.client_id,
+        sensor_id=sensor.sensor_id,
         location_code=location_code,
         # Loss from an expected interruption (a Bluetooth scan, the sensor's
         # first seconds after a server restart) is no reason to wait.
-        frames_dropped=client.frames_dropped - client.expected_frames_dropped,
-        queue_overflow_drops=client.queue_overflow_drops - client.expected_queue_overflow_drops,
-        server_queue_drops=client.server_queue_drops,
-        parse_errors=client.parse_errors,
-        timing_degraded=client.timing_guard.degraded,
-        frames_received=client.frames_total,
+        frames_dropped=sensor.frames_dropped - sensor.expected_frames_dropped,
+        queue_overflow_drops=sensor.queue_overflow_drops - sensor.expected_queue_overflow_drops,
+        server_queue_drops=sensor.server_queue_drops,
+        parse_errors=sensor.parse_errors,
+        timing_degraded=sensor.timing_guard.degraded,
+        frames_received=sensor.frames_total,
     )
 
 

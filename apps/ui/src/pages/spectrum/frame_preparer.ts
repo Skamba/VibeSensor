@@ -1,6 +1,6 @@
 import { convertSpectrumAmplitudesToDbInPlace } from "../../spectrum";
 import { chartSeriesPalette } from "../../theme";
-import type { SpectrumClientData } from "../../transport/live_models";
+import type { SpectrumSensorData } from "../../transport/live_models";
 import type { SpectrumHeavyFrame } from "./spectrum_animation";
 import {
   freqGridsMatch,
@@ -10,7 +10,7 @@ import {
 
 const EMPTY_FREQ_AXIS: number[] = [];
 
-export interface SpectrumFramePreparationClient {
+export interface SpectrumFramePreparationSensor {
   id: string;
   /** The trace's legend text (see `sensorLabel`). */
   label: string;
@@ -18,8 +18,8 @@ export interface SpectrumFramePreparationClient {
 }
 
 export interface SpectrumFramePreparationInput {
-  clients: readonly SpectrumFramePreparationClient[];
-  spectraByClient: Record<string, SpectrumClientData | undefined>;
+  sensors: readonly SpectrumFramePreparationSensor[];
+  spectraBySensor: Record<string, SpectrumSensorData | undefined>;
 }
 
 export interface SpectrumPreparedFrameData {
@@ -55,34 +55,34 @@ export function createSpectrumFramePreparer(): SpectrumFramePreparer {
     const entries: SpectrumSeriesEntry[] = [];
     let targetFreq: number[] = [];
 
-    for (const [index, client] of input.clients.entries()) {
-      if (!client?.connected) {
+    for (const [index, sensor] of input.sensors.entries()) {
+      if (!sensor?.connected) {
         continue;
       }
-      const spectrum = input.spectraByClient[client.id];
+      const spectrum = input.spectraBySensor[sensor.id];
       if (!spectrum || !Array.isArray(spectrum.combined)) {
         continue;
       }
-      const clientFreq =
+      const sensorFreq =
         Array.isArray(spectrum.freq) && spectrum.freq.length
           ? spectrum.freq
           : EMPTY_FREQ_AXIS;
-      const length = Math.min(clientFreq.length, spectrum.combined.length);
+      const length = Math.min(sensorFreq.length, spectrum.combined.length);
       if (!length) {
         continue;
       }
 
       if (!targetFreq.length) {
         targetFreq =
-          clientFreq.length === length
-            ? clientFreq
-            : clientFreq.slice(0, length);
+          sensorFreq.length === length
+            ? sensorFreq
+            : sensorFreq.slice(0, length);
       }
 
       const preparedValues = getPreparedSpectrumValues(
-        client.id,
+        sensor.id,
         spectrum.combined,
-        clientFreq,
+        sensorFreq,
         length,
         targetFreq,
       );
@@ -91,9 +91,9 @@ export function createSpectrumFramePreparer(): SpectrumFramePreparer {
       }
 
       entries.push({
-        id: client.id,
-        label: client.label,
-        color: colorForClient(index),
+        id: sensor.id,
+        label: sensor.label,
+        color: colorForSensor(index),
         values: preparedValues,
       });
     }
@@ -146,17 +146,17 @@ export function createSpectrumFramePreparer(): SpectrumFramePreparer {
   }
 
   function getPreparedSpectrumValues(
-    clientId: string,
+    sensorId: string,
     combined: readonly number[],
-    clientFreq: readonly number[],
+    sensorFreq: readonly number[],
     sourceLength: number,
     targetFreq: readonly number[],
   ): number[] {
-    const cached = preparedSpectrumCache.get(clientId);
+    const cached = preparedSpectrumCache.get(sensorId);
     if (
       cached &&
       cached.sourceCombined === combined &&
-      cached.sourceFreq === clientFreq &&
+      cached.sourceFreq === sensorFreq &&
       cached.sourceLength === sourceLength &&
       cached.targetFreq.length === targetFreq.length &&
       (cached.targetFreq === targetFreq ||
@@ -166,21 +166,21 @@ export function createSpectrumFramePreparer(): SpectrumFramePreparer {
     }
 
     const needsInterpolation =
-      clientFreq.length !== targetFreq.length ||
-      !freqGridsMatch(clientFreq, targetFreq, sourceLength);
+      sensorFreq.length !== targetFreq.length ||
+      !freqGridsMatch(sensorFreq, targetFreq, sourceLength);
     const preparedValues = needsInterpolation
-      ? interpolateToTarget(clientFreq, combined, targetFreq, sourceLength)
+      ? interpolateToTarget(sensorFreq, combined, targetFreq, sourceLength)
       : combined.slice(0, sourceLength);
 
     if (!preparedValues.length) {
-      preparedSpectrumCache.delete(clientId);
+      preparedSpectrumCache.delete(sensorId);
       return preparedValues;
     }
 
     convertSpectrumAmplitudesToDbInPlace(preparedValues);
-    preparedSpectrumCache.set(clientId, {
+    preparedSpectrumCache.set(sensorId, {
       sourceCombined: combined,
-      sourceFreq: clientFreq,
+      sourceFreq: sensorFreq,
       sourceLength,
       targetFreq,
       values: preparedValues,
@@ -194,7 +194,7 @@ export function createSpectrumFramePreparer(): SpectrumFramePreparer {
   };
 }
 
-function colorForClient(index: number): string {
+function colorForSensor(index: number): string {
   return chartSeriesPalette[index % chartSeriesPalette.length];
 }
 
@@ -206,7 +206,7 @@ function sliceSeries(
 }
 
 function interpolateToTarget(
-  clientFreq: readonly number[],
+  sensorFreq: readonly number[],
   combined: readonly number[],
   targetFreq: readonly number[],
   sourceLength: number,
@@ -217,16 +217,16 @@ function interpolateToTarget(
     const targetHz = targetFreq[targetIndex];
     while (
       sourceIndex + 1 < sourceLength &&
-      clientFreq[sourceIndex + 1] !== undefined &&
-      clientFreq[sourceIndex + 1] < targetHz
+      sensorFreq[sourceIndex + 1] !== undefined &&
+      sensorFreq[sourceIndex + 1] < targetHz
     ) {
       sourceIndex += 1;
     }
 
-    const lowerFreq = clientFreq[sourceIndex];
+    const lowerFreq = sensorFreq[sourceIndex];
     const lowerValue = combined[sourceIndex];
     const upperIndex = Math.min(sourceIndex + 1, sourceLength - 1);
-    const upperFreq = clientFreq[upperIndex];
+    const upperFreq = sensorFreq[upperIndex];
     const upperValue = combined[upperIndex];
     if (
       lowerFreq === undefined ||

@@ -9,7 +9,7 @@
 
 namespace vibesensor::runtime {
 
-constexpr char kClientName[] = "vibe-node";
+constexpr char kSensorName[] = "vibe-node";
 
 // Build identity fw-<date>+<digest of the build inputs>, defined at build time by
 // tools/firmware/firmware_build_version.py (PlatformIO extra script).

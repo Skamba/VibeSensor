@@ -5,7 +5,7 @@
 Sensor data flows through three decoupled stages:
 
 ```
-UDP datagram → async queue → per-client ring buffer → processing loop → processing thread
+UDP datagram → async queue → per-sensor ring buffer → processing loop → processing thread
 ```
 
 ### 1. Packet reception (`udp_data_rx.py`)
@@ -17,7 +17,7 @@ full, the packet is dropped and logged.
 ### 2. Queue consumer
 
 `process_queue()` is an asyncio task that pulls items from the queue, parses
-them, updates the client registry, writes samples into the ring buffer
+them, updates the sensor registry, writes samples into the ring buffer
 (`SignalProcessor.ingest()`), and sends a UDP ACK. This runs on the main
 event loop but each call is lightweight (microseconds per packet).
 
@@ -28,18 +28,18 @@ Owner files:
 - `apps/server/vibesensor/live/processing_loop.py`
 - `apps/server/vibesensor/live/processor.py`
 
-The async processing loop runs on a timer, filters to active clients with fresh
+The async processing loop runs on a timer, filters to active sensors with fresh
 data, and calls `SignalProcessor.compute_all()` via `asyncio.to_thread()` so the
 event loop never performs FFT work directly.
 
 Live processing modules:
 
-- `apps/server/vibesensor/live/processor.py`: `SignalProcessor` owns all client buffers behind one lock, ingest (chunk normalization, overflow trimming), snapshot → compute → commit, stats, and read views
-- `apps/server/vibesensor/live/buffers.py`: `ClientBuffer` ring buffer with its in-place mutations (append, resize, reset, sample-rate clamp, metric commit)
+- `apps/server/vibesensor/live/processor.py`: `SignalProcessor` owns all sensor buffers behind one lock, ingest (chunk normalization, overflow trimming), snapshot → compute → commit, stats, and read views
+- `apps/server/vibesensor/live/buffers.py`: `SensorBuffer` ring buffer with its in-place mutations (append, resize, reset, sample-rate clamp, metric commit)
 - `apps/server/vibesensor/live/compute.py`: FFT cache ownership plus metric computation from snapshots
 - `apps/server/vibesensor/live/payload.py`: the live `spectra` payload builder
 
-Inside `SignalProcessor.compute_all()`, clients are computed serially in the
+Inside `SignalProcessor.compute_all()`, sensors are computed serially in the
 processing thread (see `docs/multithreading_performance.md` for measurements).
 `compute_metrics()` reads top-to-bottom as “snapshot → compute → commit”, and still uses snapshot-based
 locking:
@@ -61,10 +61,10 @@ snapshot -> compute -> store shape:
 
 1. Under the processor lock, `compute_metrics()` returns the cached metrics
    when no new samples arrived (and the sample rate is unchanged), otherwise it
-   copies an immutable `MetricsSnapshot` from the client ring buffer.
+   copies an immutable `MetricsSnapshot` from the sensor ring buffer.
 2. `SignalMetricsComputer.compute()` runs the heavy CPU work without holding the
    buffer lock.
-3. `ClientBuffer.commit_metrics()` stores the new metrics/spectrum under the
+3. `SensorBuffer.commit_metrics()` stores the new metrics/spectrum under the
    lock unless the buffer was flushed, evicted/recreated, or already holds newer
    metrics, and invalidates cached payload views.
 
@@ -120,8 +120,8 @@ handling and metric commits, while the pure DSP steps stay in shared helpers:
 
 ### Key invariants
 
-- Each client buffer has its own lock, so ingestion and FFT work scale across
-  clients without a global bottleneck.
+- Each sensor buffer has its own lock, so ingestion and FFT work scale across
+  sensors without a global bottleneck.
 - Generation counters decide freshness. If the ingest generation has not moved,
   the compute side can reuse the cached metrics/spectrum instead of rebuilding
   them.
@@ -136,9 +136,9 @@ handling and metric commits, while the pure DSP steps stay in shared helpers:
 
 | Layer | Buffer | Max size | Overflow behaviour |
 |-------|--------|----------|--------------------|
-| UDP queue | `asyncio.Queue` | 1024 packets (`queue_maxsize` default in `ingest/udp_data_rx.py`) | Oldest arriving packet is dropped; warning logged (rate-limited to 1/10 s); `note_server_queue_drop` counter incremented on client record. |
-| Ring buffer | numpy array per client | `SAMPLE_RATE_HZ × WAVEFORM_BUFFER_SECONDS` (800 × 8 = 6400 samples, `dsp/constants.py`) | Circular overwrite — oldest samples are silently replaced. |
-| Processing loop | One async tick loop | 1 | The runtime loop computes on the current set of fresh clients, then sleeps until the next tick. |
+| UDP queue | `asyncio.Queue` | 1024 packets (`queue_maxsize` default in `ingest/udp_data_rx.py`) | Oldest arriving packet is dropped; warning logged (rate-limited to 1/10 s); `note_server_queue_drop` counter incremented on sensor record. |
+| Ring buffer | numpy array per sensor | `SAMPLE_RATE_HZ × WAVEFORM_BUFFER_SECONDS` (800 × 8 = 6400 samples, `dsp/constants.py`) | Circular overwrite — oldest samples are silently replaced. |
+| Processing loop | One async tick loop | 1 | The runtime loop computes on the current set of fresh sensors, then sleeps until the next tick. |
 
 ## Observability
 
@@ -161,5 +161,5 @@ Use these to monitor:
 - **Processing headroom:** `last_compute_duration_s` should be well below
   `1 / fft_update_hz` (250 ms at default settings).
 
-Queue drops are logged as WARNING and counted in the client registry
+Queue drops are logged as WARNING and counted in the sensor registry
 (`server_queue_drops` field).

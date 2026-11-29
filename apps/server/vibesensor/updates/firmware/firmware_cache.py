@@ -107,7 +107,7 @@ class FirmwareCache:
 
         Bundles built before firmware version stamping carry no version. The
         result is re-read only when a bundle manifest changes on disk, so the
-        client list and the live feed can ask on every request.
+        sensor list and the live feed can ask on every request.
         """
         key = (env_name, _manifest_stamp(self.current_dir), _manifest_stamp(self.baseline_dir))
         if key != self._bundled_version_key:

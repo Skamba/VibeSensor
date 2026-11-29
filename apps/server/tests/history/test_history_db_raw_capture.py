@@ -27,13 +27,13 @@ def _append_chunk(
     db,
     *,
     run_id: str,
-    client_id: str,
+    sensor_id: str,
     t0_us: int,
     samples: np.ndarray,
     sample_rate_hz: int = 800,
 ) -> None:
     chunk = RawCaptureChunk(
-        client_id=client_id,
+        sensor_id=sensor_id,
         sample_rate_hz=sample_rate_hz,
         t0_us=t0_us,
         sample_count=int(samples.shape[0]),
@@ -49,8 +49,8 @@ def test_raw_capture_round_trip_persists_manifest_and_samples(
     first = np.asarray([[1, 2, 3], [4, 5, 6]], dtype=np.int16)
     second = np.asarray([[7, 8, 9]], dtype=np.int16)
 
-    _append_chunk(db, run_id="run-raw", client_id="sensor-a", t0_us=1000, samples=first)
-    _append_chunk(db, run_id="run-raw", client_id="sensor-a", t0_us=3500, samples=second)
+    _append_chunk(db, run_id="run-raw", sensor_id="sensor-a", t0_us=1000, samples=first)
+    _append_chunk(db, run_id="run-raw", sensor_id="sensor-a", t0_us=3500, samples=second)
 
     manifest = db.finalize_raw_capture(
         "run-raw",
@@ -100,8 +100,8 @@ def test_a_loaded_waveform_is_mapped_read_only_and_a_torn_index_line_is_skipped(
     create_recording_run(db, "run-torn")
     first = np.asarray([[1, 2, 3], [4, 5, 6]], dtype=np.int16)
     second = np.asarray([[7, 8, 9]], dtype=np.int16)
-    _append_chunk(db, run_id="run-torn", client_id="sensor-a", t0_us=1000, samples=first)
-    _append_chunk(db, run_id="run-torn", client_id="sensor-a", t0_us=3500, samples=second)
+    _append_chunk(db, run_id="run-torn", sensor_id="sensor-a", t0_us=1000, samples=first)
+    _append_chunk(db, run_id="run-torn", sensor_id="sensor-a", t0_us=3500, samples=second)
     manifest = db.finalize_raw_capture("run-torn")
     assert manifest is not None
     sensor_manifest = manifest.sensor_manifest("sensor-a")
@@ -131,7 +131,7 @@ def test_raw_capture_round_trip_persists_chunk_loss_counts_across_reload(
     create_recording_run(db, "run-losses")
     samples = np.asarray([[1, 2, 3], [4, 5, 6]], dtype=np.int16)
 
-    _append_chunk(db, run_id="run-losses", client_id="sensor-a", t0_us=1000, samples=samples)
+    _append_chunk(db, run_id="run-losses", sensor_id="sensor-a", t0_us=1000, samples=samples)
     manifest = db.finalize_raw_capture(
         "run-losses",
         sensor_losses={
@@ -181,7 +181,7 @@ def test_delete_run_removes_raw_capture_artifacts(tmp_path: Path, db: HistoryDB)
     create_recording_run(db, "run-delete")
     samples = np.asarray([[11, 12, 13]], dtype=np.int16)
 
-    _append_chunk(db, run_id="run-delete", client_id="sensor-a", t0_us=1000, samples=samples)
+    _append_chunk(db, run_id="run-delete", sensor_id="sensor-a", t0_us=1000, samples=samples)
     manifest = db.finalize_raw_capture("run-delete")
 
     assert manifest is not None
@@ -202,7 +202,7 @@ def test_missing_raw_capture_files_keep_run_summary_and_report_missing(
     create_completed_run(db, "run-raw-gone")
     samples = np.asarray([[11, 12, 13]], dtype=np.int16)
 
-    _append_chunk(db, run_id="run-raw-gone", client_id="sensor-a", t0_us=1000, samples=samples)
+    _append_chunk(db, run_id="run-raw-gone", sensor_id="sensor-a", t0_us=1000, samples=samples)
     manifest = db.finalize_raw_capture("run-raw-gone")
 
     assert manifest is not None
@@ -226,7 +226,7 @@ def test_raw_capture_finalization_persists_corrected_observed_sample_rate(
     _append_chunk(
         db,
         run_id="run-observed-rate",
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         t0_us=1_000_000,
         samples=samples,
         sample_rate_hz=800,
@@ -234,7 +234,7 @@ def test_raw_capture_finalization_persists_corrected_observed_sample_rate(
     _append_chunk(
         db,
         run_id="run-observed-rate",
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         t0_us=1_010_256,
         samples=samples,
         sample_rate_hz=800,
@@ -254,7 +254,7 @@ def test_pruning_a_run_for_space_removes_its_raw_capture(tmp_path: Path, db: His
     create_completed_run(db, "run-prune")
     samples = np.asarray([[21, 22, 23]], dtype=np.int16)
 
-    _append_chunk(db, run_id="run-prune", client_id="sensor-a", t0_us=1000, samples=samples)
+    _append_chunk(db, run_id="run-prune", sensor_id="sensor-a", t0_us=1000, samples=samples)
     manifest = db.finalize_raw_capture("run-prune")
 
     assert manifest is not None
@@ -273,8 +273,8 @@ async def test_history_list_counts_raw_samples_and_export_carries_the_raw_captur
     create_recording_run(db, "run-no-raw", started_at="2026-01-02T00:00:00Z")
     sensor_a = np.asarray([[1, 2, 3], [4, 5, 6], [7, 8, 9]], dtype=np.int16)
     sensor_b = np.asarray([[-1, -2, -3], [-4, -5, -6]], dtype=np.int16)
-    _append_chunk(db, run_id="run-export", client_id="sensor-a", t0_us=1000, samples=sensor_a)
-    _append_chunk(db, run_id="run-export", client_id="sensor-b", t0_us=1000, samples=sensor_b)
+    _append_chunk(db, run_id="run-export", sensor_id="sensor-a", t0_us=1000, samples=sensor_a)
+    _append_chunk(db, run_id="run-export", sensor_id="sensor-b", t0_us=1000, samples=sensor_b)
     db.finalize_raw_capture("run-export")
 
     counts = {entry.run_id: entry.raw_sample_count for entry in db.list_runs()}

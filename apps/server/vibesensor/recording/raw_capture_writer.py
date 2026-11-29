@@ -95,65 +95,65 @@ class _HeldChunk:
 
 @dataclass(slots=True)
 class _RunCaptureStats:
-    by_client: dict[str, _MutableLossStats] = field(default_factory=dict)
-    seen_client_ids: set[str] = field(default_factory=set)
-    presync_chunks_by_client: dict[str, int] = field(default_factory=dict)
-    held_by_client: dict[str, list[_HeldChunk]] = field(default_factory=dict)
+    by_sensor: dict[str, _MutableLossStats] = field(default_factory=dict)
+    seen_sensor_ids: set[str] = field(default_factory=set)
+    presync_chunks_by_sensor: dict[str, int] = field(default_factory=dict)
+    held_by_sensor: dict[str, list[_HeldChunk]] = field(default_factory=dict)
 
-    def _sensor(self, client_id: str) -> _MutableLossStats:
-        return self.by_client.setdefault(client_id, _MutableLossStats())
+    def _sensor(self, sensor_id: str) -> _MutableLossStats:
+        return self.by_sensor.setdefault(sensor_id, _MutableLossStats())
 
-    def record_queue_overflow(self, client_id: str) -> None:
-        self.seen_client_ids.add(client_id)
-        self._sensor(client_id).queue_overflow_chunk_count += 1
+    def record_queue_overflow(self, sensor_id: str) -> None:
+        self.seen_sensor_ids.add(sensor_id)
+        self._sensor(sensor_id).queue_overflow_chunk_count += 1
 
-    def record_late_packet(self, client_id: str) -> None:
-        self.seen_client_ids.add(client_id)
-        self._sensor(client_id).late_packet_chunk_count += 1
+    def record_late_packet(self, sensor_id: str) -> None:
+        self.seen_sensor_ids.add(sensor_id)
+        self._sensor(sensor_id).late_packet_chunk_count += 1
 
-    def record_invalid_chunk(self, client_id: str) -> None:
-        self.seen_client_ids.add(client_id)
-        self._sensor(client_id).invalid_chunk_count += 1
+    def record_invalid_chunk(self, sensor_id: str) -> None:
+        self.seen_sensor_ids.add(sensor_id)
+        self._sensor(sensor_id).invalid_chunk_count += 1
 
-    def record_write_error(self, client_id: str) -> None:
-        self.seen_client_ids.add(client_id)
-        self._sensor(client_id).write_error_chunk_count += 1
+    def record_write_error(self, sensor_id: str) -> None:
+        self.seen_sensor_ids.add(sensor_id)
+        self._sensor(sensor_id).write_error_chunk_count += 1
 
-    def record_seen(self, client_id: str) -> None:
-        self.seen_client_ids.add(client_id)
+    def record_seen(self, sensor_id: str) -> None:
+        self.seen_sensor_ids.add(sensor_id)
 
-    def record_presync_chunk(self, client_id: str) -> None:
-        self.presync_chunks_by_client[client_id] = (
-            self.presync_chunks_by_client.get(client_id, 0) + 1
+    def record_presync_chunk(self, sensor_id: str) -> None:
+        self.presync_chunks_by_sensor[sensor_id] = (
+            self.presync_chunks_by_sensor.get(sensor_id, 0) + 1
         )
 
-    def hold_chunk(self, client_id: str, chunk: _HeldChunk) -> bool:
+    def hold_chunk(self, sensor_id: str, chunk: _HeldChunk) -> bool:
         """Keep a chunk until its sensor's rate is known; False when its hold is full."""
-        held = self.held_by_client.setdefault(client_id, [])
+        held = self.held_by_sensor.setdefault(sensor_id, [])
         if len(held) >= _MAX_HELD_CHUNKS_PER_SENSOR:
             return False
-        self.seen_client_ids.add(client_id)
+        self.seen_sensor_ids.add(sensor_id)
         held.append(chunk)
         return True
 
-    def take_held_chunks(self, client_id: str) -> list[_HeldChunk]:
-        return self.held_by_client.pop(client_id, [])
+    def take_held_chunks(self, sensor_id: str) -> list[_HeldChunk]:
+        return self.held_by_sensor.pop(sensor_id, [])
 
     def drop_held_chunks(self) -> dict[str, int]:
         """Count the chunks whose sensor never sent its rate as invalid."""
-        dropped = {client_id: len(held) for client_id, held in self.held_by_client.items()}
-        self.held_by_client.clear()
-        for client_id, count in dropped.items():
-            self._sensor(client_id).invalid_chunk_count += count
+        dropped = {sensor_id: len(held) for sensor_id, held in self.held_by_sensor.items()}
+        self.held_by_sensor.clear()
+        for sensor_id, count in dropped.items():
+            self._sensor(sensor_id).invalid_chunk_count += count
         return dropped
 
     def freeze(self) -> dict[str, RawCaptureLossStats]:
         frozen: dict[str, RawCaptureLossStats] = {}
-        for client_id, stats in self.by_client.items():
+        for sensor_id, stats in self.by_sensor.items():
             loss_stats = stats.freeze()
             if loss_stats.total_loss_event_count <= 0:
                 continue
-            frozen[client_id] = loss_stats
+            frozen[sensor_id] = loss_stats
         return frozen
 
 
@@ -237,7 +237,7 @@ class RunRawCaptureWriter:
     def capture_raw_samples(
         self,
         *,
-        client_id: str,
+        sensor_id: str,
         sample_rate_hz: int | None,
         t0_us: int,
         samples: np.ndarray,
@@ -253,7 +253,7 @@ class RunRawCaptureWriter:
         samples_i16 = np.ascontiguousarray(samples, dtype=np.int16)
         if samples_i16.ndim != 2 or samples_i16.shape[1] != 3 or samples_i16.shape[0] <= 0:
             if run_stats is not None:
-                run_stats.record_invalid_chunk(client_id)
+                run_stats.record_invalid_chunk(sensor_id)
             return
         chunk = _HeldChunk(
             t0_us=int(t0_us),
@@ -268,23 +268,23 @@ class RunRawCaptureWriter:
                 return
             # The lock keeps finalize from settling the held chunks meanwhile.
             with self._lock:
-                held = self._run_stats is run_stats and run_stats.hold_chunk(client_id, chunk)
+                held = self._run_stats is run_stats and run_stats.hold_chunk(sensor_id, chunk)
             if not held:
-                run_stats.record_invalid_chunk(client_id)
+                run_stats.record_invalid_chunk(sensor_id)
             return
         if run_stats is not None:
-            run_stats.record_seen(client_id)
+            run_stats.record_seen(sensor_id)
             with self._lock:
-                held_chunks = run_stats.take_held_chunks(client_id)
+                held_chunks = run_stats.take_held_chunks(sensor_id)
             for held_chunk in held_chunks:
-                self._enqueue_chunk(run_id, run_stats, client_id, normalized_rate, held_chunk)
-        self._enqueue_chunk(run_id, run_stats, client_id, normalized_rate, chunk)
+                self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, held_chunk)
+        self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, chunk)
 
     def _enqueue_chunk(
         self,
         run_id: str,
         run_stats: _RunCaptureStats | None,
-        client_id: str,
+        sensor_id: str,
         sample_rate_hz: int,
         chunk: _HeldChunk,
     ) -> None:
@@ -293,7 +293,7 @@ class RunRawCaptureWriter:
                 (
                     run_id,
                     RawCaptureChunk(
-                        client_id=client_id,
+                        sensor_id=sensor_id,
                         sample_rate_hz=sample_rate_hz,
                         t0_us=chunk.t0_us,
                         sample_count=chunk.sample_count,
@@ -306,13 +306,13 @@ class RunRawCaptureWriter:
                 self._ingest_diagnostics.note_raw_capture_queue_depth(self._queue.qsize())
         except queue.Full:
             if run_stats is not None:
-                run_stats.record_queue_overflow(client_id)
+                run_stats.record_queue_overflow(sensor_id)
             if self._ingest_diagnostics is not None:
                 self._ingest_diagnostics.note_raw_capture_drop(depth=self._queue.qsize())
             self._logger.error(
                 "Raw capture queue full for run %s; dropping raw chunk for %s",
                 run_id,
-                client_id,
+                sensor_id,
             )
 
     def finalize_run(
@@ -333,30 +333,30 @@ class RunRawCaptureWriter:
             self._run_stats = None
             unannounced = run_stats.drop_held_chunks() if run_stats is not None else {}
         if run_stats is not None:
-            for client_id, chunk_count in sorted(unannounced.items()):
+            for sensor_id, chunk_count in sorted(unannounced.items()):
                 self._logger.warning(
                     "Raw capture for run %s dropped %d chunk(s) from %s: it never "
                     "announced its sample rate",
                     run_id,
                     chunk_count,
-                    client_id,
+                    sensor_id,
                 )
-            for client_id, chunk_count in sorted(run_stats.presync_chunks_by_client.items()):
+            for sensor_id, chunk_count in sorted(run_stats.presync_chunks_by_sensor.items()):
                 self._logger.info(
                     "Raw capture for run %s skipped %d chunk(s) from %s sent before its "
                     "clock sync; its capture starts at the first synced chunk",
                     run_id,
                     chunk_count,
-                    client_id,
+                    sensor_id,
                 )
         sensor_clock_sync = None
         if (
             self._sensor_sync_snapshotter is not None
             and run_stats is not None
-            and run_stats.seen_client_ids
+            and run_stats.seen_sensor_ids
         ):
             sensor_clock_sync = self._sensor_sync_snapshotter(
-                tuple(sorted(run_stats.seen_client_ids)),
+                tuple(sorted(run_stats.seen_sensor_ids)),
             )
         request = _FinalizeRequest(
             run_id=run_id,
@@ -413,22 +413,22 @@ class RunRawCaptureWriter:
             queue_depth=self._queue.qsize(),
         )
 
-    def note_presync_chunk(self, *, client_id: str) -> None:
+    def note_presync_chunk(self, *, sensor_id: str) -> None:
         """Count a chunk skipped because its sensor's clock was not synced yet."""
         with self._lock:
             run_stats = self._run_stats
             run_id = self._active_run_id
         if run_id is None or run_stats is None:
             return
-        run_stats.record_presync_chunk(client_id)
+        run_stats.record_presync_chunk(sensor_id)
 
-    def note_late_packet_loss(self, *, client_id: str) -> None:
+    def note_late_packet_loss(self, *, sensor_id: str) -> None:
         with self._lock:
             run_stats = self._run_stats
             run_id = self._active_run_id
         if run_id is None or run_stats is None:
             return
-        run_stats.record_late_packet(client_id)
+        run_stats.record_late_packet(sensor_id)
 
     def shutdown(self, timeout_s: float = 5.0) -> bool:
         """Drain queued chunks, then stop the worker within one ``timeout_s`` budget.
@@ -507,13 +507,13 @@ class RunRawCaptureWriter:
                     history_db.append_raw_capture_chunk(run_id, chunk)
                 except BaseException:  # noqa: BLE001
                     if run_stats is not None:
-                        run_stats.record_write_error(chunk.client_id)
+                        run_stats.record_write_error(chunk.sensor_id)
                     if self._ingest_diagnostics is not None:
                         self._ingest_diagnostics.note_raw_capture_write_error()
                     self._logger.error(
                         "Failed to persist raw capture chunk for run %s sensor %s",
                         run_id,
-                        chunk.client_id,
+                        chunk.sensor_id,
                         exc_info=True,
                     )
                     continue
@@ -540,10 +540,10 @@ class RunRawCaptureWriter:
             if self._active_run_id != run_id:
                 return
             run_start_monotonic_us = self._run_start_monotonic_us
-        client_ids = tuple(sorted(run_stats.seen_client_ids.copy())) if run_stats else ()
+        sensor_ids = tuple(sorted(run_stats.seen_sensor_ids.copy())) if run_stats else ()
         sensor_clock_sync = (
-            self._sensor_sync_snapshotter(client_ids)
-            if self._sensor_sync_snapshotter is not None and client_ids
+            self._sensor_sync_snapshotter(sensor_ids)
+            if self._sensor_sync_snapshotter is not None and sensor_ids
             else None
         )
         try:
@@ -592,16 +592,16 @@ def _merge_sensor_losses(
     if not primary and not secondary:
         return None
     merged: dict[str, RawCaptureLossStats] = {}
-    client_ids = set(primary or ()) | set(secondary or ())
-    for client_id in sorted(client_ids):
+    sensor_ids = set(primary or ()) | set(secondary or ())
+    for sensor_id in sorted(sensor_ids):
         losses = RawCaptureLossStats()
         if primary is not None:
-            losses = losses.merged(primary.get(client_id, RawCaptureLossStats()))
+            losses = losses.merged(primary.get(sensor_id, RawCaptureLossStats()))
         if secondary is not None:
-            losses = losses.merged(secondary.get(client_id, RawCaptureLossStats()))
+            losses = losses.merged(secondary.get(sensor_id, RawCaptureLossStats()))
         if losses.total_loss_event_count <= 0:
             continue
-        merged[client_id] = losses
+        merged[sensor_id] = losses
     return merged or None
 
 

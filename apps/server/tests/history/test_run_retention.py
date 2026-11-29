@@ -86,7 +86,7 @@ def test_space_a_deleted_run_leaves_in_the_database_counts_as_free(tmp_path: Pat
     create_recording_run(db, "long-drive")
     db.append_samples(
         "long-drive",
-        [sensor_frame_from_mapping({"t_s": 0.25 * i, "client_id": "a"}) for i in range(4000)],
+        [sensor_frame_from_mapping({"t_s": 0.25 * i, "sensor_id": "a"}) for i in range(4000)],
     )
     db.finalize_run("long-drive", "2026-01-01T00:20:00Z")
     db.store_analysis_error("long-drive", "failed")

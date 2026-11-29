@@ -39,14 +39,14 @@ class RecordingRegistry:
             return self._results.pop(0)
         return DataUpdateResult()
 
-    def get(self, _client_id: str):
+    def get(self, _sensor_id: str):
         return SimpleNamespace(sample_rate_hz=self._sample_rate_hz)
 
-    def note_server_queue_drop(self, client_id: str | None) -> None:
-        self.queue_drops.append(client_id)
+    def note_server_queue_drop(self, sensor_id: str | None) -> None:
+        self.queue_drops.append(sensor_id)
 
-    def note_parse_error(self, client_id: str | None) -> None:
-        self.parse_errors.append(client_id)
+    def note_parse_error(self, sensor_id: str | None) -> None:
+        self.parse_errors.append(sensor_id)
 
 
 class RecordingProcessor:
@@ -56,16 +56,16 @@ class RecordingProcessor:
 
     def ingest(
         self,
-        client_id: str,
+        sensor_id: str,
         samples: np.ndarray,
         *,
         sample_rate_hz: int | None,
         t0_us: int,
     ) -> None:
-        self.ingested.append((client_id, samples, sample_rate_hz, t0_us))
+        self.ingested.append((sensor_id, samples, sample_rate_hz, t0_us))
 
-    def flush_client_buffer(self, client_id: str) -> None:
-        self.flushed.append(client_id)
+    def flush_sensor_buffer(self, sensor_id: str) -> None:
+        self.flushed.append(sensor_id)
 
 
 class RecordingRawCaptureSink:
@@ -77,18 +77,18 @@ class RecordingRawCaptureSink:
     def capture_raw_samples(
         self,
         *,
-        client_id: str,
+        sensor_id: str,
         sample_rate_hz: int | None,
         t0_us: int,
         samples: np.ndarray,
     ) -> None:
-        self.captured.append((client_id, sample_rate_hz, t0_us, samples))
+        self.captured.append((sensor_id, sample_rate_hz, t0_us, samples))
 
-    def note_late_packet_loss(self, *, client_id: str) -> None:
-        self.late_losses.append(client_id)
+    def note_late_packet_loss(self, *, sensor_id: str) -> None:
+        self.late_losses.append(sensor_id)
 
-    def note_presync_chunk(self, *, client_id: str) -> None:
-        self.presync_chunks.append(client_id)
+    def note_presync_chunk(self, *, sensor_id: str) -> None:
+        self.presync_chunks.append(sensor_id)
 
 
 @pytest.mark.asyncio
@@ -134,7 +134,7 @@ async def test_parse_to_ingest_keeps_representative_sensor_frames_as_read_only_v
     proto.connection_made(fake_transport)
 
     frame_samples = 200
-    for sensor_index, client_id in enumerate(
+    for sensor_index, sensor_id in enumerate(
         (
             bytes.fromhex("010203040506"),
             bytes.fromhex("112233445566"),
@@ -145,7 +145,7 @@ async def test_parse_to_ingest_keeps_representative_sensor_frames_as_read_only_v
             np.arange(frame_samples * 3, dtype=np.int16).reshape(frame_samples, 3) + sensor_index
         )
         proto.datagram_received(
-            pack_data(client_id, seq=sensor_index + 1, t0_us=100_000, samples=samples),
+            pack_data(sensor_id, seq=sensor_index + 1, t0_us=100_000, samples=samples),
             ("127.0.0.1", 10001 + sensor_index),
         )
 
@@ -184,10 +184,10 @@ async def test_frames_before_clock_sync_reach_live_processing_but_not_raw_captur
         queue_maxsize=8,
     )
     proto.connection_made(fake_transport)
-    client_id = bytes.fromhex("010203040506")
+    sensor_id = bytes.fromhex("010203040506")
     samples = np.zeros((4, 3), dtype=np.int16)
-    proto.datagram_received(pack_data(client_id, seq=1, t0_us=5_000, samples=samples), ("h", 1))
-    proto.datagram_received(pack_data(client_id, seq=2, t0_us=9_000_000, samples=samples), ("h", 1))
+    proto.datagram_received(pack_data(sensor_id, seq=1, t0_us=5_000, samples=samples), ("h", 1))
+    proto.datagram_received(pack_data(sensor_id, seq=2, t0_us=9_000_000, samples=samples), ("h", 1))
 
     await drain_queue(proto, timeout=1.0)
 
@@ -229,15 +229,15 @@ def test_ingest_diagnostics_tracks_udp_backpressure() -> None:
         ingest_diagnostics=ingest_diagnostics,
         queue_maxsize=1,
     )
-    client_id = bytes.fromhex("010203040506")
+    sensor_id = bytes.fromhex("010203040506")
     packet_one = pack_data(
-        client_id,
+        sensor_id,
         seq=1,
         t0_us=100_000,
         samples=np.zeros((4, 3), dtype=np.int16),
     )
     packet_two = pack_data(
-        client_id,
+        sensor_id,
         seq=2,
         t0_us=200_000,
         samples=np.zeros((4, 3), dtype=np.int16),
@@ -252,7 +252,7 @@ def test_ingest_diagnostics_tracks_udp_backpressure() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ingest_diagnostics_tracks_client_timing(
+async def test_ingest_diagnostics_tracks_sensor_timing(
     fake_transport,
     drain_queue,
     monkeypatch: pytest.MonkeyPatch,
@@ -267,15 +267,15 @@ async def test_ingest_diagnostics_tracks_client_timing(
         queue_maxsize=8,
     )
     proto.connection_made(fake_transport)
-    client_id = bytes.fromhex("010203040506")
+    sensor_id = bytes.fromhex("010203040506")
     packet_one = pack_data(
-        client_id,
+        sensor_id,
         seq=1,
         t0_us=100_000,
         samples=np.zeros((4, 3), dtype=np.int16),
     )
     packet_two = pack_data(
-        client_id,
+        sensor_id,
         seq=2,
         t0_us=200_000,
         samples=np.zeros((4, 3), dtype=np.int16),
@@ -295,15 +295,15 @@ async def test_ingest_diagnostics_tracks_client_timing(
     await drain_queue(proto)
 
     udp_snapshot = ingest_diagnostics.udp_snapshot()
-    client_snapshot = ingest_diagnostics.client_snapshots()["010203040506"]
+    sensor_snapshot = ingest_diagnostics.sensor_snapshots()["010203040506"]
     assert udp_snapshot.processed_datagrams == 2
     assert udp_snapshot.max_packet_queue_age_ms == pytest.approx(20.0, abs=0.001)
     assert udp_snapshot.max_ack_latency_ms == pytest.approx(50.0, abs=0.001)
-    assert client_snapshot.processed_packets == 2
-    assert client_snapshot.processed_samples == 8
-    assert client_snapshot.estimated_ingest_hz == pytest.approx(66.667, abs=0.001)
-    assert client_snapshot.last_packet_queue_age_ms == pytest.approx(20.0, abs=0.001)
-    assert client_snapshot.last_ack_latency_ms == pytest.approx(50.0, abs=0.001)
+    assert sensor_snapshot.processed_packets == 2
+    assert sensor_snapshot.processed_samples == 8
+    assert sensor_snapshot.estimated_ingest_hz == pytest.approx(66.667, abs=0.001)
+    assert sensor_snapshot.last_packet_queue_age_ms == pytest.approx(20.0, abs=0.001)
+    assert sensor_snapshot.last_ack_latency_ms == pytest.approx(50.0, abs=0.001)
 
 
 def test_datagram_queue_backpressure_rate_limits_drop_warnings(
@@ -346,7 +346,7 @@ def test_datagram_queue_backpressure_rate_limits_drop_warnings(
         if "UDP ingest queue full; dropping packet" in record.message
     ]
     assert len(warnings) == 2
-    assert "client=010203040506" in warnings[0]
+    assert "sensor=010203040506" in warnings[0]
     assert "suppressed 2 additional drop warnings" in warnings[1]
 
 

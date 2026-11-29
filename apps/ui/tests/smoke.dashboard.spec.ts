@@ -14,7 +14,7 @@ import {
   fulfillJson,
   installCommonRoutes,
   installFakeWebSocket,
-  type LiveClientFixture,
+  type LiveSensorFixture,
   openHistoryTab,
   openSensorsTab,
   requestPath,
@@ -67,7 +67,7 @@ async function activeCar(route: Route): Promise<void> {
   await fulfillJson(route, {});
 }
 
-function sensor(locationCode: string): LiveClientFixture {
+function sensor(locationCode: string): LiveSensorFixture {
   return {
     id: SENSOR_ID,
     name: SENSOR_ID,
@@ -116,7 +116,7 @@ async function bootWithStatus(
   await bootLiveDashboard(page, {
     installRoutes: false,
     liveSensorPayload: {
-      clients: [sensor(options.locationCode ?? "front_left_wheel")],
+      sensors: [sensor(options.locationCode ?? "front_left_wheel")],
     },
   });
 }
@@ -255,7 +255,7 @@ test("journey: with a typed-in speed, each family is hedged and the guided steps
   );
   await bootLiveDashboard(page, {
     installRoutes: false,
-    liveSensorPayload: { clients: [sensor("front_left_wheel")] },
+    liveSensorPayload: { sensors: [sensor("front_left_wheel")] },
   });
 
   // Found only at exactly the typed-in speed, never ruled out: "~", not "✕".
@@ -533,7 +533,7 @@ test("journey: assigning a sensor location re-checks readiness right away", asyn
 }) => {
   let statusCalls = 0;
   await page.clock.install();
-  await page.route("**/api/clients/**", (route) => fulfillJson(route, {}));
+  await page.route("**/api/sensors/**", (route) => fulfillJson(route, {}));
   await bootWithStatus(page, async (route) => {
     statusCalls += 1;
     await fulfillJson(route, idleStatus());
@@ -574,12 +574,12 @@ test("journey: sensor cards show the location, or the name of an unplaced sensor
   );
   await installFakeWebSocket(page, {
     payload: {
-      clients: [
+      sensors: [
         sensor("front_left_wheel"),
         { ...sensor(""), id: "b", name: "Rear Right" },
       ],
       spectra: {
-        clients: {
+        sensors: {
           [SENSOR_ID]: {
             freq: [1, 2],
             combined_spectrum_amp_g: [0.1, 0.2],
@@ -770,7 +770,7 @@ test.describe("on a phone", () => {
     );
     await bootLiveDashboard(page, {
       installRoutes: false,
-      fakeWebSocket: { payload: { clients: [], spectra: { clients: {} } } },
+      fakeWebSocket: { payload: { sensors: [], spectra: { sensors: {} } } },
     });
 
     const steps = page.locator("#liveSetup [data-setup-step]");
@@ -813,7 +813,7 @@ test.describe("on a phone", () => {
       installRoutes: false,
       liveSensorPayload: {
         // The longest Dutch state, a four-digit age, a three-digit speed.
-        clients: [{ ...sensor("front_left_wheel"), last_seen_age_ms: 1250 }],
+        sensors: [{ ...sensor("front_left_wheel"), last_seen_age_ms: 1250 }],
         speedMps: 52.3,
       },
     });
@@ -915,7 +915,7 @@ test.describe("on a phone", () => {
     );
     await bootLiveDashboard(page, {
       installRoutes: false,
-      liveSensorPayload: { clients: [sensor("front_left_wheel")] },
+      liveSensorPayload: { sensors: [sensor("front_left_wheel")] },
     });
 
     await expect(page.locator("#loggingSummary")).toContainText(

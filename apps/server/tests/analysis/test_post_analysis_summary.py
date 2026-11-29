@@ -88,7 +88,7 @@ def _raw_capture(run_id: str, *, sample_count: int = 160) -> RawRunCapture:
         sample_start=0, sample_count=sample_count, t0_us=run_start_us + 100_000, byte_offset=0
     )
     sensor = RawCaptureSensorManifest(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=800,
         data_file="sensor-a.raw.i16le",
         index_file="sensor-a.index.jsonl",
@@ -214,7 +214,7 @@ def test_a_speed_missing_for_a_real_part_of_the_drive_is_stated_in_seconds() -> 
 
 def test_a_raw_capture_shorter_than_a_second_fails_the_duration_check() -> None:
     row = {
-        "client_id": "sensor-a",
+        "sensor_id": "sensor-a",
         "t_s": 2.0,
         "sample_rate_hz": 800,
         "vibration_strength_db": 0.0,
@@ -246,7 +246,7 @@ def _frame_integrity_line(summary: dict, lang: str = "en") -> tuple[bool, str]:
 def test_incomplete_raw_replay_fails_frame_integrity_instead_of_claiming_nothing_was_lost() -> None:
     """The report must not say "no sensor data was lost" when the raw capture had gaps."""
     row = {
-        "client_id": "sensor-a",
+        "sensor_id": "sensor-a",
         "t_s": 2.0,
         "sample_rate_hz": 800,
         "vibration_strength_db": 0.0,
@@ -310,7 +310,7 @@ def test_rows_without_stored_strength_get_it_from_peak_and_floor() -> None:
 
 def test_raw_backed_rows_drive_the_per_location_intensity() -> None:
     row = {
-        "client_id": "sensor-a",
+        "sensor_id": "sensor-a",
         "location": "front_left",
         "t_s": 0.18,
         "sample_rate_hz": 800,

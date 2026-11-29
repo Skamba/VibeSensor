@@ -17,9 +17,9 @@ from tests_e2e.e2e_helpers import (
     assert_export_entries,
     parse_export_zip,
     pdf_text,
-    remove_all_clients,
+    remove_all_sensors,
     run_simulator,
-    sim_client_ids,
+    sim_sensor_ids,
     wait_export_ready,
     wait_report_pdf_ready,
     wait_run_status,
@@ -57,7 +57,7 @@ def _circumference_m(width_mm: float, aspect_pct: float, rim_in: float) -> float
 
 @pytest.mark.parametrize(
     "journey_group",
-    ["clients_and_cars", "speed_export_delete", "language_pdf"],
+    ["sensors_and_cars", "speed_export_delete", "language_pdf"],
 )
 def test_e2e_docker_user_journeys(journey_group: str, e2e_env: dict[str, str]) -> None:
     base_url = e2e_env["base_url"]
@@ -77,11 +77,11 @@ def test_e2e_docker_user_journeys(journey_group: str, e2e_env: dict[str, str]) -
     created_run_ids: list[str] = []
 
     try:
-        # Ensure deterministic client count for E2E-1 assertions.
-        remove_all_clients(base_url)
+        # Ensure deterministic sensor count for E2E-1 assertions.
+        remove_all_sensors(base_url)
 
-        if journey_group == "clients_and_cars":
-            # E2E-1: Sensors appear as clients.
+        if journey_group == "sensors_and_cars":
+            # E2E-1: Sensors appear as sensors.
             run_simulator(
                 base_url=base_url,
                 sim_host=sim_host,
@@ -91,44 +91,44 @@ def test_e2e_docker_user_journeys(journey_group: str, e2e_env: dict[str, str]) -
                 duration_s=_SIM_DURATION_S,
                 count=4,
             )
-            clients = api_json(base_url, "/api/clients")["clients"]
-            assert len(clients) == 4
-            for client in clients:
-                assert client.get("id")
-                mac = str(client.get("mac_address") or "")
+            sensors = api_json(base_url, "/api/sensors")["sensors"]
+            assert len(sensors) == 4
+            for sensor in sensors:
+                assert sensor.get("id")
+                mac = str(sensor.get("mac_address") or "")
                 assert MAC_RE.match(mac)
-            seen_client_ids = sorted(str(client["id"]) for client in clients)
-            assert seen_client_ids == sorted(sim_client_ids(4))
+            seen_sensor_ids = sorted(str(sensor["id"]) for sensor in sensors)
+            assert seen_sensor_ids == sorted(sim_sensor_ids(4))
 
             # E2E-2: Assign locations and enforce uniqueness.
-            locations = api_json(base_url, "/api/client-locations")["locations"]
+            locations = api_json(base_url, "/api/sensor-locations")["locations"]
             location_labels = {entry["code"]: entry["label"] for entry in locations}
-            for client_id, code in zip(seen_client_ids, LOCATION_CODES, strict=True):
+            for sensor_id, code in zip(seen_sensor_ids, LOCATION_CODES, strict=True):
                 assigned = api_json(
                     base_url,
-                    f"/api/clients/{client_id}/location",
+                    f"/api/sensors/{sensor_id}/location",
                     method="POST",
                     body={"location_code": code},
                 )
-                assert assigned["id"] == client_id
+                assert assigned["id"] == sensor_id
                 assert assigned["location_code"] == code
                 assert assigned["name"] == location_labels[code]
                 assert MAC_RE.match(str(assigned.get("mac_address") or ""))
 
             api_json(
                 base_url,
-                f"/api/clients/{seen_client_ids[1]}/location",
+                f"/api/sensors/{seen_sensor_ids[1]}/location",
                 method="POST",
                 body={"location_code": LOCATION_CODES[0]},
                 expected_status=409,
             )
 
-            clients_after_assign = {
-                str(client["id"]): client["location_code"]
-                for client in api_json(base_url, "/api/clients")["clients"]
+            sensors_after_assign = {
+                str(sensor["id"]): sensor["location_code"]
+                for sensor in api_json(base_url, "/api/sensors")["sensors"]
             }
-            for client_id, code in zip(seen_client_ids, LOCATION_CODES, strict=True):
-                assert clients_after_assign[client_id] == code
+            for sensor_id, code in zip(seen_sensor_ids, LOCATION_CODES, strict=True):
+                assert sensors_after_assign[sensor_id] == code
 
             # E2E-3: Create a car profile and make it active.
             baseline_car_ids = {str(car["id"]) for car in cars_before["cars"]}
@@ -295,7 +295,7 @@ def test_e2e_docker_user_journeys(journey_group: str, e2e_env: dict[str, str]) -
 
     finally:
         _delete_resources(base_url, "/api/history/{identifier}", list(created_run_ids))
-        remove_all_clients(base_url)
+        remove_all_sensors(base_url)
         api_json(
             base_url,
             "/api/settings/speed-source",

@@ -86,7 +86,7 @@ def test_processing_combined_strength_top_peaks_includes_eight_candidates() -> N
     assert len(top_peaks) >= 8
 
 
-def test_clients_with_recent_data_filters_stale() -> None:
+def test_sensors_with_recent_data_filters_stale() -> None:
     processor = SignalProcessor(
         sample_rate_hz=800,
         waveform_seconds=8,
@@ -101,7 +101,7 @@ def test_clients_with_recent_data_filters_stale() -> None:
         processor.ingest("c2", samples, sample_rate_hz=800)
     processor.ingest("c1", samples, sample_rate_hz=800)
 
-    result = processor.clients_with_recent_data(["c1", "c2", "c3"], max_age_s=3.0)
+    result = processor.sensors_with_recent_data(["c1", "c2", "c3"], max_age_s=3.0)
     assert result == ["c1"]
 
 

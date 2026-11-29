@@ -79,7 +79,7 @@ def _drive(tones: Tones, *, steps: int = 60) -> list[dict]:
             sample = make_sample(
                 t_s=step * 0.5,
                 speed_kmh=speed_kmh,
-                client_name=location,
+                sensor_name=location,
                 location=location,
                 top_peaks=peaks,
                 vibration_strength_db=20.0,
@@ -358,7 +358,7 @@ def _buzzing_drive(buzz_g: float, seed: int) -> DriveTable:
             freq_hz=freq.astype(np.float32), amp_g=np.sqrt(power).astype(np.float32)
         )
         frame = sensor_frame_from_mapping(
-            make_sample(t_s=2.56 * index, speed_kmh=0.0, client_name="a", client_id="a")
+            make_sample(t_s=2.56 * index, speed_kmh=0.0, sensor_name="a", sensor_id="a")
         )
         samples.append(replace(frame, spectrum=spectrum))
     return build_drive_table(sample_columns_of(samples), sample_peaks_of(samples))

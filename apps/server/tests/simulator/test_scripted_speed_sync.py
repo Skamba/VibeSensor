@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from test_support.sim_clients import FakeSimClient
+from test_support.sim_sensors import FakeSimSensor
 
 from vibesensor.simulator.scripted_speed_sync import (
     apply_scripted_speed,
@@ -13,7 +13,7 @@ from vibesensor.simulator.scripted_speed_sync import (
 async def test_apply_scripted_speed_reports_handled_http_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    clients = [FakeSimClient()]
+    sensors = [FakeSimSensor()]
 
     def fake_set_server_speed_override_kmh(
         host: str,
@@ -29,7 +29,7 @@ async def test_apply_scripted_speed_reports_handled_http_error(
     )
 
     failure = await apply_scripted_speed(
-        clients,
+        sensors,
         42.0,
         server_host="127.0.0.1",
         server_http_port=8000,
@@ -37,7 +37,7 @@ async def test_apply_scripted_speed_reports_handled_http_error(
         gps_feed=False,
     )
 
-    assert clients[0].current_speed_kmh == 42.0
+    assert sensors[0].current_speed_kmh == 42.0
     assert failure == speed_sync_failure_message(OSError("connection refused"))
 
 
@@ -46,7 +46,7 @@ async def test_apply_scripted_speed_reports_handled_http_error(
 async def test_apply_scripted_speed_types_it_in_unless_a_gps_feed_reports_it(
     monkeypatch: pytest.MonkeyPatch, gps_feed: bool, typed_in: list[float]
 ) -> None:
-    clients = [FakeSimClient()]
+    sensors = [FakeSimSensor()]
     pushed: list[float] = []
 
     def fake_set_server_speed_override_kmh(
@@ -64,7 +64,7 @@ async def test_apply_scripted_speed_types_it_in_unless_a_gps_feed_reports_it(
     )
 
     failure = await apply_scripted_speed(
-        clients,
+        sensors,
         18.0,
         server_host="127.0.0.1",
         server_http_port=8000,
@@ -72,6 +72,6 @@ async def test_apply_scripted_speed_types_it_in_unless_a_gps_feed_reports_it(
         gps_feed=gps_feed,
     )
 
-    assert clients[0].current_speed_kmh == 18.0
+    assert sensors[0].current_speed_kmh == 18.0
     assert pushed == typed_in
     assert failure is None

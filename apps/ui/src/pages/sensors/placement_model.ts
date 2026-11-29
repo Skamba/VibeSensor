@@ -1,4 +1,4 @@
-import type { AdaptedClient } from "../../transport/live_models";
+import type { AdaptedSensor } from "../../transport/live_models";
 
 /**
  * Settings > Sensors places sensors on a top-down car diagram: the owner
@@ -73,7 +73,7 @@ export interface PlacementSensor {
   /** The assigned location code, or "" while unplaced. */
   code: string;
   firmwareVersion: string;
-  firmwareStatus: AdaptedClient["firmware_status"];
+  firmwareStatus: AdaptedSensor["firmware_status"];
 }
 
 /**
@@ -99,17 +99,17 @@ export function shortSensorId(mac: string): string {
   return `${hex.slice(-4, -2)}:${hex.slice(-2)}`;
 }
 
-function toSensor(client: AdaptedClient, code: string): PlacementSensor {
-  const mac = String(client.mac_address || client.id);
+function toSensor(sensor: AdaptedSensor, code: string): PlacementSensor {
+  const mac = String(sensor.mac_address || sensor.id);
   return {
-    id: client.id,
-    name: String(client.name || client.id).trim(),
+    id: sensor.id,
+    name: String(sensor.name || sensor.id).trim(),
     mac,
     shortId: shortSensorId(mac),
-    connected: Boolean(client.connected),
+    connected: Boolean(sensor.connected),
     code,
-    firmwareVersion: client.firmware_version,
-    firmwareStatus: client.firmware_status,
+    firmwareVersion: sensor.firmware_version,
+    firmwareStatus: sensor.firmware_status,
   };
 }
 
@@ -125,11 +125,13 @@ export function placesOnTap(
 }
 
 export function placementModel(
-  clients: readonly AdaptedClient[],
-  locationOf: (client: AdaptedClient) => string,
+  liveSensors: readonly AdaptedSensor[],
+  locationOf: (sensor: AdaptedSensor) => string,
   choice: Choice,
 ): Placement {
-  const sensors = clients.map((client) => toSensor(client, locationOf(client)));
+  const sensors = liveSensors.map((sensor) =>
+    toSensor(sensor, locationOf(sensor)),
+  );
   const byCode = new Map<string, PlacementSensor>();
   const unplaced: PlacementSensor[] = [];
   for (const sensor of sensors) {

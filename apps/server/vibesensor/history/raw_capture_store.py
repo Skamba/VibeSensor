@@ -29,6 +29,7 @@ from vibesensor.recording.raw_capture import (
     RawCaptureSensorLossStats,
     RawCaptureSensorManifest,
     RawRunCapture,
+    StoredSensorId,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -46,7 +47,7 @@ _DECLARED_SAMPLE_RATE_ALIGNMENT_TOLERANCE = 0.01
 
 @dataclass(slots=True)
 class _OpenSensorStream:
-    client_id: str
+    sensor_id: str
     sample_rate_hz: int
     data_path: Path
     index_path: Path
@@ -63,7 +64,7 @@ class _OpenSensorStream:
 
 @dataclass(frozen=True, slots=True)
 class _CheckpointSensor(JsonContract):
-    client_id: str
+    sensor_id: StoredSensorId
     sample_rate_hz: int
     clock_sync: RawCaptureSensorClockSync | None = None
 
@@ -84,7 +85,7 @@ class _RecordingCheckpoint(JsonContract):
 class _SensorFiles:
     """One sensor's finished data and index files, as the manifest describes them."""
 
-    client_id: str
+    sensor_id: str
     declared_sample_rate_hz: int
     data_path: Path
     index_path: Path
@@ -108,10 +109,10 @@ class HistoryRawCaptureStore:
 
     def append_chunk(self, run_id: str, chunk: RawCaptureChunk) -> None:
         with self._lock:
-            stream = self._ensure_stream(run_id, chunk.client_id, chunk.sample_rate_hz)
+            stream = self._ensure_stream(run_id, chunk.sensor_id, chunk.sample_rate_hz)
             if stream.sample_rate_hz != chunk.sample_rate_hz:
                 raise ValueError(
-                    f"raw capture sample-rate mismatch for {chunk.client_id}: "
+                    f"raw capture sample-rate mismatch for {chunk.sensor_id}: "
                     f"{stream.sample_rate_hz} != {chunk.sample_rate_hz}"
                 )
             byte_offset = stream.bytes_written
@@ -149,13 +150,13 @@ class HistoryRawCaptureStore:
             self.delete_run_artifacts(run_id)
             return None
         sensors: list[_SensorFiles] = []
-        for client_id in sorted(streams):
-            stream = streams[client_id]
+        for sensor_id in sorted(streams):
+            stream = streams[sensor_id]
             stream.data_handle.close()
             stream.index_handle.close()
             sensors.append(
                 _SensorFiles(
-                    client_id=stream.client_id,
+                    sensor_id=stream.sensor_id,
                     declared_sample_rate_hz=stream.sample_rate_hz,
                     data_path=stream.data_path,
                     index_path=stream.index_path,
@@ -197,11 +198,11 @@ class HistoryRawCaptureStore:
                 run_start_monotonic_us=run_start_monotonic_us,
                 sensors=tuple(
                     _CheckpointSensor(
-                        client_id=client_id,
-                        sample_rate_hz=streams[client_id].sample_rate_hz,
-                        clock_sync=(sensor_clock_sync or {}).get(client_id),
+                        sensor_id=sensor_id,
+                        sample_rate_hz=streams[sensor_id].sample_rate_hz,
+                        clock_sync=(sensor_clock_sync or {}).get(sensor_id),
                     )
-                    for client_id in sorted(streams)
+                    for sensor_id in sorted(streams)
                 ),
             )
         run_dir = self.run_dir(run_id)
@@ -223,15 +224,15 @@ class HistoryRawCaptureStore:
         """
         run_dir = self.run_dir(run_id)
         checkpoint = _load_checkpoint(run_dir / _CHECKPOINT_FILE_NAME)
-        checkpoint_sensors = {sensor.client_id: sensor for sensor in checkpoint.sensors}
+        checkpoint_sensors = {sensor.sensor_id: sensor for sensor in checkpoint.sensors}
         sensors: list[_SensorFiles] = []
         index_paths = sorted(run_dir.glob(f"*{_INDEX_SUFFIX}")) if run_dir.is_dir() else []
         for index_path in index_paths:
-            client_id = index_path.name.removesuffix(_INDEX_SUFFIX)
-            checkpoint_sensor = checkpoint_sensors.get(client_id)
+            sensor_id = index_path.name.removesuffix(_INDEX_SUFFIX)
+            checkpoint_sensor = checkpoint_sensors.get(sensor_id)
             recovered = _recover_sensor_files(
-                client_id,
-                data_path=run_dir / f"{client_id}{_DATA_SUFFIX}",
+                sensor_id,
+                data_path=run_dir / f"{sensor_id}{_DATA_SUFFIX}",
                 index_path=index_path,
                 declared_sample_rate_hz=(
                     checkpoint_sensor.sample_rate_hz if checkpoint_sensor is not None else 0
@@ -247,7 +248,7 @@ class HistoryRawCaptureStore:
             sensors,
             run_start_monotonic_us=checkpoint.run_start_monotonic_us,
             sensor_clock_sync={
-                sensor.client_id: sensor.clock_sync
+                sensor.sensor_id: sensor.clock_sync
                 for sensor in checkpoint.sensors
                 if sensor.clock_sync is not None
             },
@@ -277,7 +278,7 @@ class HistoryRawCaptureStore:
                 sensor.declared_sample_rate_hz, _load_chunk_table(sensor.index_path)
             )
             sensor_manifest = RawCaptureSensorManifest(
-                client_id=sensor.client_id,
+                sensor_id=sensor.sensor_id,
                 sample_rate_hz=sample_rate_hz,
                 data_file=sensor.data_path.name,
                 index_file=sensor.index_path.name,
@@ -286,7 +287,7 @@ class HistoryRawCaptureStore:
                 bytes_written=sensor.bytes_written,
                 first_t0_us=sensor.first_t0_us,
                 last_t0_us=sensor.last_t0_us,
-                clock_sync=(sensor_clock_sync or {}).get(sensor.client_id),
+                clock_sync=(sensor_clock_sync or {}).get(sensor.sensor_id),
                 declared_sample_rate_hz=declared_sample_rate_hz,
                 sample_rate_proof_state=sample_rate_proof_state,
             )
@@ -294,12 +295,12 @@ class HistoryRawCaptureStore:
             total_samples += sensor_manifest.sample_count
             total_bytes += sensor_manifest.bytes_written
         if sensor_losses:
-            for client_id in sorted(sensor_losses):
-                losses = sensor_losses[client_id]
+            for sensor_id in sorted(sensor_losses):
+                losses = sensor_losses[sensor_id]
                 if losses.total_loss_event_count <= 0:
                     continue
                 sensor_loss_rows.append(
-                    RawCaptureSensorLossStats(client_id=client_id, losses=losses)
+                    RawCaptureSensorLossStats(sensor_id=sensor_id, losses=losses)
                 )
                 total_losses = total_losses.merged(losses)
         manifest = RawCaptureManifest(
@@ -368,26 +369,26 @@ class HistoryRawCaptureStore:
     def _ensure_stream(
         self,
         run_id: str,
-        client_id: str,
+        sensor_id: str,
         sample_rate_hz: int,
     ) -> _OpenSensorStream:
         run_streams = self._open_runs.setdefault(run_id, {})
-        existing = run_streams.get(client_id)
+        existing = run_streams.get(sensor_id)
         if existing is not None:
             return existing
         run_dir = self.run_dir(run_id)
         run_dir.mkdir(parents=True, exist_ok=True)
-        data_path = run_dir / f"{client_id}{_DATA_SUFFIX}"
-        index_path = run_dir / f"{client_id}{_INDEX_SUFFIX}"
+        data_path = run_dir / f"{sensor_id}{_DATA_SUFFIX}"
+        index_path = run_dir / f"{sensor_id}{_INDEX_SUFFIX}"
         stream = _OpenSensorStream(
-            client_id=client_id,
+            sensor_id=sensor_id,
             sample_rate_hz=sample_rate_hz,
             data_path=data_path,
             index_path=index_path,
             data_handle=data_path.open("ab", buffering=0),
             index_handle=index_path.open("ab", buffering=0),
         )
-        run_streams[client_id] = stream
+        run_streams[sensor_id] = stream
         return stream
 
 
@@ -447,7 +448,7 @@ def _load_checkpoint(path: Path) -> _RecordingCheckpoint:
 
 
 def _recover_sensor_files(
-    client_id: str,
+    sensor_id: str,
     *,
     data_path: Path,
     index_path: Path,
@@ -488,7 +489,7 @@ def _recover_sensor_files(
             handle.truncate(bytes_written)
     index_path.write_bytes(b"".join(kept_lines))
     return _SensorFiles(
-        client_id=client_id,
+        sensor_id=sensor_id,
         declared_sample_rate_hz=declared_sample_rate_hz,
         data_path=data_path,
         index_path=index_path,

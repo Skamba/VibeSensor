@@ -7,7 +7,7 @@ from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.domain.engine_profile import EngineProfile
 from vibesensor.dsp.fft_analysis import SpectralAnalysisComputer
-from vibesensor.ingest.registry import ClientSnapshot
+from vibesensor.ingest.registry import SensorSnapshot
 from vibesensor.live import ws_payload_projection
 from vibesensor.live.order_hearing import LiveSpectrum
 from vibesensor.live.ws_payload_projection import LiveWsPayloadProjector
@@ -21,10 +21,10 @@ class _SpeedResolution:
 
 
 class _FakeRegistry:
-    def __init__(self, snapshots: list[ClientSnapshot]) -> None:
+    def __init__(self, snapshots: list[SensorSnapshot]) -> None:
         self._snapshots = snapshots
 
-    def client_snapshots(self, **_kwargs: object) -> list[ClientSnapshot]:
+    def sensor_snapshots(self, **_kwargs: object) -> list[SensorSnapshot]:
         return list(self._snapshots)
 
 
@@ -41,7 +41,7 @@ class _FakeProcessor:
         self.spectra_requests: list[list[str]] = []
         self.latest: dict[str, object] = {}
 
-    def clients_with_recent_data(self, _client_ids: list[str], *, max_age_s: float) -> list[str]:
+    def sensors_with_recent_data(self, _sensor_ids: list[str], *, max_age_s: float) -> list[str]:
         self.recent_data_ages.append(max_age_s)
         return list(self._fresh_ids)
 
@@ -49,11 +49,11 @@ class _FakeProcessor:
         self.spectra_requests.append(list(fresh_ids))
         return dict(self._spectra_payload)
 
-    def latest_spectra(self, client_ids: list[str]) -> dict[str, object]:
+    def latest_spectra(self, sensor_ids: list[str]) -> dict[str, object]:
         return {
-            client_id: self.latest[client_id]
-            for client_id in client_ids
-            if client_id in self.latest
+            sensor_id: self.latest[sensor_id]
+            for sensor_id in sensor_ids
+            if sensor_id in self.latest
         }
 
 
@@ -100,8 +100,8 @@ def _build_projector(
 ) -> tuple[LiveWsPayloadProjector, _FakeProcessor, _FakeGpsMonitor]:
     registry = _FakeRegistry(
         [
-            ClientSnapshot(
-                client_id="aaaaaaaaaaaa",
+            SensorSnapshot(
+                sensor_id="aaaaaaaaaaaa",
                 name="front-left",
                 connected=True,
                 sample_rate_hz=800,
@@ -115,7 +115,7 @@ def _build_projector(
         spectra_payload={
             "frame_fingerprint": "aaaaaaaaaaaa:0:0:0",
             "freq": [],
-            "clients": {"aaaaaaaaaaaa": {}},
+            "sensors": {"aaaaaaaaaaaa": {}},
         },
     )
     gps_monitor = _FakeGpsMonitor(_SpeedResolution(speed_mps, speed_source))
@@ -140,10 +140,10 @@ def test_build_shared_payload_projects_live_rows_without_broadcaster() -> None:
     assert processor.recent_data_ages == [2.0]
     assert processor.spectra_requests == [["aaaaaaaaaaaa"]]
 
-    assert payload["selected_client_id"] is None
+    assert payload["selected_sensor_id"] is None
     assert payload["speed_mps"] == 12.5
-    assert payload["clients"][0]["id"] == "aaaaaaaaaaaa"
-    assert payload["clients"][0]["name"] == "front-left"
+    assert payload["sensors"][0]["id"] == "aaaaaaaaaaaa"
+    assert payload["sensors"][0]["name"] == "front-left"
     assert payload["rotational_speeds"]["basis_speed_source"] == "gps"
     assert "spectra" in payload
     assert payload["spectra"]["frame_fingerprint"] == "aaaaaaaaaaaa:0:0:0"
@@ -188,18 +188,18 @@ def test_build_shared_payload_carries_speed_unavailable_reason() -> None:
     assert payload["rotational_speeds"]["wheel"]["reason"] == "speed_unavailable"
 
 
-def test_build_shared_payload_marks_retained_stale_clients_disconnected(
+def test_build_shared_payload_marks_retained_stale_sensors_disconnected(
     monkeypatch,
 ) -> None:
     from vibesensor.ingest.protocol_messages import HelloMessage
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
 
-    registry = ClientRegistry(
+    registry = SensorRegistry(
         live_ttl_seconds=5.0,
         retention_ttl_seconds=30.0,
     )
     hello = HelloMessage(
-        client_id=bytes.fromhex("001122334455"),
+        sensor_id=bytes.fromhex("001122334455"),
         control_port=9010,
         sample_rate_hz=800,
         name="sensor",
@@ -211,7 +211,7 @@ def test_build_shared_payload_marks_retained_stale_clients_disconnected(
     monkeypatch.setattr("vibesensor.ingest.registry.time.time", lambda: now["wall"])
     monkeypatch.setattr("vibesensor.ingest.registry.time.monotonic", lambda: now["mono"])
 
-    processor = _FakeProcessor(fresh_ids=[], spectra_payload={"freq": [], "clients": {}})
+    processor = _FakeProcessor(fresh_ids=[], spectra_payload={"freq": [], "sensors": {}})
     gps_monitor = _FakeGpsMonitor(_SpeedResolution(12.5))
     projector = LiveWsPayloadProjector(
         registry=registry,
@@ -225,9 +225,9 @@ def test_build_shared_payload_marks_retained_stale_clients_disconnected(
 
     payload = projector.build_shared_payload(include_heavy=False)
 
-    assert len(payload["clients"]) == 1
-    assert payload["clients"][0]["connected"] is False
-    assert payload["clients"][0]["last_seen_age_ms"] == 8000
+    assert len(payload["sensors"]) == 1
+    assert payload["sensors"][0]["connected"] is False
+    assert payload["sensors"][0]["last_seen_age_ms"] == 8000
 
 
 def test_spectra_only_cover_sensors_with_recent_data() -> None:

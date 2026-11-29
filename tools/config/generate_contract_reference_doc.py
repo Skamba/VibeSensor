@@ -60,7 +60,7 @@ _TYPE_NAMES = {
 _FIELD_NOTES = {
     "msg_type": "Message type id (table above).",
     "version": "Wire protocol version.",
-    "client_id": "The sensor's id: its 6-byte MAC address.",
+    "sensor_id": "The sensor's id: its 6-byte MAC address.",
     "control_port": "UDP port the sensor listens on for CMD and HELLO_ACK.",
     "sample_rate_hz": "Sample rate of the DATA frames.",
     "frame_samples": "Samples in a full DATA frame.",
@@ -158,7 +158,7 @@ This document is generated from code.
 - UDP data ingest port: `{data_port}`. Sensors send DATA to it; the server
   answers each frame with DATA_ACK to the address the frame came from.
 - UDP control/identify port: `{control_port}`. Sensors send HELLO and ACK to it.
-- Sensor control port: `{FIRMWARE_CONTROL_PORT_BASE}` plus the last `client_id`
+- Sensor control port: `{FIRMWARE_CONTROL_PORT_BASE}` plus the last `sensor_id`
   byte modulo 100, announced in HELLO. The server sends HELLO_ACK and CMD to it.
 
 ## Wire protocol version, message types and commands
@@ -233,7 +233,7 @@ including `cmd_seq`.
 - Firmware waits for `HELLO_ACK` before sending DATA frames, so the control path
   is validated before streaming starts.
 - Firmware binds its control port at `{FIRMWARE_CONTROL_PORT_BASE}` (`VS_FIRMWARE_CONTROL_PORT_BASE`) plus
-  the last client-id (MAC) byte modulo 100, and announces it in HELLO. A sensor
+  the last sensor-id (MAC) byte modulo 100, and announces it in HELLO. A sensor
   keeps streaming across a server restart and says HELLO only every 2 s, so the
   server predicts that port for DATA that arrives before the first HELLO (to
   start clock sync at once); the announced port replaces the prediction.
@@ -245,7 +245,7 @@ including `cmd_seq`.
   (`2026.10.4.36+<commit>`), `0.0.0-dev+<commit>` or `esp32-atom-0.1`.
 - The server compares it with the `firmware_version` of the bundled build it
   flashes (`flash.json`) and reports `firmware_status` (`current` / `outdated` /
-  `unknown`) per client in `/api/clients`, the live feed and `/api/health`.
+  `unknown`) per sensor in `/api/sensors`, the live feed and `/api/health`.
 """
 
 

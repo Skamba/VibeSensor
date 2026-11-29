@@ -16,7 +16,7 @@ from vibesensor.clock.run_times import RunTimeCorrector
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
 from vibesensor.live.broadcaster import LiveBroadcaster
 from vibesensor.live.processing_loop import ProcessingLoop, ProcessingLoopState
@@ -31,7 +31,7 @@ from vibesensor.web.health_state import RuntimeHealthState
 
 @dataclass(slots=True)
 class FakeHelloMessage:
-    client_id: bytes
+    sensor_id: bytes
     control_port: int
     sample_rate_hz: int
     name: str
@@ -42,7 +42,7 @@ class FakeHelloMessage:
 
 @dataclass(slots=True)
 class FakeDataMessage:
-    client_id: bytes
+    sensor_id: bytes
     seq: int
     t0_us: int
     sample_count: int
@@ -50,7 +50,7 @@ class FakeDataMessage:
 
 @dataclass(slots=True)
 class FakeAckMessage:
-    client_id: bytes
+    sensor_id: bytes
     cmd_seq: int
     status: int
 
@@ -65,8 +65,8 @@ class StubProcessingConfig:
     waveform_seconds: int = 8
     waveform_display_hz: int = 120
     spectrum_max_hz: int = 200
-    client_live_ttl_seconds: int = 10
-    client_ttl_seconds: int = 120
+    sensor_live_ttl_seconds: int = 10
+    sensor_ttl_seconds: int = 120
     accel_scale_g_per_lsb: float | None = None
     spectrum_min_hz: int = 5
 
@@ -114,34 +114,34 @@ class StubRecord:
 
 class StubRegistry:
     def __init__(self) -> None:
-        self._clients: dict[str, StubRecord] = {}
+        self._sensors: dict[str, StubRecord] = {}
 
     def evict_stale(self) -> None:
         pass
 
-    def active_client_ids(self) -> list[str]:
-        return list(self._clients.keys())
+    def active_sensor_ids(self) -> list[str]:
+        return list(self._sensors.keys())
 
-    def get(self, client_id: str) -> StubRecord | None:
-        return self._clients.get(client_id)
+    def get(self, sensor_id: str) -> StubRecord | None:
+        return self._sensors.get(sensor_id)
 
 
 class StubProcessor:
     def __init__(self) -> None:
         self.compute_all_calls = 0
 
-    def clients_with_recent_data(self, client_ids: list[str], max_age_s: float = 3.0) -> list[str]:
-        return list(client_ids)
+    def sensors_with_recent_data(self, sensor_ids: list[str], max_age_s: float = 3.0) -> list[str]:
+        return list(sensor_ids)
 
     def compute_all(
         self,
-        client_ids: list[str],
+        sensor_ids: list[str],
         sample_rates_hz: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         self.compute_all_calls += 1
         return {}
 
-    def evict_clients(self, active: set[str]) -> None:
+    def evict_sensors(self, active: set[str]) -> None:
         pass
 
 
@@ -153,15 +153,15 @@ def build_registry(
     *,
     live_ttl_seconds: float = 10.0,
     retention_ttl_seconds: float = 120.0,
-) -> ClientRegistry:
-    return ClientRegistry(
+) -> SensorRegistry:
+    return SensorRegistry(
         live_ttl_seconds=live_ttl_seconds,
         retention_ttl_seconds=retention_ttl_seconds,
     )
 
 
 def make_hello_message(
-    client_id_hex: str = "aabbccddeeff",
+    sensor_id_hex: str = "aabbccddeeff",
     *,
     control_port: int = 9010,
     sample_rate_hz: int = 800,
@@ -171,7 +171,7 @@ def make_hello_message(
     queue_overflow_drops: int = 0,
 ) -> HelloMessage:
     return HelloMessage(
-        client_id=bytes.fromhex(client_id_hex),
+        sensor_id=bytes.fromhex(sensor_id_hex),
         control_port=control_port,
         sample_rate_hz=sample_rate_hz,
         name=name,
@@ -182,7 +182,7 @@ def make_hello_message(
 
 
 def make_data_message(
-    client_id: bytes,
+    sensor_id: bytes,
     seq: int,
     t0_us: int,
     *,
@@ -190,7 +190,7 @@ def make_data_message(
     samples: np.ndarray | None = None,
 ) -> DataMessage:
     return DataMessage(
-        client_id=client_id,
+        sensor_id=sensor_id,
         seq=seq,
         t0_us=t0_us,
         sample_count=sample_count,
@@ -199,12 +199,12 @@ def make_data_message(
 
 
 def build_registry_with_hello(
-    client_id_hex: str = "aabbccddeeff",
-) -> tuple[ClientRegistry, bytes]:
+    sensor_id_hex: str = "aabbccddeeff",
+) -> tuple[SensorRegistry, bytes]:
     registry = build_registry()
-    hello = make_hello_message(client_id_hex)
+    hello = make_hello_message(sensor_id_hex)
     registry.update_from_hello(hello, ("10.4.0.2", hello.control_port), now=1.0)
-    return registry, hello.client_id
+    return registry, hello.sensor_id
 
 
 def build_runtime(**overrides: Any):

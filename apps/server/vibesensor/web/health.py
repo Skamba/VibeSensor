@@ -12,7 +12,7 @@ from vibesensor.web.health_snapshot import build_system_health_snapshot
 from vibesensor.web.models.health import HealthResponse
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.live.processing_loop import ProcessingLoopState
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.power.monitor import PowerMonitor
@@ -25,7 +25,7 @@ def create_health_routes(
     loop_state: ProcessingLoopState,
     health_state: RuntimeHealthState,
     processor: SignalProcessor,
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     run_recorder: RunRecorder,
     ingest_diagnostics: IngestDiagnosticsCollector,
     esp_flash_manager: EspFlashManager,

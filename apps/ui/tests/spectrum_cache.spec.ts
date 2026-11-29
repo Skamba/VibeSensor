@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { SpectrumChart } from "../src/spectrum_chart";
 import { flushSignalUpdates, installWindowGlobal } from "./async_test_helpers";
 import {
-  getRequiredClientSpectrum,
-  installClientSpectra,
-  makeClient,
+  getRequiredSensorSpectrum,
+  installSensorSpectra,
+  makeSensor,
   makeSpectrum,
   withSpectrumRendererHarness,
 } from "./spectrum_canvas_renderer_test_support";
@@ -37,9 +37,9 @@ describe("createSpectrumRenderer cache reuse", () => {
           }),
         },
         seedState(state) {
-          installClientSpectra(state, [
+          installSensorSpectra(state, [
             {
-              client: makeClient("sensor-a", "Front Right Wheel"),
+              sensor: makeSensor("sensor-a", "Front Right Wheel"),
               spectrum: makeSpectrum(),
             },
           ]);
@@ -51,9 +51,9 @@ describe("createSpectrumRenderer cache reuse", () => {
         await flushSignalUpdates();
 
         state.spectra.value = {
-          clients: {
+          sensors: {
             "sensor-a": {
-              ...getRequiredClientSpectrum(state, "sensor-a"),
+              ...getRequiredSensorSpectrum(state, "sensor-a"),
               combined: [0.9, 0.7, 0.45],
             },
           },
@@ -98,9 +98,9 @@ describe("createSpectrumRenderer cache reuse", () => {
         },
         seedState(state) {
           state.wsConnected.value = true;
-          installClientSpectra(state, [
+          installSensorSpectra(state, [
             {
-              client: makeClient("sensor-a", "Front Right Wheel"),
+              sensor: makeSensor("sensor-a", "Front Right Wheel"),
               spectrum: makeSpectrum(),
             },
           ]);
@@ -111,9 +111,9 @@ describe("createSpectrumRenderer cache reuse", () => {
         await flushSignalUpdates();
 
         state.spectra.value = {
-          clients: {
+          sensors: {
             "sensor-a": {
-              ...getRequiredClientSpectrum(state, "sensor-a"),
+              ...getRequiredSensorSpectrum(state, "sensor-a"),
               freq: [10, 20, 30, 40],
               combined: [1, 0.7, 0.4, 0.2],
             },

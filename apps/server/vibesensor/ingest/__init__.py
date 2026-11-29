@@ -1,1 +1,1 @@
-"""Sensor ingest: UDP protocol and transport, client registry, ingest diagnostics."""
+"""Sensor ingest: UDP protocol and transport, sensor registry, ingest diagnostics."""

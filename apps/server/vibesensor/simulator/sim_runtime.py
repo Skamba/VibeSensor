@@ -20,15 +20,15 @@ from vibesensor.ingest.protocol_wire import (
 from vibesensor.simulator.commands import apply_command
 from vibesensor.simulator.profiles import DEFAULT_SPEED_KMH, PROFILE_LIBRARY
 from vibesensor.simulator.server_http import fetch_active_car
-from vibesensor.simulator.sim_client import SimClient
 from vibesensor.simulator.sim_scene import RoadSceneController
+from vibesensor.simulator.sim_sensor import SimSensor
 from vibesensor.simulator.wheel_kinematics import DriveState, SimCar
 
 _HANDSHAKE_POLL_S = 0.05
 _ACTIVE_CAR_POLL_S = 2.0
 
 __all__ = [
-    "ClientProtocol",
+    "SensorProtocol",
     "DataProtocol",
     "active_car_order_loop",
     "auto_stop",
@@ -36,13 +36,13 @@ __all__ = [
     "data_loop",
     "hello_loop",
     "road_scene_loop",
-    "run_client",
+    "run_sensor",
     "wait_stop",
 ]
 
 
-class ClientProtocol(asyncio.DatagramProtocol):
-    def __init__(self, sim: SimClient):
+class SensorProtocol(asyncio.DatagramProtocol):
+    def __init__(self, sim: SimSensor):
         self.sim = sim
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
@@ -61,13 +61,13 @@ class ClientProtocol(asyncio.DatagramProtocol):
         except (ProtocolError, ValueError) as exc:
             print(f"{self.sim.name}: ignoring unparseable command from {addr[0]}:{addr[1]}: {exc}")
             return
-        if cmd.client_id != self.sim.client_id:
+        if cmd.sensor_id != self.sim.sensor_id:
             return
         if cmd.cmd_id == CMD_IDENTIFY:
             duration_ms = int.from_bytes(cmd.params[:2], "little") if len(cmd.params) >= 2 else 1000
             print(f"{self.sim.name}: identify {duration_ms}ms from {addr[0]}:{addr[1]}")
             self.sim.pulse(1.4)
-            self._send_control(pack_ack(self.sim.client_id, cmd.cmd_seq, status=0))
+            self._send_control(pack_ack(self.sim.sensor_id, cmd.cmd_seq, status=0))
         elif cmd.cmd_id == CMD_SYNC_CLOCK:
             self._handle_sync_clock(data, cmd.cmd_seq)
 
@@ -82,7 +82,7 @@ class ClientProtocol(asyncio.DatagramProtocol):
             hello_ack = parse_hello_ack(data)
         except (ProtocolError, ValueError):
             return
-        if hello_ack.client_id == self.sim.client_id:
+        if hello_ack.sensor_id == self.sim.sensor_id:
             self.sim.handshake_complete = True
 
     def _handle_sync_clock(self, data: bytes, cmd_seq: int) -> None:
@@ -103,7 +103,7 @@ class ClientProtocol(asyncio.DatagramProtocol):
         device_send_us = self.sim.device_time_us()
         self._send_control(
             pack_ack_sync_clock(
-                self.sim.client_id,
+                self.sim.sensor_id,
                 cmd_seq,
                 device_receive_us=device_receive_us,
                 device_send_us=device_send_us,
@@ -112,14 +112,14 @@ class ClientProtocol(asyncio.DatagramProtocol):
 
 
 class DataProtocol(asyncio.DatagramProtocol):
-    def __init__(self, sim: SimClient):
+    def __init__(self, sim: SimSensor):
         self.sim = sim
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.sim.data_transport = cast(asyncio.DatagramTransport, transport)
 
 
-async def command_loop(clients: list[SimClient], stop_event: asyncio.Event) -> None:
+async def command_loop(sensors: list[SimSensor], stop_event: asyncio.Event) -> None:
     print("Interactive mode enabled. Type 'help' for commands.")
     while not stop_event.is_set():
         try:
@@ -128,7 +128,7 @@ async def command_loop(clients: list[SimClient], stop_event: asyncio.Event) -> N
             stop_event.set()
             break
         try:
-            out = apply_command(clients, line, stop_event, list(PROFILE_LIBRARY.keys()))
+            out = apply_command(sensors, line, stop_event, list(PROFILE_LIBRARY.keys()))
         except ValueError as exc:
             print(f"Command error: {exc}")
             continue
@@ -136,17 +136,17 @@ async def command_loop(clients: list[SimClient], stop_event: asyncio.Event) -> N
             print(out)
 
 
-async def road_scene_loop(clients: list[SimClient], stop_event: asyncio.Event) -> None:
-    if not clients:
+async def road_scene_loop(sensors: list[SimSensor], stop_event: asyncio.Event) -> None:
+    if not sensors:
         return
-    controller = RoadSceneController(clients)
+    controller = RoadSceneController(sensors)
     while not stop_event.is_set():
         mode, duration = controller.next_scene()
         print(f"[road-scene] mode={mode} duration={duration:.1f}s")
         await asyncio.sleep(duration)
 
 
-async def run_client(sim: SimClient, hello_interval_s: float, stop_event: asyncio.Event) -> None:
+async def run_sensor(sim: SimSensor, hello_interval_s: float, stop_event: asyncio.Event) -> None:
     """Stream one simulated sensor until *stop_event* is set.
 
     Every simulated sensor shares the host's address, so each binds a free
@@ -154,7 +154,7 @@ async def run_client(sim: SimClient, hello_interval_s: float, stop_event: asynci
     """
     loop = asyncio.get_running_loop()
     control_transport, _ = await loop.create_datagram_endpoint(
-        lambda: ClientProtocol(sim),
+        lambda: SensorProtocol(sim),
         local_addr=("0.0.0.0", 0),
     )
     sim.control_port = int(control_transport.get_extra_info("sockname")[1])
@@ -179,11 +179,11 @@ async def wait_stop(stop_event: asyncio.Event) -> None:
     raise asyncio.CancelledError()
 
 
-async def hello_loop(sim: SimClient, hello_interval_s: float, stop_event: asyncio.Event) -> None:
+async def hello_loop(sim: SimSensor, hello_interval_s: float, stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         if sim.control_transport is not None:
             packet = pack_hello(
-                client_id=sim.client_id,
+                sensor_id=sim.sensor_id,
                 control_port=sim.control_port,
                 sample_rate_hz=sim.sample_rate_hz,
                 name=sim.name,
@@ -195,7 +195,7 @@ async def hello_loop(sim: SimClient, hello_interval_s: float, stop_event: asynci
         await asyncio.sleep(hello_interval_s)
 
 
-async def data_loop(sim: SimClient, stop_event: asyncio.Event) -> None:
+async def data_loop(sim: SimSensor, stop_event: asyncio.Event) -> None:
     """Stream DATA frames the way the ESP firmware does.
 
     Like the firmware, streaming starts only after the server's HELLO_ACK.
@@ -204,7 +204,7 @@ async def data_loop(sim: SimClient, stop_event: asyncio.Event) -> None:
     time plus the synced clock offset), independent of transmit jitter.
     """
     if sim.rng is None:
-        raise RuntimeError("SimClient.rng must be initialised before data_loop")
+        raise RuntimeError("SimSensor.rng must be initialised before data_loop")
     while not sim.handshake_complete:
         if stop_event.is_set():
             return
@@ -223,7 +223,7 @@ async def data_loop(sim: SimClient, stop_event: asyncio.Event) -> None:
         samples = sim.make_frame()
         if sim.data_transport is not None:
             packet = pack_data(
-                client_id=sim.client_id,
+                sensor_id=sim.sensor_id,
                 seq=sim.seq,
                 t0_us=max(0, int(round(frame_start_us)) + sim.clock_offset_us),
                 samples=samples,
@@ -234,7 +234,7 @@ async def data_loop(sim: SimClient, stop_event: asyncio.Event) -> None:
 
 
 async def active_car_order_loop(
-    clients: list[SimClient],
+    sensors: list[SimSensor],
     stop_event: asyncio.Event,
     *,
     server_host: str,
@@ -260,8 +260,8 @@ async def active_car_order_loop(
         except (URLError, OSError, TimeoutError, ValueError):
             car = None
         if car is not None and car != applied:
-            for client in clients:
-                client.car = car
+            for sensor in sensors:
+                sensor.car = car
             applied = car
             state = DriveState(DEFAULT_SPEED_KMH)
             print(

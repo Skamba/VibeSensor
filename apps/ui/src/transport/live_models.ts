@@ -1,12 +1,12 @@
 import type {
   StrengthMetricsPayload,
-  WsClientInfo,
+  WsSensorInfo,
   WsRotationalSpeeds,
 } from "../contracts/ws_payload_types";
 
 export type StrengthMetrics = StrengthMetricsPayload;
 
-export interface SpectrumClientData {
+export interface SpectrumSensorData {
   freq: number[];
   strength_metrics: StrengthMetrics;
   /** The dominant peak in mg on the report's scale (a tone's peak, the axes as a vector). */
@@ -16,11 +16,11 @@ export interface SpectrumClientData {
 
 export interface SpectrumFrameData {
   frame_fingerprint?: string | null;
-  clients: Record<string, SpectrumClientData>;
+  sensors: Record<string, SpectrumSensorData>;
 }
 
-export type AdaptedClient = Pick<
-  WsClientInfo,
+export type AdaptedSensor = Pick<
+  WsSensorInfo,
   | "id"
   | "name"
   | "connected"
@@ -39,7 +39,7 @@ export type AdaptedClient = Pick<
 export type RotationalSpeeds = WsRotationalSpeeds;
 
 export interface AdaptedPayload {
-  clients: AdaptedClient[];
+  sensors: AdaptedSensor[];
   speed_mps: number | null;
   rotational_speeds: RotationalSpeeds | null;
   spectra: SpectrumFrameData | null;

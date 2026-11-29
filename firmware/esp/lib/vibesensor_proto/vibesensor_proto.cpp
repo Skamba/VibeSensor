@@ -7,7 +7,7 @@ namespace {
 constexpr size_t kHelloNameMaxBytes = 32;
 constexpr size_t kFirmwareVersionMaxBytes = 32;
 constexpr size_t kXyzSampleBytes = 6;
-constexpr size_t kPacketClientIdOffset = 2;
+constexpr size_t kPacketSensorIdOffset = 2;
 
 void write_u16_le(uint8_t* dst, uint16_t v) {
   dst[0] = static_cast<uint8_t>(v & 0xFF);
@@ -47,20 +47,20 @@ uint64_t read_u64_le(const uint8_t* src) {
   return v;
 }
 
-void copy_client_id(uint8_t* dst, const uint8_t client_id[kClientIdBytes]) {
-  memcpy(dst, client_id, kClientIdBytes);
+void copy_sensor_id(uint8_t* dst, const uint8_t sensor_id[kSensorIdBytes]) {
+  memcpy(dst, sensor_id, kSensorIdBytes);
 }
 
-bool packet_client_id_matches(const uint8_t* data,
-                              const uint8_t expected_client_id[kClientIdBytes]) {
-  return memcmp(data + kPacketClientIdOffset, expected_client_id, kClientIdBytes) == 0;
+bool packet_sensor_id_matches(const uint8_t* data,
+                              const uint8_t expected_sensor_id[kSensorIdBytes]) {
+  return memcmp(data + kPacketSensorIdOffset, expected_sensor_id, kSensorIdBytes) == 0;
 }
 
 }  // namespace
 
 size_t pack_hello(uint8_t* out,
                   size_t out_len,
-                  const uint8_t client_id[6],
+                  const uint8_t sensor_id[6],
                   uint16_t control_port,
                   uint16_t sample_rate_hz,
                   uint16_t frame_samples,
@@ -77,8 +77,8 @@ size_t pack_hello(uint8_t* out,
   size_t o = 0;
   out[o++] = kMsgHello;
   out[o++] = kProtoVersion;
-  copy_client_id(out + o, client_id);
-  o += kClientIdBytes;
+  copy_sensor_id(out + o, sensor_id);
+  o += kSensorIdBytes;
   write_u16_le(out + o, control_port);
   o += 2;
   write_u16_le(out + o, sample_rate_hz);
@@ -99,7 +99,7 @@ size_t pack_hello(uint8_t* out,
 
 size_t pack_data(uint8_t* out,
                  size_t out_len,
-                 const uint8_t client_id[6],
+                 const uint8_t sensor_id[6],
                  uint32_t seq,
                   uint64_t t0_us,
                   const int16_t* xyz_interleaved,
@@ -112,8 +112,8 @@ size_t pack_data(uint8_t* out,
   size_t o = 0;
   out[o++] = kMsgData;
   out[o++] = kProtoVersion;
-  copy_client_id(out + o, client_id);
-  o += kClientIdBytes;
+  copy_sensor_id(out + o, sensor_id);
+  o += kSensorIdBytes;
   write_u32_le(out + o, seq);
   o += 4;
   write_u64_le(out + o, t0_us);
@@ -128,7 +128,7 @@ size_t pack_data(uint8_t* out,
 
 bool parse_cmd(const uint8_t* data,
                size_t len,
-               const uint8_t expected_client_id[6],
+               const uint8_t expected_sensor_id[6],
                uint8_t* out_cmd_id,
                uint32_t* out_cmd_seq,
                uint16_t* out_identify_duration_ms,
@@ -142,7 +142,7 @@ bool parse_cmd(const uint8_t* data,
   if (data[0] != kMsgCmd || data[1] != kProtoVersion) {
     return false;
   }
-  if (!packet_client_id_matches(data, expected_client_id)) {
+  if (!packet_sensor_id_matches(data, expected_sensor_id)) {
     return false;
   }
 
@@ -184,7 +184,7 @@ bool parse_cmd(const uint8_t* data,
 
 size_t pack_ack(uint8_t* out,
                 size_t out_len,
-                const uint8_t client_id[6],
+                const uint8_t sensor_id[6],
                 uint32_t cmd_seq,
                 uint8_t status) {
   const size_t need = kAckBytes;
@@ -194,8 +194,8 @@ size_t pack_ack(uint8_t* out,
   size_t o = 0;
   out[o++] = kMsgAck;
   out[o++] = kProtoVersion;
-  copy_client_id(out + o, client_id);
-  o += kClientIdBytes;
+  copy_sensor_id(out + o, sensor_id);
+  o += kSensorIdBytes;
   write_u32_le(out + o, cmd_seq);
   o += 4;
   out[o++] = status;
@@ -204,7 +204,7 @@ size_t pack_ack(uint8_t* out,
 
 size_t pack_ack_sync_clock(uint8_t* out,
                            size_t out_len,
-                           const uint8_t client_id[6],
+                           const uint8_t sensor_id[6],
                            uint32_t cmd_seq,
                            uint64_t device_receive_us,
                            uint64_t device_send_us,
@@ -216,8 +216,8 @@ size_t pack_ack_sync_clock(uint8_t* out,
   size_t o = 0;
   out[o++] = kMsgAck;
   out[o++] = kProtoVersion;
-  copy_client_id(out + o, client_id);
-  o += kClientIdBytes;
+  copy_sensor_id(out + o, sensor_id);
+  o += kSensorIdBytes;
   write_u32_le(out + o, cmd_seq);
   o += 4;
   out[o++] = status;
@@ -230,7 +230,7 @@ size_t pack_ack_sync_clock(uint8_t* out,
 
 bool parse_data_ack(const uint8_t* data,
                     size_t len,
-                    const uint8_t expected_client_id[6],
+                    const uint8_t expected_sensor_id[6],
                     uint32_t* out_last_seq_received) {
   if (len < kDataAckBytes) {
     return false;
@@ -238,7 +238,7 @@ bool parse_data_ack(const uint8_t* data,
   if (data[0] != kMsgDataAck || data[1] != kProtoVersion) {
     return false;
   }
-  if (!packet_client_id_matches(data, expected_client_id)) {
+  if (!packet_sensor_id_matches(data, expected_sensor_id)) {
     return false;
   }
   if (out_last_seq_received != nullptr) {
@@ -249,14 +249,14 @@ bool parse_data_ack(const uint8_t* data,
 
 bool parse_hello_ack(const uint8_t* data,
                      size_t len,
-                     const uint8_t expected_client_id[6]) {
+                     const uint8_t expected_sensor_id[6]) {
   if (len < kHelloAckBytes) {
     return false;
   }
   if (data[0] != kMsgHelloAck || data[1] != kProtoVersion) {
     return false;
   }
-  return packet_client_id_matches(data, expected_client_id);
+  return packet_sensor_id_matches(data, expected_sensor_id);
 }
 
 }  // namespace vibesensor

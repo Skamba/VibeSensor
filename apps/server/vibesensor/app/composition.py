@@ -33,7 +33,7 @@ from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.hotspot.constants import HOTSPOT_CON_NAME, HOTSPOT_IFNAME
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB, SENSOR_MODEL
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
 from vibesensor.live.broadcaster import LiveBroadcaster
@@ -157,7 +157,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     settings = build_settings_services(history.settings_store(), speed_control=speed_source)
 
     # Live ingest, processing, broadcast, and recording.
-    registry = ClientRegistry()
+    registry = SensorRegistry()
     processor = SignalProcessor(
         sample_rate_hz=SAMPLE_RATE_HZ,
         waveform_seconds=WAVEFORM_BUFFER_SECONDS,

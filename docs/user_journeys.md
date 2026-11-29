@@ -449,7 +449,7 @@ before the choice was recorded count GPS as not chosen.
     when asked, and the server refuses both with 409 while recording
     (`create_obd_admin_routes` in `apps/server/vibesensor/web/settings/obd.py`).
     The frames lost meanwhile are marked as expected loss
-    (`ClientRegistry.expecting_frame_loss`) and do not raise a sensor
+    (`SensorRegistry.expecting_frame_loss`) and do not raise a sensor
     frame-loss warning.
 
 ### 3.5 Pre-drive readiness

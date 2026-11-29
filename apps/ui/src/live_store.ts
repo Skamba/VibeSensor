@@ -1,11 +1,11 @@
 import { computed, signal } from "@preact/signals";
 
-import { getClientLocations } from "./api/clients";
+import { getSensorLocations } from "./api/sensors";
 import { defaultLocationCodes } from "./constants";
 import { sensorLayout } from "./sensor_layout";
 import { assignedLocation } from "./sensor_locations";
 import type {
-  AdaptedClient,
+  AdaptedSensor,
   RotationalSpeeds,
   SpectrumFrameData,
 } from "./transport/live_models";
@@ -13,11 +13,11 @@ import type { WsUiState } from "./ws";
 
 /** Live data shared by the dashboard, sensors, and spectrum pages. */
 
-export const clients = signal<AdaptedClient[]>([]);
-export const selectedClientId = signal<string | null>(null);
+export const sensors = signal<AdaptedSensor[]>([]);
+export const selectedSensorId = signal<string | null>(null);
 export const speedMps = signal<number | null>(null);
 export const rotationalSpeeds = signal<RotationalSpeeds | null>(null);
-export const spectra = signal<SpectrumFrameData>({ clients: {} });
+export const spectra = signal<SpectrumFrameData>({ sensors: {} });
 
 /** Link to the server's live feed (also set by demo mode). */
 export const wsState = signal<WsUiState>("connecting");
@@ -32,19 +32,19 @@ const locationCodes = signal<string[]>(defaultLocationCodes.slice());
 export const runsChanged = signal(0);
 
 /** The sensor's assigned location code, or "" while it is unplaced. */
-export function locationOf(client: AdaptedClient): string {
-  return assignedLocation(client, locationCodes.value);
+export function locationOf(sensor: AdaptedSensor): string {
+  return assignedLocation(sensor, locationCodes.value);
 }
 
 /** The layout of the connected sensors that have a location. */
 export const liveSensorLayout = computed(() =>
   sensorLayout(
-    clients.value.filter((client) => client.connected).map(locationOf),
+    sensors.value.filter((sensor) => sensor.connected).map(locationOf),
   ),
 );
 
 export async function loadLocationCodes(): Promise<void> {
-  const { locations } = await getClientLocations();
+  const { locations } = await getSensorLocations();
   const codes = Array.isArray(locations)
     ? locations
         .map((row) => row.code)
@@ -55,11 +55,11 @@ export async function loadLocationCodes(): Promise<void> {
 
 /** Keeps the selected sensor valid: first connected one, else the first. */
 export function syncSelection(): void {
-  const list = clients.value;
-  const current = selectedClientId.value;
-  if (current && list.some((client) => client.id === current)) {
+  const list = sensors.value;
+  const current = selectedSensorId.value;
+  if (current && list.some((sensor) => sensor.id === current)) {
     return;
   }
-  const fallback = list.find((client) => client.connected) ?? list[0];
-  selectedClientId.value = fallback?.id ?? null;
+  const fallback = list.find((sensor) => sensor.connected) ?? list[0];
+  selectedSensorId.value = fallback?.id ?? null;
 }

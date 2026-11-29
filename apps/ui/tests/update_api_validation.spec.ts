@@ -67,8 +67,8 @@ function makeHealthPayload() {
     frame_size_mismatch_count: 0,
     degradation_reasons: [],
     data_loss: {
-      tracked_clients: 0,
-      affected_clients: 0,
+      tracked_sensors: 0,
+      affected_sensors: 0,
       frames_dropped: 0,
       buffer_overflow_drops: 0,
       queue_overflow_drops: 0,
@@ -77,7 +77,7 @@ function makeHealthPayload() {
     },
     recent_data_loss: {
       window_s: 60,
-      frame_loss_clients: 0,
+      frame_loss_sensors: 0,
       frames_dropped: 0,
       expected_frames_dropped: 0,
       buffer_overflow_drops: 0,

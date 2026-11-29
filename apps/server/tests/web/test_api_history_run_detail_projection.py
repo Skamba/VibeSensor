@@ -49,7 +49,7 @@ def test_history_run_detail_includes_raw_capture_quality() -> None:
                 return None
             losses = RawCaptureLossStats(queue_overflow_chunk_count=120)
             sensor = RawCaptureSensorManifest(
-                client_id="sensor-a",
+                sensor_id="sensor-a",
                 sample_rate_hz=800,
                 data_file="sensor-a.raw.i16le",
                 index_file="sensor-a.index.jsonl",
@@ -66,7 +66,7 @@ def test_history_run_detail_includes_raw_capture_quality() -> None:
                     total_samples=64_000,
                     total_bytes=384_000,
                     created_at="2026-01-01T00:00:00Z",
-                    sensor_losses=(RawCaptureSensorLossStats(client_id="sensor-a", losses=losses),),
+                    sensor_losses=(RawCaptureSensorLossStats(sensor_id="sensor-a", losses=losses),),
                     losses=losses,
                 ),
             )

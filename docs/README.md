@@ -5,13 +5,13 @@ each covers.
 
 ## Glossary
 
-One thing has several names in the code. A rename of "client" to "sensor" is
+One thing has several names in the code. A rename of "sensor" to "sensor" is
 planned; until then:
 
 | Term | Meaning |
 |------|---------|
-| client, sensor, sensor node | One ESP32 + accelerometer unit. Never a browser or a WebSocket subscriber. |
-| `client_id`, MAC, `sensors_by_mac` key | The sensor's 6-byte MAC address, written as 12 hex characters. |
+| sensor, sensor, sensor node | One ESP32 + accelerometer unit. Never a browser or a WebSocket subscriber. |
+| `sensor_id`, MAC, `sensors_by_mac` key | The sensor's 6-byte MAC address, written as 12 hex characters. |
 | run, recording | One capture from Start to Stop, with its samples and analysis. |
 | strength bucket, band | The severity band `l0`-`l5` of a vibration strength in dB (`docs/metrics.md`). |
 | `samples_v2` | The only samples table; the suffix is historical. |

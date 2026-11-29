@@ -2,7 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import type {
   BrowserClockPayload,
   CarsPayload,
-  ClientLocationsResponse,
+  SensorLocationsResponse,
   HistoryEntry,
   HistoryListPayload,
   LocationOption,
@@ -12,27 +12,27 @@ import type {
 import {
   EXPECTED_SCHEMA_VERSION,
   type LiveWsPayload,
-  type WsClientInfo,
+  type WsSensorInfo,
 } from "../src/contracts/ws_payload_types";
 
 /**
  * A live sensor row; `frame_samples` defaults to the canonical 200,
  * `frame_loss_recent` to false and `firmware_status` to "unknown".
  */
-export type LiveClientFixture = Omit<
-  WsClientInfo,
+export type LiveSensorFixture = Omit<
+  WsSensorInfo,
   "frame_samples" | "frame_loss_recent" | "firmware_status"
 > &
   Partial<
     Pick<
-      WsClientInfo,
+      WsSensorInfo,
       "frame_samples" | "frame_loss_recent" | "firmware_status"
     >
   >;
 
 /** Live WebSocket fields a journey sets; the rest get neutral defaults. */
-export type LivePayloadFixture = Partial<Omit<LiveWsPayload, "clients">> & {
-  clients?: LiveClientFixture[];
+export type LivePayloadFixture = Partial<Omit<LiveWsPayload, "sensors">> & {
+  sensors?: LiveSensorFixture[];
 };
 
 export type FakeWebSocketOptions = {
@@ -43,22 +43,22 @@ export type FakeWebSocketOptions = {
 };
 
 export type LiveSensorPayloadOptions = Omit<FakeWebSocketOptions, "payload"> & {
-  clients?: LiveClientFixture[];
+  sensors?: LiveSensorFixture[];
   extraPayload?: LivePayloadFixture;
   speedMps?: number | null;
 };
 
-function withCanonicalClientCadence(
+function withCanonicalSensorCadence(
   payload: LivePayloadFixture,
 ): LivePayloadFixture {
-  return payload.clients
+  return payload.sensors
     ? {
         ...payload,
-        clients: payload.clients.map((client) => ({
+        sensors: payload.sensors.map((sensor) => ({
           frame_samples: 200,
           frame_loss_recent: false,
           firmware_status: "unknown" as const,
-          ...client,
+          ...sensor,
         })),
       }
     : payload;
@@ -81,8 +81,8 @@ export async function installFakeWebSocket(
             schema_version: schemaVersion,
             server_time: new Date().toISOString(),
             speed_mps: null,
-            clients: [],
-            selected_client_id: null,
+            sensors: [],
+            selected_sensor_id: null,
             rotational_speeds: null,
             ...payload,
           }
@@ -166,7 +166,7 @@ export async function installFakeWebSocket(
     {
       ...options,
       payload: options.payload
-        ? withCanonicalClientCadence(options.payload)
+        ? withCanonicalSensorCadence(options.payload)
         : undefined,
       schemaVersion: EXPECTED_SCHEMA_VERSION,
     },
@@ -178,7 +178,7 @@ async function installLiveSensorPayload(
   options: LiveSensorPayloadOptions = {},
 ): Promise<void> {
   const {
-    clients = [],
+    sensors = [],
     extraPayload = {},
     speedMps = null,
     ...webSocketOptions
@@ -188,8 +188,8 @@ async function installLiveSensorPayload(
     payload: {
       server_time: new Date().toISOString(),
       speed_mps: speedMps,
-      clients,
-      spectra: { clients: {} },
+      sensors,
+      spectra: { sensors: {} },
       ...extraPayload,
     },
   });
@@ -334,8 +334,8 @@ export async function installCommonRoutes(
       runs: options.runs ?? [],
     });
   });
-  await page.route("**/api/client-locations", async (route) => {
-    await fulfillJson<ClientLocationsResponse>(route, {
+  await page.route("**/api/sensor-locations", async (route) => {
+    await fulfillJson<SensorLocationsResponse>(route, {
       locations: options.locations ?? [],
     });
   });

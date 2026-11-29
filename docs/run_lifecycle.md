@@ -79,7 +79,7 @@ No active run is recording:
 
 ### 2. Recording active
 
-`RunRecorder.start_recording()` flushes per-client processor buffers, snapshots
+`RunRecorder.start_recording()` flushes per-sensor processor buffers, snapshots
 the live run context, and calls `RunLifecycleState.start_new_run()`.
 
 During recording:

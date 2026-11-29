@@ -4,28 +4,13 @@
 export interface components {
     schemas: {
         LiveWsPayload: {
-            clients: components["schemas"]["ClientApiRow"][];
             rotational_speeds: components["schemas"]["RotationalSpeedsPayload"] | null;
             schema_version: string;
-            selected_client_id: string | null;
+            selected_sensor_id: string | null;
+            sensors: components["schemas"]["SensorApiRow"][];
             server_time: string;
             spectra?: components["schemas"]["SpectraPayload"];
             speed_mps: number | null;
-        };
-        ClientApiRow: {
-            connected: boolean;
-            dropped_frames: number;
-            firmware_status: components["schemas"]["FirmwareStatus"];
-            firmware_version: string;
-            frame_loss_recent: boolean;
-            frame_samples: number;
-            frames_total: number;
-            id: string;
-            last_seen_age_ms: number | null;
-            location_code: string;
-            mac_address: string;
-            name: string;
-            sample_rate_hz: number;
         };
         FirmwareStatus: "current" | "outdated" | "unknown";
         OrderBandPayload: {
@@ -50,12 +35,27 @@ export interface components {
             order_bands: components["schemas"]["OrderBandPayload"][] | null;
             wheel: components["schemas"]["RotationalSpeedValuePayload"];
         };
+        SensorApiRow: {
+            connected: boolean;
+            dropped_frames: number;
+            firmware_status: components["schemas"]["FirmwareStatus"];
+            firmware_version: string;
+            frame_loss_recent: boolean;
+            frame_samples: number;
+            frames_total: number;
+            id: string;
+            last_seen_age_ms: number | null;
+            location_code: string;
+            mac_address: string;
+            name: string;
+            sample_rate_hz: number;
+        };
         SpectraPayload: {
-            clients?: {
-                [key: string]: components["schemas"]["SpectrumSeriesPayload"];
-            };
             frame_fingerprint?: string;
             freq?: number[];
+            sensors?: {
+                [key: string]: components["schemas"]["SpectrumSeriesPayload"];
+            };
         };
         SpectrumSeriesPayload: {
             combined_spectrum_amp_g?: number[];
@@ -90,5 +90,5 @@ export type WsSpectrumSeries = WsSchema<"SpectrumSeriesPayload">;
 export type WsSpectraPayload = WsSchema<"SpectraPayload">;
 export type WsRotationalSpeedValue = WsSchema<"RotationalSpeedValuePayload">;
 export type WsRotationalSpeeds = WsSchema<"RotationalSpeedsPayload">;
-export type WsClientInfo = WsSchema<"ClientApiRow">;
+export type WsSensorInfo = WsSchema<"SensorApiRow">;
 export type LiveWsPayload = WsSchema<"LiveWsPayload">;

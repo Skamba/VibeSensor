@@ -1,6 +1,6 @@
-"""Live signal processor: per-client ring buffers, metrics compute, and spectrum views.
+"""Live signal processor: per-sensor ring buffers, metrics compute, and spectrum views.
 
-``SignalProcessor`` owns every client buffer behind one lock. Compute follows a
+``SignalProcessor`` owns every sensor buffer behind one lock. Compute follows a
 snapshot → compute → commit sequence so the lock is held only while copying
 samples in and committing results back; the FFT work itself runs unlocked.
 """
@@ -17,12 +17,12 @@ import numpy as np
 from vibesensor.common.recent_counter import RecentCounter
 from vibesensor.dsp.fft_analysis import FloatArray
 from vibesensor.dsp.window_spectrum import WindowSpectrum
-from vibesensor.live.buffers import ClientBuffer
+from vibesensor.live.buffers import SensorBuffer
 from vibesensor.live.compute import SignalMetricsComputer
 from vibesensor.live.models import MetricsSnapshot, ProcessorConfig, ProcessorStats
 from vibesensor.live.order_hearing import LiveSpectrum
 from vibesensor.live.payload import build_multi_spectrum_payload
-from vibesensor.live.payload_types import ClientMetrics
+from vibesensor.live.payload_types import SensorMetrics
 
 if TYPE_CHECKING:
     from vibesensor.live.analysis_time_range import AnalysisTimeRange
@@ -59,30 +59,30 @@ class SignalProcessor:
         )
         self._metrics = SignalMetricsComputer(self._config)
         self._lock = threading.Lock()
-        self._buffers: dict[str, ClientBuffer] = {}
+        self._buffers: dict[str, SensorBuffer] = {}
         self._next_buffer_epoch = 0
         self._stats = ProcessorStats()
         self._recent_buffer_overflow_drops = RecentCounter()
 
     # -- ingest --------------------------------------------------------------
 
-    def flush_client_buffer(self, client_id: str, *, reason: str = "sensor reset") -> None:
-        """Discard all stored samples and computed state for *client_id*."""
+    def flush_sensor_buffer(self, sensor_id: str, *, reason: str = "sensor reset") -> None:
+        """Discard all stored samples and computed state for *sensor_id*."""
         with self._lock:
-            buf = self._buffers.get(client_id)
+            buf = self._buffers.get(sensor_id)
             if buf is None:
                 return
             buf.reset()
-        LOGGER.info("Flushed signal buffer for client %s (%s)", client_id, reason)
+        LOGGER.info("Flushed signal buffer for sensor %s (%s)", sensor_id, reason)
 
     def ingest(
         self,
-        client_id: str,
+        sensor_id: str,
         samples: np.ndarray,
         sample_rate_hz: int | None = None,
         t0_us: int | None = None,
     ) -> None:
-        """Append an ``(N, 3)`` sample chunk (raw LSB or g) to *client_id*'s buffer."""
+        """Append an ``(N, 3)`` sample chunk (raw LSB or g) to *sensor_id*'s buffer."""
         t_start = time.monotonic()
         if samples.size == 0:
             return
@@ -92,15 +92,15 @@ class SignalProcessor:
         if chunk.ndim != 2 or chunk.shape[1] != 3:
             LOGGER.warning(
                 "Dropping malformed sample chunk for %s with shape %s",
-                client_id,
+                sensor_id,
                 chunk.shape,
             )
             return
 
         with self._lock:
-            buf = self._buffers.get(client_id)
+            buf = self._buffers.get(sensor_id)
             if buf is None:
-                buf = self._create_buffer_locked(client_id)
+                buf = self._create_buffer_locked(sensor_id)
             if sample_rate_hz is not None and sample_rate_hz > 0:
                 buf.set_sample_rate(
                     sample_rate_hz,
@@ -112,7 +112,7 @@ class SignalProcessor:
                 LOGGER.warning(
                     "Sample chunk for %s exceeds buffer capacity %d; discarding %d oldest "
                     "samples from the incoming batch",
-                    client_id,
+                    sensor_id,
                     buf.capacity,
                     dropped,
                 )
@@ -126,33 +126,33 @@ class SignalProcessor:
             self._recent_buffer_overflow_drops.add(dropped, t_start)
             self._stats.last_ingest_duration_s = time.monotonic() - t_start
 
-    def _create_buffer_locked(self, client_id: str) -> ClientBuffer:
+    def _create_buffer_locked(self, sensor_id: str) -> SensorBuffer:
         capacity = self._config.max_samples
-        buf = ClientBuffer(
+        buf = SensorBuffer(
             data=np.zeros((3, capacity), dtype=np.float32),
             capacity=capacity,
             buffer_epoch=self._next_buffer_epoch,
         )
         self._next_buffer_epoch += 1
-        self._buffers[client_id] = buf
+        self._buffers[sensor_id] = buf
         return buf
 
-    def evict_clients(self, keep_client_ids: set[str]) -> None:
-        """Drop buffers for clients not in *keep_client_ids*.
+    def evict_sensors(self, keep_sensor_ids: set[str]) -> None:
+        """Drop buffers for sensors not in *keep_sensor_ids*.
 
-        In-flight compute for an evicted client cannot commit: a later buffer for
+        In-flight compute for an evicted sensor cannot commit: a later buffer for
         the same id gets a new epoch.
         """
         with self._lock:
-            for client_id in [cid for cid in self._buffers if cid not in keep_client_ids]:
-                del self._buffers[client_id]
+            for sensor_id in [cid for cid in self._buffers if cid not in keep_sensor_ids]:
+                del self._buffers[sensor_id]
 
     # -- compute -------------------------------------------------------------
 
-    def compute_metrics(self, client_id: str, sample_rate_hz: int | None = None) -> ClientMetrics:
-        """Compute (or return cached) metrics for the newest samples of *client_id*."""
+    def compute_metrics(self, sensor_id: str, sample_rate_hz: int | None = None) -> SensorMetrics:
+        """Compute (or return cached) metrics for the newest samples of *sensor_id*."""
         with self._lock:
-            buf = self._buffers.get(client_id)
+            buf = self._buffers.get(sensor_id)
             if buf is None or buf.count == 0:
                 return {}
             if sample_rate_hz is not None and sample_rate_hz > 0:
@@ -162,12 +162,12 @@ class SignalProcessor:
                 buf.compute_sample_rate_hz == rate_hz
             ):
                 return buf.latest_metrics
-            snapshot = self._snapshot_locked(client_id, buf, rate_hz)
+            snapshot = self._snapshot_locked(sensor_id, buf, rate_hz)
 
         result = self._metrics.compute(snapshot)
 
         with self._lock:
-            buf = self._buffers.get(client_id)
+            buf = self._buffers.get(sensor_id)
             if buf is not None:
                 buf.commit_metrics(result)
             self._stats.last_compute_duration_s = result.duration_s
@@ -176,14 +176,14 @@ class SignalProcessor:
 
     def _snapshot_locked(
         self,
-        client_id: str,
-        buf: ClientBuffer,
+        sensor_id: str,
+        buf: SensorBuffer,
         sample_rate_hz: int,
     ) -> MetricsSnapshot:
         fft_n = self._config.fft_n
         fft_block = buf.copy_latest(fft_n) if buf.count >= fft_n else None
         return MetricsSnapshot(
-            client_id=client_id,
+            sensor_id=sensor_id,
             sample_rate_hz=sample_rate_hz,
             ingest_generation=buf.ingest_generation,
             buffer_epoch=buf.buffer_epoch,
@@ -197,46 +197,46 @@ class SignalProcessor:
 
     def compute_all(
         self,
-        client_ids: list[str],
+        sensor_ids: list[str],
         sample_rates_hz: dict[str, int] | None = None,
-    ) -> dict[str, ClientMetrics]:
-        """Compute metrics for each client serially; failing clients are logged and skipped."""
+    ) -> dict[str, SensorMetrics]:
+        """Compute metrics for each sensor serially; failing sensors are logged and skipped."""
         rates = sample_rates_hz or {}
         t0 = time.monotonic()
-        result: dict[str, ClientMetrics] = {}
-        for client_id in client_ids:
+        result: dict[str, SensorMetrics] = {}
+        for sensor_id in sensor_ids:
             try:
-                result[client_id] = self.compute_metrics(
-                    client_id,
-                    sample_rate_hz=rates.get(client_id),
+                result[sensor_id] = self.compute_metrics(
+                    sensor_id,
+                    sample_rate_hz=rates.get(sensor_id),
                 )
             except (ValueError, ArithmeticError, np.exceptions.DTypePromotionError):
-                LOGGER.warning("compute_metrics failed for %s; skipping.", client_id, exc_info=True)
+                LOGGER.warning("compute_metrics failed for %s; skipping.", sensor_id, exc_info=True)
         with self._lock:
             self._stats.last_compute_all_duration_s = time.monotonic() - t0
         return result
 
     # -- reads ---------------------------------------------------------------
 
-    def multi_spectrum_payload(self, client_ids: list[str]) -> SpectraPayload:
-        """Return the live ``spectra`` payload for *client_ids*."""
+    def multi_spectrum_payload(self, sensor_ids: list[str]) -> SpectraPayload:
+        """Return the live ``spectra`` payload for *sensor_ids*."""
         with self._lock:
             return build_multi_spectrum_payload(
                 self._buffers,
-                client_ids,
+                sensor_ids,
             )
 
-    def latest_spectra(self, client_ids: list[str]) -> dict[str, LiveSpectrum]:
-        """Each of *client_ids*' latest combined spectrum and peaks, for the live order reads."""
+    def latest_spectra(self, sensor_ids: list[str]) -> dict[str, LiveSpectrum]:
+        """Each of *sensor_ids*' latest combined spectrum and peaks, for the live order reads."""
         spectra: dict[str, LiveSpectrum] = {}
         with self._lock:
-            for client_id in client_ids:
-                buf = self._buffers.get(client_id)
+            for sensor_id in sensor_ids:
+                buf = self._buffers.get(sensor_id)
                 combined = buf.latest_spectrum.get("combined") if buf is not None else None
                 if buf is None or combined is None or buf.compute_sample_rate_hz <= 0:
                     continue
                 strength = buf.latest_strength_metrics
-                spectra[client_id] = LiveSpectrum(
+                spectra[sensor_id] = LiveSpectrum(
                     generation=buf.spectrum_generation,
                     spectrum=WindowSpectrum(freq_hz=combined["freq"], amp_g=combined["amp"]),
                     window_s=self._config.fft_n / buf.compute_sample_rate_hz,
@@ -250,38 +250,38 @@ class SignalProcessor:
                 )
         return spectra
 
-    def latest_sample_xyz(self, client_id: str) -> tuple[float, float, float] | None:
+    def latest_sample_xyz(self, sensor_id: str) -> tuple[float, float, float] | None:
         with self._lock:
-            buf = self._buffers.get(client_id)
+            buf = self._buffers.get(sensor_id)
             if buf is None or buf.count == 0:
                 return None
             idx = (buf.write_idx - 1) % buf.capacity
             return (float(buf.data[0, idx]), float(buf.data[1, idx]), float(buf.data[2, idx]))
 
-    def latest_sample_rate_hz(self, client_id: str) -> int | None:
+    def latest_sample_rate_hz(self, sensor_id: str) -> int | None:
         with self._lock:
-            buf = self._buffers.get(client_id)
+            buf = self._buffers.get(sensor_id)
             rate = int(buf.sample_rate_hz or 0) if buf is not None else 0
         return rate if rate > 0 else None
 
-    def latest_analysis_time_range(self, client_id: str) -> AnalysisTimeRange | None:
+    def latest_analysis_time_range(self, sensor_id: str) -> AnalysisTimeRange | None:
         with self._lock:
-            buf = self._buffers.get(client_id)
+            buf = self._buffers.get(sensor_id)
             return buf.latest_analysis_time_range if buf is not None else None
 
-    def latest_metrics(self, client_id: str) -> ClientMetrics:
-        """Return latest computed metrics for a client."""
+    def latest_metrics(self, sensor_id: str) -> SensorMetrics:
+        """Return latest computed metrics for a sensor."""
         with self._lock:
-            buf = self._buffers.get(client_id)
+            buf = self._buffers.get(sensor_id)
             return buf.latest_metrics if buf is not None else {}
 
-    def clients_with_recent_data(self, client_ids: list[str], max_age_s: float = 3.0) -> list[str]:
-        """Return the subset of *client_ids* that received samples within *max_age_s*."""
+    def sensors_with_recent_data(self, sensor_ids: list[str], max_age_s: float = 3.0) -> list[str]:
+        """Return the subset of *sensor_ids* that received samples within *max_age_s*."""
         now = time.monotonic()
         with self._lock:
             return [
                 cid
-                for cid in client_ids
+                for cid in sensor_ids
                 if (buf := self._buffers.get(cid)) is not None
                 and buf.last_ingest_mono_s > 0
                 and (now - buf.last_ingest_mono_s) <= max_age_s

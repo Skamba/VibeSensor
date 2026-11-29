@@ -43,7 +43,16 @@ LOGGER = logging.getLogger(__name__)
 
 # -- Schema column definitions ------------------------------------------------
 
-_V2_COLUMNS: tuple[str, ...] = SENSOR_FRAME_FIELD_NAMES
+# The columns keep their stored "client" names: the history DB has no
+# migrations, and a schema change would move it aside.
+_STORED_COLUMN_OF: dict[str, str] = {"sensor_id": "client_id", "sensor_name": "client_name"}
+
+
+def _stored_columns(field_names: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(_STORED_COLUMN_OF.get(name, name) for name in field_names)
+
+
+_V2_COLUMNS: tuple[str, ...] = _stored_columns(SENSOR_FRAME_FIELD_NAMES)
 
 V2_INSERT_SQL: str = (
     f"INSERT INTO samples_v2 ({', '.join(_V2_COLUMNS)}) "
@@ -53,7 +62,7 @@ V2_INSERT_SQL: str = (
 _V2_SELECT_COLS: tuple[str, ...] = ("id",) + _V2_COLUMNS
 V2_SELECT_SQL_COLS: str = ", ".join(_V2_SELECT_COLS)
 # The columns the post-stop analysis reads of a row (``SampleColumns``).
-SAMPLE_COLUMNS_SELECT_SQL_COLS: str = ", ".join(("id", *SAMPLE_COLUMN_FIELDS))
+SAMPLE_COLUMNS_SELECT_SQL_COLS: str = ", ".join(("id", *_stored_columns(SAMPLE_COLUMN_FIELDS)))
 
 # Row offset: skip autoincrement id column in SELECT results.
 _V2_COL_OFFSET: int = 1

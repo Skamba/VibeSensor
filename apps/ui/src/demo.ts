@@ -6,7 +6,7 @@ export function demoPayload(): Record<string, unknown> {
   const demoSampleRateHz = defaultLiveAnalysisConfig.sampleRateHz;
   const spectrumMaxHz = defaultLiveAnalysisConfig.spectrumMaxHz;
 
-  const demoClients = [
+  const demoSensors = [
     {
       id: "aabbcc001122",
       name: "Front Left Wheel",
@@ -137,10 +137,10 @@ export function demoPayload(): Record<string, unknown> {
     { hz: 12.2, amp: 0.045, mg: 168, db: 16.5, bucket: "l2" },
     { hz: 36.8, amp: 0.012, mg: 45, db: 10.8, bucket: "l2" },
   ];
-  demoClients.forEach((client, idx) => {
+  demoSensors.forEach((sensor, idx) => {
     const pk = peakConfigs[idx];
     const combined = sineSpectrum(baseNoise, pk.hz, pk.amp);
-    demoSpectra[client.id] = {
+    demoSpectra[sensor.id] = {
       freq: freqArr,
       combined_spectrum_amp_g: combined,
       peak_mg: pk.mg,
@@ -164,8 +164,8 @@ export function demoPayload(): Record<string, unknown> {
   return {
     schema_version: EXPECTED_SCHEMA_VERSION,
     server_time: new Date().toISOString(),
-    clients: demoClients,
-    selected_client_id: demoClients[0]?.id ?? null,
+    sensors: demoSensors,
+    selected_sensor_id: demoSensors[0]?.id ?? null,
     speed_mps: 22.2,
     rotational_speeds: {
       basis_speed_source: "gps",
@@ -191,7 +191,7 @@ export function demoPayload(): Record<string, unknown> {
         { key: "engine_1x", code: "E1", center_hz: 36.8, tolerance: 0.08 },
       ],
     },
-    spectra: { clients: demoSpectra },
+    spectra: { sensors: demoSpectra },
   };
 }
 

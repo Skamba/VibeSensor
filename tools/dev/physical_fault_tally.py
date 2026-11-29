@@ -182,7 +182,7 @@ def _run_limit(job: tuple[str, float, int, bool, int]) -> dict[str, object]:
                 sensors=source.layout,
                 scenario_name=f"limit-{name}",
                 phases=_limit_phases(kmh, source.fault(size)),
-                client_seed=seed,
+                sensor_seed=seed,
                 road=generated_road(seed) if road else None,
             )
             diagnosis = result.diagnosis

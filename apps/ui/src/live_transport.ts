@@ -5,11 +5,11 @@ import { createClockReporter } from "./clock_report";
 import { DEMO_CAR, demoPayload } from "./demo";
 import { t } from "./i18n";
 import {
-  clients,
+  sensors,
   hasReceivedPayload,
   payloadError,
   rotationalSpeeds,
-  selectedClientId,
+  selectedSensorId,
   spectra,
   speedMps,
   syncSelection,
@@ -39,7 +39,7 @@ function apply(payload: unknown): void {
   }
   batch(() => {
     payloadError.value = null;
-    clients.value = adapted.clients;
+    sensors.value = adapted.sensors;
     spectra.value = mergeSpectra(spectra.value, adapted.spectra);
     speedMps.value = adapted.speed_mps;
     rotationalSpeeds.value = adapted.rotational_speeds;
@@ -106,15 +106,15 @@ export function startLive(): void {
       receive(payload);
     }
   });
-  const sendSelection = createSelectionSender((clientId) =>
-    ws.send({ client_id: clientId }),
+  const sendSelection = createSelectionSender((sensorId) =>
+    ws.send({ sensor_id: sensorId }),
   );
   const reportClock = createClockReporter();
   effect(() => {
     const state = wsState.value;
     const ready = state === "connected" || state === "no_data";
     reportClock(ready);
-    sendSelection(ready, selectedClientId.value);
+    sendSelection(ready, selectedSensorId.value);
   });
   ws.connect();
 }

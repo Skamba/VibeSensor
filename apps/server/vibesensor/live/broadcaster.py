@@ -58,7 +58,7 @@ ERROR_PAYLOAD_TEXT = json_text_dumps(_ERROR_PAYLOAD)
 @dataclass(eq=False, slots=True)
 class _Connection:
     websocket: WebSocket
-    selected_client_id: str | None
+    selected_sensor_id: str | None
     on_drop: Callable[[], None]
 
 
@@ -86,21 +86,21 @@ class LiveBroadcaster:
     def add(
         self,
         websocket: WebSocket,
-        selected_client_id: str | None,
+        selected_sensor_id: str | None,
         *,
         on_drop: Callable[[], None],
     ) -> None:
         """Register *websocket*; ``on_drop`` runs if a send to it fails."""
-        self._connections[id(websocket)] = _Connection(websocket, selected_client_id, on_drop)
+        self._connections[id(websocket)] = _Connection(websocket, selected_sensor_id, on_drop)
 
     def remove(self, websocket: WebSocket) -> None:
         self._connections.pop(id(websocket), None)
 
-    def select(self, websocket: WebSocket, client_id: str | None) -> None:
+    def select(self, websocket: WebSocket, sensor_id: str | None) -> None:
         """Change which sensor *websocket* has selected."""
         conn = self._connections.get(id(websocket))
         if conn is not None:
-            conn.selected_client_id = client_id
+            conn.selected_sensor_id = sensor_id
 
     def connection_count(self) -> int:
         return len(self._connections)
@@ -119,7 +119,7 @@ class LiveBroadcaster:
 
     async def broadcast(self, *, include_heavy: bool) -> None:
         """Build the payload once and send it to every connection open at tick start."""
-        targets = [(conn, conn.selected_client_id) for conn in self._connections.values()]
+        targets = [(conn, conn.selected_sensor_id) for conn in self._connections.values()]
         if not targets:
             return
         try:
@@ -166,14 +166,14 @@ class LiveBroadcaster:
         self._last_send_error_log_s = now
         if isinstance(exc, _CLIENT_GONE_EXCEPTIONS):
             LOGGER.info(
-                "WebSocket client gone (selected_client=%r, %s); dropping connection.",
-                conn.selected_client_id,
+                "WebSocket client gone (selected_sensor=%r, %s); dropping connection.",
+                conn.selected_sensor_id,
                 type(exc).__name__,
             )
             return
         LOGGER.warning(
-            "WebSocket send failed (selected_client=%r); dropping connection.",
-            conn.selected_client_id,
+            "WebSocket send failed (selected_sensor=%r); dropping connection.",
+            conn.selected_sensor_id,
             exc_info=exc,
         )
 
@@ -218,13 +218,13 @@ class LiveBroadcaster:
             await anyio.sleep(max(0.0, interval_s - (anyio.current_time() - tick_start)))
 
 
-def _serialize(shared: LiveWsPayload, selected_client_id: str | None) -> str:
-    """Serialize the payload for one selection; defaults to the first client."""
-    clients = shared["clients"]
-    active = selected_client_id
-    if active is None and clients:
-        active = clients[0]["id"]
-    payload: LiveWsPayload = {**shared, "selected_client_id": active}
+def _serialize(shared: LiveWsPayload, selected_sensor_id: str | None) -> str:
+    """Serialize the payload for one selection; defaults to the first sensor."""
+    sensors = shared["sensors"]
+    active = selected_sensor_id
+    if active is None and sensors:
+        active = sensors[0]["id"]
+    payload: LiveWsPayload = {**shared, "selected_sensor_id": active}
     try:
         try:
             return json_text_dumps(payload)
@@ -232,14 +232,14 @@ def _serialize(shared: LiveWsPayload, selected_client_id: str | None) -> str:
             sanitized, had_non_finite = sanitize_for_json(payload)
             if had_non_finite:
                 LOGGER.warning(
-                    "WebSocket payload for client %r contained NaN/Inf values; replaced with null.",
-                    selected_client_id,
+                    "WebSocket payload for sensor %r contained NaN/Inf values; replaced with null.",
+                    selected_sensor_id,
                 )
             return json_text_dumps(sanitized)
     except _BUILD_FAILURE_EXCEPTIONS:
         LOGGER.error(
-            "WebSocket payload serialization failed for client %r; sending error payload.",
-            selected_client_id,
+            "WebSocket payload serialization failed for sensor %r; sending error payload.",
+            selected_sensor_id,
             exc_info=True,
         )
         return ERROR_PAYLOAD_TEXT

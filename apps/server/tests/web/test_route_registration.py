@@ -19,7 +19,7 @@ def test_assembled_router_serves_core_runtime_endpoints(fake_state) -> None:
             "language": "nl",
         }
         assert client.get("/api/settings/language").json() == {"language": "nl"}
-        assert client.get("/api/clients").json() == {"clients": []}
+        assert client.get("/api/sensors").json() == {"sensors": []}
         assert client.get("/api/recording/status").json()["enabled"] is False
         assert client.get("/api/update/status").json()["state"] == "idle"
         assert client.get("/api/update/internet-status").json()["usable"] is False

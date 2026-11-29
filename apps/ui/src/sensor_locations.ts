@@ -1,5 +1,5 @@
 import { defaultLocationCodes } from "./constants";
-import type { AdaptedClient } from "./transport/live_models";
+import type { AdaptedSensor } from "./transport/live_models";
 
 /** Pure helpers that map sensors onto install locations. */
 
@@ -25,10 +25,10 @@ export function locationLabel(location: string, t: Translate): string {
  * owner places it there, which is also how the server's readiness counts it.
  */
 export function assignedLocation(
-  client: AdaptedClient,
+  sensor: AdaptedSensor,
   codes: readonly string[],
 ): string {
-  const code = String(client.location_code || "").trim();
+  const code = String(sensor.location_code || "").trim();
   return codes.includes(code) ? code : "";
 }
 
@@ -37,7 +37,7 @@ export function assignedLocation(
  * an "unplaced" marker, so a name like "front-left" never reads as a location.
  */
 export function sensorLabel(
-  client: AdaptedClient,
+  sensor: AdaptedSensor,
   code: string,
   t: Translate,
 ): string {
@@ -45,7 +45,7 @@ export function sensorLabel(
     return t(`location.${code}`);
   }
   return t("sensors.unplaced_name", {
-    name: String(client.name || client.id).trim(),
+    name: String(sensor.name || sensor.id).trim(),
   });
 }
 
@@ -56,7 +56,7 @@ export function sensorLabel(
  */
 export function heardAtText(
   heardAt: readonly string[] | undefined,
-  sensorName: (clientId: string) => string | null,
+  sensorName: (sensorId: string) => string | null,
 ): string | null {
   const names = (heardAt ?? [])
     .map(sensorName)

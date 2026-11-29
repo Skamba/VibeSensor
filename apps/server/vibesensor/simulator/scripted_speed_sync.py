@@ -4,7 +4,7 @@ import asyncio
 from urllib.error import URLError
 
 from vibesensor.simulator.server_http import set_server_speed_override_kmh
-from vibesensor.simulator.sim_client import SimClient
+from vibesensor.simulator.sim_sensor import SimSensor
 
 __all__ = ["apply_scripted_speed", "speed_sync_failure_message"]
 
@@ -14,7 +14,7 @@ def speed_sync_failure_message(exc: URLError | OSError | TimeoutError | ValueErr
 
 
 async def apply_scripted_speed(
-    clients: list[SimClient],
+    sensors: list[SimSensor],
     speed_kmh: float,
     *,
     server_host: str,
@@ -22,17 +22,17 @@ async def apply_scripted_speed(
     server_check_timeout: float,
     gps_feed: bool,
 ) -> str | None:
-    """Set the scripted speed on every client and, unless a GPS feed reports it, type it in.
+    """Set the scripted speed on every sensor and, unless a GPS feed reports it, type it in.
 
-    With *gps_feed* the simulated GPS receiver reports the clients' speed, so
+    With *gps_feed* the simulated GPS receiver reports the sensors' speed, so
     nothing is sent. Otherwise returns a failure message when the server's
     manual-speed update failed. Callers retry on
     their next tick: the simulated tones always follow the scripted speed, so
     giving up after one slow response would leave the server analysing them
     against a frozen speed for the rest of the scenario.
     """
-    for client in clients:
-        client.current_speed_kmh = speed_kmh
+    for sensor in sensors:
+        sensor.current_speed_kmh = speed_kmh
     if gps_feed:
         return None
     try:

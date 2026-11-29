@@ -28,7 +28,7 @@ One package per feature under `apps/server/vibesensor/`; each owns its types, lo
 
 - `app/`: FastAPI/Granian bootstrap, config loading, the composition root (`composition.py`), and the runtime lifecycle.
 - `web/`: HTTP/WebSocket routes, Pydantic request/response models, middleware, health snapshot, `WebServices` + `create_router()`.
-- `ingest/`: UDP wire protocol, data receiver/control plane, client registry, ingest diagnostics.
+- `ingest/`: UDP wire protocol, data receiver/control plane, sensor registry, ingest diagnostics.
 - `live/`: signal processor, processing loop, live WebSocket payload and broadcaster.
 - `dsp/`: FFT, order bands, canonical dB strength math (many spectra at once as columns, `StrengthRows`, for the post-stop replay; the live tick's metrics are one row), the order-line significance rule over arrays that the report and the live view share (`line_significance.py`), DSP constants.
 - `recording/`: `RunRecorder`, sample flush, raw-capture writer, run metadata/sensor-frame codecs, capture readiness, the guided brake step's stop counter; `sample_peaks.py` holds a run's sample peaks as columns (`SamplePeaks`), which the post-run analysis reads instead of `SensorFrame.top_peaks`; `sample_columns.py` holds the post-run analysis's samples as columns (`SampleColumns`), which it reads instead of `SensorFrame`s.
@@ -62,7 +62,7 @@ One import-linter `layers` contract in `apps/server/pyproject.toml` orders every
 - `apps/ui/src/pages/<page>/`: page component, page store, pure helpers; pages never import each other.
 - `apps/ui/src/live_store.ts` + `live_transport.ts`: live data the pages share and the WebSocket feed that fills it.
 - `apps/ui/src/api/http.ts`, `apps/ui/src/ws.ts`, generated contracts, validators: canonical transport/contract seams.
-- `apps/ui/src/api/<group>.ts`: one module per server route group (`settings`, `speed_source`, `recording`, `history`, `clients`, `car_library`, `update`, `esp_flash`, `system`), typed with the aliases in `api/types.ts`.
+- `apps/ui/src/api/<group>.ts`: one module per server route group (`settings`, `speed_source`, `recording`, `history`, `sensors`, `car_library`, `update`, `esp_flash`, `system`), typed with the aliases in `api/types.ts`.
 - Contract sync details: `apps/ui/README.md`.
 
 ## Firmware and Pi image

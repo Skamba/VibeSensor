@@ -84,7 +84,7 @@ def test_a_peak_seen_evenly_everywhere_is_baseline_noise() -> None:
                     amp = 0.20 if (speed, location) == (35.0, "Front Left") else 0.05
                     peaks.append({"hz": 25.0, "amp": amp})
                 samples.append(
-                    sample(float(len(samples)) * 0.5, speed, peaks, client_name=location)
+                    sample(float(len(samples)) * 0.5, speed, peaks, sensor_name=location)
                 )
 
     assert _findings_at(samples, "25")[0].peaks.classification == "baseline_noise"

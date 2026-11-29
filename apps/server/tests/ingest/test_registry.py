@@ -18,15 +18,15 @@ from test_support.runtime_lifecycle import (
     make_hello_message as _make_hello_message,
 )
 
-from vibesensor.ingest.client_payloads import snapshot_for_api
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
+from vibesensor.ingest.sensor_payloads import snapshot_for_api
 
 
 def test_registry_accepts_protocol_shaped_messages() -> None:
-    registry = ClientRegistry()
-    client_id = bytes.fromhex("aabbccddeeff")
+    registry = SensorRegistry()
+    sensor_id = bytes.fromhex("aabbccddeeff")
     hello = _FakeHelloMessage(
-        client_id=client_id,
+        sensor_id=sensor_id,
         control_port=9010,
         sample_rate_hz=800,
         name="node-1",
@@ -35,12 +35,12 @@ def test_registry_accepts_protocol_shaped_messages() -> None:
     registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0)
 
     result = registry.update_from_data(
-        _FakeDataMessage(client_id=client_id, seq=5, t0_us=10, sample_count=200),
+        _FakeDataMessage(sensor_id=sensor_id, seq=5, t0_us=10, sample_count=200),
         ("10.4.0.2", 50000),
         now=2.0,
     )
     registry.update_from_ack(
-        _FakeAckMessage(client_id=client_id, cmd_seq=77, status=1),
+        _FakeAckMessage(sensor_id=sensor_id, cmd_seq=77, status=1),
         now=3.0,
     )
 
@@ -68,17 +68,17 @@ def test_registry_hello_uses_advertised_control_port() -> None:
     assert row["frame_samples"] == 200
 
 
-def test_registry_remove_client_forgets_the_record() -> None:
-    registry = ClientRegistry()
+def test_registry_remove_sensor_forgets_the_record() -> None:
+    registry = SensorRegistry()
     registry.update_from_hello(_make_hello_message(), ("10.4.0.2", 9010), now=1.0)
 
-    assert registry.remove_client("aabbccddeeff") is True
-    assert registry.remove_client("aabbccddeeff") is False
+    assert registry.remove_sensor("aabbccddeeff") is True
+    assert registry.remove_sensor("aabbccddeeff") is False
     assert snapshot_for_api(registry, now=1.0) == []
 
 
 def test_registry_name_is_the_advertised_name_or_a_default() -> None:
-    registry = ClientRegistry()
+    registry = SensorRegistry()
     registry.update_from_hello(_make_hello_message(name="node-1"), ("10.4.0.2", 9010), now=1.0)
     registry.update_from_hello(
         _make_hello_message("001122334455", name=""), ("10.4.0.3", 9010), now=1.0
@@ -87,7 +87,7 @@ def test_registry_name_is_the_advertised_name_or_a_default() -> None:
     rows = {row["id"]: row for row in snapshot_for_api(registry, now=1.0)}
 
     assert rows["aabbccddeeff"]["name"] == "node-1"
-    assert rows["001122334455"]["name"] == "client-4455"
+    assert rows["001122334455"]["name"] == "sensor-4455"
     assert rows["aabbccddeeff"]["location_code"] == ""
 
 

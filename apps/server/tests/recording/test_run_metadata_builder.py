@@ -10,7 +10,7 @@ import pytest
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarOrderReferenceStatus, CarSnapshot
 from vibesensor.domain.engine_profile import EngineProfile
-from vibesensor.ingest.registry import ClientRecord, ClientRegistry
+from vibesensor.ingest.registry import SensorRecord, SensorRegistry
 from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
     run_metadata_to_json_object,
@@ -103,38 +103,38 @@ def test_build_run_metadata_carries_active_car_override_provenance() -> None:
 
 
 class TestFirmwareVersionForRun:
-    def test_no_clients(self) -> None:
-        reg = create_autospec(ClientRegistry, instance=True)
-        reg.active_client_ids.return_value = []
+    def test_no_sensors(self) -> None:
+        reg = create_autospec(SensorRegistry, instance=True)
+        reg.active_sensor_ids.return_value = []
         assert firmware_version_for_run(reg) is None
 
     def test_single_version(self) -> None:
-        record = MagicMock(spec=ClientRecord)
+        record = MagicMock(spec=SensorRecord)
         record.firmware_version = "1.2.3"
-        reg = create_autospec(ClientRegistry, instance=True)
-        reg.active_client_ids.return_value = ["c1"]
+        reg = create_autospec(SensorRegistry, instance=True)
+        reg.active_sensor_ids.return_value = ["c1"]
         reg.get.return_value = record
         assert firmware_version_for_run(reg) == "1.2.3"
 
     def test_multiple_versions_sorted(self) -> None:
         def _get(cid: str) -> MagicMock:
-            record = MagicMock(spec=ClientRecord)
+            record = MagicMock(spec=SensorRecord)
             record.firmware_version = {"c1": "1.0.0", "c2": "2.0.0"}[cid]
             return record
 
-        reg = create_autospec(ClientRegistry, instance=True)
-        reg.active_client_ids.return_value = ["c1", "c2"]
+        reg = create_autospec(SensorRegistry, instance=True)
+        reg.active_sensor_ids.return_value = ["c1", "c2"]
         reg.get.side_effect = _get
         assert firmware_version_for_run(reg) == "1.0.0, 2.0.0"
 
     def test_blank_and_missing_versions_are_ignored(self) -> None:
         def _get(cid: str) -> MagicMock:
-            record = MagicMock(spec=ClientRecord)
+            record = MagicMock(spec=SensorRecord)
             record.firmware_version = {"c1": " ", "c2": ""}[cid]
             return record
 
-        reg = create_autospec(ClientRegistry, instance=True)
-        reg.active_client_ids.return_value = ["c1", "c2"]
+        reg = create_autospec(SensorRegistry, instance=True)
+        reg.active_sensor_ids.return_value = ["c1", "c2"]
         reg.get.side_effect = _get
         assert firmware_version_for_run(reg) is None
 

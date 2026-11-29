@@ -43,7 +43,7 @@ pytest -q apps/server/tests/integration/
 ```
 
 - `apps/server/tests_e2e/conftest.py` starts one real server subprocess per pytest-xdist worker (session-scoped `e2e_server` fixture): a runtime dir under pytest's tmp dir with `config.docker.yaml` cloned and paths rewritten, seed data copied, and free loopback HTTP/UDP ports. The worker holds its HTTP and GPS ports for the whole session with a bound, never-listening `SO_REUSEPORT` socket: the server (Granian) and the simulator's GPS feed listen with `SO_REUSEPORT`, so a listener on a port another worker already holds would silently share it instead of failing. The server binds its UDP ports itself, so a start that loses one to another process is retried on fresh ports. The server is terminated at session end and also dies with its worker. Tests that need their own server use a function-scoped one: `capped_e2e_server` (recordings auto-stop early) or `power_cut`, whose `cut_and_restore()` SIGKILLs the server mid-run and starts it again on the same data, as a power cut and the next boot do.
-- Tests drive it over HTTP and run `vibesensor.simulator.sim_sender` against it via the `e2e_env` fixture. Tests on one worker share that server sequentially, so each test restores the settings, clients, and runs it touches. Simulator sensor ids are deterministic per index (`sim_client_ids`), and sensor location assignments persist by sensor id, so tests that assign locations call `remove_all_clients` in their cleanup (removing a sensor releases its location).
+- Tests drive it over HTTP and run `vibesensor.simulator.sim_sender` against it via the `e2e_env` fixture. Tests on one worker share that server sequentially, so each test restores the settings, sensors, and runs it touches. Simulator sensor ids are deterministic per index (`sim_sensor_ids`), and sensor location assignments persist by sensor id, so tests that assign locations call `remove_all_sensors` in their cleanup (removing a sensor releases its location).
 - The simulator reports its speed as a GPS receiver (gpsd protocol) on the worker server's `gps.gpsd_port` (`run_simulator(gps_port=...)`, `vibesensor-sim --gps-port`), so recorded runs carry a measured speed; `gps_port=None` types the speed in as a manual speed instead. Each simulated sensor binds its own free control port and announces it in its HELLO; a sensor that cannot stream fails the simulator run.
 - Failing e2e tests append the server and app log tails to the pytest report.
 - Simulated captures that must finish post-analysis need at least `ANALYZABLE_SIM_DURATION_S` (two FFT analysis windows); `_simulate()` defaults to it.
@@ -84,7 +84,7 @@ The road shakes the car with broadband noise, and the car's structural modes
 ring in it: a narrowband hump of noise about each mode's frequency, the same
 at every speed, not a line. `simulator/profiles.py` gives every profile
 `road_resonances` (`RoadResonance`: frequency, Q, RMS mg per axis at 100 km/h)
-and a `road_roughness` scale; `SimClient` filters its own noise stream through
+and a `road_roughness` scale; `SimSensor` filters its own noise stream through
 a band-pass biquad per mode and adds it in counts, whatever the scene's gains,
 so every sensor feels it.
 
@@ -107,7 +107,7 @@ so every sensor feels it.
 - Real-drive recordings are needed to calibrate the levels and Q per car; the
   numbers above are literature ranges, not measurements.
 
-`run_sim_pipeline(road=...)` gives the sensors a road (`SimClient.road`): the
+`run_sim_pipeline(road=...)` gives the sensors a road (`SimSensor.road`): the
 road's vibration through a quarter car at each sensor's mount and the ADXL345
 front end, instead of white noise; its physics and sources are in
 `docs/simulator_realism.md`. Every benchmark case drives on

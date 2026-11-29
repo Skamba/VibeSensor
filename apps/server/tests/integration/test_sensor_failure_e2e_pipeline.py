@@ -25,7 +25,7 @@ from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_packing import pack_data, pack_hello
 from vibesensor.ingest.protocol_parsing import parse_hello
-from vibesensor.ingest.registry import STREAM_START_GRACE_S, ClientRegistry
+from vibesensor.ingest.registry import STREAM_START_GRACE_S, SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.live.processing_loop import ProcessingLoopState, ProcessingTickRunner
 from vibesensor.live.processor import SignalProcessor
@@ -44,7 +44,7 @@ _STEPS = 70
 
 @dataclass(frozen=True, slots=True)
 class _SensorConfig:
-    client_id: bytes
+    sensor_id: bytes
     location: str
     amplitude: float
     advertised_sample_rate_hz: int = _SAMPLE_RATE_HZ
@@ -62,7 +62,7 @@ class _PipelineArtifacts:
     report_view: ReportView
 
 
-type _BeforeStepHook = Callable[[int, ClientRegistry, dict[str, int]], None]
+type _BeforeStepHook = Callable[[int, SensorRegistry, dict[str, int]], None]
 
 
 SENSORS: tuple[_SensorConfig, ...] = (
@@ -81,14 +81,14 @@ def history_db(tmp_path: Path) -> Iterator[HistoryDB]:
 
 
 def _register_sensor(
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     sensor: _SensorConfig,
     *,
     now_mono: float | None = None,
 ) -> None:
     hello = parse_hello(
         pack_hello(
-            sensor.client_id,
+            sensor.sensor_id,
             control_port=9001,
             sample_rate_hz=sensor.advertised_sample_rate_hz,
             name=f"{sensor.location}-node",
@@ -109,7 +109,7 @@ def _build_sensor_packet(
 ) -> bytes:
     sample_rate_hz = float(sensor.signal_sample_rate_hz)
     t = (np.arange(_FRAME_N) + step * _FRAME_N) / sample_rate_hz
-    rng = np.random.default_rng(seed=(step << 8) + int.from_bytes(sensor.client_id, "big"))
+    rng = np.random.default_rng(seed=(step << 8) + int.from_bytes(sensor.sensor_id, "big"))
     sig = (
         sensor.amplitude * 0.45 * np.sin(2 * math.pi * wheel_hz * t)
         + sensor.amplitude * 0.20 * np.sin(2 * math.pi * (2.0 * wheel_hz) * t + 0.4)
@@ -118,7 +118,7 @@ def _build_sensor_packet(
     raw_x = np.clip(np.round(sig / _ACCEL_SCALE), -32768, 32767).astype(np.int16)
     samples_i16 = np.stack([raw_x, np.zeros_like(raw_x), np.zeros_like(raw_x)], axis=1)
     return pack_data(
-        sensor.client_id,
+        sensor.sensor_id,
         seq=seq,
         t0_us=int((step * _FRAME_N / sample_rate_hz) * 1_000_000),
         samples=samples_i16,
@@ -162,7 +162,7 @@ def _run_pipeline(
     sensors: tuple[_SensorConfig, ...] = SENSORS,
     before_step: _BeforeStepHook | None = None,
 ) -> _PipelineArtifacts:
-    registry = ClientRegistry()
+    registry = SensorRegistry()
     processor = SignalProcessor(
         sample_rate_hz=_SAMPLE_RATE_HZ,
         waveform_seconds=4,
@@ -212,7 +212,7 @@ def _run_pipeline(
     run_id = snapshot.run_id
     start_utc = snapshot.start_time_utc
     start_mono = snapshot.start_mono_s
-    seq_by_sensor = {sensor.client_id.hex(): 1 for sensor in sensors}
+    seq_by_sensor = {sensor.sensor_id.hex(): 1 for sensor in sensors}
 
     for step in range(_STEPS):
         if before_step is not None:
@@ -228,7 +228,7 @@ def _run_pipeline(
         assert wheel_hz > 0
 
         for sensor in sensors:
-            sensor_id = sensor.client_id.hex()
+            sensor_id = sensor.sensor_id.hex()
             packet = _build_sensor_packet(
                 sensor,
                 step=step,
@@ -276,7 +276,7 @@ def test_sensor_queue_overflow_counter_reaches_report_data_trust(
 ) -> None:
     overflow_sensor = next(sensor for sensor in SENSORS if sensor.location == "front-right")
 
-    def _before_step(step: int, registry: ClientRegistry, _seq_by_sensor: dict[str, int]) -> None:
+    def _before_step(step: int, registry: SensorRegistry, _seq_by_sensor: dict[str, int]) -> None:
         # Mid-run HELLOs, after the stream's startup grace.
         mid_run_mono = time.monotonic() + STREAM_START_GRACE_S
         if step == 24:
@@ -317,7 +317,7 @@ def test_overflow_from_before_a_server_restart_is_no_warning_and_no_run_loss(
         for sensor in SENSORS
     )
 
-    def _before_step(step: int, registry: ClientRegistry, _seq_by_sensor: dict[str, int]) -> None:
+    def _before_step(step: int, registry: SensorRegistry, _seq_by_sensor: dict[str, int]) -> None:
         if step == 2:
             # Its next HELLO: one more drop while its backlog drained.
             _register_sensor(registry, replace(overflow_sensor, queue_overflow_drops=32))

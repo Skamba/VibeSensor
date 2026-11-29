@@ -46,7 +46,7 @@ test("real server: record a simulated drive, then read its diagnosis in History"
     await page.locator(".sensor-chip", { hasText: name }).click();
     const spot = page.locator(`.car-spot[data-code="${code}"]`);
     await spot.click();
-    await expect(spot).toHaveAttribute("data-client-id", /.+/);
+    await expect(spot).toHaveAttribute("data-sensor-id", /.+/);
   }
 
   // Start unlocks once the server calls the setup ready.

@@ -9,10 +9,10 @@ from fastapi import APIRouter
 
 from vibesensor.web.browser_clock import create_browser_clock_routes
 from vibesensor.web.car_library import create_car_library_routes
-from vibesensor.web.clients import create_client_routes
 from vibesensor.web.health import create_health_routes
 from vibesensor.web.history import create_history_routes
 from vibesensor.web.recording import create_recording_routes
+from vibesensor.web.sensors import create_sensor_routes
 from vibesensor.web.settings.analysis import create_analysis_settings_routes
 from vibesensor.web.settings.cars import create_car_settings_routes
 from vibesensor.web.settings.obd import create_obd_admin_routes
@@ -24,7 +24,7 @@ from vibesensor.web.websocket import create_websocket_routes
 if TYPE_CHECKING:
     from vibesensor.clock.browser_clock import BrowserClockCorrector
     from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.ingest.udp_control_tx import UDPControlPlane
     from vibesensor.live.broadcaster import LiveBroadcaster
     from vibesensor.live.processing_loop import ProcessingLoopState
@@ -56,7 +56,7 @@ class WebServices:
     health_state: RuntimeHealthState
     processing_loop_state: ProcessingLoopState
     ingest_diagnostics: IngestDiagnosticsCollector
-    registry: ClientRegistry
+    registry: SensorRegistry
     control_plane: UDPControlPlane
     processor: SignalProcessor
     run_recorder: RunRecorder
@@ -110,7 +110,7 @@ def create_router(services: WebServices) -> APIRouter:
     router.include_router(create_analysis_settings_routes(s.car_settings))
     router.include_router(create_car_library_routes())
     router.include_router(
-        create_client_routes(
+        create_sensor_routes(
             s.registry,
             s.control_plane,
             s.sensor_settings,

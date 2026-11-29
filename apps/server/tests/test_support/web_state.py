@@ -15,7 +15,7 @@ from vibesensor.history.exports import HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
 from vibesensor.live.broadcaster import LiveBroadcaster
 from vibesensor.live.processing_loop import ProcessingLoopState
@@ -96,14 +96,14 @@ def _processor_mock() -> SignalProcessor:
     return processor
 
 
-def _registry_mock() -> ClientRegistry:
-    registry = create_autospec(ClientRegistry, instance=True, spec_set=True)
-    registry.active_client_ids.return_value = []
+def _registry_mock() -> SensorRegistry:
+    registry = create_autospec(SensorRegistry, instance=True, spec_set=True)
+    registry.active_sensor_ids.return_value = []
     registry.get.return_value = None
-    registry.remove_client.return_value = False
+    registry.remove_sensor.return_value = False
     registry.data_loss_snapshot.return_value = {
-        "tracked_clients": 0,
-        "affected_clients": 0,
+        "tracked_sensors": 0,
+        "affected_sensors": 0,
         "frames_dropped": 0,
         "queue_overflow_drops": 0,
         "server_queue_drops": 0,
@@ -111,7 +111,7 @@ def _registry_mock() -> ClientRegistry:
     }
     registry.recent_data_loss_snapshot.return_value = {
         "window_s": 60,
-        "frame_loss_clients": 0,
+        "frame_loss_sensors": 0,
         "frames_dropped": 0,
         "expected_frames_dropped": 0,
         "queue_overflow_drops": 0,
@@ -166,7 +166,7 @@ class FakeState:
     them with the test, or override a single service by keyword.
     """
 
-    registry: ClientRegistry = field(default_factory=_registry_mock)
+    registry: SensorRegistry = field(default_factory=_registry_mock)
     processor: SignalProcessor = field(default_factory=_processor_mock)
     control_plane: UDPControlPlane = field(default_factory=_control_plane_mock)
     ws_broadcaster: LiveBroadcaster = field(default_factory=_ws_broadcaster_mock)

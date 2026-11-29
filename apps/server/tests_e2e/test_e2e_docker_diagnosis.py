@@ -11,9 +11,9 @@ from tests_e2e._docker_edge_helpers import _cleanup_run, _simulate, _wait_comple
 from tests_e2e.e2e_helpers import (
     api_json,
     pdf_text,
-    remove_all_clients,
+    remove_all_sensors,
     run_simulator,
-    sim_client_ids,
+    sim_sensor_ids,
     wait_for,
     wait_report_pdf_ready,
 )
@@ -39,7 +39,7 @@ def _record(
     before_stop: Callable[[dict], None] | None = None,
     stop_when: Callable[[dict], bool] | None = None,
     names: str | None = None,
-    keep_clients: bool = False,
+    keep_sensors: bool = False,
 ) -> tuple[str, dict]:
     """Record *scenario*; *before_stop* sees the live recording status before the stop.
 
@@ -47,8 +47,8 @@ def _record(
     server can still be working through frames the simulator has already sent.
     """
     base = e2e_env["base_url"]
-    if not keep_clients:
-        remove_all_clients(base)
+    if not keep_sensors:
+        remove_all_sensors(base)
     run_id = str(api_json(base, "/api/recording/start", method="POST")["run_id"])
     run_simulator(
         base_url=base,
@@ -98,7 +98,7 @@ def test_fault_free_run_reports_no_significant_vibration_e2e(e2e_env: dict[str, 
         assert "%" not in pdf.split("for the workshop")[0]
     finally:
         _cleanup_run(e2e_env["base_url"], run_id)
-        remove_all_clients(e2e_env["base_url"])
+        remove_all_sensors(e2e_env["base_url"])
 
 
 # Advertised names in an order unrelated to the location order, so the run must
@@ -114,12 +114,12 @@ _WHEEL_LOCATION_CODES = (
 
 def _register_and_place_wheel_sensors(e2e_env: dict[str, str]) -> None:
     base = e2e_env["base_url"]
-    remove_all_clients(base)
+    remove_all_sensors(base)
     _simulate(e2e_env, duration=2.0, count=4, names=",".join(_WHEEL_SENSOR_NAMES))
-    for client_id, code in zip(sim_client_ids(4), _WHEEL_LOCATION_CODES, strict=True):
+    for sensor_id, code in zip(sim_sensor_ids(4), _WHEEL_LOCATION_CODES, strict=True):
         api_json(
             base,
-            f"/api/clients/{client_id}/location",
+            f"/api/sensors/{sensor_id}/location",
             method="POST",
             body={"location_code": code},
         )
@@ -131,7 +131,7 @@ def test_wheel_fault_run_names_corner_order_level_and_mg_amplitudes_e2e(
     base = e2e_env["base_url"]
     _register_and_place_wheel_sensors(e2e_env)
     run_id, insights = _record(
-        e2e_env, "one-wheel-mild", names=",".join(_WHEEL_SENSOR_NAMES), keep_clients=True
+        e2e_env, "one-wheel-mild", names=",".join(_WHEEL_SENSOR_NAMES), keep_sensors=True
     )
     try:
         diagnosis = insights["diagnosis"]
@@ -179,7 +179,7 @@ def test_wheel_fault_run_names_corner_order_level_and_mg_amplitudes_e2e(
         assert "één keer per wielomwenteling" in pdf_nl
     finally:
         _cleanup_run(base, run_id)
-        remove_all_clients(base)
+        remove_all_sensors(base)
 
 
 @pytest.fixture
@@ -278,7 +278,7 @@ def test_guided_coast_down_classifies_what_the_vibration_follows_e2e(
         assert "neutral coast-down" in pdf
     finally:
         _cleanup_run(e2e_env["base_url"], run_id)
-        remove_all_clients(e2e_env["base_url"])
+        remove_all_sensors(e2e_env["base_url"])
 
 
 def test_guided_brake_step_counts_its_stops_and_checks_the_brakes_e2e(
@@ -308,4 +308,4 @@ def test_guided_brake_step_counts_its_stops_and_checks_the_brakes_e2e(
         assert "speed sweep, steady hold, firm stops" in pdf
     finally:
         _cleanup_run(e2e_env["base_url"], run_id)
-        remove_all_clients(e2e_env["base_url"])
+        remove_all_sensors(e2e_env["base_url"])

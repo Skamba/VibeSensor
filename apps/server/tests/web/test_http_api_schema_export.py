@@ -200,7 +200,7 @@ def test_export_schema_documents_key_endpoint_descriptions_and_error_responses(
     schema_dict: dict[str, Any],
 ) -> None:
     health_route = schema_dict["paths"]["/api/health"]["get"]
-    set_client_location = schema_dict["paths"]["/api/clients/{client_id}/location"]["post"]
+    set_sensor_location = schema_dict["paths"]["/api/sensors/{sensor_id}/location"]["post"]
     update_speed_source = schema_dict["paths"]["/api/settings/speed-source"]["put"]
     history_insights = schema_dict["paths"]["/api/history/{run_id}/insights"]["get"]
     update_start = schema_dict["paths"]["/api/update/start"]["post"]
@@ -208,10 +208,10 @@ def test_export_schema_documents_key_endpoint_descriptions_and_error_responses(
     assert health_route["tags"] == ["health"]
     assert "runtime health snapshot" in health_route["description"]
 
-    assert set_client_location["tags"] == ["clients"]
-    assert "persist the updated mapping" in set_client_location["description"]
+    assert set_sensor_location["tags"] == ["sensors"]
+    assert "persist the updated mapping" in set_sensor_location["description"]
     assert (
-        set_client_location["responses"]["409"]["description"]
+        set_sensor_location["responses"]["409"]["description"]
         == "Requested location is already assigned to another sensor."
     )
 

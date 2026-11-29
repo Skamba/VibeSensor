@@ -68,8 +68,8 @@ class SensorFrameScalarValues:
     analysis_window_start_us: int | None
     analysis_window_end_us: int | None
     analysis_window_synced: bool | None
-    client_id: str
-    client_name: str
+    sensor_id: str
+    sensor_name: str
     location: str
     sample_rate_hz: int | None
     speed_kmh: float | None
@@ -288,8 +288,8 @@ _SENSOR_FRAME_SCALAR_FIELDS: tuple[_SensorFrameScalarFieldSpec, ...] = (
     _int_field("analysis_window_start_us"),
     _int_field("analysis_window_end_us"),
     _bool_field("analysis_window_synced"),
-    _text_field("client_id"),
-    _text_field("client_name"),
+    _text_field("sensor_id"),
+    _text_field("sensor_name"),
     _text_field("location"),
     _int_field("sample_rate_hz"),
     _float_field("speed_kmh"),
@@ -588,8 +588,8 @@ def _build_sensor_frame(
         analysis_window_start_us=values.analysis_window_start_us,
         analysis_window_end_us=values.analysis_window_end_us,
         analysis_window_synced=values.analysis_window_synced,
-        client_id=values.client_id,
-        client_name=values.client_name,
+        sensor_id=values.sensor_id,
+        sensor_name=values.sensor_name,
         location=values.location,
         sample_rate_hz=values.sample_rate_hz,
         speed_kmh=values.speed_kmh,

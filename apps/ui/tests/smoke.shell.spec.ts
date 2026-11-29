@@ -9,7 +9,7 @@ test("journey: tabs follow the keyboard and the status pills stay in the header"
   page,
 }) => {
   await bootLiveDashboard(page, {
-    fakeWebSocket: { payload: { clients: [], spectra: { clients: {} } } },
+    fakeWebSocket: { payload: { sensors: [], spectra: { sensors: {} } } },
   });
   const liveTab = page.locator("#tab-dashboard");
   await expect(liveTab).toHaveAttribute("aria-selected", "true");
@@ -125,7 +125,7 @@ test("journey: the first-load hotspot hint stays dismissed after a reload", asyn
   page,
 }) => {
   await bootLiveDashboard(page, {
-    fakeWebSocket: { payload: { clients: [], spectra: { clients: {} } } },
+    fakeWebSocket: { payload: { sensors: [], spectra: { sensors: {} } } },
   });
   const hint = page.locator("#hotspotHint");
   await expect(hint).toContainText("no internet");
@@ -148,7 +148,7 @@ test.describe("on a phone in Dutch", () => {
     page,
   }) => {
     await bootLiveDashboard(page, {
-      fakeWebSocket: { payload: { clients: [], spectra: { clients: {} } } },
+      fakeWebSocket: { payload: { sensors: [], spectra: { sensors: {} } } },
       settingsHandler: async (route) => {
         const path = requestPath(route);
         if (path === "/api/settings/language") {
@@ -200,7 +200,7 @@ test.describe("on a phone in Dutch", () => {
   }) => {
     await page.setViewportSize({ width: 320, height: 700 });
     await bootLiveDashboard(page, {
-      fakeWebSocket: { payload: { clients: [], spectra: { clients: {} } } },
+      fakeWebSocket: { payload: { sensors: [], spectra: { sensors: {} } } },
       settingsHandler: async (route) => {
         if (requestPath(route) === "/api/settings/language") {
           await fulfillJson(route, { language: "nl" });

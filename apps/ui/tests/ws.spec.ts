@@ -136,8 +136,8 @@ describe("createWsClient", () => {
 
       const payload = {
         spectra: {
-          clients: {
-            "client-1": {},
+          sensors: {
+            "sensor-1": {},
           },
         },
       };
@@ -192,7 +192,7 @@ describe("createWsClient", () => {
       staleSocket?.emitOpen();
       staleSocket?.emitMessage({
         spectra: {
-          clients: {
+          sensors: {
             stale: {},
           },
         },
@@ -207,7 +207,7 @@ describe("createWsClient", () => {
       currentSocket?.emitOpen();
       const currentPayload = {
         spectra: {
-          clients: {
+          sensors: {
             current: {},
           },
         },
@@ -218,7 +218,7 @@ describe("createWsClient", () => {
 
       staleSocket?.emitMessage({
         spectra: {
-          clients: {
+          sensors: {
             late: {},
           },
         },
@@ -254,8 +254,8 @@ describe("createWsClient", () => {
       socket?.emitOpen();
       socket?.emitMessage({
         spectra: {
-          clients: {
-            "client-1": {},
+          sensors: {
+            "sensor-1": {},
           },
         },
       });
@@ -267,8 +267,8 @@ describe("createWsClient", () => {
       now += 5;
       socket?.emitMessage({
         spectra: {
-          clients: {
-            "client-1": {},
+          sensors: {
+            "sensor-1": {},
           },
         },
       });
@@ -357,7 +357,7 @@ describe("createWsClient", () => {
       client.connect();
       const quiet = FakeWebSocket.instances[0];
       quiet?.emitOpen();
-      quiet?.emitMessage({ spectra: { clients: { "client-1": {} } } });
+      quiet?.emitMessage({ spectra: { sensors: { "sensor-1": {} } } });
 
       now += 10;
       timeouts.fireNext();
@@ -426,7 +426,7 @@ describe("createWsClient", () => {
       client.connect();
       const first = FakeWebSocket.instances[0];
       first?.emitOpen();
-      first?.emitMessage({ spectra: { clients: { "client-1": {} } } });
+      first?.emitMessage({ spectra: { sensors: { "sensor-1": {} } } });
 
       // Back within a moment of the last message: the socket is kept.
       now += 500;

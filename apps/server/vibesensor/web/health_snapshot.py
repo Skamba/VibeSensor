@@ -8,25 +8,25 @@ from typing import TYPE_CHECKING, Literal
 from vibesensor.common.root_side import inspect_root_side
 from vibesensor.domain.sensor_firmware import firmware_status
 from vibesensor.ingest.diagnostics import (
-    ClientIngestRuntimeSnapshot,
     IngestDiagnosticsCollector,
     RawCaptureRuntimeSnapshot,
+    SensorIngestRuntimeSnapshot,
 )
-from vibesensor.ingest.registry import ClientRecord
+from vibesensor.ingest.registry import SensorRecord
 from vibesensor.live.processing_loop import ProcessingHealth, ProcessingLoopState
 from vibesensor.power.monitor import PowerSnapshot
 from vibesensor.recording.status_reporting import RunRecorderHealthSnapshot
 from vibesensor.web.health_state import RuntimeHealthState
 from vibesensor.web.models.health import (
     HealthDataLossResponse,
-    HealthIngestClientResponse,
+    HealthIngestSensorResponse,
     HealthRecentDataLossResponse,
     HealthResponse,
     HealthSubsystemResponse,
 )
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.recording.recorder import RunRecorder
 
@@ -37,7 +37,7 @@ def build_system_health_snapshot(
     loop_state: ProcessingLoopState,
     health_state: RuntimeHealthState,
     processor: SignalProcessor,
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     run_recorder: RunRecorder,
     ingest_diagnostics: IngestDiagnosticsCollector,
     bundled_firmware_version: str,
@@ -63,8 +63,8 @@ def build_system_health_snapshot(
     failures = loop_state.processing_failure_count
     loss = registry.data_loss_snapshot()
     data_loss: HealthDataLossResponse = {
-        "tracked_clients": loss["tracked_clients"],
-        "affected_clients": loss["affected_clients"],
+        "tracked_sensors": loss["tracked_sensors"],
+        "affected_sensors": loss["affected_sensors"],
         "frames_dropped": loss["frames_dropped"],
         "buffer_overflow_drops": int(processor.buffer_overflow_drops()),
         "queue_overflow_drops": loss["queue_overflow_drops"],
@@ -74,7 +74,7 @@ def build_system_health_snapshot(
     recent = registry.recent_data_loss_snapshot()
     recent_data_loss: HealthRecentDataLossResponse = {
         "window_s": recent["window_s"],
-        "frame_loss_clients": recent["frame_loss_clients"],
+        "frame_loss_sensors": recent["frame_loss_sensors"],
         "frames_dropped": recent["frames_dropped"],
         "expected_frames_dropped": recent["expected_frames_dropped"],
         "buffer_overflow_drops": int(processor.recent_buffer_overflow_drops()),
@@ -126,15 +126,15 @@ def build_system_health_snapshot(
         degradation_reasons.append("last_analysis_failed")
     timing_states = {
         record.timing_guard.state
-        for client_id in registry.active_client_ids()
-        if (record := registry.get(client_id)) is not None
+        for sensor_id in registry.active_sensor_ids()
+        if (record := registry.get(sensor_id)) is not None
     }
     # A sensor whose stamps fall behind real time, or that delivers samples at
     # another rate than it declares, records data analysis cannot use.
     for timing_state in ("timestamp_lag", "rate_mismatch"):
         if timing_state in timing_states:
             degradation_reasons.append(f"sensor_{timing_state}")
-    runtime_clients = ingest_diagnostics.client_snapshots()
+    runtime_sensors = ingest_diagnostics.sensor_snapshots()
     udp_snapshot = ingest_diagnostics.udp_snapshot()
     raw_capture_snapshot = ingest_diagnostics.raw_capture_snapshot()
     if raw_capture_snapshot.dropped_chunks > 0:
@@ -160,8 +160,8 @@ def build_system_health_snapshot(
     status: Literal["ok", "warn", "degraded"] = "ok"
     if degradation_reasons:
         status = "degraded" if has_error else "warn"
-    ingest_clients = _ingest_clients(registry, runtime_clients, bundled_firmware_version)
-    if any(row["firmware_status"] == "outdated" for row in ingest_clients):
+    ingest_sensors = _ingest_sensors(registry, runtime_sensors, bundled_firmware_version)
+    if any(row["firmware_status"] == "outdated" for row in ingest_sensors):
         subsystems["firmware"] = _subsystem(degraded=["sensor_firmware_outdated"])
     subsystems["power"] = _subsystem(
         degraded=[
@@ -218,7 +218,7 @@ def build_system_health_snapshot(
                 "last_publish_duration_ms": ws_publish_snapshot.last_publish_duration_ms,
                 "max_publish_duration_ms": ws_publish_snapshot.max_publish_duration_ms,
             },
-            "clients": ingest_clients,
+            "sensors": ingest_sensors,
         },
         "root_side": {
             "state": root_side.state,
@@ -240,7 +240,7 @@ def _recent_data_loss_reasons(recent_data_loss: HealthRecentDataLossResponse) ->
     The cumulative totals in ``data_loss`` never reset, so warning on them kept
     health at "warn" forever after a single dropped frame.
     """
-    reasons = ["frames_dropped"] if recent_data_loss["frame_loss_clients"] > 0 else []
+    reasons = ["frames_dropped"] if recent_data_loss["frame_loss_sensors"] > 0 else []
     reasons += [
         key
         for key in (
@@ -343,44 +343,44 @@ def _build_subsystem_health(
     }
 
 
-def _ingest_clients(
-    registry: ClientRegistry,
-    runtime_clients: Mapping[str, ClientIngestRuntimeSnapshot],
+def _ingest_sensors(
+    registry: SensorRegistry,
+    runtime_sensors: Mapping[str, SensorIngestRuntimeSnapshot],
     bundled_firmware_version: str,
-) -> list[HealthIngestClientResponse]:
+) -> list[HealthIngestSensorResponse]:
     """One row per active sensor and per sensor only the ingest path has seen, by id."""
     records = {
-        client_id: record
-        for client_id in registry.active_client_ids()
-        if (record := registry.get(client_id)) is not None
+        sensor_id: record
+        for sensor_id in registry.active_sensor_ids()
+        if (record := registry.get(sensor_id)) is not None
     }
     rows = [
-        _ingest_client_row(
-            client_id,
-            records.get(client_id),
-            runtime_clients.get(client_id),
+        _ingest_sensor_row(
+            sensor_id,
+            records.get(sensor_id),
+            runtime_sensors.get(sensor_id),
             bundled_firmware_version,
         )
-        for client_id in [*records, *(cid for cid in runtime_clients if cid not in records)]
+        for sensor_id in [*records, *(cid for cid in runtime_sensors if cid not in records)]
     ]
-    rows.sort(key=lambda row: row["client_id"])
+    rows.sort(key=lambda row: row["sensor_id"])
     return rows
 
 
-def _ingest_client_row(
-    client_id: str,
-    record: ClientRecord | None,
-    runtime: ClientIngestRuntimeSnapshot | None,
+def _ingest_sensor_row(
+    sensor_id: str,
+    record: SensorRecord | None,
+    runtime: SensorIngestRuntimeSnapshot | None,
     bundled_firmware_version: str,
-) -> HealthIngestClientResponse:
+) -> HealthIngestSensorResponse:
     """A sensor's ingest health; a fresh record's zeros and unknowns for what is not known."""
     if record is None:
-        record = ClientRecord(client_id=client_id, name="")
+        record = SensorRecord(sensor_id=sensor_id, name="")
     if runtime is None:
-        runtime = ClientIngestRuntimeSnapshot()
+        runtime = SensorIngestRuntimeSnapshot()
     timing = record.timing_guard
     return {
-        "client_id": client_id,
+        "sensor_id": sensor_id,
         "firmware_version": record.firmware_version,
         "firmware_status": firmware_status(record.firmware_version, bundled_firmware_version),
         "advertised_sample_rate_hz": record.sample_rate_hz,

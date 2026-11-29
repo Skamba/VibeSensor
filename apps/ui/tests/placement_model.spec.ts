@@ -9,12 +9,12 @@ import {
   shortSensorId,
   spotLabel,
 } from "../src/pages/sensors/placement_model";
-import type { AdaptedClient } from "../src/transport/live_models";
+import type { AdaptedSensor } from "../src/transport/live_models";
 
 function sensor(
   id: string,
-  fields: Partial<AdaptedClient> = {},
-): AdaptedClient {
+  fields: Partial<AdaptedSensor> = {},
+): AdaptedSensor {
   return {
     id,
     name: id,
@@ -33,7 +33,7 @@ function sensor(
   };
 }
 
-const codeOf = (client: AdaptedClient) => client.location_code ?? "";
+const codeOf = (sensor: AdaptedSensor) => sensor.location_code ?? "";
 
 test("the diagram has one spot per server location and no two share a cell", () => {
   expect(SPOTS.map((spot) => spot.code).sort()).toEqual(
@@ -61,12 +61,12 @@ test("narrow spots get a short label, the rest the location's own label", () => 
 });
 
 test("unplaced sensors are listed; the next connected one is selected by default", () => {
-  const clients = [
+  const sensors = [
     sensor("025a00000001", { location_code: "trunk" }),
     sensor("025a00000002", { connected: false }),
     sensor("025a00000003", { name: "front-left" }),
   ];
-  const model = placementModel(clients, codeOf, undefined);
+  const model = placementModel(sensors, codeOf, undefined);
   expect(model.unplaced.map((entry) => entry.id)).toEqual([
     "025a00000002",
     "025a00000003",
@@ -75,34 +75,34 @@ test("unplaced sensors are listed; the next connected one is selected by default
   expect(model.selected?.id).toBe("025a00000003");
   // Offline sensors are still selected once nothing else is left to place.
   expect(
-    placementModel(clients.slice(0, 2), codeOf, undefined).selected?.id,
+    placementModel(sensors.slice(0, 2), codeOf, undefined).selected?.id,
   ).toBe("025a00000002");
 });
 
 test("a picked sensor stays selected, null clears, a gone one falls back", () => {
-  const clients = [
+  const sensors = [
     sensor("025a00000001", { location_code: "trunk" }),
     sensor("025a00000002"),
   ];
-  expect(placementModel(clients, codeOf, "025a00000001").selected?.code).toBe(
+  expect(placementModel(sensors, codeOf, "025a00000001").selected?.code).toBe(
     "trunk",
   );
-  expect(placementModel(clients, codeOf, null).selected).toBeNull();
-  expect(placementModel(clients, codeOf, "025a000000ff").selected?.id).toBe(
+  expect(placementModel(sensors, codeOf, null).selected).toBeNull();
+  expect(placementModel(sensors, codeOf, "025a000000ff").selected?.id).toBe(
     "025a00000002",
   );
   // Everything placed: nothing to select by default.
-  expect(placementModel(clients.slice(0, 1), codeOf, undefined).selected).toBe(
+  expect(placementModel(sensors.slice(0, 1), codeOf, undefined).selected).toBe(
     null,
   );
 });
 
 test("a second sensor claiming a taken location stays visible as unplaced", () => {
-  const clients = [
+  const sensors = [
     sensor("025a00000001", { location_code: "trunk" }),
     sensor("025a00000002", { location_code: "trunk" }),
   ];
-  const model = placementModel(clients, codeOf, undefined);
+  const model = placementModel(sensors, codeOf, undefined);
   expect(model.byCode.get("trunk")?.id).toBe("025a00000001");
   expect(model.unplaced.map((entry) => entry.id)).toEqual(["025a00000002"]);
 });
@@ -121,22 +121,22 @@ test("a sensor is told apart by its MAC's last two bytes", () => {
 });
 
 test("a tap places the selected sensor, but a default pick never displaces one", () => {
-  const clients = [
+  const sensors = [
     sensor("025a00000001", { location_code: "trunk" }),
     sensor("025a00000002"),
   ];
-  const auto = placementModel(clients, codeOf, undefined);
+  const auto = placementModel(sensors, codeOf, undefined);
   const trunk = auto.byCode.get("trunk");
   // The next sensor to place goes to a free spot; a placed one gets selected.
   expect(placesOnTap(auto, undefined)).toBe(true);
   expect(placesOnTap(auto, trunk)).toBe(false);
   // A sensor the owner picked takes the spot over.
-  const picked = placementModel(clients, codeOf, "025a00000002");
+  const picked = placementModel(sensors, codeOf, "025a00000002");
   expect(placesOnTap(picked, trunk)).toBe(true);
   // Its own spot, or nothing selected, never places.
-  const own = placementModel(clients, codeOf, "025a00000001");
+  const own = placementModel(sensors, codeOf, "025a00000001");
   expect(placesOnTap(own, own.byCode.get("trunk"))).toBe(false);
-  expect(placesOnTap(placementModel(clients, codeOf, null), undefined)).toBe(
+  expect(placesOnTap(placementModel(sensors, codeOf, null), undefined)).toBe(
     false,
   );
 });

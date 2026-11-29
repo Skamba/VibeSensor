@@ -71,6 +71,10 @@ are stored as typed columns; peak arrays use compact JSON in a TEXT column and
 are rehydrated back into typed `SensorFrame.top_peaks` data on read (the post-run
 analysis reads them as `SamplePeaks` columns instead).
 
+The `client_id` and `client_name` columns are the stored names of `SensorFrame.sensor_id`
+and `sensor_name`: the schema has no migrations, so `history/sample_store.py` maps the
+names when it reads and writes a row. The same goes for the `client_names` table below.
+
 | Column | Type | Description |
 |--------|------|-------------|
 | `id` | INTEGER PK | Auto-increment row ID |

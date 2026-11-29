@@ -36,7 +36,7 @@ def _make_processor(**kwargs) -> SignalProcessor:
 
 def _fill_sensor(
     proc: SignalProcessor,
-    client_id: str,
+    sensor_id: str,
     *,
     n_samples: int = 500,
     sample_rate_hz: int = 200,
@@ -51,15 +51,15 @@ def _fill_sensor(
     if mono_time is not None:
         with patch("vibesensor.live.processor.time") as mock_time:
             mock_time.monotonic.return_value = mono_time
-            proc.ingest(client_id, samples, sample_rate_hz=sample_rate_hz, t0_us=t0_us)
+            proc.ingest(sensor_id, samples, sample_rate_hz=sample_rate_hz, t0_us=t0_us)
     else:
-        proc.ingest(client_id, samples, sample_rate_hz=sample_rate_hz, t0_us=t0_us)
+        proc.ingest(sensor_id, samples, sample_rate_hz=sample_rate_hz, t0_us=t0_us)
 
 
-def _time_range(proc: SignalProcessor, client_id: str) -> AnalysisTimeRange | None:
+def _time_range(proc: SignalProcessor, sensor_id: str) -> AnalysisTimeRange | None:
     """Compute metrics and return the analysis window they cover."""
-    proc.compute_metrics(client_id)
-    return proc.latest_analysis_time_range(client_id)
+    proc.compute_metrics(sensor_id)
+    return proc.latest_analysis_time_range(sensor_id)
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +103,7 @@ class TestSensorRestart:
         """A sensor that restarts mid-session resets its first_ingest timestamp."""
         proc = _make_processor(sample_rate_hz=200, waveform_seconds=2)
         _fill_sensor(proc, "s1", n_samples=400, mono_time=100.0)
-        proc.flush_client_buffer("s1")
+        proc.flush_sensor_buffer("s1")
         _fill_sensor(proc, "s1", n_samples=400, mono_time=200.0)
         time_range = _time_range(proc, "s1")
         assert time_range is not None
@@ -145,7 +145,7 @@ class TestSyncedClockTimeRange:
     def test_t0_us_reset_on_flush(self) -> None:
         proc = _make_processor()
         _fill_sensor(proc, "s1", n_samples=100, mono_time=42.0, t0_us=99_000_000)
-        proc.flush_client_buffer("s1")
+        proc.flush_sensor_buffer("s1")
         assert _time_range(proc, "s1") is None
         _fill_sensor(proc, "s1", n_samples=100, mono_time=43.0)
         time_range = _time_range(proc, "s1")

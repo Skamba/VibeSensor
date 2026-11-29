@@ -1,7 +1,7 @@
 """UDP data receiver — ingests binary sensor payloads from ESP32 nodes.
 
 ``UDPDataRxProtocol`` is an asyncio ``DatagramProtocol`` that decodes
-incoming ``DataMessage`` frames, deduplicates them via the client registry,
+incoming ``DataMessage`` frames, deduplicates them via the sensor registry,
 runs the processing pipeline, and hands results to the metrics logger.
 """
 
@@ -15,12 +15,12 @@ from typing import TYPE_CHECKING, cast
 
 from vibesensor.common.exceptions import ProtocolError
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.ingest.protocol_messages import DataMessage, extract_client_id_hex
+from vibesensor.ingest.protocol_messages import DataMessage, extract_sensor_id_hex
 from vibesensor.ingest.protocol_packing import pack_data_ack
 from vibesensor.ingest.protocol_parsing import parse_data
 from vibesensor.ingest.protocol_validator import ProtocolVersionMismatch
 from vibesensor.ingest.protocol_wire import MSG_DATA
-from vibesensor.ingest.registry import ClientRegistry, DataUpdateResult
+from vibesensor.ingest.registry import DataUpdateResult, SensorRegistry
 
 if TYPE_CHECKING:
     from vibesensor.live.processor import SignalProcessor
@@ -37,12 +37,12 @@ class DatagramDispatchError(RuntimeError):
     def __init__(
         self,
         *,
-        client_id: str,
+        sensor_id: str,
         addr: tuple[str, int],
         detail: str,
     ) -> None:
         super().__init__(detail)
-        self.client_id = client_id
+        self.sensor_id = sensor_id
         self.addr = addr
 
 
@@ -53,7 +53,7 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
 
     def __init__(
         self,
-        registry: ClientRegistry,
+        registry: SensorRegistry,
         processor: SignalProcessor,
         raw_capture_sink: RunRawCaptureWriter | None = None,
         ingest_diagnostics: IngestDiagnosticsCollector | None = None,
@@ -91,8 +91,8 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
             if self._ingest_diagnostics is not None:
                 self._ingest_diagnostics.note_udp_enqueued(self._queue.qsize())
         except asyncio.QueueFull:
-            client_id = extract_client_id_hex(data)
-            self.registry.note_server_queue_drop(client_id)
+            sensor_id = extract_sensor_id_hex(data)
+            self.registry.note_server_queue_drop(sensor_id)
             if self._ingest_diagnostics is not None:
                 self._ingest_diagnostics.note_udp_drop(self._queue.qsize())
             now = time.monotonic()
@@ -102,17 +102,17 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
                 self._last_queue_drop_log_ts = now
                 if suppressed > 0:
                     LOGGER.warning(
-                        "UDP ingest queue full; dropping packet from %s (client=%s); "
+                        "UDP ingest queue full; dropping packet from %s (sensor=%s); "
                         "suppressed %d additional drop warnings",
                         addr,
-                        client_id,
+                        sensor_id,
                         suppressed,
                     )
                 else:
                     LOGGER.warning(
-                        "UDP ingest queue full; dropping packet from %s (client=%s)",
+                        "UDP ingest queue full; dropping packet from %s (sensor=%s)",
                         addr,
-                        client_id,
+                        sensor_id,
                     )
             else:
                 self._suppressed_queue_drop_warnings += 1
@@ -128,9 +128,9 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
                 self._process_datagram(data, addr, received_mono_s=received_mono_s)
             except DatagramDispatchError as exc:
                 LOGGER.warning(
-                    "Error processing datagram from %s (client=%s): %s",
+                    "Error processing datagram from %s (sensor=%s): %s",
                     exc.addr,
-                    exc.client_id,
+                    exc.sensor_id,
                     exc,
                     exc_info=True,
                 )
@@ -153,14 +153,14 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
         try:
             return parse_data(data)
         except ProtocolVersionMismatch as exc:
-            client_id = extract_client_id_hex(data)
-            LOGGER.warning("DATA version mismatch from %s (client=%s): %s", addr, client_id, exc)
-            self.registry.note_parse_error(client_id)
+            sensor_id = extract_sensor_id_hex(data)
+            LOGGER.warning("DATA version mismatch from %s (sensor=%s): %s", addr, sensor_id, exc)
+            self.registry.note_parse_error(sensor_id)
             return None
         except ProtocolError as exc:
-            client_id = extract_client_id_hex(data)
-            LOGGER.debug("DATA parse error from %s (client=%s): %s", addr, client_id, exc)
-            self.registry.note_parse_error(client_id)
+            sensor_id = extract_sensor_id_hex(data)
+            LOGGER.debug("DATA parse error from %s (sensor=%s): %s", addr, sensor_id, exc)
+            self.registry.note_parse_error(sensor_id)
             return None
 
     def _dispatch_data_message(
@@ -170,7 +170,7 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
         *,
         received_mono_s: float | None = None,
     ) -> DataUpdateResult:
-        client_id = msg.client_id.hex()
+        sensor_id = msg.sensor_id.hex()
         registry = self.registry
         processor = self.processor
         dispatch_started_mono_s = time.monotonic()
@@ -182,19 +182,19 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
         now_ts = time.time()
         result = registry.update_from_data(msg, addr, now_ts)
         if result.sync_due and self._sync_clock_now is not None:
-            self._sync_clock_now(client_id)
+            self._sync_clock_now(sensor_id)
         if not result.is_duplicate:
             if result.reset_detected:
                 LOGGER.warning(
                     "Sensor reset detected for %s — flushing FFT buffer",
-                    client_id,
+                    sensor_id,
                 )
-                processor.flush_client_buffer(client_id)
-            record = registry.get(client_id)
+                processor.flush_sensor_buffer(sensor_id)
+            record = registry.get(sensor_id)
             sample_rate_hz = record.sample_rate_hz if record is not None else None
             if not result.is_late:
                 processor.ingest(
-                    client_id,
+                    sensor_id,
                     msg.samples,
                     sample_rate_hz=sample_rate_hz,
                     # Before clock sync, t0 is the sensor's own uptime, not server time.
@@ -202,10 +202,10 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
                 )
             if self._raw_capture_sink is not None:
                 if result.is_late:
-                    self._raw_capture_sink.note_late_packet_loss(client_id=client_id)
+                    self._raw_capture_sink.note_late_packet_loss(sensor_id=sensor_id)
                 if result.clock_synced:
                     self._raw_capture_sink.capture_raw_samples(
-                        client_id=client_id,
+                        sensor_id=sensor_id,
                         sample_rate_hz=sample_rate_hz,
                         t0_us=msg.t0_us,
                         samples=msg.samples,
@@ -213,14 +213,14 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
                 else:
                     # Raw capture is aligned on the server clock, so a sensor's
                     # chunks start at its first frame stamped after clock sync.
-                    self._raw_capture_sink.note_presync_chunk(client_id=client_id)
+                    self._raw_capture_sink.note_presync_chunk(sensor_id=sensor_id)
         if result.is_late and self._ingest_diagnostics is not None:
-            self._ingest_diagnostics.note_late_packet(client_id=client_id)
-        self._send_data_ack(msg, addr, client_id=client_id)
+            self._ingest_diagnostics.note_late_packet(sensor_id=sensor_id)
+        self._send_data_ack(msg, addr, sensor_id=sensor_id)
         if self._ingest_diagnostics is not None:
             ack_completed_mono_s = time.monotonic()
             self._ingest_diagnostics.note_udp_processed(
-                client_id=client_id,
+                sensor_id=sensor_id,
                 sample_count=len(msg.samples),
                 queue_age_s=queue_age_s,
                 ack_latency_s=max(
@@ -237,17 +237,17 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
         msg: DataMessage,
         addr: tuple[str, int],
         *,
-        client_id: str,
+        sensor_id: str,
     ) -> None:
         transport = self.transport
         if transport is None:
             return
-        ack_payload = pack_data_ack(msg.client_id, msg.seq)
+        ack_payload = pack_data_ack(msg.sensor_id, msg.seq)
         try:
             transport.sendto(ack_payload, addr)
         except OSError as exc:
             raise DatagramDispatchError(
-                client_id=client_id,
+                sensor_id=sensor_id,
                 addr=addr,
                 detail="failed to send DATA_ACK",
             ) from exc
@@ -256,7 +256,7 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
 async def start_udp_data_receiver(
     host: str,
     port: int,
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     processor: SignalProcessor,
     raw_capture_sink: RunRawCaptureWriter | None = None,
     ingest_diagnostics: IngestDiagnosticsCollector | None = None,

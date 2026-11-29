@@ -76,7 +76,7 @@ def parse_hello(data: bytes) -> HelloMessage:
     (
         _msg_type,
         _version,
-        client_id,
+        sensor_id,
         control_port,
         sample_rate_hz,
         frame_samples,
@@ -127,7 +127,7 @@ def parse_hello(data: bytes) -> HelloMessage:
     capabilities = data[offset]
 
     return HelloMessage(
-        client_id=client_id,
+        sensor_id=sensor_id,
         control_port=control_port,
         sample_rate_hz=sample_rate_hz,
         frame_samples=frame_samples,
@@ -147,7 +147,7 @@ def parse_data(data: bytes) -> DataMessage:
         header_fields=header,
         expected_msg_type=MSG_DATA,
     )
-    _msg_type, _version, client_id, seq, t0_us, sample_count = header
+    _msg_type, _version, sensor_id, seq, t0_us, sample_count = header
     validate_data_frame(
         sample_count=sample_count,
         data_length=len(data),
@@ -163,7 +163,7 @@ def parse_data(data: bytes) -> DataMessage:
     ).reshape(sample_count, ACCEL_AXES)
     samples.setflags(write=False)
     return DataMessage(
-        client_id=client_id,
+        sensor_id=sensor_id,
         seq=seq,
         t0_us=t0_us,
         sample_count=sample_count,
@@ -180,11 +180,11 @@ def parse_cmd(data: bytes) -> CmdMessage:
         header_fields=header,
         expected_msg_type=MSG_CMD,
     )
-    _msg_type, _version, client_id, cmd_id, cmd_seq = header
+    _msg_type, _version, sensor_id, cmd_id, cmd_seq = header
     if cmd_id not in (CMD_IDENTIFY, CMD_SYNC_CLOCK):
         raise _ProtocolError(f"CMD has unsupported cmd_id={cmd_id}")
     params = data[CMD_HEADER_BYTES:]
-    return CmdMessage(client_id=client_id, cmd_id=cmd_id, cmd_seq=cmd_seq, params=params)
+    return CmdMessage(sensor_id=sensor_id, cmd_id=cmd_id, cmd_seq=cmd_seq, params=params)
 
 
 def parse_hello_ack(data: bytes) -> HelloAckMessage:
@@ -198,8 +198,8 @@ def parse_hello_ack(data: bytes) -> HelloAckMessage:
         header_fields=header,
         expected_msg_type=MSG_HELLO_ACK,
     )
-    _msg_type, _version, client_id = header
-    return HelloAckMessage(client_id=client_id)
+    _msg_type, _version, sensor_id = header
+    return HelloAckMessage(sensor_id=sensor_id)
 
 
 def parse_ack(data: bytes) -> AckMessage:
@@ -216,14 +216,14 @@ def parse_ack(data: bytes) -> AckMessage:
         header_fields=header,
         expected_msg_type=MSG_ACK,
     )
-    _msg_type, _version, client_id, cmd_seq, status = header
+    _msg_type, _version, sensor_id, cmd_seq, status = header
     if len(data) == ACK_SYNC_CLOCK_BYTES:
         device_receive_us, device_send_us = struct.unpack_from("<QQ", data, ACK_BYTES)
         return AckMessage(
-            client_id=client_id,
+            sensor_id=sensor_id,
             cmd_seq=cmd_seq,
             status=status,
             device_receive_us=device_receive_us,
             device_send_us=device_send_us,
         )
-    return AckMessage(client_id=client_id, cmd_seq=cmd_seq, status=status)
+    return AckMessage(sensor_id=sensor_id, cmd_seq=cmd_seq, status=status)

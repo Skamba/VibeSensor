@@ -66,7 +66,7 @@ class Profile:
     # names the order (``wheel_1x``, ``wheel_2x``, ``shaft_1x``, ``engine_1x``,
     # ``engine_2x``; a wheel order may name its wheel, ``wheel_1x@front-left``)
     # and the tone turns at the speed the car's wheel kinematics give it
-    # (``SimClient.order_tone_hz``).
+    # (``SimSensor.order_tone_hz``).
     order_tones: tuple[tuple[str, float, tuple[float, float, float]], ...] = ()
     # Speed at which the order tones' amplitudes are ``amps_xyz``; ``None``
     # means the profile has only absolute tones (e.g. engine_idle, rough_road).

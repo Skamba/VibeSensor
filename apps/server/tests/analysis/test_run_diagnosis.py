@@ -174,7 +174,7 @@ def test_an_order_rows_db_is_over_its_locations_floor_as_every_other_db() -> Non
             make_sample(
                 t_s=float(index),
                 speed_kmh=80.0,
-                client_name="front-left",
+                sensor_name="front-left",
                 strength_floor_amp_g=floor_g,
             )
         )
@@ -384,12 +384,12 @@ def test_the_coast_down_is_judged_where_the_order_is_heard() -> None:
     samples = []
     engine = make_engine_order_samples(sensors=SENSORS, n_samples=40, engine_amp=0.08)
     for engine_sample in engine:
-        if engine_sample["client_name"] == SENSORS[0]:
+        if engine_sample["sensor_name"] == SENSORS[0]:
             samples.append(
                 make_sample(
                     t_s=engine_sample["t_s"],
                     speed_kmh=80.0,
-                    client_name="trunk",
+                    sensor_name="trunk",
                     top_peaks=[{"hz": engine_hz(80.0), "amp": 0.004}, {"hz": 200.0, "amp": 0.004}],
                     strength_floor_amp_g=0.004,
                     engine_rpm=engine_hz(80.0) * 60.0,
@@ -414,7 +414,7 @@ def test_an_unexplained_vibration_is_named_where_it_stood_out_not_by_the_stronge
         make_sample(
             t_s=float(t),
             speed_kmh=80.0,
-            client_name=name,
+            sensor_name=name,
             location=location,
             top_peaks=[{"hz": hz, "amp": amp, "local_floor_amp_g": floor}],
             strength_peak_amp_g=amp,

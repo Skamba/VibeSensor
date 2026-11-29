@@ -49,7 +49,7 @@ def test_export_history_consistency_e2e(e2e_env: dict[str, str]) -> None:
         assert int(detail.get("sample_count", -1)) == len(rows)
 
         assert rows, "export contains no rows"
-        expected_columns = {"timestamp_utc", "t_s", "client_id", "speed_kmh"}
+        expected_columns = {"timestamp_utc", "t_s", "sensor_id", "speed_kmh"}
         assert expected_columns.issubset(set(rows[0].keys())), (
             f"missing columns: {expected_columns - set(rows[0].keys())}"
         )

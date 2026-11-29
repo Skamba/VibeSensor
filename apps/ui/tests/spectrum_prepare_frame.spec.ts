@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { installWindowGlobal } from "./async_test_helpers";
 import {
-  installClientSpectra,
-  makeClient,
+  installSensorSpectra,
+  makeSensor,
   makeSpectrum,
   withSpectrumRendererHarness,
 } from "./spectrum_canvas_renderer_test_support";
@@ -16,13 +16,13 @@ describe("createSpectrumRenderer frame preparation", () => {
     await withSpectrumRendererHarness(
       {
         seedState(state) {
-          installClientSpectra(state, [
+          installSensorSpectra(state, [
             {
-              client: makeClient("sensor-a", "Front Right Wheel"),
+              sensor: makeSensor("sensor-a", "Front Right Wheel"),
               spectrum: makeSpectrum(),
             },
             {
-              client: makeClient("sensor-b", "Rear Left Wheel"),
+              sensor: makeSensor("sensor-b", "Rear Left Wheel"),
               spectrum: makeSpectrum({
                 combined: [0.8, 0.4],
                 freq: [10, 20],

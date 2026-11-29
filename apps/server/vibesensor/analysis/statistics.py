@@ -51,14 +51,16 @@ def count_saturated_samples(samples: SampleColumns, sensor_model: object) -> int
 
 
 def compute_frame_integrity_counts(samples: SampleColumns) -> tuple[int, int]:
-    """Compute ``(total_dropped, total_overflow)`` across all client sensors."""
-    client_of, clients = samples.clients()
+    """Compute ``(total_dropped, total_overflow)`` across all sensors."""
+    sensor_id_of, sensor_ids = samples.sensor_ids()
     dropped = samples.frames_dropped_total
     overflow = samples.queue_overflow_drops
     total_dropped = 0
     total_overflow = 0
-    for client_id, rows in zip(clients, rows_of_groups(client_of, len(clients)), strict=True):
-        if client_id:
+    for sensor_id, rows in zip(
+        sensor_ids, rows_of_groups(sensor_id_of, len(sensor_ids)), strict=True
+    ):
+        if sensor_id:
             total_dropped += counter_delta(dropped[rows].tolist())
             total_overflow += counter_delta(overflow[rows].tolist())
     return total_dropped, total_overflow

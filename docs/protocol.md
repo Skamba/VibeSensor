@@ -21,7 +21,7 @@ This document is generated from code.
 - UDP data ingest port: `9000`. Sensors send DATA to it; the server
   answers each frame with DATA_ACK to the address the frame came from.
 - UDP control/identify port: `9001`. Sensors send HELLO and ACK to it.
-- Sensor control port: `9010` plus the last `client_id`
+- Sensor control port: `9010` plus the last `sensor_id`
   byte modulo 100, announced in HELLO. The server sends HELLO_ACK and CMD to it.
 
 ## Wire protocol version, message types and commands
@@ -57,7 +57,7 @@ offset such as `21 + name_len` follows a variable-length field.
 |---|---|---|---|---|
 | 0 | 1 | u8 | `msg_type` | Message type id (table above). |
 | 1 | 1 | u8 | `version` | Wire protocol version. |
-| 2 | 6 | bytes[6] | `client_id` | The sensor's id: its 6-byte MAC address. |
+| 2 | 6 | bytes[6] | `sensor_id` | The sensor's id: its 6-byte MAC address. |
 | 8 | 2 | u16 | `control_port` | UDP port the sensor listens on for CMD and HELLO_ACK. |
 | 10 | 2 | u16 | `sample_rate_hz` | Sample rate of the DATA frames. |
 | 12 | 2 | u16 | `frame_samples` | Samples in a full DATA frame. |
@@ -74,7 +74,7 @@ offset such as `21 + name_len` follows a variable-length field.
 |---|---|---|---|---|
 | 0 | 1 | u8 | `msg_type` | Message type id (table above). |
 | 1 | 1 | u8 | `version` | Wire protocol version. |
-| 2 | 6 | bytes[6] | `client_id` | The sensor's id: its 6-byte MAC address. |
+| 2 | 6 | bytes[6] | `sensor_id` | The sensor's id: its 6-byte MAC address. |
 | 8 | 4 | u32 | `seq` | Frame sequence number; a gap means lost frames. |
 | 12 | 8 | u64 | `t0_us` | Time of the frame's first sample in microseconds: the sensor clock plus the offset of the last CMD_SYNC_CLOCK. |
 | 20 | 2 | u16 | `sample_count` | Number of samples that follow. |
@@ -91,7 +91,7 @@ including `cmd_seq`.
 |---|---|---|---|---|
 | 0 | 1 | u8 | `msg_type` | Message type id (table above). |
 | 1 | 1 | u8 | `version` | Wire protocol version. |
-| 2 | 6 | bytes[6] | `client_id` | The sensor's id: its 6-byte MAC address. |
+| 2 | 6 | bytes[6] | `sensor_id` | The sensor's id: its 6-byte MAC address. |
 | 8 | 1 | u8 | `cmd_id` | Command id (table above). |
 | 9 | 4 | u32 | `cmd_seq` | Command sequence number; the ACK repeats it. |
 | 13 | 2 | u16 | `duration_ms` | How long to blink the LED. |
@@ -102,7 +102,7 @@ including `cmd_seq`.
 |---|---|---|---|---|
 | 0 | 1 | u8 | `msg_type` | Message type id (table above). |
 | 1 | 1 | u8 | `version` | Wire protocol version. |
-| 2 | 6 | bytes[6] | `client_id` | The sensor's id: its 6-byte MAC address. |
+| 2 | 6 | bytes[6] | `sensor_id` | The sensor's id: its 6-byte MAC address. |
 | 8 | 1 | u8 | `cmd_id` | Command id (table above). |
 | 9 | 4 | u32 | `cmd_seq` | Command sequence number; the ACK repeats it. |
 | 13 | 8 | u64 | `server_time_us` | Server monotonic time when the command was sent. |
@@ -115,7 +115,7 @@ including `cmd_seq`.
 |---|---|---|---|---|
 | 0 | 1 | u8 | `msg_type` | Message type id (table above). |
 | 1 | 1 | u8 | `version` | Wire protocol version. |
-| 2 | 6 | bytes[6] | `client_id` | The sensor's id: its 6-byte MAC address. |
+| 2 | 6 | bytes[6] | `sensor_id` | The sensor's id: its 6-byte MAC address. |
 | 8 | 4 | u32 | `cmd_seq` | Command sequence number; the ACK repeats it. |
 | 12 | 1 | u8 | `status` | `0` done, `2` unknown command. |
 
@@ -125,7 +125,7 @@ including `cmd_seq`.
 |---|---|---|---|---|
 | 0 | 1 | u8 | `msg_type` | Message type id (table above). |
 | 1 | 1 | u8 | `version` | Wire protocol version. |
-| 2 | 6 | bytes[6] | `client_id` | The sensor's id: its 6-byte MAC address. |
+| 2 | 6 | bytes[6] | `sensor_id` | The sensor's id: its 6-byte MAC address. |
 | 8 | 4 | u32 | `cmd_seq` | Command sequence number; the ACK repeats it. |
 | 12 | 1 | u8 | `status` | `0` done, `2` unknown command. |
 | 13 | 8 | u64 | `device_receive_us` | Sensor clock when the command arrived. |
@@ -137,7 +137,7 @@ including `cmd_seq`.
 |---|---|---|---|---|
 | 0 | 1 | u8 | `msg_type` | Message type id (table above). |
 | 1 | 1 | u8 | `version` | Wire protocol version. |
-| 2 | 6 | bytes[6] | `client_id` | The sensor's id: its 6-byte MAC address. |
+| 2 | 6 | bytes[6] | `sensor_id` | The sensor's id: its 6-byte MAC address. |
 | 8 | 4 | u32 | `last_seq_received` | `seq` of the DATA frame being acknowledged. |
 
 ### HELLO_ACK (8 bytes)
@@ -146,7 +146,7 @@ including `cmd_seq`.
 |---|---|---|---|---|
 | 0 | 1 | u8 | `msg_type` | Message type id (table above). |
 | 1 | 1 | u8 | `version` | Wire protocol version. |
-| 2 | 6 | bytes[6] | `client_id` | The sensor's id: its 6-byte MAC address. |
+| 2 | 6 | bytes[6] | `sensor_id` | The sensor's id: its 6-byte MAC address. |
 
 ## Hello handshake
 
@@ -155,7 +155,7 @@ including `cmd_seq`.
 - Firmware waits for `HELLO_ACK` before sending DATA frames, so the control path
   is validated before streaming starts.
 - Firmware binds its control port at `9010` (`VS_FIRMWARE_CONTROL_PORT_BASE`) plus
-  the last client-id (MAC) byte modulo 100, and announces it in HELLO. A sensor
+  the last sensor-id (MAC) byte modulo 100, and announces it in HELLO. A sensor
   keeps streaming across a server restart and says HELLO only every 2 s, so the
   server predicts that port for DATA that arrives before the first HELLO (to
   start clock sync at once); the announced port replaces the prediction.
@@ -167,4 +167,4 @@ including `cmd_seq`.
   (`2026.10.4.36+<commit>`), `0.0.0-dev+<commit>` or `esp32-atom-0.1`.
 - The server compares it with the `firmware_version` of the bundled build it
   flashes (`flash.json`) and reports `firmware_status` (`current` / `outdated` /
-  `unknown`) per client in `/api/clients`, the live feed and `/api/health`.
+  `unknown`) per sensor in `/api/sensors`, the live feed and `/api/health`.

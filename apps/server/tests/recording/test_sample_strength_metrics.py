@@ -4,7 +4,7 @@ import pytest
 from test_support.synthetic_samples import axis_spectrum
 
 from vibesensor.domain.strength_metrics import StrengthMetrics
-from vibesensor.live.payload_types import ClientMetrics
+from vibesensor.live.payload_types import SensorMetrics
 from vibesensor.recording.sample_strength_metrics import (
     dominant_axis_from_metrics,
     dominant_hz_from_strength,
@@ -18,10 +18,10 @@ from vibesensor.recording.strength_metrics_codec import (
 
 class TestExtractStrengthData:
     def test_empty_metrics_returns_empty_strength_metrics(self) -> None:
-        assert extract_strength_data(ClientMetrics()) == StrengthMetrics()
+        assert extract_strength_data(SensorMetrics()) == StrengthMetrics()
 
     def test_combined_strength_metrics_round_trip(self) -> None:
-        metrics: ClientMetrics = {
+        metrics: SensorMetrics = {
             "combined": {
                 "strength_metrics": {
                     "vibration_strength_db": 18.5,
@@ -74,10 +74,10 @@ class TestDominantHzFromStrength:
 
 class TestDominantAxisFromMetrics:
     def test_returns_empty_when_no_dominant_frequency(self) -> None:
-        assert dominant_axis_from_metrics(ClientMetrics(), dominant_hz=None) == ""
+        assert dominant_axis_from_metrics(SensorMetrics(), dominant_hz=None) == ""
 
     def test_returns_axis_when_peak_match_is_clear(self) -> None:
-        metrics: ClientMetrics = {
+        metrics: SensorMetrics = {
             "x": axis_spectrum((42.0, 0.3)),
             "y": axis_spectrum((42.0, 0.1)),
             "z": axis_spectrum(),
@@ -85,7 +85,7 @@ class TestDominantAxisFromMetrics:
         assert dominant_axis_from_metrics(metrics, dominant_hz=42.0) == "x"
 
     def test_returns_combined_when_multiple_axes_match_without_clear_winner(self) -> None:
-        metrics: ClientMetrics = {
+        metrics: SensorMetrics = {
             "x": axis_spectrum((42.0, 0.2)),
             "y": axis_spectrum((42.0, 0.2)),
             "z": axis_spectrum(),
@@ -93,7 +93,7 @@ class TestDominantAxisFromMetrics:
         assert dominant_axis_from_metrics(metrics, dominant_hz=42.0) == "combined"
 
     def test_returns_empty_when_dominant_peak_has_no_axis_evidence(self) -> None:
-        metrics: ClientMetrics = {
+        metrics: SensorMetrics = {
             "x": axis_spectrum((20.0, 0.1)),
             "y": axis_spectrum(),
             "z": axis_spectrum(),

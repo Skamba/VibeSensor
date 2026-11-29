@@ -1,11 +1,11 @@
-"""A stand-in for ``SimClient`` with only the scene and pulse state the scene code drives."""
+"""A stand-in for ``SimSensor`` with only the scene and pulse state the scene code drives."""
 
 from __future__ import annotations
 
 import numpy as np
 
 
-class FakeSimClient:
+class FakeSimSensor:
     def __init__(self, name: str = "front-left", *, profile_name: str = "rough_road") -> None:
         self.name = name
         self.profile_name = profile_name

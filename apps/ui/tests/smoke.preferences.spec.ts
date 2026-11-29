@@ -71,7 +71,7 @@ async function installPreferenceRoutes(
     },
   });
   await installFakeWebSocket(page, {
-    payload: { speed_mps: 10, clients: [], spectra: { clients: {} } },
+    payload: { speed_mps: 10, sensors: [], spectra: { sensors: {} } },
   });
 }
 

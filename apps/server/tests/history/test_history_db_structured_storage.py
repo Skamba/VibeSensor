@@ -25,8 +25,8 @@ def _sensor_frame_dict(i: int, *, run_id: str = "run-v2") -> dict[str, object]:
         "run_id": run_id,
         "timestamp_utc": f"2026-01-01T00:00:{i:02d}Z",
         "t_s": float(i),
-        "client_id": "aabbccddeeff",
-        "client_name": "front-left",
+        "sensor_id": "aabbccddeeff",
+        "sensor_name": "front-left",
         "location": "front_left",
         "sample_rate_hz": 800,
         "speed_kmh": 60.0 + i,
@@ -63,7 +63,7 @@ def test_v2_structured_roundtrip(db: HistoryDB) -> None:
     for i, row in enumerate(retrieved):
         orig = originals[i]
         assert row.t_s == orig["t_s"]
-        assert row.client_id == orig["client_id"]
+        assert row.sensor_id == orig["sensor_id"]
         assert row.speed_kmh == orig["speed_kmh"]
         assert row.accel_x_g == pytest.approx(orig["accel_x_g"])
         assert row.vibration_strength_db == orig["vibration_strength_db"]
@@ -80,7 +80,7 @@ def test_v2_nan_inf_sanitized(db: HistoryDB) -> None:
         "vibration_strength_db": float("nan"),
         "strength_peak_amp_g": float("inf"),
         "t_s": 1.0,
-        "client_id": "nan-client",
+        "sensor_id": "nan-sensor",
         "strength_bucket": "l2",
     }
     db.append_samples("run-nan", [sensor_frame_from_mapping(sample)])
@@ -94,7 +94,7 @@ def test_v2_nan_inf_sanitized(db: HistoryDB) -> None:
         """,
         ("run-nan",),
     )
-    assert stored == (None, None, None, None, None, None, 1.0, "nan-client", "l2")
+    assert stored == (None, None, None, None, None, None, 1.0, "nan-sensor", "l2")
 
     rows = run_samples(db, "run-nan")
     assert len(rows) == 1
@@ -105,7 +105,7 @@ def test_v2_nan_inf_sanitized(db: HistoryDB) -> None:
     assert rows[0].vibration_strength_db is None
     assert rows[0].strength_peak_amp_g is None
     assert rows[0].t_s == 1.0
-    assert rows[0].client_id == "nan-client"
+    assert rows[0].sensor_id == "nan-sensor"
     assert rows[0].strength_bucket == "l2"
 
 
@@ -155,7 +155,7 @@ def test_v4_db_rejected(tmp_path: Path) -> None:
             key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL
         );
         CREATE TABLE client_names (
-            client_id TEXT PRIMARY KEY, name TEXT NOT NULL, updated_at TEXT NOT NULL
+            sensor_id TEXT PRIMARY KEY, name TEXT NOT NULL, updated_at TEXT NOT NULL
         );
     """)
     conn.commit()
@@ -174,7 +174,7 @@ def test_v2_sensor_frame_objects(db: HistoryDB) -> None:
 
     rows = run_samples(db, "run-sf")
     assert len(rows) == 1
-    assert rows[0].client_id == "aabbccddeeff"
+    assert rows[0].sensor_id == "aabbccddeeff"
     assert rows[0].speed_kmh == 60.0
     assert rows[0].top_peaks == frame.top_peaks
 

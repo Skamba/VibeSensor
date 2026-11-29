@@ -32,7 +32,7 @@ from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_packing import pack_data, pack_hello
 from vibesensor.ingest.protocol_parsing import parse_hello
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.live.broadcaster import LiveBroadcaster
 from vibesensor.live.payload_types import LiveWsPayload
@@ -56,7 +56,7 @@ _LOCATIONS = ("front-left", "front-right", "rear-left", "rear-right", "body")
 
 @dataclass(frozen=True, slots=True)
 class _SensorSpec:
-    client_id: bytes
+    sensor_id: bytes
     location: str
     amplitude: float
 
@@ -65,7 +65,7 @@ class _SensorSpec:
 class _IngestSmokeContext:
     sensors: list[_SensorSpec]
     ingest_diagnostics: IngestDiagnosticsCollector
-    registry: ClientRegistry
+    registry: SensorRegistry
     processor: SignalProcessor
     gps_monitor: GPSSpeedMonitor
     recorder: RunRecorder
@@ -84,7 +84,7 @@ def _sensor_specs(count: int) -> list[_SensorSpec]:
     amplitudes = (1.0, 0.82, 0.7, 0.58, 0.45)
     return [
         _SensorSpec(
-            client_id=(i + 1).to_bytes(6, byteorder="big"),
+            sensor_id=(i + 1).to_bytes(6, byteorder="big"),
             location=_LOCATIONS[i],
             amplitude=amplitudes[i],
         )
@@ -92,11 +92,11 @@ def _sensor_specs(count: int) -> list[_SensorSpec]:
     ]
 
 
-def _register_sensors(registry: ClientRegistry, sensors: list[_SensorSpec]) -> None:
+def _register_sensors(registry: SensorRegistry, sensors: list[_SensorSpec]) -> None:
     for index, sensor in enumerate(sensors, start=1):
         hello = parse_hello(
             pack_hello(
-                sensor.client_id,
+                sensor.sensor_id,
                 control_port=9000 + index,
                 sample_rate_hz=_SAMPLE_RATE_HZ,
                 name=f"{sensor.location}-node",
@@ -105,11 +105,11 @@ def _register_sensors(registry: ClientRegistry, sensors: list[_SensorSpec]) -> N
             ),
         )
         registry.update_from_hello(hello, ("127.0.0.1", 9000 + index))
-        complete_clock_sync(registry, sensor.client_id.hex())
+        complete_clock_sync(registry, sensor.sensor_id.hex())
 
 
 def _build_sensor_packet(
-    client_id: bytes,
+    sensor_id: bytes,
     amplitude: float,
     step: int,
     seq: int,
@@ -117,7 +117,7 @@ def _build_sensor_packet(
     run_start_mono_s: float,
 ) -> bytes:
     time_axis = (np.arange(_FRAME_N) + step * _FRAME_N) / _SAMPLE_RATE_HZ
-    rng = np.random.default_rng(seed=(step << 8) + int.from_bytes(client_id, "big"))
+    rng = np.random.default_rng(seed=(step << 8) + int.from_bytes(sensor_id, "big"))
     signal = (
         amplitude * 0.45 * np.sin(2 * math.pi * wheel_hz * time_axis)
         + amplitude * 0.20 * np.sin(2 * math.pi * (2.0 * wheel_hz) * time_axis + 0.4)
@@ -126,7 +126,7 @@ def _build_sensor_packet(
     raw_x = np.clip(np.round(signal / _ACCEL_SCALE), -32768, 32767).astype(np.int16)
     samples_i16 = np.stack([raw_x, np.zeros_like(raw_x), np.zeros_like(raw_x)], axis=1)
     return pack_data(
-        client_id,
+        sensor_id,
         seq=seq,
         # Synced sensor clocks count server-monotonic microseconds.
         t0_us=int((run_start_mono_s + step * _FRAME_N / _SAMPLE_RATE_HZ) * 1_000_000),
@@ -134,12 +134,12 @@ def _build_sensor_packet(
     )
 
 
-def _sample_rates(registry: ClientRegistry) -> dict[str, int]:
-    active_ids = registry.active_client_ids()
+def _sample_rates(registry: SensorRegistry) -> dict[str, int]:
+    active_ids = registry.active_sensor_ids()
     return {
-        client_id: int(record.sample_rate_hz)
-        for client_id in active_ids
-        if (record := registry.get(client_id)) is not None
+        sensor_id: int(record.sample_rate_hz)
+        for sensor_id in active_ids
+        if (record := registry.get(sensor_id)) is not None
     }
 
 
@@ -157,14 +157,14 @@ class _IntakePayloadSource:
 
     def build_shared_payload(self, *, include_heavy: bool) -> LiveWsPayload:
         total = self._processor.intake_stats()["total_ingested_samples"]
-        return cast(LiveWsPayload, {"clients": [], "total_ingested_samples": total})
+        return cast(LiveWsPayload, {"sensors": [], "total_ingested_samples": total})
 
 
 def _build_smoke_context(history_db: HistoryDB) -> _IngestSmokeContext:
     sensor_count = 3
     sensors = _sensor_specs(sensor_count)
     ingest_diagnostics = IngestDiagnosticsCollector()
-    registry = ClientRegistry()
+    registry = SensorRegistry()
     processor = SignalProcessor(
         sample_rate_hz=_SAMPLE_RATE_HZ,
         waveform_seconds=4,
@@ -252,7 +252,7 @@ async def _flush_smoke_records(
     # inline here would stall the loop and charge that stall to the ingest metrics.
     await asyncio.to_thread(
         ctx.processor.compute_all,
-        ctx.registry.active_client_ids(),
+        ctx.registry.active_sensor_ids(),
         sample_rates_hz=_sample_rates(ctx.registry),
     )
     await asyncio.to_thread(
@@ -270,7 +270,7 @@ async def _drive_bounded_sensor_burst(
     start_mono: float,
     tire_circumference_m: float,
 ) -> int:
-    seq_by_sensor = {sensor.client_id.hex(): 1 for sensor in ctx.sensors}
+    seq_by_sensor = {sensor.sensor_id.hex(): 1 for sensor in ctx.sensors}
     deferred_late_seq_by_sensor: dict[str, int] = {}
     expected_processed_datagrams = 0
     for step in range(18):
@@ -281,14 +281,14 @@ async def _drive_bounded_sensor_burst(
         wheel_hz = speed_kmh * KMH_TO_MPS / tire_circumference_m
         assert wheel_hz > 0.0
         for index, sensor in enumerate(ctx.sensors):
-            sensor_id = sensor.client_id.hex()
+            sensor_id = sensor.sensor_id.hex()
             if index == 0 and step == 6:
                 deferred_late_seq_by_sensor[sensor_id] = seq_by_sensor[sensor_id]
                 seq_by_sensor[sensor_id] += 1
             current_seq = seq_by_sensor[sensor_id]
             ctx.proto.datagram_received(
                 _build_sensor_packet(
-                    sensor.client_id,
+                    sensor.sensor_id,
                     sensor.amplitude,
                     step,
                     current_seq,
@@ -302,7 +302,7 @@ async def _drive_bounded_sensor_burst(
             if index == 0 and step == 10 and sensor_id in deferred_late_seq_by_sensor:
                 ctx.proto.datagram_received(
                     _build_sensor_packet(
-                        sensor.client_id,
+                        sensor.sensor_id,
                         sensor.amplitude * 0.95,
                         step,
                         deferred_late_seq_by_sensor.pop(sensor_id),
@@ -395,8 +395,8 @@ def _assert_smoke_health_contracts(
     udp_metrics = ingest["udp"]
     raw_capture_metrics = ingest["raw_capture"]
     ws_metrics = ingest["ws_publish"]
-    client_metrics = {row["client_id"]: row for row in ingest["clients"]}
-    lead_sensor_metrics = client_metrics[sensors[0].client_id.hex()]
+    sensor_metrics = {row["sensor_id"]: row for row in ingest["sensors"]}
+    lead_sensor_metrics = sensor_metrics[sensors[0].sensor_id.hex()]
 
     assert udp_metrics["queue_max_depth"] > 0
     assert udp_metrics["dropped_datagrams"] == 0
@@ -412,11 +412,11 @@ def _assert_smoke_health_contracts(
     assert health["intake_stats"]["last_ingest_duration_s"] > 0.0
     assert health["intake_stats"]["last_compute_duration_s"] > 0.0
     assert health["intake_stats"]["last_compute_all_duration_s"] > 0.0
-    assert set(client_metrics) == {sensor.client_id.hex() for sensor in sensors}
+    assert set(sensor_metrics) == {sensor.sensor_id.hex() for sensor in sensors}
     assert lead_sensor_metrics["frames_dropped"] > 0
     assert lead_sensor_metrics["late_packets"] > 0
     for sensor in sensors:
-        row = client_metrics[sensor.client_id.hex()]
+        row = sensor_metrics[sensor.sensor_id.hex()]
         assert row["processed_packets"] > 0
         assert row["processed_samples"] > 0
         assert row["estimated_ingest_hz"] > 0.0

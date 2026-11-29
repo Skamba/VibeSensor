@@ -6,18 +6,18 @@ import sys
 import pytest
 
 from vibesensor.simulator import sim_sender
-from vibesensor.simulator.sim_client import SimClient
+from vibesensor.simulator.sim_sensor import SimSensor
 
 
 async def test_a_sensor_that_cannot_stream_fails_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """The run ends with the sensor's error instead of carrying on with fewer sensors."""
 
-    async def run_client(sim: SimClient, _hello_interval_s: float, stop: asyncio.Event) -> None:
+    async def run_sensor(sim: SimSensor, _hello_interval_s: float, stop: asyncio.Event) -> None:
         if sim.name == "front-right":
             raise OSError(98, "Address already in use")
         await stop.wait()
 
-    monkeypatch.setattr(sim_sender, "run_client", run_client)
+    monkeypatch.setattr(sim_sender, "run_sensor", run_sensor)
     argv = [
         "vibesensor-sim",
         "--count=2",

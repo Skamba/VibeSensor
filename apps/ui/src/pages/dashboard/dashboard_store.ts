@@ -19,7 +19,7 @@ import { fmt, formatIntLocale, formatMg, formatSpeed } from "../../format";
 import { lang, t } from "../../i18n";
 import { keepAwakeMode, startKeepAwake, stopKeepAwake } from "../../keep_awake";
 import {
-  clients,
+  sensors,
   liveSensorLayout,
   locationOf,
   rotationalSpeeds,
@@ -44,7 +44,7 @@ import {
   gpsFixWaitS,
   gpsReceiverMissing,
 } from "../../speed_source";
-import type { AdaptedClient } from "../../transport/live_models";
+import type { AdaptedSensor } from "../../transport/live_models";
 import {
   actionBarModel,
   activeCarText,
@@ -98,13 +98,13 @@ function applyStatus(next: RecordingStatusPayload): void {
 
 /** Sensors, their locations, and the active car: readiness depends on these. */
 const readinessInputs = computed(() => {
-  const sensors = clients.value
-    .map((client) =>
-      [client.id, client.connected ? "1" : "0", locationOf(client)].join(":"),
+  const sensorStates = sensors.value
+    .map((sensor) =>
+      [sensor.id, sensor.connected ? "1" : "0", locationOf(sensor)].join(":"),
     )
     .sort()
     .join("|");
-  return `${carSettings.activeCarId.value ?? ""}##${sensors}`;
+  return `${carSettings.activeCarId.value ?? ""}##${sensorStates}`;
 });
 let checkedReadinessInputs: string | null = null;
 
@@ -295,7 +295,7 @@ export function openSummaryTarget(
 export const health = computed(() =>
   liveHealth(
     {
-      clients: clients.value,
+      sensors: sensors.value,
       locationOf,
       status: status.value,
       carActive: carSelection.value.kind === "active",
@@ -315,7 +315,7 @@ const gpsHints = computed(() => ({
 }));
 
 const connectedCount = computed(
-  () => clients.value.filter((client) => client.connected).length,
+  () => sensors.value.filter((sensor) => sensor.connected).length,
 );
 
 /** The speed source when it gives a speed: "GPS", "OBD-II" or the typed-in speed. */
@@ -371,7 +371,7 @@ const baseRecording = computed(() => {
       ...gpsHints.value,
       connectedText: formatInt(connectedCount.value),
       assignedText: formatInt(
-        clients.value.filter((client) => locationOf(client)).length,
+        sensors.value.filter((sensor) => locationOf(sensor)).length,
       ),
       elapsedText: current.enabled
         ? formatElapsed(
@@ -467,7 +467,7 @@ effect(() => {
 /** The strongest signal: one sensor that stands out, else how many are about equal. */
 function strongestText(
   strongest: StrongestSignal | null,
-  label: (client: AdaptedClient) => string,
+  label: (sensor: AdaptedSensor) => string,
 ): string {
   if (!strongest) {
     return t("dashboard.strongest_signal_none");
@@ -476,9 +476,9 @@ function strongestText(
     mg: formatMg(strongest.mg),
     value: formatInt(strongest.db),
   };
-  return strongest.client
+  return strongest.sensor
     ? t("dashboard.strongest_signal_value", {
-        sensor: label(strongest.client),
+        sensor: label(strongest.sensor),
         ...level,
       })
     : t("dashboard.strongest_signal_tie", {
@@ -488,17 +488,17 @@ function strongestText(
 }
 
 export const overview = computed(() => {
-  const list = clients.value;
+  const list = sensors.value;
   const strongest = strongestSensor(list, levelHistory.value);
-  const label = (client: (typeof list)[number]) =>
-    sensorLabel(client, locationOf(client), t);
-  const byId = new Map(list.map((client) => [client.id, client]));
-  const sensorName = (clientId: string) => {
-    const client = byId.get(clientId);
-    return client ? label(client) : null;
+  const label = (sensor: (typeof list)[number]) =>
+    sensorLabel(sensor, locationOf(sensor), t);
+  const byId = new Map(list.map((sensor) => [sensor.id, sensor]));
+  const sensorName = (sensorId: string) => {
+    const sensor = byId.get(sensorId);
+    return sensor ? label(sensor) : null;
   };
   return {
-    connectedText: `${formatInt(list.filter((client) => client.connected).length)} / ${formatInt(list.length)}`,
+    connectedText: `${formatInt(list.filter((sensor) => sensor.connected).length)} / ${formatInt(list.length)}`,
     activeCarText: activeCarText(carSelection.value, t),
     recordingStateText: baseRecording.value.phaseText,
     freshness: freshness(
@@ -509,11 +509,11 @@ export const overview = computed(() => {
     ),
     strongestText: strongestText(strongest, label),
     ordersHeard: ordersHeard(rotationalSpeeds.value, sensorName, t),
-    sensors: list.map((client) => ({
-      id: client.id,
-      label: label(client),
-      connected: Boolean(client.connected),
-      strongest: strongest?.client?.id === client.id,
+    sensors: list.map((sensor) => ({
+      id: sensor.id,
+      label: label(sensor),
+      connected: Boolean(sensor.connected),
+      strongest: strongest?.sensor?.id === sensor.id,
     })),
   };
 });

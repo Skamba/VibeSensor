@@ -10,7 +10,7 @@ from unittest.mock import create_autospec, patch
 import pytest
 
 from vibesensor.common.exceptions import ProcessingError
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.live.processing_loop import (
     CLOCK_SYNC_INTERVAL_S,
     MAX_CONSECUTIVE_FAILURES,
@@ -37,17 +37,17 @@ class _StubRecord:
 
 
 class _StubRegistry:
-    def __init__(self, clients: dict | None = None) -> None:
-        self._clients: dict[str, _StubRecord] = clients or {}
+    def __init__(self, sensors: dict | None = None) -> None:
+        self._sensors: dict[str, _StubRecord] = sensors or {}
 
     def evict_stale(self) -> None:
         pass
 
-    def active_client_ids(self) -> list[str]:
-        return list(self._clients.keys())
+    def active_sensor_ids(self) -> list[str]:
+        return list(self._sensors.keys())
 
-    def get(self, client_id: str) -> _StubRecord | None:
-        return self._clients.get(client_id)
+    def get(self, sensor_id: str) -> _StubRecord | None:
+        return self._sensors.get(sensor_id)
 
 
 class _StubProcessor:
@@ -58,22 +58,22 @@ class _StubProcessor:
         self.compute_call_args: list[tuple[list[str], dict[str, int]]] = []
         self.evict_calls: list[set[str]] = []
 
-    def clients_with_recent_data(self, client_ids: list[str], max_age_s: float = 3.0) -> list[str]:
-        return list(client_ids)
+    def sensors_with_recent_data(self, sensor_ids: list[str], max_age_s: float = 3.0) -> list[str]:
+        return list(sensor_ids)
 
     def compute_all(
         self,
-        client_ids: list[str],
+        sensor_ids: list[str],
         sample_rates_hz: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         self._call_count += 1
         self.compute_all_calls += 1
-        self.compute_call_args.append((list(client_ids), dict(sample_rates_hz or {})))
+        self.compute_call_args.append((list(sensor_ids), dict(sample_rates_hz or {})))
         if self._call_count <= self._fail_count:
             raise ProcessingError("stub compute_all failure")
         return {}
 
-    def evict_clients(self, active: set[str]) -> None:
+    def evict_sensors(self, active: set[str]) -> None:
         self.evict_calls.append(set(active))
 
 
@@ -257,10 +257,10 @@ class TestProcessingLoopFailureTracking:
     async def test_programmer_bug_propagates_from_ingress_state(self) -> None:
         """Unexpected runtime bugs in ingress state should now fail explicitly."""
         mock_proc = create_autospec(SignalProcessor, instance=True)
-        mock_proc.clients_with_recent_data.return_value = []
-        mock_proc.evict_clients.return_value = None
-        mock_registry = create_autospec(ClientRegistry, instance=True)
-        mock_registry.active_client_ids.side_effect = RuntimeError("unexpected boom")
+        mock_proc.sensors_with_recent_data.return_value = []
+        mock_proc.evict_sensors.return_value = None
+        mock_registry = create_autospec(SensorRegistry, instance=True)
+        mock_registry.active_sensor_ids.side_effect = RuntimeError("unexpected boom")
         loop, state = _make_loop(processor=mock_proc, registry=mock_registry)
 
         with pytest.raises(RuntimeError, match="unexpected boom"):
@@ -273,11 +273,11 @@ class TestProcessingLoopFailureTracking:
         """Long exception messages are truncated to _MAX_FAILURE_MESSAGE_LEN."""
         long_msg = "x" * 300
         mock_proc = create_autospec(SignalProcessor, instance=True)
-        mock_proc.clients_with_recent_data.return_value = []
+        mock_proc.sensors_with_recent_data.return_value = []
         mock_proc.compute_all.side_effect = ProcessingError(long_msg)
-        mock_proc.evict_clients.return_value = None
-        mock_registry = create_autospec(ClientRegistry, instance=True)
-        mock_registry.active_client_ids.return_value = []
+        mock_proc.evict_sensors.return_value = None
+        mock_registry = create_autospec(SensorRegistry, instance=True)
+        mock_registry.active_sensor_ids.return_value = []
         loop, state = _make_loop(processor=mock_proc, registry=mock_registry)
 
         await _run_loop(loop, max_ticks=1)
@@ -312,9 +312,9 @@ class TestProcessingLoopMismatchDetection:
 class TestProcessingLoopCadence:
     @pytest.mark.asyncio
     async def test_success_delay_uses_low_load_fast_path_with_duty_cap(self) -> None:
-        clients = {f"sensor-{index}": _StubRecord() for index in range(5)}
+        sensors = {f"sensor-{index}": _StubRecord() for index in range(5)}
         loop, _state = _make_loop(
-            registry=_StubRegistry(clients),
+            registry=_StubRegistry(sensors),
             fft_update_hz=4,
         )
 
@@ -327,9 +327,9 @@ class TestProcessingLoopCadence:
 
     @pytest.mark.asyncio
     async def test_success_delay_keeps_base_interval_for_larger_active_set(self) -> None:
-        clients = {f"sensor-{index}": _StubRecord() for index in range(12)}
+        sensors = {f"sensor-{index}": _StubRecord() for index in range(12)}
         loop, _state = _make_loop(
-            registry=_StubRegistry(clients),
+            registry=_StubRegistry(sensors),
             fft_update_hz=4,
         )
 
@@ -352,17 +352,17 @@ class TestProcessingLoopCadence:
         assert delay_s == pytest.approx(0.25)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("client_count", [0, 4, 12])
+    @pytest.mark.parametrize("sensor_count", [0, 4, 12])
     async def test_clock_sync_runs_on_a_fixed_interval_whatever_the_tick_rate(
         self,
         monkeypatch: pytest.MonkeyPatch,
-        client_count: int,
+        sensor_count: int,
     ) -> None:
         # 4 sensors take the 10 Hz low-load fast path, 12 the 4 Hz base cadence.
-        clients = {f"sensor-{index}": _StubRecord() for index in range(client_count)}
+        sensors = {f"sensor-{index}": _StubRecord() for index in range(sensor_count)}
         control_plane = _StubControlPlane()
         loop, _state = _make_loop(
-            registry=_StubRegistry(clients),
+            registry=_StubRegistry(sensors),
             fft_update_hz=4,
             control_plane=control_plane,
         )
@@ -421,9 +421,9 @@ class TestProcessingLoopCadence:
 
     @pytest.mark.asyncio
     async def test_sample_rate_mismatch_logged_once(self) -> None:
-        """Sample-rate mismatch for a client is recorded in state exactly once."""
+        """Sample-rate mismatch for a sensor is recorded in state exactly once."""
         mismatched = _StubRecord(sample_rate_hz=400, frame_samples=1024)
-        registry = _StubRegistry(clients={"sess_a": mismatched})
+        registry = _StubRegistry(sensors={"sess_a": mismatched})
         processor = _StubProcessor()
         runner, state = _make_tick_runner(
             processor=processor,
@@ -439,9 +439,9 @@ class TestProcessingLoopCadence:
 
     @pytest.mark.asyncio
     async def test_matching_sample_rate_not_logged(self) -> None:
-        """Clients whose sample_rate_hz matches the config are not flagged."""
+        """Sensors whose sample_rate_hz matches the config are not flagged."""
         matching = _StubRecord(sample_rate_hz=800, frame_samples=1024)
-        registry = _StubRegistry(clients={"sess_b": matching})
+        registry = _StubRegistry(sensors={"sess_b": matching})
         processor = _StubProcessor()
         runner, state = _make_tick_runner(
             processor=processor,
@@ -457,7 +457,7 @@ class TestProcessingLoopCadence:
     async def test_frame_size_mismatch_logged_once(self) -> None:
         """Frame-size larger than fft_n is recorded in state exactly once."""
         oversized = _StubRecord(sample_rate_hz=800, frame_samples=4096)
-        registry = _StubRegistry(clients={"sess_c": oversized})
+        registry = _StubRegistry(sensors={"sess_c": oversized})
         processor = _StubProcessor()
         runner, state = _make_tick_runner(
             processor=processor,
@@ -475,7 +475,7 @@ class TestProcessingLoopCadence:
     async def test_frame_size_within_fft_n_not_logged(self) -> None:
         """Frame-size at or below fft_n is not flagged."""
         fine = _StubRecord(sample_rate_hz=800, frame_samples=2048)
-        registry = _StubRegistry(clients={"sess_d": fine})
+        registry = _StubRegistry(sensors={"sess_d": fine})
         processor = _StubProcessor()
         runner, state = _make_tick_runner(
             processor=processor,
@@ -489,14 +489,14 @@ class TestProcessingLoopCadence:
 
 
 class TestProcessingLoopCleanup:
-    """Ensure eviction cleanup still runs around compute failures and disappearing clients."""
+    """Ensure eviction cleanup still runs around compute failures and disappearing sensors."""
 
     @pytest.mark.asyncio
     async def test_compute_all_failure_still_evicts_using_fresh_active_ids(self) -> None:
         class _RefreshingRegistry(_StubRegistry):
             def __init__(self) -> None:
                 super().__init__(
-                    clients={
+                    sensors={
                         "stay": _StubRecord(sample_rate_hz=800, frame_samples=512),
                         "drop": _StubRecord(sample_rate_hz=800, frame_samples=512),
                     }
@@ -506,7 +506,7 @@ class TestProcessingLoopCleanup:
                     ["stay"],
                 ]
 
-            def active_client_ids(self) -> list[str]:
+            def active_sensor_ids(self) -> list[str]:
                 if self._active_snapshots:
                     return self._active_snapshots.pop(0)
                 return ["stay"]
@@ -531,20 +531,20 @@ class TestProcessingLoopCleanup:
         assert processor.evict_calls == [{"stay"}]
 
     @pytest.mark.asyncio
-    async def test_disappeared_client_is_skipped_before_compute_all(self) -> None:
+    async def test_disappeared_sensor_is_skipped_before_compute_all(self) -> None:
         class _DisappearingRegistry(_StubRegistry):
             def __init__(self) -> None:
                 super().__init__(
-                    clients={
+                    sensors={
                         "stay": _StubRecord(sample_rate_hz=800, frame_samples=512),
                         "gone": _StubRecord(sample_rate_hz=400, frame_samples=256),
                     }
                 )
 
-            def get(self, client_id: str) -> _StubRecord | None:
-                if client_id == "gone":
+            def get(self, sensor_id: str) -> _StubRecord | None:
+                if sensor_id == "gone":
                     return None
-                return super().get(client_id)
+                return super().get(sensor_id)
 
         registry = _DisappearingRegistry()
         processor = _StubProcessor()

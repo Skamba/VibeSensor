@@ -35,8 +35,8 @@ def _frame() -> SensorFrame:
             "analysis_window_start_us": 750000,
             "analysis_window_end_us": 1250000,
             "analysis_window_synced": True,
-            "client_id": "client-1",
-            "client_name": "Front left",
+            "sensor_id": "sensor-1",
+            "sensor_name": "Front left",
             "location": "front_left",
             "sample_rate_hz": 800,
             "speed_kmh": 42.5,
@@ -86,6 +86,7 @@ def _row(row_id: int, **overrides: object) -> tuple[object, ...]:
     return tuple(row)
 
 
+_SENSOR_NAME_COLUMN = "client_name"  # the sensor's name keeps its stored column "client_name"
 _PEAKS_JSON = (
     '[{"hz":56.0,"amp":0.42,"vibration_strength_db":12.3,"strength_bucket":"l2",'
     '"local_floor_amp_g":0.01},{"hz":0.0,"amp":0.5},{"hz":20,"amp":0.1}]'
@@ -95,7 +96,7 @@ _CANONICAL_ROWS = [
     _row(2, top_peaks=None, speed_kmh=None, analysis_window_synced=0, strength_bucket=None),
     _row(3, top_peaks=_PEAKS_JSON, accel_x_g=float("inf"), gear=None),
     _row(4, top_peaks=json.dumps([{"hz": float(i + 1), "amp": 0.1} for i in range(12)])),
-    _row(5, top_peaks="[]", client_name=None, frames_dropped_total=None),
+    _row(5, top_peaks="[]", frames_dropped_total=None, **{_SENSOR_NAME_COLUMN: None}),
 ]
 
 

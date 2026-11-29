@@ -9,7 +9,7 @@ import type {
   SpectrumRendererDeps,
 } from "../src/pages/spectrum/spectrum_renderer";
 import type {
-  AdaptedClient,
+  AdaptedSensor,
   SpectrumFrameData,
 } from "../src/transport/live_models";
 import {
@@ -19,15 +19,15 @@ import {
 
 /** The live inputs and chart status a renderer test controls. */
 export interface RendererState {
-  clients: Signal<AdaptedClient[]>;
+  sensors: Signal<AdaptedSensor[]>;
   spectra: Signal<SpectrumFrameData>;
   chartLoading: Signal<boolean>;
   chartLoadError: Signal<string | null>;
   wsConnected: Signal<boolean>;
 }
-type ClientSpectrum = NonNullable<SpectrumFrameData["clients"][string]>;
+type SensorSpectrum = NonNullable<SpectrumFrameData["sensors"][string]>;
 
-interface ClientSpectrumOptions {
+interface SensorSpectrumOptions {
   combined?: number[];
   freq?: number[];
   noiseFloorAmpG?: number;
@@ -37,9 +37,9 @@ interface ClientSpectrumOptions {
   vibrationStrengthDb?: number;
 }
 
-export interface RendererClientFixture {
-  client: AdaptedClient;
-  spectrum: ClientSpectrum;
+export interface RendererSensorFixture {
+  sensor: AdaptedSensor;
+  spectrum: SensorSpectrum;
 }
 
 export interface SpectrumRendererHarnessOptions {
@@ -53,11 +53,11 @@ export interface SpectrumRendererHarness {
   state: RendererState;
 }
 
-export function makeClient(
+export function makeSensor(
   id: string,
   name: string,
-  overrides: Partial<AdaptedClient> = {},
-): AdaptedClient {
+  overrides: Partial<AdaptedSensor> = {},
+): AdaptedSensor {
   return {
     id,
     name,
@@ -77,8 +77,8 @@ export function makeClient(
 }
 
 export function makeSpectrum(
-  options: ClientSpectrumOptions = {},
-): ClientSpectrum {
+  options: SensorSpectrumOptions = {},
+): SensorSpectrum {
   const freq = options.freq ?? [10, 15, 20];
   const combined = options.combined ?? [1, 0.75, 0.5];
   const peakAmp = options.peakAmp ?? combined[0] ?? 1;
@@ -106,26 +106,26 @@ export function makeSpectrum(
   };
 }
 
-export function installClientSpectra(
+export function installSensorSpectra(
   state: RendererState,
-  entries: readonly RendererClientFixture[],
+  entries: readonly RendererSensorFixture[],
 ): void {
-  state.clients.value = entries.map((entry) => entry.client);
+  state.sensors.value = entries.map((entry) => entry.sensor);
   state.spectra.value = {
     ...state.spectra.value,
-    clients: Object.fromEntries(
-      entries.map((entry) => [entry.client.id, entry.spectrum]),
+    sensors: Object.fromEntries(
+      entries.map((entry) => [entry.sensor.id, entry.spectrum]),
     ),
   };
 }
 
-export function getRequiredClientSpectrum(
+export function getRequiredSensorSpectrum(
   state: RendererState,
-  clientId: string,
-): ClientSpectrum {
-  const spectrum = state.spectra.value.clients[clientId];
+  sensorId: string,
+): SensorSpectrum {
+  const spectrum = state.spectra.value.sensors[sensorId];
   if (!spectrum) {
-    throw new Error(`Expected spectrum for ${clientId}`);
+    throw new Error(`Expected spectrum for ${sensorId}`);
   }
   return spectrum;
 }
@@ -141,8 +141,8 @@ export async function withSpectrumRendererHarness(
       "../src/pages/spectrum/spectrum_renderer"
     );
     const state: RendererState = {
-      clients: signal([]),
-      spectra: signal({ clients: {} }),
+      sensors: signal([]),
+      spectra: signal({ sensors: {} }),
       chartLoading: signal(false),
       chartLoadError: signal(null),
       wsConnected: signal(false),
@@ -166,12 +166,12 @@ export async function withSpectrumRendererHarness(
     });
     const prepareFrame = () =>
       framePreparer.prepare({
-        clients: state.clients.value.map((client) => ({
-          id: client.id,
-          label: client.name,
-          connected: client.connected,
+        sensors: state.sensors.value.map((sensor) => ({
+          id: sensor.id,
+          label: sensor.name,
+          connected: sensor.connected,
         })),
-        spectraByClient: state.spectra.value.clients,
+        spectraBySensor: state.spectra.value.sensors,
       });
 
     await run({ prepareFrame, renderer, state });

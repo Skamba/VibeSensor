@@ -37,7 +37,7 @@ from vibesensor.web.health_state import RuntimeHealthState
 if TYPE_CHECKING:
     from vibesensor.clock.run_times import RunTimeCorrector
     from vibesensor.history.history_db import HistoryDB
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.ingest.udp_control_tx import UDPControlPlane
     from vibesensor.live.broadcaster import LiveBroadcaster
     from vibesensor.live.processing_loop import ProcessingLoop
@@ -71,7 +71,7 @@ class LifecycleRuntime:
     history_db_path: str | Path | None
     udp_data_host: str
     udp_data_port: int
-    registry: ClientRegistry
+    registry: SensorRegistry
     processor: SignalProcessor
     ingest_diagnostics: IngestDiagnosticsCollector
     control_plane: UDPControlPlane

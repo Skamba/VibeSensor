@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.common.units import MPS_TO_KMH
 from vibesensor.domain.engine_profile import engine_orders
-from vibesensor.ingest.client_payloads import snapshot_for_api
+from vibesensor.ingest.sensor_payloads import snapshot_for_api
 from vibesensor.live.order_hearing import OrderHearing
 from vibesensor.live.payload_types import SCHEMA_VERSION, LiveWsPayload
 from vibesensor.live.processing_loop import STALE_DATA_AGE_S
@@ -19,7 +19,7 @@ from vibesensor.live.rotational_speeds import (
 )
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
@@ -45,7 +45,7 @@ class LiveWsPayloadProjector:
     def __init__(
         self,
         *,
-        registry: ClientRegistry,
+        registry: SensorRegistry,
         processor: SignalProcessor,
         gps_monitor: SpeedSourceService,
         gps_enabled: bool,
@@ -67,14 +67,14 @@ class LiveWsPayloadProjector:
     def build_shared_payload(self, *, include_heavy: bool) -> LiveWsPayload:
         """Assemble the shared live payload before per-subscriber selection."""
 
-        clients = snapshot_for_api(
+        sensors = snapshot_for_api(
             self._registry,
             bundled_firmware_version=self._bundled_firmware_version(),
             sensor_metadata_reader=self._sensor_metadata_reader,
         )
-        client_ids = [client["id"] for client in clients]
-        fresh_ids = self._processor.clients_with_recent_data(
-            client_ids,
+        sensor_ids = [sensor["id"] for sensor in sensors]
+        fresh_ids = self._processor.sensors_with_recent_data(
+            sensor_ids,
             max_age_s=STALE_DATA_AGE_S,
         )
 
@@ -111,8 +111,8 @@ class LiveWsPayloadProjector:
             "schema_version": SCHEMA_VERSION,
             "server_time": utc_now_iso(),
             "speed_mps": speed_mps,
-            "clients": clients,
-            "selected_client_id": None,
+            "sensors": sensors,
+            "selected_sensor_id": None,
             "rotational_speeds": rotational_speeds,
         }
         if include_heavy:

@@ -47,7 +47,7 @@ def test_health_endpoint_response_shape(_health_client):
     assert result["degradation_reasons"] == []
     assert result["subsystems"]["runtime"] == {"status": "ready", "reason_codes": []}
     assert result["subsystems"]["updates"] == {"status": "ready", "reason_codes": []}
-    assert result["data_loss"]["tracked_clients"] == 0
+    assert result["data_loss"]["tracked_sensors"] == 0
     assert result["data_loss"]["buffer_overflow_drops"] == 0
     assert result["persistence"]["write_error"] is None
     assert result["persistence"]["analysis_in_progress"] is False
@@ -58,15 +58,15 @@ def test_health_endpoint_response_shape(_health_client):
     assert result["ingest"]["udp"]["dropped_datagrams"] == 0
     assert result["ingest"]["raw_capture"]["queue_depth"] == 0
     assert result["ingest"]["ws_publish"]["active_connections"] == 0
-    assert result["ingest"]["clients"] == []
+    assert result["ingest"]["sensors"] == []
 
 
 def test_health_endpoint_serializes_representative_degraded_snapshot(_health_client):
     client, state, _app = _health_client
 
     state.registry.data_loss_snapshot.return_value = {
-        "tracked_clients": 2,
-        "affected_clients": 1,
+        "tracked_sensors": 2,
+        "affected_sensors": 1,
         "frames_dropped": 3,
         "queue_overflow_drops": 0,
         "server_queue_drops": 1,
@@ -110,7 +110,7 @@ def test_health_endpoint_serializes_representative_degraded_snapshot(_health_cli
     assert result["subsystems"]["recorder"]["status"] == "unhealthy"
     assert result["processing_failure_categories"] == {"compute_all": 2}
     assert result["processing_last_failure"] == "worker pool failed"
-    assert result["data_loss"]["affected_clients"] == 1
+    assert result["data_loss"]["affected_sensors"] == 1
     assert result["persistence"]["write_error"] == "history append_samples failed"
     assert result["persistence"]["analysis_in_progress"] is True
     assert result["persistence"]["analysis_queue_depth"] == 2
@@ -134,7 +134,7 @@ def test_health_endpoint_validates_through_fastapi_response_field(_health_client
     assert errors == []
     assert payload["status"] == "ok"
     assert payload["startup_state"] == "ready"
-    assert payload["data_loss"]["tracked_clients"] == 0
+    assert payload["data_loss"]["tracked_sensors"] == 0
     assert payload["persistence"]["analysis_in_progress"] is False
     assert validated["status"] == "ok"
 

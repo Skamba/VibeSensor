@@ -96,7 +96,7 @@ def analyze_run(
         per_sample_phases=list(prepared.per_sample_phases),
         metadata=metadata,
     )
-    sensor_ids = {client_id for client_id in samples.clients()[1] if client_id}
+    sensor_ids = {sensor_id for sensor_id in samples.sensor_ids()[1] if sensor_id}
     total_dropped, total_overflow = compute_frame_integrity_counts(samples)
     loose_mounts = find_loose_mounts(samples, run.window_means, metadata=metadata)
     run_suitability = RunSuitability.evaluate(

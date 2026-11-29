@@ -67,8 +67,8 @@ def report_sample(
     dominant_freq_hz: float,
     peak_amp_g: float,
     run_id: str = "run-01",
-    client_id: str = "c1",
-    client_name: str = "front-left wheel",
+    sensor_id: str = "c1",
+    sensor_name: str = "front-left wheel",
     vibration_strength_db: float = 22.0,
     strength_bucket: str = "l2",
     add_index_accel_offset: bool = False,
@@ -102,8 +102,8 @@ def report_sample(
         "run_id": run_id,
         "timestamp_utc": f"2026-02-15T12:00:{idx:02d}+00:00",
         "t_s": idx * 0.5,
-        "client_id": client_id,
-        "client_name": client_name,
+        "sensor_id": sensor_id,
+        "sensor_name": sensor_name,
         "speed_kmh": speed_kmh,
         "gps_speed_kmh": speed_kmh,
         "engine_rpm": None,
@@ -165,7 +165,7 @@ def analysis_sample(
     *,
     vibration_strength_db: float = 20.0,
     strength_bucket: str = "l2",
-    client_name: str = "Front Left",
+    sensor_name: str = "Front Left",
 ) -> dict[str, Any]:
     """Return shared default sample for report-analysis tests."""
     return analysis_sample_with_peaks(
@@ -174,7 +174,7 @@ def analysis_sample(
         [{"hz": 15.0, "amp": amp}],
         vibration_strength_db=vibration_strength_db,
         strength_bucket=strength_bucket,
-        client_name=client_name,
+        sensor_name=sensor_name,
     )
 
 
@@ -185,7 +185,7 @@ def analysis_sample_with_peaks(
     *,
     vibration_strength_db: float = 20.0,
     strength_bucket: str = "l2",
-    client_name: str = "Front Left",
+    sensor_name: str = "Front Left",
     strength_floor_amp_g: float | None = None,
 ) -> dict[str, Any]:
     """Return shared sample builder that supports explicit peaks per sample."""
@@ -209,7 +209,7 @@ def analysis_sample_with_peaks(
             }
             for p in peaks
         ],
-        "client_name": client_name,
+        "sensor_name": sensor_name,
     }
     if strength_floor_amp_g is not None:
         sample["strength_floor_amp_g"] = strength_floor_amp_g

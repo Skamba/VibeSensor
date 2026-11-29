@@ -22,7 +22,7 @@ HELLO_CAP_EXPLICIT_ACK = 1 << 0
 CMD_IDENTIFY = 1
 CMD_SYNC_CLOCK = 2
 
-CLIENT_ID_OFFSET = 2
+SENSOR_ID_OFFSET = 2
 
 type WireField = tuple[str, str]
 """One packet field in wire order: ``(name, struct format code)``.
@@ -47,7 +47,7 @@ def _layout_struct(fields: tuple[WireField, ...]) -> struct.Struct:
 _PACKET_HEADER_FIELDS: tuple[WireField, ...] = (
     ("msg_type", "B"),
     ("version", "B"),
-    ("client_id", "6s"),
+    ("sensor_id", "6s"),
 )
 HELLO_BASE_FIELDS: tuple[WireField, ...] = (
     *_PACKET_HEADER_FIELDS,

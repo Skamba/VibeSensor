@@ -38,7 +38,7 @@ def test_hello_fixed_bytes_counts_every_fixed_size_field() -> None:
     ]
 
 
-def test_every_packet_starts_with_type_version_and_client_id() -> None:
+def test_every_packet_starts_with_type_version_and_sensor_id() -> None:
     layouts = [
         value
         for name, value in vars(protocol_wire).items()
@@ -46,5 +46,5 @@ def test_every_packet_starts_with_type_version_and_client_id() -> None:
     ]
     assert len(layouts) == 9
     for layout in layouts:
-        assert layout[:3] == (("msg_type", "B"), ("version", "B"), ("client_id", "6s"))
-    assert protocol_wire.CLIENT_ID_OFFSET == 2
+        assert layout[:3] == (("msg_type", "B"), ("version", "B"), ("sensor_id", "6s"))
+    assert protocol_wire.SENSOR_ID_OFFSET == 2
