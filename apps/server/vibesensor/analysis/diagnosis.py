@@ -42,7 +42,18 @@ from vibesensor.analysis.orders.tracking import frequency_tracking_slope, window
 from vibesensor.analysis.phase_segmentation import BRAKING_MIN_DURATION_S, TimeSpanLookup
 from vibesensor.analysis.speed_profile_helpers import run_speed_source, speed_typed_in
 from vibesensor.common.units import G_TO_MG, SECONDS_PER_MINUTE
-from vibesensor.domain.car import WEAK_FIELD_CONFIDENCES, ReferenceProvenance, reference_provenance
+from vibesensor.domain.capture_readiness import (
+    CaptureCapabilities,
+    DrivelineCapability,
+    EngineCapability,
+    WheelCapability,
+    capture_capabilities,
+)
+from vibesensor.domain.car import (
+    ReferenceProvenance,
+    reference_is_estimate,
+    reference_provenance,
+)
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.engine_profile import (
     EngineOrder,
@@ -544,11 +555,31 @@ class _References:
 
     @property
     def estimated_final_drive(self) -> bool:
-        return self.final_drive_provenance in WEAK_FIELD_CONFIDENCES
+        return reference_is_estimate(self.final_drive_provenance)
 
     @property
     def estimated_top_gear(self) -> bool:
-        return self.gear_ratio_provenance in WEAK_FIELD_CONFIDENCES
+        return reference_is_estimate(self.gear_ratio_provenance)
+
+    @property
+    def capabilities(self) -> CaptureCapabilities:
+        """What these references let the run test: the readiness rule, at the run's speed and RPM.
+
+        RPM estimated from speed although the run has no top gear used the
+        samples' own ratio (the car edited during the drive), a value the user
+        gave, so the engine estimate rests on no library value.
+        """
+        top_gear = self.gear_ratio_provenance
+        if top_gear == "missing" and self.rpm_source == "estimated_top_gear":
+            top_gear = "user_confirmed"
+        return capture_capabilities(
+            tire=self.tire_provenance,
+            final_drive=self.final_drive_provenance,
+            top_gear=top_gear,
+            fuel_type=self.fuel_type,
+            manual_speed=self.manual_speed,
+            rpm_measured=self.rpm_source == "measured",
+        )
 
 
 def _references(
@@ -1417,6 +1448,7 @@ def _source_checks(
     candidate the verdict contradicts.
     """
     rpm_source = refs.rpm_source
+    capabilities = refs.capabilities
     surfaced = [
         finding
         for finding in findings
@@ -1461,7 +1493,7 @@ def _source_checks(
             )
             continue
         if source is VibrationSource.BRAKES:
-            checks.append(_brakes_check(refs, braked=braked))
+            checks.append(_brakes_check(refs, capabilities.wheel, braked=braked))
             continue
         if (
             source is VibrationSource.WHEEL_TIRE
@@ -1473,23 +1505,20 @@ def _source_checks(
                 {"source": str(source), "status": "ruled_out", "reason": "only_while_braking"}
             )
             continue
-        # Measured RPM places the engine orders without the speed, tire or drive ratios.
-        measured_engine = source is VibrationSource.ENGINE and rpm_source == "measured"
+        # The references decide what the family can be tested for, as before the
+        # run (``capture_capabilities``): measured RPM places the engine orders
+        # without the speed, tire or drive ratios.
+        capability = _family_capability(source, capabilities)
+        measured_engine = capability == "measured"
         reason: SourceCheckReason | None
         if measured_engine:
             # Measured RPM also shows when the engine ran; with it off for most of
             # the drive (a hybrid driving electrically) its orders were not tested.
             reason = None if refs.engine_ran else "engine_not_running"
-        elif refs.tire_circumference_m is None:
-            reason = "no_tire_reference"
-        elif source is not VibrationSource.WHEEL_TIRE and refs.final_drive_ratio is None:
-            reason = "no_drive_reference"
-        elif source is VibrationSource.ENGINE and rpm_source == "none" and refs.gear_ratio is None:
-            reason = "no_engine_reference"
-        elif refs.manual_speed:
-            # Every order was placed at the typed-in speed: no match proves nothing
-            # unless the car really held exactly that speed.
-            reason = "manual_speed"
+        elif (untested := _UNTESTED_REASONS.get(capability)) is not None:
+            # A missing reference, or a typed-in speed: every order was placed at
+            # that speed, so no match proves nothing unless the car held it.
+            reason = untested
         elif refs.speed_missing or (source is VibrationSource.ENGINE and rpm_source == "none"):
             # With a top-gear ratio the RPM is estimated from the speed: no RPM
             # then means the drive had no live speed to estimate it from.
@@ -1499,7 +1528,7 @@ def _source_checks(
         if reason is not None:
             checks.append({"source": str(source), "status": "not_testable", "reason": reason})
             continue
-        estimate = None if measured_engine else _estimate_reason(source, refs)
+        estimate = None if measured_engine else _estimate_reason(capability, refs)
         checks.append(
             {
                 "source": str(source),
@@ -1510,18 +1539,17 @@ def _source_checks(
     return checks
 
 
-def _brakes_check(refs: _References, *, braked: bool) -> SourceCheck:
+def _brakes_check(refs: _References, wheel: WheelCapability, *, braked: bool) -> SourceCheck:
     """Brake judder is a wheel order while braking: it needs the tire size and real braking.
 
-    An EV's or PHEV's stops may have been on regeneration alone, so its brakes are
-    ruled out only with a hedge.
+    *wheel* is what the references let the run test for wheel orders. An EV's or
+    PHEV's stops may have been on regeneration alone, so its brakes are ruled
+    out only with a hedge.
     """
     reason: SourceCheckReason | None
-    if refs.tire_circumference_m is None:
-        reason = "no_tire_reference"
-    elif refs.manual_speed:
+    if (untested := _UNTESTED_REASONS.get(wheel)) is not None:
         # A typed-in speed never drops, so braking cannot be seen.
-        reason = "manual_speed"
+        reason = untested
     elif refs.speed_missing:
         reason = "speed_missing"
     elif not braked:
@@ -1544,24 +1572,45 @@ def _brakes_check(refs: _References, *, braked: bool) -> SourceCheck:
     return {"source": str(VibrationSource.BRAKES), "status": "not_testable", "reason": reason}
 
 
-def _estimate_reason(source: VibrationSource, refs: _References) -> SourceCheckReason | None:
-    """Why a no-match for *source* rests on an estimate, or ``None`` when it does not.
+# What a family's capability leaves untested (``capture_capabilities``).
+_UNTESTED_REASONS: dict[str, SourceCheckReason] = {
+    "missing_tire": "no_tire_reference",
+    "missing_final_drive": "no_drive_reference",
+    "missing_ratios": "no_drive_reference",
+    "missing_top_gear": "no_engine_reference",
+    "manual_speed": "manual_speed",
+}
 
-    Weak library ratios hedge the driveline and the engine; engine RPM estimated
-    from speed always assumes top gear, and a plug-in hybrid's engine may have
-    been off while it drove electrically.
-    """
-    if source is VibrationSource.WHEEL_TIRE:
-        return None
-    if source is VibrationSource.ENGINE and refs.hybrid:
-        return "engine_may_be_off"
-    if refs.estimated_final_drive:
-        return "estimated_final_drive"
+
+def _family_capability(
+    source: VibrationSource, capabilities: CaptureCapabilities
+) -> WheelCapability | DrivelineCapability | EngineCapability:
+    if source is VibrationSource.ENGINE:
+        return capabilities.engine
     if source is VibrationSource.DRIVELINE:
-        return None
-    if refs.estimated_top_gear:
-        return "estimated_top_gear"
-    return "top_gear_assumed"
+        return capabilities.driveline
+    return capabilities.wheel
+
+
+def _estimate_reason(
+    capability: WheelCapability | DrivelineCapability | EngineCapability, refs: _References
+) -> SourceCheckReason | None:
+    """Why a no-match rests on an estimate, or ``None`` when it does not.
+
+    *capability* is the family's (``capture_capabilities``): weak library ratios
+    hedge the driveline and the engine, naming the final drive first; engine RPM
+    estimated from speed always assumes top gear, and a plug-in hybrid's engine
+    may have been off while it drove electrically.
+    """
+    if capability == "hybrid_estimated":
+        return "engine_may_be_off"
+    if capability == "estimated_final_drive":
+        return "estimated_final_drive"
+    if capability == "estimated_ratios":
+        return "estimated_final_drive" if refs.estimated_final_drive else "estimated_top_gear"
+    if capability == "estimated_top_gear":
+        return "top_gear_assumed"
+    return None
 
 
 def _coast_ruled_out_reason(

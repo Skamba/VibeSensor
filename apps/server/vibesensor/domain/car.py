@@ -37,6 +37,7 @@ __all__ = [
     "CarSnapshot",
     "ReferenceProvenance",
     "WEAK_FIELD_CONFIDENCES",
+    "reference_is_estimate",
     "reference_provenance",
 ]
 
@@ -62,6 +63,17 @@ def reference_provenance(
     return confidence if confidence is not None else "user_confirmed"
 
 
+def reference_is_estimate(provenance: ReferenceProvenance | None) -> bool:
+    """Whether a reference is a weak library value: a result resting on it is hedged.
+
+    The one rule for the readiness capabilities, the post-run source checks
+    and the UI's car pages (``weakReferenceProvenances`` in its generated
+    constants). A missing reference is not an estimate.
+    """
+
+    return provenance in WEAK_FIELD_CONFIDENCES
+
+
 @dataclass(frozen=True, slots=True)
 class CarOrderReferenceStatus:
     """Persisted confidence metadata for selected drivetrain order-reference values."""
@@ -85,9 +97,8 @@ class CarOrderReferenceStatus:
         every load, so cars saved under an older rule follow this one.
         """
 
-        return (
-            self.final_drive_ratio_confidence in WEAK_FIELD_CONFIDENCES
-            or self.current_gear_ratio_confidence in WEAK_FIELD_CONFIDENCES
+        return reference_is_estimate(self.final_drive_ratio_confidence) or (
+            reference_is_estimate(self.current_gear_ratio_confidence)
         )
 
     def with_user_confirmed_fields(

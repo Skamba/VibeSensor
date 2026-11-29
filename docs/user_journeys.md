@@ -280,8 +280,11 @@ the form.
     `settings.car.estimate.*`).
   - The side card (below the form on a phone) shows "This car can test" for
     the values on the form
-    (`carCapabilities` in `apps/ui/src/capabilities.ts`, the same vocabulary
-    as the Live capability line).
+    (`carCapabilities` in `apps/ui/src/capabilities.ts` looks the car up in
+    `carCaptureCapabilities`, the table `make sync-contracts` generates from
+    the server's one rule, `capture_capabilities` in
+    `domain/capture_readiness.py`, which the Live capability line and the
+    post-run source checks also use).
   - `requires_manual_confirmation` is set only when the final drive or top
     gear is weak (56 of 643 rows, see §4). A saved car's flag follows the
     same rule (`CarOrderReferenceStatus.requires_manual_confirmation`); it is
@@ -474,8 +477,9 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
 - `reference_ready` needs only an active car and a working live speed (OBD-II
   also fresh RPM); missing references never block. The readiness payload
   carries a non-blocking `capabilities` field (`_capabilities` in
-  `apps/server/vibesensor/recording/capture_readiness_evaluator.py`) for the
-  capability line.
+  `apps/server/vibesensor/recording/capture_readiness_evaluator.py`, which
+  applies `capture_capabilities` in `domain/capture_readiness.py` with the
+  live speed source and OBD-II RPM) for the capability line.
 - **Today:** as the target. `speed_stable` only warns (a "Tip" for the hold
   step), so Start is enabled while parked, with "You can start now and drive
   off". The capability line (`capabilityModel` in
