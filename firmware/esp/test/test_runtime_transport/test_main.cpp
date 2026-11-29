@@ -104,10 +104,11 @@ void test_service_control_rx_handles_handshake_identify_and_sync_clock() {
   vibesensor::runtime::begin_leds(led_state);
   copy_client_id(transport.client_id, fixture::kCommandClientId);
 
-  uint8_t hello_ack[vibesensor::kHelloAckBytes] = {};
-  const size_t hello_ack_len =
-      vibesensor::pack_hello_ack(hello_ack, sizeof(hello_ack), transport.client_id);
-  transport.control_udp.queueIncoming(hello_ack, hello_ack_len);
+  // The server's HELLO_ACK for this sensor: type, version, client id.
+  uint8_t hello_ack[vibesensor::kHelloAckBytes] = {vibesensor::kMsgHelloAck,
+                                                   vibesensor::kProtoVersion};
+  memcpy(hello_ack + 2, transport.client_id, vibesensor::kClientIdBytes);
+  transport.control_udp.queueIncoming(hello_ack, sizeof(hello_ack));
   vibesensor::runtime::service_control_rx(transport, queue_state, led_state, status);
   TEST_ASSERT_TRUE(transport.handshake_complete);
 

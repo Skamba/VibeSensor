@@ -56,13 +56,10 @@ constexpr uint16_t kConfiguredSampleRateHz = static_cast<uint16_t>(VIBESENSOR_SA
 constexpr uint16_t kSampleRateHz = vibesensor::reliability::clamp_sample_rate(
     kConfiguredSampleRateHz, kSampleRateMinHz, kSampleRateMaxHz);
 constexpr uint16_t kFrameSamplesMaxByDatagram =
-    static_cast<uint16_t>((kMaxDatagramBytes - vibesensor::kDataHeaderBytes) / 6);
+    vibesensor::reliability::max_frame_samples(kMaxDatagramBytes, vibesensor::kDataHeaderBytes);
 constexpr uint16_t kConfiguredFrameSamples = static_cast<uint16_t>(VIBESENSOR_FRAME_SAMPLES);
-constexpr uint16_t kFrameSamples = (kConfiguredFrameSamples == 0)
-                                       ? 1
-                                       : ((kConfiguredFrameSamples > kFrameSamplesMaxByDatagram)
-                                              ? kFrameSamplesMaxByDatagram
-                                              : kConfiguredFrameSamples);
+constexpr uint16_t kFrameSamples = vibesensor::reliability::clamp_frame_samples(
+    kConfiguredFrameSamples, kMaxDatagramBytes, vibesensor::kDataHeaderBytes);
 constexpr uint16_t kServerDataPort = static_cast<uint16_t>(VIBESENSOR_SERVER_DATA_PORT);
 constexpr uint16_t kServerControlPort = static_cast<uint16_t>(VIBESENSOR_SERVER_CONTROL_PORT);
 constexpr uint16_t kControlPortBase = static_cast<uint16_t>(VIBESENSOR_CONTROL_PORT_BASE);

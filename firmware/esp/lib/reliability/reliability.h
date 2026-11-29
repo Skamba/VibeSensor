@@ -64,16 +64,22 @@ inline SensorReadRetryStep sensor_read_retry_step(uint8_t exhausted_failures,
   return step;
 }
 
-inline uint16_t clamp_frame_samples(uint16_t configured_samples,
-                                    size_t max_datagram_bytes,
-                                    size_t data_header_bytes) {
-  const size_t max_by_datagram = (max_datagram_bytes - data_header_bytes) / kBytesPerXyzSample;
-  const uint16_t hi =
-      static_cast<uint16_t>(max_by_datagram > kMaxUint16Value ? kMaxUint16Value : max_by_datagram);
-  if (configured_samples == 0) {
-    return 1;
-  }
-  return configured_samples > hi ? hi : configured_samples;
+// Largest sample count whose DATA packet still fits one datagram.
+constexpr uint16_t max_frame_samples(size_t max_datagram_bytes, size_t data_header_bytes) {
+  return static_cast<uint16_t>(
+      ((max_datagram_bytes - data_header_bytes) / kBytesPerXyzSample) > kMaxUint16Value
+          ? kMaxUint16Value
+          : ((max_datagram_bytes - data_header_bytes) / kBytesPerXyzSample));
+}
+
+constexpr uint16_t clamp_frame_samples(uint16_t configured_samples,
+                                       size_t max_datagram_bytes,
+                                       size_t data_header_bytes) {
+  return configured_samples == 0
+             ? 1
+             : (configured_samples > max_frame_samples(max_datagram_bytes, data_header_bytes)
+                    ? max_frame_samples(max_datagram_bytes, data_header_bytes)
+                    : configured_samples);
 }
 
 inline uint8_t saturating_inc_u8(uint8_t value) {

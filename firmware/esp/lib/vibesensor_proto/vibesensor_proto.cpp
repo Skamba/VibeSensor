@@ -228,23 +228,6 @@ size_t pack_ack_sync_clock(uint8_t* out,
   return o;
 }
 
-size_t pack_data_ack(uint8_t* out,
-                     size_t out_len,
-                     const uint8_t client_id[6],
-                     uint32_t last_seq_received) {
-  if (out_len < kDataAckBytes) {
-    return 0;
-  }
-  size_t o = 0;
-  out[o++] = kMsgDataAck;
-  out[o++] = kProtoVersion;
-  copy_client_id(out + o, client_id);
-  o += kClientIdBytes;
-  write_u32_le(out + o, last_seq_received);
-  o += 4;
-  return o;
-}
-
 bool parse_data_ack(const uint8_t* data,
                     size_t len,
                     const uint8_t expected_client_id[6],
@@ -262,18 +245,6 @@ bool parse_data_ack(const uint8_t* data,
     *out_last_seq_received = read_u32_le(data + 8);
   }
   return true;
-}
-
-size_t pack_hello_ack(uint8_t* out, size_t out_len, const uint8_t client_id[6]) {
-  if (out_len < kHelloAckBytes) {
-    return 0;
-  }
-  size_t o = 0;
-  out[o++] = kMsgHelloAck;
-  out[o++] = kProtoVersion;
-  copy_client_id(out + o, client_id);
-  o += kClientIdBytes;
-  return o;
 }
 
 bool parse_hello_ack(const uint8_t* data,
