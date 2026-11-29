@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 
 import pytest
-from test_support.analysis import sample_columns_of, stored_peaks_of
+from test_support.analysis import sample_columns_of, sensor_frames_from_mappings, stored_peaks_of
 from test_support.raw_capture_fixtures import (
     post_analysis_metadata,
     sine_xyz_i16,
@@ -31,7 +31,6 @@ from vibesensor.recording.raw_capture import (
     RawCaptureSensorManifest,
     RawRunCapture,
 )
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.report.i18n import tr
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_FINALIZE_DEGRADED,

@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from test_support.analysis import sample_columns_of, stored_peaks_of
+from test_support.analysis import sample_columns_of, sensor_frames_from_mappings, stored_peaks_of
 from test_support.raw_capture_assertions import warning_codes
 from test_support.raw_capture_fixtures import (
     post_analysis_metadata,
@@ -37,7 +37,6 @@ from vibesensor.recording.raw_capture import (
     RawRunCapture,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_LOSS_POLICY,
     WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,

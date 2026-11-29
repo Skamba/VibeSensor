@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from test_support.analysis import sample_columns_of, sample_peaks_of
+from test_support.analysis import sample_columns_of, sample_peaks_of, sensor_frames_from_mappings
 
 from vibesensor.analysis._run_input import build_diagnostics_run_input
 from vibesensor.analysis.run_analysis import analyze_run
@@ -15,7 +15,6 @@ from vibesensor.domain.run_capture import RunCapture, RunSetup
 from vibesensor.domain.sensor import Sensor
 from vibesensor.domain.test_run import TestRun
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.summary.reconstruction import (
     test_run_from_summary as reconstruct_test_run_from_summary,
 )

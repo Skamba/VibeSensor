@@ -12,6 +12,7 @@ from test_support.analysis import (
     run_analysis,
     sample_columns_of,
     sample_peaks_of,
+    sensor_frames_from_mappings,
 )
 from test_support.core import standard_metadata, wheel_hz
 from test_support.findings import make_finding
@@ -30,7 +31,6 @@ from vibesensor.analysis.orders.matching import OrderMatchAccumulator
 from vibesensor.analysis.orders.physics import ReferenceColumns, reference_columns
 from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 
 
 def _bins(*specs: tuple[str, int, int]) -> tuple[dict[str, int], dict[str, int]]:

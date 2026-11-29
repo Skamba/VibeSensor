@@ -25,8 +25,13 @@ from vibesensor.recording.sample_columns import (
 )
 from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.summary.contracts import AnalysisSummary
+
+
+def sensor_frames_from_mappings(rows: Sequence[Mapping[str, object]]) -> list[SensorFrame]:
+    """Decode raw sample mappings into typed sample objects."""
+    return [sensor_frame_from_mapping(row) for row in rows]
 
 
 def sample_columns_of(samples: Sequence[SensorFrame]) -> SampleColumns:

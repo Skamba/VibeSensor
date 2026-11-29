@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from test_support.analysis import sample_columns_of, sample_peaks_of
+from test_support.analysis import sample_columns_of, sample_peaks_of, sensor_frames_from_mappings
 from test_support.report_helpers import analysis_sample_with_peaks as sample
 
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
@@ -11,7 +11,6 @@ from vibesensor.analysis.peaks.classification import classify_peak_type
 from vibesensor.analysis.peaks.findings import build_persistent_peak_findings
 from vibesensor.analysis.peaks.scoring import _compute_peak_confidence
 from vibesensor.dsp.vibration_strength import percentile
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 
 
 def _table(samples: list[dict]) -> DriveTable:

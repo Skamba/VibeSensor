@@ -6,7 +6,7 @@ import math
 import random
 
 import pytest
-from test_support.analysis import sample_columns_of
+from test_support.analysis import sample_columns_of, sensor_frames_from_mappings
 
 from vibesensor.analysis.phase_segmentation import (
     TimeSpanLookup,
@@ -17,7 +17,6 @@ from vibesensor.analysis.phase_segmentation import (
 )
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.recording.sample_columns import SampleColumns
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 
 
 def _typed(samples: list[dict]) -> SampleColumns:
