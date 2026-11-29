@@ -25,6 +25,9 @@ init_pi_gen_env() {
   VS_PYTHON_BIN="${VS_PYTHON_BIN:-python3}"
   SSH_FIRST_BOOT_DEBUG="${SSH_FIRST_BOOT_DEBUG:-0}"
   VALIDATE="${VALIDATE:-1}"
+  # 1 lets an offline build ship (and validate) an image without the baseline
+  # sensor firmware; such an image cannot flash a sensor until it has been online.
+  ALLOW_MISSING_BASELINE_FIRMWARE="${ALLOW_MISSING_BASELINE_FIRMWARE:-0}"
   FAST="${FAST:-0}"
   FORCE_UI_BUILD="${FORCE_UI_BUILD:-0}"
   COPY_ARTIFACT_DIR="${COPY_ARTIFACT_DIR:-}"

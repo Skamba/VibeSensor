@@ -363,6 +363,31 @@ assert_headless_boot_config() {
   done
 }
 
+# The image must carry the baseline sensor firmware bundle, or it cannot flash a
+# sensor until the Pi has been online once. ALLOW_MISSING_BASELINE_FIRMWARE=1
+# (an offline build) turns a missing bundle into a warning.
+assert_baseline_firmware() {
+  local root_mnt="$1"
+  local baseline="${root_mnt}/var/lib/vibesensor/firmware/baseline"
+  local problem=""
+
+  if [ ! -d "${baseline}" ]; then
+    problem="no embedded baseline firmware bundle (${baseline})"
+  elif [ ! -s "${baseline}/flash.json" ]; then
+    problem="baseline firmware bundle has no flash.json manifest (${baseline})"
+  fi
+  if [ -z "${problem}" ]; then
+    echo "Firmware baseline bundle validated OK"
+    return 0
+  fi
+  if [ "${ALLOW_MISSING_BASELINE_FIRMWARE:-0}" = "1" ]; then
+    echo "WARNING: ${problem}; first-boot flashing requires the online updater (ALLOW_MISSING_BASELINE_FIRMWARE=1)"
+    return 0
+  fi
+  echo "Validation failed: ${problem}; first-boot flashing would require the online updater. Rebuild online, or set ALLOW_MISSING_BASELINE_FIRMWARE=1 for an offline build."
+  exit 1
+}
+
 # A hung kernel or PID 1 must reset the Pi instead of leaving it powered and
 # useless: systemd pings the SoC watchdog (apps/server/systemd/vibesensor-watchdog.conf,
 # installed by install_systemd_units.sh) and config.txt exposes it.
@@ -621,15 +646,7 @@ validate_image_artifact() {
     exit 1
   fi
 
-  if [ -d "${ROOT_MNT}/var/lib/vibesensor/firmware/baseline" ]; then
-    if [ ! -f "${ROOT_MNT}/var/lib/vibesensor/firmware/baseline/flash.json" ]; then
-      echo "WARNING: Baseline firmware directory exists but flash.json manifest is missing"
-    else
-      echo "Firmware baseline bundle validated OK"
-    fi
-  else
-    echo "WARNING: No embedded baseline firmware bundle (first-boot flash requires online updater)"
-  fi
+  assert_baseline_firmware "${ROOT_MNT}"
 
   assert_rootfs_package gpsd
   assert_rootfs_package bluez
