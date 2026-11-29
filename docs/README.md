@@ -49,6 +49,12 @@ links onward to the scoped instruction files and repo map below.
 |------|--------|-------------|
 | `docs/designs/final-report-redesign.md` | Superseded | An earlier report/PDF design (appendices, "Action status"); see `docs/report_pipeline.md`. |
 
+## Audits
+
+| File | Description |
+|------|-------------|
+| `docs/audit/README.md` | 2026-11-29 technical-debt audit by five reviewers: ranked findings and fix workstreams; full reviews in `docs/audit/reviews/`. |
+
 ## Infrastructure & Operations
 
 | File | Description |
