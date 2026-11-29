@@ -17,6 +17,7 @@ from pypdf import PdfReader
 from test_support.core import TEST_CAR_ASPECTS
 from test_support.power import unknown_power
 from test_support.speed import observed_speed
+from test_support.udp_transports import DiscardTransport
 
 from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.tire_spec import TireSpec
@@ -70,11 +71,6 @@ SENSORS: tuple[_SensorConfig, ...] = (
     _SensorConfig(bytes.fromhex("020000000003"), "rear-left", 0.50),
     _SensorConfig(bytes.fromhex("020000000004"), "rear-right", 0.42),
 )
-
-
-class _FakeTransport:
-    def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
-        del data, addr
 
 
 @pytest.fixture
@@ -192,7 +188,7 @@ def _run_pipeline(
         ui_preferences=SimpleNamespace(language="en", time_zone=None),
     )
     proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=256)
-    proto.connection_made(_FakeTransport())
+    proto.connection_made(DiscardTransport())
     loop_state = ProcessingLoopState()
     tick_runner = ProcessingTickRunner(
         state=loop_state,

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+from test_support.obd_runtime import FakeClock
+
 from vibesensor.speed.obd.elm327 import ObdTransportError
 from vibesensor.speed.obd.polling import (
     ObdPidFailureKind,
@@ -13,19 +15,8 @@ from vibesensor.speed.obd.polling import (
 )
 
 
-class _FakeClock:
-    def __init__(self, now: float = 0.0) -> None:
-        self.now = now
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
-
-
 def test_execute_poll_plan_classifies_fatal_transport_and_skips_speed() -> None:
-    clock = _FakeClock()
+    clock = FakeClock()
     session = MagicMock()
 
     def request(command: str, *, timeout_s: float | None = None) -> str:

@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 import yaml
 
+from test_support.udp_transports import DiscardTransport
 from vibesensor.app.composition import AppRuntime, build_runtime
 from vibesensor.app.config_loader import load_config
 from vibesensor.common.time_utils import utc_now_iso
@@ -324,14 +325,6 @@ class _LatencyTransport:
         return None
 
 
-class _DiscardTransport:
-    def sendto(self, data: bytes, addr: tuple[str, int] | None = None) -> None:
-        del data, addr
-
-    def close(self) -> None:
-        return None
-
-
 @dataclass(slots=True)
 class _Sensor:
     spec: BenchSensor
@@ -576,7 +569,7 @@ def _record(
         ingest_diagnostics=lifecycle.ingest_diagnostics,
         sync_clock_now=lifecycle.control_plane.send_sync_clock,
     )
-    data_protocol.connection_made(_DiscardTransport())  # type: ignore[arg-type]
+    data_protocol.connection_made(DiscardTransport())  # type: ignore[arg-type]
 
     with _virtual_time(clock), asyncio.Runner() as runner:
         sims: dict[int, _Sensor] = {}

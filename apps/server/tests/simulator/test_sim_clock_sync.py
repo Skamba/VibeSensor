@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from test_support.udp_transports import RecordingTransport
 
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data, pack_hello, pack_hello_ack
@@ -19,14 +20,6 @@ from vibesensor.ingest.udp_control_tx import UDPControlPlane
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.simulator.sim_client import SimClient, make_client_id
 from vibesensor.simulator.sim_runtime import ClientProtocol, data_loop
-
-
-class _CapturingTransport:
-    def __init__(self) -> None:
-        self.sent: list[tuple[bytes, tuple[str, int]]] = []
-
-    def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
-        self.sent.append((bytes(data), addr))
 
 
 def _make_sim(*, frame_samples: int = 200) -> SimClient:
@@ -45,7 +38,7 @@ def _make_sim(*, frame_samples: int = 200) -> SimClient:
 
 def test_sim_clock_sync_rounds_put_t0_in_the_server_clock_domain() -> None:
     sim = _make_sim()
-    sim_control = _CapturingTransport()
+    sim_control = RecordingTransport()
     sim.control_transport = cast(asyncio.DatagramTransport, sim_control)
     sim_protocol = ClientProtocol(sim)
 
@@ -61,7 +54,7 @@ def test_sim_clock_sync_rounds_put_t0_in_the_server_clock_domain() -> None:
         ),
         ("127.0.0.1", sim.control_port),
     )
-    server_control = _CapturingTransport()
+    server_control = RecordingTransport()
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = cast(asyncio.DatagramTransport, server_control)
 
@@ -97,11 +90,11 @@ def test_a_connecting_sensor_is_on_the_server_clock_right_after_its_hello() -> N
     its first frame stamped on the server clock, so each second spent unsynced after
     connecting (or rebooting) mid-run is a second without raw-backed analysis."""
     sim = _make_sim()
-    sim_control = _CapturingTransport()
+    sim_control = RecordingTransport()
     sim.control_transport = cast(asyncio.DatagramTransport, sim_control)
     sim_protocol = ClientProtocol(sim)
     registry = ClientRegistry()
-    server_control = _CapturingTransport()
+    server_control = RecordingTransport()
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = cast(asyncio.DatagramTransport, server_control)
     plane.protocol.transport = plane.transport
@@ -152,11 +145,11 @@ def test_a_sensor_streaming_before_its_hello_is_synced_from_its_data() -> None:
     sim.control_port = firmware_control_port(sim.client_id.hex())
     sim.handshake_complete = True
     sim.clock_offset_us = 7_000_000  # the offset the restarted server had applied
-    sim_control = _CapturingTransport()
+    sim_control = RecordingTransport()
     sim.control_transport = cast(asyncio.DatagramTransport, sim_control)
     sim_protocol = ClientProtocol(sim)
     registry = ClientRegistry()
-    server_control = _CapturingTransport()
+    server_control = RecordingTransport()
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = cast(asyncio.DatagramTransport, server_control)
     processor = MagicMock()
@@ -220,7 +213,7 @@ def test_sim_marks_handshake_complete_only_for_its_own_hello_ack() -> None:
 @pytest.mark.asyncio
 async def test_data_loop_sends_nothing_before_hello_ack() -> None:
     sim = _make_sim()
-    data = _CapturingTransport()
+    data = RecordingTransport()
     sim.data_transport = cast(asyncio.DatagramTransport, data)
     stop_event = asyncio.Event()
 
@@ -238,7 +231,7 @@ async def test_data_loop_t0_follows_the_sample_clock_not_transmit_jitter() -> No
     sim.handshake_complete = True
     sim.send_jitter_s = 0.02
     sim.clock_offset_us = 123_456_789
-    data = _CapturingTransport()
+    data = RecordingTransport()
     sim.data_transport = cast(asyncio.DatagramTransport, data)
     stop_event = asyncio.Event()
 
