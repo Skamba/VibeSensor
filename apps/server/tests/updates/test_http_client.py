@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
@@ -16,7 +17,7 @@ from test_support.httpx import (
     add_text_response,
 )
 
-from vibesensor.updates.asset_download import download_release_asset
+from vibesensor.updates.asset_download import DownloadStoppedError, download_release_asset
 from vibesensor.updates.http_client import (
     build_request,
     read_text_response,
@@ -239,6 +240,29 @@ def test_download_release_asset_streams_response_to_disk(
     )
 
     assert dest.read_bytes() == b"wheel-bytes"
+
+
+def test_download_release_asset_stops_when_asked_and_removes_the_partial_file(
+    httpx_mock: HTTPXMock, tmp_path: Path
+) -> None:
+    url = "https://api.github.com/repos/owner/repo/releases/assets/1"
+    add_bytes_response(httpx_mock, url=url, content=b"wheel-bytes")
+    stop = threading.Event()
+    stop.set()
+
+    with pytest.raises(DownloadStoppedError):
+        download_release_asset(
+            headers=GitHubApiClient().api_headers(accept="application/octet-stream"),
+            url=url,
+            dest=tmp_path / "artifact.whl",
+            timeout_s=30.0,
+            max_bytes=1024,
+            chunk_size=4,
+            size_limit_message="too large",
+            stop=stop,
+        )
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_download_release_asset_closes_fd_when_fdopen_fails(tmp_path: Path) -> None:

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import tarfile
+import threading
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -60,7 +62,8 @@ class _Fetcher:
         }
         self.downloaded: list[str] = []
 
-    def download_asset(self, name: str, url: str, dest_dir: Path) -> Path:
+    def download_asset(self, name: str, url: str, dest_dir: Path, *, stop: threading.Event) -> Path:
+        del stop
         self.downloaded.append(name)
         path = Path(dest_dir) / name
         path.write_bytes(self.assets[url])
@@ -205,3 +208,48 @@ async def test_stage_keeps_prior_error_and_adds_cleanup_note(tmp_path: Path) -> 
             pytest.fail("stage() must not yield")
 
     assert exc_info.value.__notes__ == ["Failed to remove staged release directory: busy"]
+
+
+class _TricklingFetcher:
+    """A download that keeps writing until it is told to stop."""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.stopped_by_flag = False
+        self.finished = threading.Event()
+
+    def download_asset(self, name: str, url: str, dest_dir: Path, *, stop: threading.Event) -> Path:
+        del url
+        path = Path(dest_dir) / name
+        try:
+            with path.open("wb") as f:
+                self.started.set()
+                while not stop.wait(0.01):
+                    f.write(b"x")
+            self.stopped_by_flag = True
+            path.unlink()
+            raise OSError("stopped")
+        finally:
+            self.finished.set()
+
+
+@pytest.mark.asyncio
+async def test_cancelling_a_download_stops_its_thread_before_staging_is_removed(
+    tmp_path: Path,
+) -> None:
+    fetcher = _TricklingFetcher()
+    stager, staging_parent = _stager(tmp_path, fetcher)
+
+    async def stage() -> None:
+        async with stager.stage(_release()):
+            pytest.fail("stage() must not yield")
+
+    task = asyncio.create_task(stage())
+    await asyncio.to_thread(fetcher.started.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert fetcher.finished.is_set()
+    assert fetcher.stopped_by_flag is True
+    assert list(staging_parent.iterdir()) == []
