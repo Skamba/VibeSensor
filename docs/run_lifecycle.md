@@ -334,9 +334,14 @@ task/timeout helpers:
 - The other services (`ws-broadcast`, `gps-speed`, `obd-speed`, `clock-watch`,
   `power-watch`) are never a reason to exit: they are restarted every 60 s for
   as long as the server runs.
-- runtime shutdown closes ingress first, cancels those service scopes with a
-  bounded wait, then drains `RunRecorder.shutdown_report()` and closes the
-  worker pool / history DB
+- runtime shutdown closes ingress first, cancels those service scopes (up to
+  3 s), cancels a running update or flash job (up to 3 s), then stops the
+  active recording and waits up to 10 s for queued post-analysis
+  (`RunRecorder.shutdown_report()`), and closes the worker pool / history DB.
+  The budgets add up to 18 s (`SHUTDOWN_BUDGET_S` in `app/lifecycle.py`),
+  inside the 20 s after which systemd kills the service (`TimeoutStopSec`); a
+  test compares the two. An analysis that does not finish in time is run again
+  at the next start
 - WebSocket tick timing, send timeouts, and thread offloads in the runtime path
   use AnyIO scheduling/timeouts (`sleep`, `fail_after`, `to_thread.run_sync`)
   so startup/shutdown behavior stays on the same cancellation model

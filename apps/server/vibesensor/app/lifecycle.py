@@ -52,6 +52,8 @@ if TYPE_CHECKING:
     from vibesensor.updates.manager import UpdateManager
 
 __all__ = [
+    "SHUTDOWN_ANALYSIS_TIMEOUT_S",
+    "SHUTDOWN_BUDGET_S",
     "LifecycleManager",
     "LifecycleRuntime",
     "StartUdpReceiver",
@@ -63,6 +65,27 @@ StartUdpReceiver = Callable[
     ...,
     Awaitable[tuple[asyncio.DatagramTransport | None, DataDatagramProtocol | None]],
 ]
+
+
+# Shutdown budgets. systemd SIGKILLs the server ``TimeoutStopSec`` (20 s in
+# ``systemd/vibesensor.service``) after asking it to stop, and that unit is
+# not replaced by an update, so the phases below must fit inside it together.
+# Cancelling tasks and jobs normally takes milliseconds; the analysis drain is
+# the phase that uses its budget. An analysis cut off here is run again at
+# the next start.
+_BACKGROUND_CANCEL_TIMEOUT_S = 3.0
+_MANAGED_JOB_CANCEL_TIMEOUT_S = 3.0
+SHUTDOWN_ANALYSIS_TIMEOUT_S = 10.0
+_WORKER_STOP_ALLOWANCE_S = 2.0
+"""``RunRecorder.shutdown_report`` gives the analysis and raw-capture workers 1 s each."""
+
+SHUTDOWN_BUDGET_S = (
+    _BACKGROUND_CANCEL_TIMEOUT_S
+    + _MANAGED_JOB_CANCEL_TIMEOUT_S
+    + SHUTDOWN_ANALYSIS_TIMEOUT_S
+    + _WORKER_STOP_ALLOWANCE_S
+)
+"""The longest a graceful stop takes by its own budgets (18 s)."""
 
 
 @dataclass(slots=True)
@@ -88,14 +111,11 @@ class LifecycleRuntime:
     history_db: HistoryDB
     run_times: RunTimeCorrector
     power_monitor: PowerMonitor
-    shutdown_analysis_timeout_s: float = 30.0
+    shutdown_analysis_timeout_s: float = SHUTDOWN_ANALYSIS_TIMEOUT_S
     """How long shutdown waits for queued post-analysis before giving up."""
 
 
 LOGGER = logging.getLogger(__name__)
-
-_BACKGROUND_CANCEL_TIMEOUT_S = 15.0
-_MANAGED_JOB_CANCEL_TIMEOUT_S = 10.0
 
 
 async def cancel_managed_jobs(
