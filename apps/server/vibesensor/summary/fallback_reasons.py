@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from vibesensor.common.scalars import text_or_none
 from vibesensor.summary.analysis_metadata import ReportAnalysisMetadata
@@ -20,7 +20,7 @@ __all__ = [
     "finalization_stage_fallback_reasons",
 ]
 
-REPORT_FALLBACK_REASONS_METADATA_KEY = "fallback_reasons"
+REPORT_FALLBACK_REASONS_METADATA_KEY: Final = "fallback_reasons"
 
 type ReportFallbackReason = Literal[
     "raw_capture_not_configured",

@@ -15,6 +15,65 @@ export interface components {
             units?: string | null;
             value?: number | null;
         };
+        /**
+         * The persisted ``analysis_metadata`` block: how the post-analysis ran.
+         *
+         * Counts are in samples (one stored summary row is one sample). The
+         * ``sampling_*`` keys past ``sampling_method`` are present only when the
+         * analysis did not read every sample.
+         */
+        AnalysisMetadataPayload: {
+            analyzed_sample_count?: number;
+            calibration_profile_id?: string;
+            fallback_reasons?: string[];
+            peak_detector_version?: string;
+            raw_backed_sample_count?: number;
+            raw_capture_available?: boolean;
+            raw_capture_finalize_error_summary?: string;
+            raw_capture_finalize_queue_depth?: number;
+            raw_capture_finalize_status?: string;
+            raw_capture_loss_policy_max_events_per_minute?: number;
+            raw_capture_loss_policy_max_sensor_drop_ratio?: number;
+            raw_capture_loss_policy_reason?: string;
+            raw_capture_loss_policy_severity?: string;
+            raw_capture_mode?: string;
+            raw_min_sensor_duration_s?: number;
+            raw_min_sensor_sample_count?: number;
+            raw_replay_complete_window_count?: number;
+            raw_replay_confidence?: string;
+            raw_replay_dropped_chunk_count?: number;
+            raw_replay_fft_unusable_window_count?: number;
+            raw_replay_gap_count?: number;
+            raw_replay_high_rtt_sensor_count?: number;
+            raw_replay_invalid_chunk_count?: number;
+            raw_replay_late_packet_chunk_count?: number;
+            raw_replay_legacy_sensor_count?: number;
+            raw_replay_missing_window_count?: number;
+            raw_replay_overlap_count?: number;
+            raw_replay_partial_window_count?: number;
+            raw_replay_queue_overflow_chunk_count?: number;
+            raw_replay_sample_rate_mismatch_count?: number;
+            raw_replay_sample_rate_unverified_sensor_count?: number;
+            raw_replay_stale_sync_sensor_count?: number;
+            raw_replay_sync_unverified_sensor_count?: number;
+            raw_replay_timing_fallback_count?: number;
+            raw_replay_timing_unreliable_sensor_count?: number;
+            raw_replay_udp_ingest_queue_drop_count?: number;
+            raw_replay_unanchored_sensor_count?: number;
+            raw_replay_window_count?: number;
+            raw_replay_write_error_chunk_count?: number;
+            sampling_base_stride?: number;
+            sampling_evenly_spaced_sample_count?: number;
+            sampling_event_sample_count?: number;
+            sampling_method?: string;
+            sensor_mount_profiles?: components["schemas"]["SensorMountProfilePayload"][];
+            strength_algorithm_version?: string;
+            summary_duration_s?: number;
+            total_sample_count?: number;
+            vehicle_baseline_profile_id?: string;
+            vehicle_context_unaligned_rpm_sample_count?: number;
+            vehicle_context_unaligned_speed_sample_count?: number;
+        };
         /** Structured partial payload for analysis-setting updates and car aspects. */
         AnalysisSettingsPayload: {
             current_gear_ratio?: number | null;
@@ -78,7 +137,7 @@ export interface components {
         /** Persisted analysis summary (``runs.analysis_json``) and its HTTP response schema. */
         AnalysisSummary: {
             accel_scale_g_per_lsb: number | null;
-            analysis_metadata?: components["schemas"]["PayloadObject"];
+            analysis_metadata?: components["schemas"]["AnalysisMetadataPayload"];
             diagnosis: components["schemas"]["DiagnosisPayload"];
             duration_s: number;
             end_time_utc?: string | null;
@@ -742,7 +801,7 @@ export interface components {
         /** Response body for the localized history insights endpoint payload. */
         HistoryInsightsResponse: {
             accel_scale_g_per_lsb: number | null;
-            analysis_metadata?: components["schemas"]["PayloadObject"];
+            analysis_metadata?: components["schemas"]["AnalysisMetadataPayload"];
             checks: components["schemas"]["HistoryChecksResponse"];
             diagnosis: components["schemas"]["DiagnosisPayload"];
             duration_s: number;
@@ -1234,6 +1293,12 @@ export interface components {
             level_g: number;
             location: string;
             windows: number;
+        };
+        /** Where and how one sensor of the run was mounted. */
+        SensorMountProfilePayload: {
+            mount_location?: string;
+            mount_orientation?: string;
+            sensor_id: string;
         };
         SensorTimingState: "unknown" | "ok" | "timestamp_lag" | "rate_mismatch";
         /** Response body confirming the new location assignment for a client. */

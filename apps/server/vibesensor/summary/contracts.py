@@ -14,6 +14,7 @@ from typing import Literal, Required, TypedDict
 from pydantic import ConfigDict, with_config
 
 from vibesensor.common.json_types import JsonSchemaObject, JsonSchemaValue
+from vibesensor.summary.analysis_metadata import AnalysisMetadataPayload
 from vibesensor.summary.analysis_views import PhaseSpeedBreakdownRow, SpeedBreakdownRow
 from vibesensor.summary.diagnosis_contracts import DiagnosisPayload
 from vibesensor.summary.finding_payload_parts import FindingPayload
@@ -218,7 +219,7 @@ class AnalysisSummaryCoreResponse(TypedDict, total=False):
     sensor_count_used: Required[int]
     sensor_intensity_by_location: Required[list[LocationIntensitySummaryResponse]]
     run_suitability: Required[list[RunSuitabilityCheck]]
-    analysis_metadata: PayloadObject
+    analysis_metadata: AnalysisMetadataPayload
 
 
 @with_config(_FORBID_EXTRA)
