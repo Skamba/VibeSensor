@@ -23,7 +23,7 @@ board-specific assumptions earlier.
 - No synthetic vibration injection in production builds
 
 Authoritative protocol and port contract: `docs/protocol.md`
-(generated from code + shared contracts).
+(generated from the server's wire layouts).
 
 ## Project Structure
 
@@ -103,7 +103,10 @@ runtime defaults from `src/runtime_config.h`, which still assume the ATOM Lite
 LED and ADXL345 pin mapping. Override those settings before treating a C3 build
 as real hardware support.
 
-CI firmware parity also checks protocol fixtures and native tests:
+`include/vibesensor_contracts.h` (the UDP ports) and the native tests' protocol
+fixtures are generated from the server by
+`tools/firmware/generate_protocol_contract_fixtures.py`; do not edit them by
+hand. CI firmware parity checks both and runs the native tests:
 
 ```bash
 python tools/firmware/generate_protocol_contract_fixtures.py --check
@@ -167,7 +170,8 @@ flashed from the Pi always joins that Pi's hotspot. `pio run -t upload` does not
 erase NVS: a sensor once flashed from a Pi keeps those stored credentials over
 the compile-time ones until you run `pio run -t erase`.
 
-For canonical message IDs/packet sizes and port values, use `docs/protocol.md`.
+For canonical message IDs, per-packet field layouts and port values, use
+`docs/protocol.md`.
 
 Optional override via local file (recommended for non-default networks):
 
@@ -255,8 +259,7 @@ Example:
 ```ini
 build_flags =
   -D CORE_DEBUG_LEVEL=0
-  -D VIBESENSOR_ATOM_ESP32_PICO=1
-  -D VIBESENSOR_SAMPLE_RATE_HZ=1000
+  -D VIBESENSOR_SAMPLE_RATE_HZ=400
   -D VIBESENSOR_FRAME_SAMPLES=80
   -D VIBESENSOR_WIFI_RETRY_INTERVAL_MS=2500
 ```
