@@ -113,9 +113,10 @@ matching local reproduction flow.
 Each CI job (`backend`, `frontend`, `ui-smoke`, `integration`, `firmware`)
 runs the same make targets you run locally; the mapping is in the "CI job
 reference" section of [docs/testing.md](docs/testing.md). The `integration` job
-covers contract drift, the process-backed e2e suite, and release smoke (packaged
-wheel plus bundled static UI); those cover different delivery contracts and
-neither replaces the other.
+covers contract drift, the process-backed e2e suite, the browser journey against
+the real server, and release smoke (packaged wheel plus bundled static UI);
+each covers a different delivery contract. `make ci-full` runs `make ci` and
+then all four.
 
 When a CI job fails, run the corresponding focused suite locally first instead of rerunning everything.
 
