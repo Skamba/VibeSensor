@@ -35,7 +35,7 @@ One package per feature under `apps/server/vibesensor/`; each owns its types, lo
 - `analysis/`: post-run diagnostics (findings, `orders/`, `peaks/`) and the post-analysis worker; `drive_table.py` holds a drive's samples as columns and its analysed peaks as one flat table, built once per analysis and read by the findings stages ("Drive table" in `docs/analysis_pipeline.md`); `orders/matching.py` keeps each hypothesis's matched windows as columns (`MatchedWindows`) and `orders/tracking.py` its line reads (`CellReads`, `TrackedCells`).
 - `summary/`: the persisted analysis-summary contract and its (de)serialization; read by history, report, and web.
 - `report/`: PDF report of a stored run: `view_model.py` (stored analysis + run metadata -> localized text; `build_owner_page` is also History's opened-run page 1), `pdf.py` (ReportLab pages and charts), `service.py` (history delivery + cache), `i18n.py`.
-- `history/`: `HistoryDB` (SQLite), history queries/projections, exports.
+- `history/`: `HistoryDB` (SQLite), history queries/projections, exports. The settings snapshot table in the same file is read and written by `settings/settings_store.py`.
 - `settings/`: persisted car/sensor/speed-source/analysis/UI settings and the car library.
 - `speed/`: GPS (gpsd), Bluetooth OBD (`obd/`), selected-speed-source coordination.
 - `updates/`: wheel/firmware updater, releases, Wi-Fi uplink.

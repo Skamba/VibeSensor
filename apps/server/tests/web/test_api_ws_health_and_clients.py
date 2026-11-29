@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from vibesensor.history.history_db import HistoryDB
+from vibesensor.ingest.client_payloads import snapshot_for_api
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.registry import ClientRegistry
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
@@ -67,8 +68,8 @@ def client_rig(tmp_path: Path):
     db = HistoryDB(tmp_path / "history.db")
     rig = _ClientRig(
         db=db,
-        registry=ClientRegistry(db=db),
-        settings=build_settings_services(db=db).sensor_settings,
+        registry=ClientRegistry(),
+        settings=build_settings_services(store=db.settings_store()).sensor_settings,
         control_plane=create_autospec(UDPControlPlane, instance=True),
     )
     yield rig
@@ -184,9 +185,10 @@ def test_set_client_location_persists_canonical_name_and_location(client_rig: _C
     assert client_rig.settings.get_sensors() == {
         "001122334455": {"name": "Front Left Wheel", "location_code": "front_left_wheel"}
     }
-    record = client_rig.registry.get("001122334455")
-    assert record is not None
-    assert (record.name, record.location_code) == ("Front Left Wheel", "front_left_wheel")
+    listed = snapshot_for_api(client_rig.registry, sensor_metadata_reader=client_rig.settings)
+    assert [(row["name"], row["location_code"]) for row in listed] == [
+        ("Front Left Wheel", "front_left_wheel")
+    ]
 
 
 def test_set_client_location_maps_location_conflict_to_409(client_rig: _ClientRig) -> None:
@@ -223,18 +225,62 @@ def test_set_client_location_maps_unknown_location_to_400(client_rig: _ClientRig
     assert "location_code" in response.json()["detail"]
 
 
-def test_remove_client_clears_persisted_name(client_rig: _ClientRig) -> None:
+def test_remove_client_forgets_the_sensor(client_rig: _ClientRig) -> None:
     client_rig.registry.update_from_hello(
         _hello("001122334455"), ("10.4.0.2", 9010), 1.0, now_mono=1.0
     )
-    client_rig.registry.set_name("001122334455", "Front Left Wheel")
 
     with TestClient(client_rig.app()) as client:
         response = client.delete("/api/clients/00:11:22:33:44:55")
+        again = client.delete("/api/clients/00:11:22:33:44:55")
+        listed = client.get("/api/clients").json()["clients"]
 
     assert response.status_code == 200
     assert response.json() == {"id": "001122334455", "status": "removed"}
-    assert client_rig.db.list_client_names() == {}
+    assert again.status_code == 404
+    assert listed == []
+
+
+def test_offline_sensor_with_a_stored_location_is_listed_and_removable(
+    client_rig: _ClientRig,
+) -> None:
+    """A sensor that has not connected since the server started keeps its row."""
+    client_rig.settings.assign_sensor_location("00:11:22:33:44:55", "rear_left_wheel")
+
+    with TestClient(client_rig.app()) as client:
+        listed = client.get("/api/clients").json()["clients"]
+        assign = client.post(
+            "/api/clients/00:11:22:33:44:55/location", json={"location_code": "front_left_wheel"}
+        )
+        removed = client.delete("/api/clients/00:11:22:33:44:55")
+        after = client.get("/api/clients").json()["clients"]
+
+    assert [(row["id"], row["name"], row["location_code"], row["connected"]) for row in listed] == [
+        ("001122334455", "Rear Left Wheel", "rear_left_wheel", False)
+    ]
+    assert assign.status_code == 404  # only a sensor the registry holds can be assigned
+    assert removed.status_code == 200
+    assert after == []
+
+
+def test_clearing_a_location_shows_the_advertised_name_again(client_rig: _ClientRig) -> None:
+    client_rig.registry.update_from_hello(
+        _hello("001122334455", name="node-7"), ("10.4.0.2", 9010), 1.0, now_mono=1.0
+    )
+
+    with TestClient(client_rig.app()) as client:
+        client.post(
+            "/api/clients/00:11:22:33:44:55/location", json={"location_code": "front_left_wheel"}
+        )
+        cleared = client.post("/api/clients/00:11:22:33:44:55/location", json={"location_code": ""})
+        listed = client.get("/api/clients").json()["clients"]
+
+    assert (cleared.status_code, cleared.json()["name"], cleared.json()["location_code"]) == (
+        200,
+        "node-7",
+        "",
+    )
+    assert [(row["name"], row["location_code"]) for row in listed] == [("node-7", "")]
 
 
 def test_remove_client_releases_location_for_replacement_sensor(client_rig: _ClientRig) -> None:
@@ -264,7 +310,7 @@ def test_get_clients_keeps_retained_stale_client_but_marks_it_disconnected(
 ) -> None:
     db = HistoryDB(tmp_path / "history.db")
     try:
-        registry = ClientRegistry(db=db, live_ttl_seconds=5.0, retention_ttl_seconds=30.0)
+        registry = ClientRegistry(live_ttl_seconds=5.0, retention_ttl_seconds=30.0)
         registry.update_from_hello(
             _hello("001122334455", name="sensor"), ("10.4.0.2", 9010), now=1.0, now_mono=1.0
         )
@@ -273,7 +319,7 @@ def test_get_clients_keeps_retained_stale_client_but_marks_it_disconnected(
         app = _client_routes_app(
             registry,
             create_autospec(UDPControlPlane, instance=True),
-            build_settings_services(db=db).sensor_settings,
+            build_settings_services(store=db.settings_store()).sensor_settings,
         )
 
         with TestClient(app) as client:
@@ -296,11 +342,11 @@ def test_get_clients_overlays_canonical_settings_metadata_after_restart(
 ) -> None:
     db = HistoryDB(tmp_path / "history.db")
     try:
-        build_settings_services(db=db).sensor_settings.assign_sensor_location(
+        build_settings_services(store=db.settings_store()).sensor_settings.assign_sensor_location(
             "00:11:22:33:44:55", "rear_left_wheel"
         )
-        settings_store = build_settings_services(db=db).sensor_settings
-        registry = ClientRegistry(db=db)
+        settings_store = build_settings_services(store=db.settings_store()).sensor_settings
+        registry = ClientRegistry()
         registry.update_from_hello(
             _hello("001122334455"), ("10.4.0.2", 9010), now=1.0, now_mono=1.0
         )

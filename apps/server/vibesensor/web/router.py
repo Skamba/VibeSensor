@@ -61,12 +61,12 @@ class WebServices:
     processor: SignalProcessor
     run_recorder: RunRecorder
     ws_broadcaster: LiveBroadcaster
-    sensor_metadata_store: SensorSettingsService
+    sensor_settings: SensorSettingsService
     car_settings: CarSettingsService
     ui_preferences: UiPreferencesService
-    speed_source_service: SpeedSourceSettingsService
-    speed_status_service: SpeedSourceService
-    obd_admin_service: ObdService
+    speed_source_settings: SpeedSourceSettingsService
+    speed_source: SpeedSourceService
+    obd: ObdService
     run_service: ProjectedHistoryRunService
     report_service: HistoryReportService
     export_service: ProjectedHistoryExportService
@@ -94,13 +94,13 @@ def create_router(services: WebServices) -> APIRouter:
     )
     router.include_router(create_car_settings_routes(s.car_settings))
     router.include_router(
-        create_speed_source_routes(s.speed_source_service, s.speed_status_service),
+        create_speed_source_routes(s.speed_source_settings, s.speed_source),
     )
     router.include_router(
         create_obd_admin_routes(
-            s.speed_source_service,
-            s.speed_status_service,
-            s.obd_admin_service,
+            s.speed_source_settings,
+            s.speed_source,
+            s.obd,
             s.registry,
             s.run_recorder,
         ),
@@ -113,7 +113,7 @@ def create_router(services: WebServices) -> APIRouter:
         create_client_routes(
             s.registry,
             s.control_plane,
-            s.sensor_metadata_store,
+            s.sensor_settings,
             s.esp_flash_manager,
         ),
     )

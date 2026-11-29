@@ -217,7 +217,6 @@ class RunRecordingSessionService:
         *,
         client_id: str,
         fallback_name: str,
-        fallback_location_code: str,
         sample_rate_hz: int | None,
         firmware_version: str | None,
         sensors_by_mac: Mapping[str, SensorConfigPayload],
@@ -228,7 +227,6 @@ class RunRecordingSessionService:
                 snapshot = build_run_sensor_snapshot(
                     sensor_id=client_id,
                     fallback_name=fallback_name,
-                    fallback_location_code=fallback_location_code,
                     sample_rate_hz=sample_rate_hz,
                     firmware_version=firmware_version,
                     sensors_by_mac=sensors_by_mac,

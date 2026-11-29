@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from test_support.runtime_lifecycle import make_hello_message
+
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.registry import ClientRegistry
 
@@ -44,13 +46,12 @@ def test_registry_get_returns_point_in_time_snapshot() -> None:
     first = registry.get(client_id)
     assert first is not None
 
-    registry.set_name(client_id, "renamed-node")
-    registry.set_location(client_id, "front-left")
+    registry.update_from_hello(
+        make_hello_message(client_id, name="renamed-node"), ("10.4.0.2", 9010), now=2.0
+    )
 
     second = registry.get(client_id)
     assert second is not None
 
     assert first.name == "node-1"
-    assert first.location_code == ""
     assert second.name == "renamed-node"
-    assert second.location_code == "front-left"

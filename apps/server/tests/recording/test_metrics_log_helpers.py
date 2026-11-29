@@ -44,7 +44,7 @@ def test_build_sample_records_uses_only_active_clients(make_logger) -> None:
     )
 
     assert len(rows) == 1
-    assert rows[0].client_id == "active"
+    assert rows[0].client_id == "aabbccddee01"
     assert rows[0].client_name == "front-left wheel"
     assert rows[0].location == "front_left_wheel"
     peaks = rows[0].top_peaks
@@ -58,7 +58,7 @@ def test_build_sample_records_uses_only_active_clients(make_logger) -> None:
 
 
 def test_build_sample_records_caps_combined_top_peak_list(make_logger, fake_registry) -> None:
-    active = fake_registry.get("active")
+    active = fake_registry.get("aabbccddee01")
     assert active is not None
     active.latest_metrics["combined"]["strength_metrics"]["top_peaks"] = [
         {"hz": float(i + 1), "amp": 0.2, "vibration_strength_db": 22.0, "strength_bucket": "l2"}
@@ -187,7 +187,7 @@ def test_stop_recording_flushes_first_pending_sample_batch(
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
 
     run_id = logger.start_recording().run_id
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 
@@ -247,7 +247,7 @@ def test_stop_recording_salvages_final_batch_when_recent_window_is_too_strict(
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
 
     run_id = logger.start_recording().run_id
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 
@@ -267,7 +267,7 @@ def test_start_recording_rollover_flushes_first_pending_sample_batch(
 
     initial_status = logger.start_recording()
     initial_run_id = str(initial_status.run_id)
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 

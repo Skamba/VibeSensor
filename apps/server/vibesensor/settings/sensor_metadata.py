@@ -1,4 +1,4 @@
-"""Helpers for resolving canonical sensor metadata over runtime state."""
+"""Join a sensor's stored name and location with its runtime name."""
 
 from __future__ import annotations
 
@@ -15,26 +15,23 @@ def resolve_sensor_presentation(
     sensor_id: str,
     sensors_by_mac: Mapping[str, SensorConfigPayload],
     fallback_name: str,
-    fallback_location_code: str,
 ) -> tuple[str, str]:
-    """Return canonical display metadata for *sensor_id* with runtime fallbacks.
+    """Return the display name and location code of *sensor_id*.
 
-    Persisted sensor settings are authoritative when they contain a custom name
-    or location. A stored name equal to the normalized sensor identifier is
-    treated as the default placeholder, so live runtime naming can still supply
-    the visible label in that case.
+    The sensor settings own both. A sensor with no stored location has none
+    (``""``). A sensor with no stored name, or whose stored name is only its
+    identifier (the placeholder), shows *fallback_name*: the runtime name it
+    advertises.
     """
 
     try:
         normalized_sensor_id = normalize_sensor_id(sensor_id)
     except ValueError:
-        return fallback_name, fallback_location_code
+        return fallback_name, ""
     sensor = sensors_by_mac.get(normalized_sensor_id)
     if sensor is None:
-        return fallback_name, fallback_location_code
+        return fallback_name, ""
 
     raw_name = str(sensor.get("name") or "").strip()
     resolved_name = fallback_name if not raw_name or raw_name == normalized_sensor_id else raw_name
-    raw_location = str(sensor.get("location_code") or "").strip()
-    resolved_location = raw_location or fallback_location_code
-    return resolved_name, resolved_location
+    return resolved_name, str(sensor.get("location_code") or "").strip()

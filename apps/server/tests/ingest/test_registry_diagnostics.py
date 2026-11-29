@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from test_support.runtime_lifecycle import (
-    FakeClientNameStore,
     make_data_message,
     make_hello_message,
 )
@@ -66,16 +65,3 @@ def test_client_snapshots_use_given_clocks() -> None:
     assert snapshots[0].client_id == "aabbccddeeff"
     assert snapshots[0].connected is True
     assert snapshots[0].last_seen_age_ms == 2500
-
-
-def test_client_snapshots_include_named_offline_clients() -> None:
-    names = FakeClientNameStore()
-    names.upsert_client_name("001122334455", "Rear Sensor")
-    registry = ClientRegistry(db=names)
-
-    snapshots = registry.client_snapshots(now=1000.0, now_mono=500.0)
-
-    assert len(snapshots) == 1
-    assert snapshots[0].client_id == "001122334455"
-    assert snapshots[0].name == "Rear Sensor"
-    assert snapshots[0].connected is False

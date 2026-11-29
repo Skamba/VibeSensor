@@ -94,8 +94,7 @@ def test_close_then_reopen_preserves_persisted_state(tmp_path: Path) -> None:
         "run-close",
         [sensor_frame_from_mapping({"i": 1}), sensor_frame_from_mapping({"i": 2})],
     )
-    db.set_settings_snapshot(_settings_snapshot())
-    db.upsert_client_name("client-1", "Alice")
+    db.settings_store().save(_settings_snapshot())
     db.close()
 
     reopened = HistoryDB(db_path)
@@ -103,8 +102,7 @@ def test_close_then_reopen_preserves_persisted_state(tmp_path: Path) -> None:
         run = reopened.get_run("run-close")
         assert run is not None
         assert run.sample_count == 2
-        assert reopened.list_client_names() == {"client-1": "Alice"}
-        assert reopened.get_settings_snapshot() == _settings_snapshot()
+        assert reopened.settings_store().load() == _settings_snapshot()
     finally:
         reopened.close()
 
@@ -346,23 +344,6 @@ def test_append_empty_samples_is_noop(db: HistoryDB) -> None:
     db.append_samples("run-empty", [])
     run = db.list_runs()[0]
     assert run.sample_count == 1
-
-
-def test_client_names_crud(db: HistoryDB) -> None:
-
-    assert db.list_client_names() == {}
-
-    db.upsert_client_name("client-1", "Alice")
-    db.upsert_client_name("client-2", "Bob")
-    names = db.list_client_names()
-    assert names == {"client-1": "Alice", "client-2": "Bob"}
-
-    db.upsert_client_name("client-1", "Alice Updated")
-    assert db.list_client_names()["client-1"] == "Alice Updated"
-
-    assert db.delete_client_name("client-2") is True
-    assert db.delete_client_name("client-2") is False
-    assert "client-2" not in db.list_client_names()
 
 
 def test_get_run_metadata_non_dict_json_returns_none_and_warns(

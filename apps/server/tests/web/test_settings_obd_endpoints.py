@@ -21,9 +21,9 @@ from vibesensor.speed.speed_status import SpeedSourceStatusSnapshot
 @dataclass(frozen=True)
 class _Harness:
     client: TestClient
-    speed_source_service: SpeedSourceSettingsService
-    speed_status_service: MagicMock
-    obd_admin_service: MagicMock
+    speed_source_settings: SpeedSourceSettingsService
+    speed_source: MagicMock
+    obd: MagicMock
     registry: MagicMock
     run_recorder: MagicMock
 
@@ -33,9 +33,10 @@ def _build_client(*, recording: bool = False, db: HistoryDB | None = None) -> _H
     from vibesensor.web.settings.obd import create_obd_admin_routes
     from vibesensor.web.settings.speed_source import create_speed_source_routes
 
-    speed_source_service = build_settings_services(db=db).speed_source_settings
-    speed_status_service = create_autospec(SpeedSourceService, instance=True)
-    speed_status_service.status_snapshot.return_value = SpeedSourceStatusSnapshot(
+    store = None if db is None else db.settings_store()
+    speed_source_settings = build_settings_services(store=store).speed_source_settings
+    speed_source = create_autospec(SpeedSourceService, instance=True)
+    speed_source.status_snapshot.return_value = SpeedSourceStatusSnapshot(
         gps_enabled=True,
         connection_state="connected",
         device="/dev/ttyUSB0",
@@ -55,26 +56,26 @@ def _build_client(*, recording: bool = False, db: HistoryDB | None = None) -> _H
         speed_source="gps",
         stale_timeout_s=8.0,
     )
-    obd_admin_service = create_autospec(ObdService, instance=True)
+    obd = create_autospec(ObdService, instance=True)
     registry = create_autospec(ClientRegistry, instance=True)
     run_recorder = create_autospec(RunRecorder, instance=True)
     run_recorder.enabled = recording
     app = FastAPI()
     app.include_router(
         create_obd_admin_routes(
-            speed_source_service=speed_source_service,
-            speed_status_service=speed_status_service,
-            obd_admin_service=obd_admin_service,
+            speed_source_settings=speed_source_settings,
+            speed_source=speed_source,
+            obd=obd,
             registry=registry,
             run_recorder=run_recorder,
         )
     )
-    app.include_router(create_speed_source_routes(speed_source_service, speed_status_service))
+    app.include_router(create_speed_source_routes(speed_source_settings, speed_source))
     return _Harness(
         client=TestClient(app),
-        speed_source_service=speed_source_service,
-        speed_status_service=speed_status_service,
-        obd_admin_service=obd_admin_service,
+        speed_source_settings=speed_source_settings,
+        speed_source=speed_source,
+        obd=obd,
         registry=registry,
         run_recorder=run_recorder,
     )
@@ -82,8 +83,8 @@ def _build_client(*, recording: bool = False, db: HistoryDB | None = None) -> _H
 
 def test_scan_obd_devices_endpoint_returns_serialized_devices() -> None:
     harness = _build_client()
-    client, obd_admin_service = harness.client, harness.obd_admin_service
-    obd_admin_service.scan_obd_devices.return_value = [
+    client, obd = harness.client, harness.obd
+    obd.scan_obd_devices.return_value = [
         ObdDeviceSnapshot(
             mac_address="02000000004d",
             name="OBDLink MX+",
@@ -98,13 +99,13 @@ def test_scan_obd_devices_endpoint_returns_serialized_devices() -> None:
 
     assert response.status_code == 200
     assert response.json()["devices"][0]["mac_address"] == "02000000004d"
-    obd_admin_service.scan_obd_devices.assert_called_once_with()
+    obd.scan_obd_devices.assert_called_once_with()
 
 
 def test_scan_obd_devices_endpoint_returns_structured_runtime_error_detail() -> None:
     harness = _build_client()
-    client, obd_admin_service = harness.client, harness.obd_admin_service
-    obd_admin_service.scan_obd_devices.side_effect = ExternalCommandError(
+    client, obd = harness.client, harness.obd
+    obd.scan_obd_devices.side_effect = ExternalCommandError(
         "Privileged helper socket /run/vibesensor-privileged.sock is unavailable"
     )
 
@@ -118,10 +119,8 @@ def test_scan_obd_devices_endpoint_returns_structured_runtime_error_detail() -> 
 
 def test_pair_obd_device_endpoint_returns_503_for_operational_failure() -> None:
     harness = _build_client()
-    client, obd_admin_service = harness.client, harness.obd_admin_service
-    obd_admin_service.pair_obd_device.side_effect = ExternalCommandError(
-        "Bluetooth OBD helper failed"
-    )
+    client, obd = harness.client, harness.obd
+    obd.pair_obd_device.side_effect = ExternalCommandError("Bluetooth OBD helper failed")
 
     response = client.post(
         "/api/settings/obd/pair",
@@ -134,9 +133,9 @@ def test_pair_obd_device_endpoint_returns_503_for_operational_failure() -> None:
 
 def test_pair_obd_device_endpoint_normalizes_mac_and_persists_config() -> None:
     harness = _build_client()
-    client, obd_admin_service = harness.client, harness.obd_admin_service
-    speed_source_service = harness.speed_source_service
-    obd_admin_service.pair_obd_device.return_value = ObdDeviceSnapshot(
+    client, obd = harness.client, harness.obd
+    speed_source_settings = harness.speed_source_settings
+    obd.pair_obd_device.return_value = ObdDeviceSnapshot(
         mac_address="02000000004d",
         name="OBDLink MX+",
         paired=True,
@@ -152,17 +151,17 @@ def test_pair_obd_device_endpoint_normalizes_mac_and_persists_config() -> None:
 
     assert response.status_code == 200
     assert response.json()["configured_device_mac"] == "02000000004d"
-    obd_admin_service.pair_obd_device.assert_called_once_with("02000000004d")
-    saved = speed_source_service.get_speed_source()
+    obd.pair_obd_device.assert_called_once_with("02000000004d")
+    saved = speed_source_settings.get_speed_source()
     assert saved["obdDeviceMac"] == "02000000004d"
     assert saved["obdDeviceName"] == "OBDLink MX+"
 
 
 def test_get_obd_status_endpoint_returns_runtime_snapshot() -> None:
     harness = _build_client()
-    client, obd_admin_service = harness.client, harness.obd_admin_service
-    speed_status_service = harness.speed_status_service
-    speed_status_service.obd_status.return_value = ObdStatusSnapshot(
+    client, obd = harness.client, harness.obd
+    speed_source = harness.speed_source
+    speed_source.obd_status.return_value = ObdStatusSnapshot(
         configured_device_mac="02000000004d",
         configured_device_name="OBDLink MX+",
         connection_state="connected",
@@ -197,8 +196,8 @@ def test_get_obd_status_endpoint_returns_runtime_snapshot() -> None:
     assert body["rpm_target_interval_ms"] == 75
     assert body["poll_mode"] == "rpm_only_backoff"
     assert body["backoff_active"] is True
-    obd_admin_service.refresh_obd_status.assert_called_once_with()
-    speed_status_service.obd_status.assert_called_once_with()
+    obd.refresh_obd_status.assert_called_once_with()
+    speed_source.obd_status.assert_called_once_with()
 
 
 def test_scan_and_pair_are_refused_while_recording() -> None:
@@ -213,17 +212,15 @@ def test_scan_and_pair_are_refused_while_recording() -> None:
     assert (scan.status_code, pair.status_code) == (409, 409)
     assert "Stop the recording" in scan.json()["detail"]
     assert "Stop the recording" in pair.json()["detail"]
-    harness.obd_admin_service.scan_obd_devices.assert_not_called()
-    harness.obd_admin_service.pair_obd_device.assert_not_called()
+    harness.obd.scan_obd_devices.assert_not_called()
+    harness.obd.pair_obd_device.assert_not_called()
     harness.registry.expecting_frame_loss.assert_not_called()
 
 
 def test_scan_and_pair_mark_the_sensor_frame_loss_they_cause_as_expected() -> None:
     harness = _build_client()
-    harness.obd_admin_service.scan_obd_devices.return_value = []
-    harness.obd_admin_service.pair_obd_device.side_effect = ExternalCommandError(
-        "Bluetooth OBD helper failed"
-    )
+    harness.obd.scan_obd_devices.return_value = []
+    harness.obd.pair_obd_device.side_effect = ExternalCommandError("Bluetooth OBD helper failed")
 
     assert harness.client.post("/api/settings/obd/scan").status_code == 200
     pair = harness.client.post(
@@ -240,7 +237,7 @@ def test_scan_and_pair_mark_the_sensor_frame_loss_they_cause_as_expected() -> No
 
 def test_pairing_makes_the_adapter_the_speed_source_unless_one_was_chosen() -> None:
     harness = _build_client()
-    harness.obd_admin_service.pair_obd_device.return_value = ObdDeviceSnapshot(
+    harness.obd.pair_obd_device.return_value = ObdDeviceSnapshot(
         mac_address="02000000004d",
         name="OBDLink MX+",
         paired=True,
@@ -256,11 +253,11 @@ def test_pairing_makes_the_adapter_the_speed_source_unless_one_was_chosen() -> N
         assert response.status_code == 200
 
     pair()
-    assert harness.speed_source_service.get_speed_source()["speedSource"] == "obd2"
+    assert harness.speed_source_settings.get_speed_source()["speedSource"] == "obd2"
 
-    harness.speed_source_service.update_speed_source({"speedSource": "gps"})
+    harness.speed_source_settings.update_speed_source({"speedSource": "gps"})
     pair()
-    assert harness.speed_source_service.get_speed_source()["speedSource"] == "gps"
+    assert harness.speed_source_settings.get_speed_source()["speedSource"] == "gps"
 
 
 def test_a_chosen_speed_source_survives_a_restart_and_a_later_pairing(tmp_path: Path) -> None:
@@ -270,7 +267,7 @@ def test_a_chosen_speed_source_survives_a_restart_and_a_later_pairing(tmp_path: 
     assert chosen.status_code == 200
 
     harness = _build_client(db=db)
-    harness.obd_admin_service.pair_obd_device.return_value = ObdDeviceSnapshot(
+    harness.obd.pair_obd_device.return_value = ObdDeviceSnapshot(
         mac_address="02000000004d",
         name="OBDLink MX+",
         paired=True,

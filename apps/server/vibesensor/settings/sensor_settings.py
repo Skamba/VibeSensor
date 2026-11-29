@@ -1,4 +1,4 @@
-"""Sensor metadata reads and location assignment extracted into an explicit collaborator."""
+"""The one owner of each sensor's assigned name and location."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from vibesensor.settings.car_settings import clamp_str
 from vibesensor.settings.location_assignment_validator import (
     AssignedLocation,
     LocationAssignmentValidator,
+    UnknownLocationError,
 )
 from vibesensor.settings.sensor_config import (
     SensorConfig,
@@ -56,13 +57,28 @@ class SensorSettingsService:
         with self._lock:
             return self.sensors_payload_unlocked()
 
+    def release_sensor_location(self, sensor_id: str) -> bool:
+        """Clear the location of *sensor_id*; ``False`` when it had none."""
+        normalized_sensor_id = normalize_sensor_id(sensor_id)
+        with self._lock:
+            stored = self._state.sensors.get(normalized_sensor_id)
+            if stored is None or not stored.location_code:
+                return False
+            self.assign_sensor_location(normalized_sensor_id, "")
+            return True
+
     def assign_sensor_location(self, sensor_id: str, location_code: str) -> SensorsByMacPayload:
+        """Assign *location_code* (``""`` clears it) and name the sensor after it.
+
+        Raises ``UnknownLocationError`` for a code that is no location and
+        ``LocationConflictError`` when another sensor holds the location.
+        """
         normalized_sensor_id = normalize_sensor_id(sensor_id)
         normalized_location = _LOCATION_VALIDATOR.normalize(location_code)
         if normalized_location:
             label = label_for_code(normalized_location)
             if label is None:
-                raise ValueError("Unknown location_code")
+                raise UnknownLocationError("Unknown location_code")
             name = label
         else:
             name = normalized_sensor_id

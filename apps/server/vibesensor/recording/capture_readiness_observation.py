@@ -106,7 +106,6 @@ def _sensor_observation(
         sensor_id=client.client_id,
         sensors_by_mac=sensors_by_mac,
         fallback_name=client.name,
-        fallback_location_code=client.location_code,
     )
     return CaptureReadinessSensorObservation(
         client_id=client.client_id,

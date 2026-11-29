@@ -189,52 +189,45 @@ def test_build_shared_payload_carries_speed_unavailable_reason() -> None:
 
 
 def test_build_shared_payload_marks_retained_stale_clients_disconnected(
-    tmp_path,
     monkeypatch,
 ) -> None:
-    from vibesensor.history.history_db import HistoryDB
     from vibesensor.ingest.protocol_messages import HelloMessage
     from vibesensor.ingest.registry import ClientRegistry
 
-    db = HistoryDB(tmp_path / "history.db")
-    try:
-        registry = ClientRegistry(
-            db=db,
-            live_ttl_seconds=5.0,
-            retention_ttl_seconds=30.0,
-        )
-        hello = HelloMessage(
-            client_id=bytes.fromhex("001122334455"),
-            control_port=9010,
-            sample_rate_hz=800,
-            name="sensor",
-            firmware_version="fw",
-        )
-        registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0, now_mono=1.0)
+    registry = ClientRegistry(
+        live_ttl_seconds=5.0,
+        retention_ttl_seconds=30.0,
+    )
+    hello = HelloMessage(
+        client_id=bytes.fromhex("001122334455"),
+        control_port=9010,
+        sample_rate_hz=800,
+        name="sensor",
+        firmware_version="fw",
+    )
+    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0, now_mono=1.0)
 
-        now = {"wall": 9.0, "mono": 9.0}
-        monkeypatch.setattr("vibesensor.ingest.registry.time.time", lambda: now["wall"])
-        monkeypatch.setattr("vibesensor.ingest.registry.time.monotonic", lambda: now["mono"])
+    now = {"wall": 9.0, "mono": 9.0}
+    monkeypatch.setattr("vibesensor.ingest.registry.time.time", lambda: now["wall"])
+    monkeypatch.setattr("vibesensor.ingest.registry.time.monotonic", lambda: now["mono"])
 
-        processor = _FakeProcessor(fresh_ids=[], spectra_payload={"freq": [], "clients": {}})
-        gps_monitor = _FakeGpsMonitor(_SpeedResolution(12.5))
-        projector = LiveWsPayloadProjector(
-            registry=registry,
-            processor=processor,
-            gps_monitor=gps_monitor,
-            gps_enabled=True,
-            settings_reader=_FakeSettingsReader(),
-            speed_source_reader=_FakeSpeedSourceReader(),
-            bundled_firmware_version=lambda: "",
-        )
+    processor = _FakeProcessor(fresh_ids=[], spectra_payload={"freq": [], "clients": {}})
+    gps_monitor = _FakeGpsMonitor(_SpeedResolution(12.5))
+    projector = LiveWsPayloadProjector(
+        registry=registry,
+        processor=processor,
+        gps_monitor=gps_monitor,
+        gps_enabled=True,
+        settings_reader=_FakeSettingsReader(),
+        speed_source_reader=_FakeSpeedSourceReader(),
+        bundled_firmware_version=lambda: "",
+    )
 
-        payload = projector.build_shared_payload(include_heavy=False)
+    payload = projector.build_shared_payload(include_heavy=False)
 
-        assert len(payload["clients"]) == 1
-        assert payload["clients"][0]["connected"] is False
-        assert payload["clients"][0]["last_seen_age_ms"] == 8000
-    finally:
-        db.close()
+    assert len(payload["clients"]) == 1
+    assert payload["clients"][0]["connected"] is False
+    assert payload["clients"][0]["last_seen_age_ms"] == 8000
 
 
 def test_spectra_only_cover_sensors_with_recent_data() -> None:

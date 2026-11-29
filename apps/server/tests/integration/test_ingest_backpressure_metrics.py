@@ -109,7 +109,6 @@ def _register_sensors(registry: ClientRegistry, sensors: list[_SensorSpec]) -> N
             ),
         )
         registry.update_from_hello(hello, ("127.0.0.1", 9000 + index))
-        registry.set_location(sensor.client_id.hex(), sensor.location)
         complete_clock_sync(registry, sensor.client_id.hex())
 
 
@@ -169,7 +168,7 @@ def _build_smoke_context(history_db: HistoryDB) -> _IngestSmokeContext:
     sensor_count = 3
     sensors = _sensor_specs(sensor_count)
     ingest_diagnostics = IngestDiagnosticsCollector()
-    registry = ClientRegistry(db=history_db)
+    registry = ClientRegistry()
     processor = SignalProcessor(
         sample_rate_hz=_SAMPLE_RATE_HZ,
         waveform_seconds=4,

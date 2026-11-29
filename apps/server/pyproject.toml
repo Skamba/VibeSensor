@@ -152,7 +152,13 @@ warn_unreachable = false
 # Package dependency rules, enforced by `lint-imports` in `make lint` and CI.
 root_package = "vibesensor"
 # Annotation-only imports (under `if TYPE_CHECKING:`) never load a module at
-# runtime, so they do not count against these contracts.
+# runtime, so they do not count against these contracts. The setting is
+# session-wide, so no contract can check annotations. The lower packages that
+# still name a higher one this way are `recording` and `clock` (they write
+# through `history.history_db.HistoryDB`) and `ingest.udp_data_rx` (it feeds
+# the live processor and the raw-capture writer). `settings` and the rest of
+# `ingest` name nothing above them: the settings snapshot has its own store
+# (`settings.settings_store`), and sensor names and locations live in settings.
 exclude_type_checking_imports = true
 
 [[tool.importlinter.contracts]]

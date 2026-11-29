@@ -154,7 +154,7 @@ def test_restart_recording_emits_stop_then_start_lifecycle_events(
 def test_start_recording_holds_lock_during_flush_and_finalize(make_logger) -> None:
     logger = make_logger()
     logger.start_recording()
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 
@@ -181,7 +181,7 @@ def test_start_recording_holds_lock_during_flush_and_finalize(make_logger) -> No
 def test_stop_recording_holds_lock_during_flush_and_finalize(make_logger) -> None:
     logger = make_logger()
     logger.start_recording()
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 
@@ -225,8 +225,8 @@ def test_start_recording_flushes_active_signal_buffers(
     logger.start_recording()
 
     assert flush_calls == [
-        ("active", "recording run start"),
-        ("active", "recording run start"),
+        ("aabbccddee01", "recording run start"),
+        ("aabbccddee01", "recording run start"),
     ]
 
 
@@ -236,7 +236,7 @@ def test_stop_recording_refreshes_recent_metrics_before_final_flush(
 ) -> None:
     logger = make_logger()
     logger.start_recording()
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
     active.latest_metrics = {"combined": {"peaks": []}}
@@ -284,6 +284,6 @@ def test_stop_recording_refreshes_recent_metrics_before_final_flush(
 
     logger.stop_recording()
 
-    assert compute_calls == [("active", 800)]
+    assert compute_calls == [("aabbccddee01", 800)]
     assert captured_rows
     assert captured_rows[-1].vibration_strength_db == 18.0

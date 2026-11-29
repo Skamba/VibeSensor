@@ -102,7 +102,6 @@ def _register_sensor(
         ),
     )
     registry.update_from_hello(hello, ("127.0.0.1", 9001), now_mono=now_mono)
-    registry.set_location(sensor.client_id.hex(), sensor.location)
 
 
 def _build_sensor_packet(
@@ -167,7 +166,7 @@ def _run_pipeline(
     sensors: tuple[_SensorConfig, ...] = SENSORS,
     before_step: _BeforeStepHook | None = None,
 ) -> _PipelineArtifacts:
-    registry = ClientRegistry(db=history_db)
+    registry = ClientRegistry()
     processor = SignalProcessor(
         sample_rate_hz=_SAMPLE_RATE_HZ,
         waveform_seconds=4,

@@ -14,16 +14,17 @@ from vibesensor.domain.engine_profile import EngineProfile
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.settings.services import build_settings_services
 from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
+from vibesensor.settings.settings_store import SettingsSnapshotStore
 
 
 class FakeSettingsSnapshotStore:
     def __init__(self, snapshot: SettingsSnapshotPayload | None = None) -> None:
         self.snapshot = snapshot
 
-    def get_settings_snapshot(self) -> SettingsSnapshotPayload | None:
+    def load(self) -> SettingsSnapshotPayload | None:
         return self.snapshot
 
-    def set_settings_snapshot(self, snapshot: SettingsSnapshotPayload) -> None:
+    def save(self, snapshot: SettingsSnapshotPayload) -> None:
         self.snapshot = snapshot
 
 
@@ -40,7 +41,7 @@ def test_settings_snapshot_defaults_are_empty_and_gps() -> None:
 
 def test_settings_snapshot_persists_and_loads(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
     added = services.car_settings.add_car({"name": "Persisted Car", "type": "suv"})
     services.car_settings.set_active_car(added.cars[0]["id"])
     services.speed_source_settings.update_speed_source(
@@ -55,7 +56,7 @@ def test_settings_snapshot_persists_and_loads(tmp_path: Path) -> None:
     services.ui_preferences.set_language("nl")
     services.ui_preferences.set_speed_unit("mps")
 
-    reloaded = build_settings_services(db=db)
+    reloaded = build_settings_services(store=db.settings_store())
     snapshot = reloaded.coordinator.snapshot()
     assert len(snapshot["cars"]) == 1
     assert snapshot["cars"][0]["name"] == "Persisted Car"
@@ -72,11 +73,13 @@ def test_settings_snapshot_persists_and_loads(tmp_path: Path) -> None:
 def test_an_explicit_speed_source_choice_survives_a_restart_and_pairing(tmp_path: Path) -> None:
     """The choice was dropped on save, so after a restart a paired adapter took over."""
     db = HistoryDB(tmp_path / "history.db")
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
     services.speed_source_settings.update_speed_source({"speedSource": "gps"})
     services.speed_source_settings.update_speed_source({"obdDeviceMac": "02:00:00:00:00:4D"})
 
-    reloaded = build_settings_services(db=db).speed_source_settings.speed_source_config()
+    reloaded = build_settings_services(
+        store=db.settings_store()
+    ).speed_source_settings.speed_source_config()
 
     assert (reloaded.speed_source, reloaded.speed_source_chosen) == ("gps", True)
     assert reloaded.obd_device_mac == "02000000004d"
@@ -86,7 +89,7 @@ def test_settings_snapshot_reload_keeps_order_reference_status_and_axle_tires(
     tmp_path: Path,
 ) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
     created = services.car_settings.add_car(
         {
             "name": "Library Car",
@@ -114,7 +117,7 @@ def test_settings_snapshot_reload_keeps_order_reference_status_and_axle_tires(
         },
     )
 
-    reloaded = build_settings_services(db=db).coordinator.snapshot()["cars"][0]
+    reloaded = build_settings_services(store=db.settings_store()).coordinator.snapshot()["cars"][0]
 
     assert reloaded["aspects"]["default_axle_for_speed"] == "front"
     assert reloaded["aspects"]["front_tire_width_mm"] == 225.0
@@ -127,12 +130,12 @@ def test_settings_snapshot_reload_keeps_order_reference_status_and_axle_tires(
 
 def test_settings_snapshot_persists_with_protocol_shaped_store() -> None:
     snapshot_store = FakeSettingsSnapshotStore()
-    services = build_settings_services(db=snapshot_store)
+    services = build_settings_services(store=snapshot_store)
     created = services.car_settings.add_car({"name": "Protocol Car", "type": "suv"})
     car_id = created.cars[0]["id"]
     services.car_settings.set_active_car(car_id)
 
-    reloaded = build_settings_services(db=snapshot_store)
+    reloaded = build_settings_services(store=snapshot_store)
     snapshot = reloaded.coordinator.snapshot()
     assert len(snapshot["cars"]) == 1
     assert snapshot["cars"][0]["name"] == "Protocol Car"
@@ -175,7 +178,7 @@ def test_settings_snapshot_rejects_invalid_stored_payload(
 ) -> None:
     db = HistoryDB(tmp_path / "history.db")
     write_raw_settings_snapshot(db, raw_snapshot)
-    snapshot = build_settings_services(db=db).coordinator.snapshot()
+    snapshot = build_settings_services(store=db.settings_store()).coordinator.snapshot()
     assert {key: snapshot[key] for key in expected} == expected
 
 
@@ -198,7 +201,7 @@ def test_settings_snapshot_drops_removed_band_width_aspects(tmp_path: Path) -> N
             '"max_band_half_width_pct": 12}}], "activeCarId": "car-1"}'
         ),
     )
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
 
     aspects = services.coordinator.snapshot()["cars"][0]["aspects"]
     assert removed_keys.isdisjoint(aspects)
@@ -208,7 +211,7 @@ def test_settings_snapshot_drops_removed_band_width_aspects(tmp_path: Path) -> N
     assert analysis.rim_in == 17.0
 
     services.car_settings.update_active_car_aspects({"rim_in": 18.0})
-    persisted = db.get_settings_snapshot()
+    persisted = db.settings_store().load()
     assert persisted is not None
     assert removed_keys.isdisjoint(persisted["cars"][0]["aspects"])
 
@@ -222,30 +225,34 @@ def test_settings_snapshot_invalid_active_car_id_clears_selection(tmp_path: Path
             '"activeCarId": "missing-car"}'
         ),
     )
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
     snapshot = services.coordinator.snapshot()
     assert len(snapshot["cars"]) == 1
     assert snapshot["activeCarId"] is None
 
 
-class _ReadOnlySettingsDB(HistoryDB):
-    """A real HistoryDB whose settings writes fail (disk full) once armed."""
+class _ReadOnlySettingsStore(SettingsSnapshotStore):
+    """The real store of a HistoryDB, whose writes fail (disk full) once armed."""
 
-    fail_writes = False
+    __slots__ = ("fail_writes",)
 
-    def set_settings_snapshot(self, snapshot: SettingsSnapshotPayload) -> None:
+    def __init__(self, db: HistoryDB) -> None:
+        super().__init__(read=db._read, write=db._write)
+        self.fail_writes = False
+
+    def save(self, snapshot: SettingsSnapshotPayload) -> None:
         if self.fail_writes:
             raise OSError("disk full")
-        super().set_settings_snapshot(snapshot)
+        super().save(snapshot)
 
 
 def _sabotaged_services(tmp_path: Path):
-    db = _ReadOnlySettingsDB(tmp_path / "history.db")
-    services = build_settings_services(db=db)
+    store = _ReadOnlySettingsStore(HistoryDB(tmp_path / "history.db"))
+    services = build_settings_services(store=store)
     created = services.car_settings.add_car({"name": "Test Car", "type": "sedan"})
     services.car_settings.set_active_car(created.cars[0]["id"])
     services.sensor_settings.assign_sensor_location("11:22:33:44:55:66", "rear_left_wheel")
-    db.fail_writes = True
+    store.fail_writes = True
     return services
 
 
@@ -316,10 +323,10 @@ def test_settings_snapshot_persist_failure_logs_error(
 
 def test_drive_layout_survives_a_restart(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
     services.car_settings.add_car({"name": "Custom", "type": "Custom", "drive_layout": "RWD"})
 
-    reloaded = build_settings_services(db=db).coordinator.snapshot()["cars"][0]
+    reloaded = build_settings_services(store=db.settings_store()).coordinator.snapshot()["cars"][0]
 
     assert (reloaded.get("drive_layout"), reloaded.get("final_drive_axle")) == ("RWD", "rear")
 
@@ -385,7 +392,7 @@ def test_saved_cars_get_the_drive_layout_of_their_library_row_on_load(tmp_path: 
     db = HistoryDB(tmp_path / "history.db")
     write_raw_settings_snapshot(db, '{"cars": [' + ", ".join(cars) + '], "activeCarId": "fwd"}')
 
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
 
     loaded = {car["id"]: car for car in services.coordinator.snapshot()["cars"]}
     layouts = {
@@ -427,7 +434,7 @@ def test_saved_cars_get_the_drive_layout_of_their_library_row_on_load(tmp_path: 
     snapshot = services.car_settings.active_car_snapshot()
     assert snapshot is not None and snapshot.drive_layout == "FWD"
     # The filled-in layout is saved, so the next start does not redo it.
-    persisted = db.get_settings_snapshot()
+    persisted = db.settings_store().load()
     assert persisted is not None
     assert persisted["cars"][0].get("drive_layout") == "FWD"
     assert persisted["cars"][0].get("fuel_type") == "ICE"
@@ -435,12 +442,12 @@ def test_saved_cars_get_the_drive_layout_of_their_library_row_on_load(tmp_path: 
 
 def test_engine_profile_survives_a_restart(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
     services.car_settings.add_car(
         {"name": "Custom", "type": "Custom", "engine_profile": {"layout": "v", "cylinders": 8}}
     )
 
-    reloaded = build_settings_services(db=db).coordinator.snapshot()["cars"][0]
+    reloaded = build_settings_services(store=db.settings_store()).coordinator.snapshot()["cars"][0]
 
     assert reloaded.get("engine_profile") == {"layout": "v", "cylinders": 8}
 
@@ -470,7 +477,7 @@ def test_saved_cars_get_the_engine_profile_of_their_library_row_on_load(tmp_path
     db = HistoryDB(tmp_path / "history.db")
     write_raw_settings_snapshot(db, '{"cars": [' + ", ".join(cars) + '], "activeCarId": "540i"}')
 
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
 
     loaded = {
         car["id"]: car.get("engine_profile") for car in services.coordinator.snapshot()["cars"]
@@ -484,6 +491,6 @@ def test_saved_cars_get_the_engine_profile_of_their_library_row_on_load(tmp_path
     snapshot = services.car_settings.active_car_snapshot()
     assert snapshot is not None
     assert snapshot.engine_profile == EngineProfile("inline", 6)
-    persisted = db.get_settings_snapshot()
+    persisted = db.settings_store().load()
     assert persisted is not None
     assert persisted["cars"][0].get("engine_profile") == {"layout": "inline", "cylinders": 6}
