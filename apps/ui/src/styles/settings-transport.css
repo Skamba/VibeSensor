@@ -113,10 +113,6 @@
   line-height: 1.45;
 }
 
-.internet-panel__status {
-  margin-top: var(--space-4);
-}
-
 .internet-panel__input {
   width: 100%;
   max-width: 20rem;

@@ -16,10 +16,6 @@
   padding: var(--space-3);
 }
 
-.maintenance-log-anchor {
-  transform: translateY(calc(var(--space-3) - 1px));
-}
-
 .log-pre {
   margin: 0;
   max-height: 15rem;

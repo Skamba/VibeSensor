@@ -59,11 +59,7 @@ function FirmwareUpdateNotice() {
   return (
     <div id="sensorFirmwareNotice">
       <Note>
-        <strong>
-          {count === 1
-            ? t("settings.sensors.firmware.notice_one")
-            : t("settings.sensors.firmware.notice_many", { count })}
-        </strong>{" "}
+        <strong>{t("settings.sensors.firmware.notice", { count })}</strong>{" "}
         {t("settings.sensors.firmware.usb_required")}
         <div class="maintenance-action-row">
           <button

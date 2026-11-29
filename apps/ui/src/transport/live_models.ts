@@ -1,11 +1,8 @@
-import {
-  EXPECTED_SCHEMA_VERSION,
-  type StrengthMetricsPayload,
-  type WsClientInfo,
-  type WsRotationalSpeeds,
+import type {
+  StrengthMetricsPayload,
+  WsClientInfo,
+  WsRotationalSpeeds,
 } from "../contracts/ws_payload_types";
-
-export const EXPECTED_LIVE_PAYLOAD_SCHEMA_VERSION = EXPECTED_SCHEMA_VERSION;
 
 export type StrengthMetrics = StrengthMetricsPayload;
 
