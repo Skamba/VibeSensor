@@ -8,7 +8,6 @@ connection (WAL lets reads proceed during a write) are each guarded by a
 from __future__ import annotations
 
 import logging
-import shutil
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -137,8 +136,6 @@ class HistoryDB:
         self._write_lock = threading.Lock()
         self._read_lock = threading.Lock()
         self._raw_capture_store = HistoryRawCaptureStore(data_dir=db_path.parent)
-        # Whole-run sidecars are no longer produced; drop any left by older versions.
-        shutil.rmtree(db_path.parent / "whole-run-artifacts", ignore_errors=True)
         self._conn: sqlite3.Connection | None = None
         self._read_conn: sqlite3.Connection | None = None
         self._open()

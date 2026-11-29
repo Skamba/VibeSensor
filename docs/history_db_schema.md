@@ -242,20 +242,6 @@ The 1 GiB floor leaves room for an update's 600 MB download and many drives (a
 Run deletion removes sample rows through the `ON DELETE CASCADE` foreign key on
 `samples_v2`, plus the raw-capture sidecar directory.
 
-## Retired whole-run data
-
-Older versions also ran a dense "whole-run" post-analysis and stored its
-sidecars under `whole-run-artifacts/<run_id>/` plus a
-`runs.whole_run_artifact_manifest_json` column. That pipeline was removed
-without a schema-version bump so existing v15 databases keep opening:
-
-- the column is no longer in the DDL; databases created before the removal
-  keep it as an unused nullable column that nothing reads or writes
-- `HistoryDB` deletes any leftover `whole-run-artifacts/` directory when it opens
-- analyses stored before then carry an older `_schema_version` and are
-  re-analysed on startup (see below), so retired `whole_run_*` fields never
-  reach readers
-
 ## Outdated stored analyses
 
 `runs.analysis_json` carries `_schema_version`
@@ -269,3 +255,6 @@ version differs back to `analyzing` with its analysis cleared, and the startup
 re-queue of `analyzing` runs re-analyses them from their stored samples (and raw
 capture, when still present). Readers treat an analysis with any other version
 as unsupported.
+
+A database created by an older version may still have an unused nullable
+`runs.whole_run_artifact_manifest_json` column. Nothing reads or writes it.
