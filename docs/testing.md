@@ -58,7 +58,7 @@ make benchmark-post-analysis-30min BENCHMARK_OPTS="--benchmark-save=post-analysi
 make benchmark-compare-backend
 ```
 
-Direct pytest benchmark runs need `-o addopts=''` so default xdist addopts do not disable benchmark mode. The 30-minute benchmark records its drive and traces post-analysis memory, about 3 minutes on x86, so it carries its own `@pytest.mark.timeout(600)` instead of the suite's 120 s.
+Direct pytest benchmark runs need `-o addopts=''` so default xdist addopts do not disable benchmark mode. The 30-minute benchmark records its drive and traces post-analysis memory, about 3 minutes on x86, so it carries its own `@pytest.mark.timeout(600)` instead of the suite's 120 s. It also asserts ceilings on post-analysis time and traced peak memory, about twice one x86 measurement; `weekly-benchmark.yml` runs it every week, so a regression at realistic recording length fails there before it shows on a Pi.
 
 ## Diagnosis accuracy benchmark
 
@@ -209,7 +209,7 @@ Blocking jobs live in `.github/workflows/ci.yml`; each reuses the local make tar
 
 The `changes` job uses `dorny/paths-filter`: backend paths are `apps/server/`, `tools/`, `infra/pi-image/`, shell scripts/hooks, `docs/protocol.md`, and `.github/actions/`; frontend paths are `apps/ui/`, `tools/ui/`, `tools/config/`; firmware paths are `firmware/`, `tools/firmware/`, and the UDP protocol modules. On a pull request, docs-only changes run only the secret scan; editing `ci.yml` runs everything. A push to `main` always runs every job, whatever it changed: the path filter compares a push only with the commit before it, so a filtered green run would not cover code an earlier push brought in.
 
-Other workflows: `codeql.yml` (Python + JS/TS analysis), `main-release.yml` (wheel, Pi dependency wheelhouse, and firmware release), and `weekly-pi-image.yml` (scheduled Pi image release; manual runs build an artifact and publish only when the `publish` input is set).
+Other workflows: `codeql.yml` (Python + JS/TS analysis), `main-release.yml` (wheel, Pi dependency wheelhouse, and firmware release), `weekly-benchmark.yml` (the 30-minute post-analysis benchmark with its time and memory ceilings), and `weekly-pi-image.yml` (scheduled Pi image release; manual runs build an artifact and publish only when the `publish` input is set).
 
 `main-release.yml` releases only a commit whose CI push run on `main` was green, and that run is the whole suite. It starts from such a run; a manual run checks the same thing through the GitHub API before it builds and stops if the commit has no green push run.
 
