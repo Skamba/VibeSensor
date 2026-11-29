@@ -351,6 +351,19 @@ class HistoryRawCaptureStore:
                 stream.index_handle.close()
         shutil.rmtree(self.run_dir(run_id), ignore_errors=True)
 
+    def close(self) -> None:
+        """Close the files of runs still recording; their data stays on disk.
+
+        Writes are unbuffered, so nothing is lost: a run left open here is
+        recovered at the next start like one cut off by a power loss.
+        """
+        with self._lock:
+            open_runs, self._open_runs = self._open_runs, {}
+        for streams in open_runs.values():
+            for stream in streams.values():
+                stream.data_handle.close()
+                stream.index_handle.close()
+
     def has_run_artifacts(self, run_id: str) -> bool:
         return self.run_dir(run_id).exists()
 

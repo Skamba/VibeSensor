@@ -203,6 +203,7 @@ class HistoryDB:
             )
 
     def close(self) -> None:
+        self._raw_capture_store.close()
         with self._write_lock:
             if self._conn is not None:
                 self._conn.close()

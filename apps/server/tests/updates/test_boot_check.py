@@ -196,6 +196,7 @@ def health_server() -> Iterator[tuple[str, dict[str, object]]]:
         yield f"http://127.0.0.1:{server.server_port}/api/health", payload
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def _ready_payload(**changes: object) -> dict[str, object]:

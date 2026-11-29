@@ -93,6 +93,10 @@ markers = [
 ]
 filterwarnings = [
     "ignore:cannot collect test class 'TestRun':pytest.PytestCollectionWarning",
+    # An unclosed SQLite connection, file or socket fails the suite. Raised in a
+    # finaliser, it surfaces as an unraisable-exception warning, so both are errors.
+    "error::ResourceWarning",
+    "error::pytest.PytestUnraisableExceptionWarning",
 ]
 
 [tool.ruff]
