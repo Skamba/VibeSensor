@@ -58,7 +58,7 @@ def _p1_samples(
                 make_sample(
                     t_s=float(i),
                     speed_kmh=speed,
-                    client_name=sensor,
+                    sensor_name=sensor,
                     top_peaks=[
                         {"hz": order * wheel_hz(speed) * FINAL_DRIVE, "amp": amp},
                         {"hz": 200.0, "amp": 0.004},

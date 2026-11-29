@@ -1,4 +1,4 @@
-"""Behavior of client ring buffers and the processor's snapshot → compute → commit cycle."""
+"""Behavior of sensor ring buffers and the processor's snapshot → compute → commit cycle."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from vibesensor.dsp.fft_analysis import axis_peaks_from_spectrum
-from vibesensor.live.buffers import MAX_CLIENT_SAMPLE_RATE_HZ, ClientBuffer
+from vibesensor.live.buffers import MAX_SENSOR_SAMPLE_RATE_HZ, SensorBuffer
 from vibesensor.live.models import MetricsComputationResult, MetricsSnapshot
 from vibesensor.live.processor import SignalProcessor
 
@@ -29,13 +29,13 @@ def _noise(n: int, *, seed: int = 0, scale: float = 1.0) -> np.ndarray:
     return (np.random.default_rng(seed).standard_normal((n, 3)) * scale).astype(np.float32)
 
 
-def _buffer(capacity: int = 4) -> ClientBuffer:
-    return ClientBuffer(data=np.zeros((3, capacity), dtype=np.float32), capacity=capacity)
+def _buffer(capacity: int = 4) -> SensorBuffer:
+    return SensorBuffer(data=np.zeros((3, capacity), dtype=np.float32), capacity=capacity)
 
 
-def _result(buf: ClientBuffer, **overrides: object) -> MetricsComputationResult:
+def _result(buf: SensorBuffer, **overrides: object) -> MetricsComputationResult:
     fields: dict[str, object] = {
-        "client_id": "c",
+        "sensor_id": "c",
         "sample_rate_hz": 200,
         "ingest_generation": buf.ingest_generation,
         "metrics": {"combined": {"peaks": [{"hz": 12.0, "amp": 1.0}]}},
@@ -70,7 +70,7 @@ def _intercept_compute(
     return snapshots
 
 
-# -- ClientBuffer ------------------------------------------------------------
+# -- SensorBuffer ------------------------------------------------------------
 
 
 def test_append_writes_in_order_and_wraps_with_saturating_count() -> None:
@@ -167,15 +167,15 @@ def test_set_sample_rate_clamps_and_optionally_resizes(caplog: pytest.LogCapture
 
     with caplog.at_level("WARNING"):
         buf.set_sample_rate(250_000, resize_to_seconds=2)
-    assert buf.sample_rate_hz == MAX_CLIENT_SAMPLE_RATE_HZ
-    assert buf.capacity == MAX_CLIENT_SAMPLE_RATE_HZ * 2
-    assert "Clamped client sample_rate_hz from 250000" in caplog.text
+    assert buf.sample_rate_hz == MAX_SENSOR_SAMPLE_RATE_HZ
+    assert buf.capacity == MAX_SENSOR_SAMPLE_RATE_HZ * 2
+    assert "Clamped sensor sample_rate_hz from 250000" in caplog.text
 
 
 def test_repr_is_compact() -> None:
     buf = _buffer(capacity=1024)
     assert repr(buf) == (
-        "ClientBuffer(capacity=1024, count=0, write_idx=0, sr=0Hz, igen=0, cgen=-1)"
+        "SensorBuffer(capacity=1024, count=0, write_idx=0, sr=0Hz, igen=0, cgen=-1)"
     )
 
 
@@ -234,8 +234,8 @@ def test_compute_clamps_excessive_sample_rate_override(monkeypatch: pytest.Monke
 
     proc.compute_metrics("c", sample_rate_hz=250_000)
 
-    assert snapshots[0].sample_rate_hz == MAX_CLIENT_SAMPLE_RATE_HZ
-    assert proc.latest_sample_rate_hz("c") == MAX_CLIENT_SAMPLE_RATE_HZ
+    assert snapshots[0].sample_rate_hz == MAX_SENSOR_SAMPLE_RATE_HZ
+    assert proc.latest_sample_rate_hz("c") == MAX_SENSOR_SAMPLE_RATE_HZ
 
 
 @pytest.mark.parametrize(
@@ -271,7 +271,7 @@ def test_compute_snapshot_copies_the_fft_block(
 def test_result_computed_before_flush_is_discarded(monkeypatch: pytest.MonkeyPatch) -> None:
     proc = _processor()
     proc.ingest("c", _noise(256), sample_rate_hz=200)
-    _intercept_compute(proc, monkeypatch, during_compute=lambda: proc.flush_client_buffer("c"))
+    _intercept_compute(proc, monkeypatch, during_compute=lambda: proc.flush_sensor_buffer("c"))
 
     proc.compute_metrics("c")
 
@@ -286,7 +286,7 @@ def test_result_computed_before_evict_and_reconnect_is_discarded(
     proc.ingest("c", _noise(256), sample_rate_hz=200)
 
     def _evict_and_reconnect() -> None:
-        proc.evict_clients(set())
+        proc.evict_sensors(set())
         proc.ingest("c", _noise(256, seed=1, scale=10.0), sample_rate_hz=200)
 
     _intercept_compute(proc, monkeypatch, during_compute=_evict_and_reconnect)
@@ -296,7 +296,7 @@ def test_result_computed_before_evict_and_reconnect_is_discarded(
     monkeypatch.undo()
     fresh = proc.compute_metrics("c")
     assert proc.latest_metrics("c") is fresh
-    # The reconnected client's 10x louder signal, not the evicted one's.
+    # The reconnected sensor's 10x louder signal, not the evicted one's.
     assert fresh["combined"]["strength_metrics"]["noise_floor_amp_g"] > 1.0
 
 
@@ -318,7 +318,7 @@ def test_older_result_does_not_overwrite_newer_metrics(monkeypatch: pytest.Monke
     assert latest["combined"]["strength_metrics"]["noise_floor_amp_g"] > 1.0
 
 
-def test_compute_all_skips_failing_client(
+def test_compute_all_skips_failing_sensor(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -328,7 +328,7 @@ def test_compute_all_skips_failing_client(
     real_compute = proc._metrics.compute
 
     def _compute(snapshot: MetricsSnapshot) -> MetricsComputationResult:
-        if snapshot.client_id == "bad":
+        if snapshot.sensor_id == "bad":
             raise ValueError("boom")
         return real_compute(snapshot)
 

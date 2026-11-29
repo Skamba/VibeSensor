@@ -87,8 +87,8 @@ def test_legacy_device_config_with_removed_keys_still_loads(
         "processing": {
             "sample_rate_hz": 1600,
             "waveform_seconds": 4,
-            "client_live_ttl_seconds": 5,
-            "client_ttl_seconds": 60,
+            "sensor_live_ttl_seconds": 5,
+            "sensor_ttl_seconds": 60,
             "accel_scale_g_per_lsb": None,
         },
         "logging": {

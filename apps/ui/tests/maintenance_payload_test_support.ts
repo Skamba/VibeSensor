@@ -70,9 +70,9 @@ export function createHealthyUpdateStatus(
       websocket: { reason_codes: [], status: "ready" },
     },
     data_loss: {
-      affected_clients: 0,
+      affected_sensors: 0,
       buffer_overflow_drops: 0,
-      tracked_clients: 0,
+      tracked_sensors: 0,
       frames_dropped: 0,
       queue_overflow_drops: 0,
       server_queue_drops: 0,
@@ -80,7 +80,7 @@ export function createHealthyUpdateStatus(
     },
     recent_data_loss: {
       window_s: 60,
-      frame_loss_clients: 0,
+      frame_loss_sensors: 0,
       frames_dropped: 0,
       expected_frames_dropped: 0,
       buffer_overflow_drops: 0,
@@ -113,7 +113,7 @@ export function createHealthyUpdateStatus(
         last_publish_duration_ms: 0,
         max_publish_duration_ms: 0,
       },
-      clients: [],
+      sensors: [],
     },
     intake_stats: {
       last_compute_all_duration_s: 0,

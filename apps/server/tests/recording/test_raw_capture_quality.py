@@ -13,7 +13,7 @@ from vibesensor.recording.raw_capture_quality import assess_raw_capture_loss_pol
 
 def _manifest(*, queue_overflow: int, chunk_count: int = 1000) -> RawCaptureManifest:
     sensor = RawCaptureSensorManifest(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=800,
         data_file="sensor-a.raw.i16le",
         index_file="sensor-a.index.jsonl",
@@ -29,7 +29,7 @@ def _manifest(*, queue_overflow: int, chunk_count: int = 1000) -> RawCaptureMani
         total_samples=sensor.sample_count,
         total_bytes=sensor.bytes_written,
         created_at="2026-01-01T00:00:00Z",
-        sensor_losses=(RawCaptureSensorLossStats(client_id="sensor-a", losses=losses),),
+        sensor_losses=(RawCaptureSensorLossStats(sensor_id="sensor-a", losses=losses),),
         losses=losses,
     )
 
@@ -62,7 +62,7 @@ def test_raw_capture_loss_policy_degrades_for_sensor_drop_ratio() -> None:
     losses = RawCaptureLossStats(invalid_chunk_count=2)
     manifest = replace(
         manifest,
-        sensor_losses=(RawCaptureSensorLossStats(client_id="sensor-a", losses=losses),),
+        sensor_losses=(RawCaptureSensorLossStats(sensor_id="sensor-a", losses=losses),),
         losses=losses,
     )
 

@@ -142,7 +142,7 @@ test("critical journey: live dashboard records and opens History", async ({
   await installFakeWebSocket(page, {
     payload: {
       server_time: new Date().toISOString(),
-      clients: [
+      sensors: [
         {
           id: "001122334455",
           name: "Front Left",
@@ -158,7 +158,7 @@ test("critical journey: live dashboard records and opens History", async ({
         },
       ],
       spectra: {
-        clients: {
+        sensors: {
           "001122334455": {
             freq: [1, 2, 3],
             combined_spectrum_amp_g: [0.1, 0.2, 0.15],

@@ -21,7 +21,7 @@ def _proof_state(tmp_path: Path, t0s_us: list[int]) -> str:
         store.append_chunk(
             "run",
             RawCaptureChunk(
-                client_id="sensor-a",
+                sensor_id="sensor-a",
                 sample_rate_hz=800,
                 t0_us=t0_us,
                 sample_count=_FRAME_SAMPLES,

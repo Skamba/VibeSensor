@@ -6,7 +6,7 @@ import asyncio
 import time
 
 import pytest
-from test_support.sim_clients import FakeSimClient
+from test_support.sim_sensors import FakeSimSensor
 
 from vibesensor.simulator import scripted_scenarios, scripted_speed_sync
 from vibesensor.simulator.profiles import PROFILE_LIBRARY
@@ -24,13 +24,13 @@ from vibesensor.simulator.scripted_scenarios import run_scripted_scenario
 from vibesensor.simulator.scripted_targeting import apply_phase
 
 
-def _make_clients() -> list[FakeSimClient]:
+def _make_sensors() -> list[FakeSimSensor]:
     return [
-        FakeSimClient("front-left"),
-        FakeSimClient("front-right"),
-        FakeSimClient("rear-left"),
-        FakeSimClient("rear-right"),
-        FakeSimClient("trunk"),
+        FakeSimSensor("front-left"),
+        FakeSimSensor("front-right"),
+        FakeSimSensor("rear-left"),
+        FakeSimSensor("rear-right"),
+        FakeSimSensor("trunk"),
     ]
 
 
@@ -71,20 +71,20 @@ def test_scripted_scenarios_include_explicit_steady_speed_hold_phases() -> None:
 
 
 def test_accel_front_left_surge_phase_targets_front_left_and_body_sensors() -> None:
-    clients = _make_clients()
+    sensors = _make_sensors()
     phase = SCRIPTED_SCENARIOS["accel-front-left-surge"].phases[1]
 
-    apply_phase(clients, "accel-front-left-surge", phase)
+    apply_phase(sensors, "accel-front-left-surge", phase)
 
-    front_left = next(client for client in clients if client.name == "front-left")
-    front_right = next(client for client in clients if client.name == "front-right")
-    trunk = next(client for client in clients if client.name == "trunk")
+    front_left = next(sensor for sensor in sensors if sensor.name == "front-left")
+    front_right = next(sensor for sensor in sensors if sensor.name == "front-right")
+    trunk = next(sensor for sensor in sensors if sensor.name == "trunk")
 
     assert front_left.profile_name == "wheel_imbalance"
     assert front_left.scene_gain > front_right.scene_gain
     assert trunk.profile_name == "rear_body"
     assert all(
-        client.scene_mode == "scripted:accel-front-left-surge:surge-window" for client in clients
+        sensor.scene_mode == "scripted:accel-front-left-surge:surge-window" for sensor in sensors
     )
 
 
@@ -92,7 +92,7 @@ def test_accel_front_left_surge_phase_targets_front_left_and_body_sensors() -> N
 async def test_run_scripted_scenario_advances_speed_and_fires_temporary_pulses(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    clients = [FakeSimClient("front-left"), FakeSimClient("trunk")]
+    sensors = [FakeSimSensor("front-left"), FakeSimSensor("trunk")]
     speed_updates: list[float] = []
 
     def fake_set_server_speed_override_kmh(
@@ -148,7 +148,7 @@ async def test_run_scripted_scenario_advances_speed_and_fires_temporary_pulses(
     stop_event = asyncio.Event()
     task = asyncio.create_task(
         run_scripted_scenario(
-            clients,
+            sensors,
             "unit-test-scripted",
             stop_event,
             server_host="127.0.0.1",
@@ -158,7 +158,7 @@ async def test_run_scripted_scenario_advances_speed_and_fires_temporary_pulses(
             speed_update_period_s=0.01,
         )
     )
-    front_left = clients[0]
+    front_left = sensors[0]
     # Wait for the observable effects instead of a fixed wall-clock window: the
     # speed sync runs in a worker thread and may lag on a loaded machine.
     deadline = time.monotonic() + 10.0
@@ -218,7 +218,7 @@ async def test_run_scripted_scenario_retries_speed_sync_after_a_failed_update(
     stop_event = asyncio.Event()
     task = asyncio.create_task(
         run_scripted_scenario(
-            _make_clients(),
+            _make_sensors(),
             "unit-test-hold",
             stop_event,
             server_host="127.0.0.1",
@@ -272,7 +272,7 @@ async def test_run_scripted_scenario_marks_guided_phases_on_the_server(
     stop_event = asyncio.Event()
     task = asyncio.create_task(
         run_scripted_scenario(
-            _make_clients(),
+            _make_sensors(),
             "unit-test-guided",
             stop_event,
             server_host="127.0.0.1",
@@ -305,7 +305,7 @@ async def test_unguided_scenario_never_marks_guided_phases(
     stop_event = asyncio.Event()
     task = asyncio.create_task(
         run_scripted_scenario(
-            _make_clients(),
+            _make_sensors(),
             "rear-left-cruise-rumble",
             stop_event,
             server_host="127.0.0.1",
@@ -363,7 +363,7 @@ async def test_a_slow_guided_step_marker_marks_each_step_once_and_never_stretche
     stop_event = asyncio.Event()
     task = asyncio.create_task(
         run_scripted_scenario(
-            _make_clients(),
+            _make_sensors(),
             "unit-test-brake-step",
             stop_event,
             server_host="127.0.0.1",

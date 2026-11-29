@@ -30,7 +30,7 @@ from vibesensor.web.settings.presentation import (
 )
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry, ExpectedFrameLoss
+    from vibesensor.ingest.registry import ExpectedFrameLoss, SensorRegistry
     from vibesensor.recording.recorder import RunRecorder
     from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
     from vibesensor.speed.obd.service import ObdService
@@ -56,7 +56,7 @@ def create_obd_admin_routes(
     speed_source_service: SpeedSourceSettingsService,
     speed_status_service: SpeedSourceService,
     obd_admin_service: ObdService,
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     run_recorder: RunRecorder,
 ) -> APIRouter:
     """Create routes for Bluetooth OBD scanning, pairing, and status.

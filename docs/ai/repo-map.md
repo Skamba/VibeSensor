@@ -28,7 +28,7 @@ One package per feature under `apps/server/vibesensor/`; each owns its types, lo
 
 - `app/`: FastAPI/Granian bootstrap, config loading, the composition root (`composition.py`), and the runtime lifecycle.
 - `web/`: HTTP/WebSocket routes, Pydantic request/response models, middleware, health snapshot, `WebServices` + `create_router()`.
-- `ingest/`: UDP wire protocol, data receiver/control plane, client registry, ingest diagnostics.
+- `ingest/`: UDP wire protocol, data receiver/control plane, sensor registry, ingest diagnostics.
 - `live/`: signal processor, processing loop, live WebSocket payload and broadcaster.
 - `dsp/`: FFT, order bands, canonical dB strength math (many spectra at once as columns, `StrengthRows`, for the post-stop replay; the live tick's metrics are one row), the order-line significance rule over arrays that the report and the live view share (`line_significance.py`), DSP constants.
 - `recording/`: `RunRecorder`, sample flush, raw-capture writer, run metadata/sensor-frame codecs, capture readiness, the guided brake step's stop counter; `sample_peaks.py` holds a run's sample peaks as columns (`SamplePeaks`), which the post-run analysis reads instead of `SensorFrame.top_peaks`; `sample_columns.py` holds the post-run analysis's samples as columns (`SampleColumns`), which it reads instead of `SensorFrame`s.

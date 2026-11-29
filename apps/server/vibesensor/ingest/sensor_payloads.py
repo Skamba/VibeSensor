@@ -1,4 +1,4 @@
-"""Client API/WS payload projection helpers."""
+"""Sensor API/WS payload projection helpers."""
 
 from __future__ import annotations
 
@@ -10,18 +10,18 @@ from vibesensor.domain.sensor_firmware import FirmwareStatus, firmware_status
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry, ClientSnapshot
+    from vibesensor.ingest.registry import SensorRegistry, SensorSnapshot
     from vibesensor.settings.sensor_settings import SensorSettingsService
 
 __all__ = [
-    "ClientApiRow",
-    "build_client_api_row",
-    "build_client_api_rows",
+    "SensorApiRow",
+    "build_sensor_api_row",
+    "build_sensor_api_rows",
     "snapshot_for_api",
 ]
 
 
-class ClientApiRow(TypedDict, total=True):
+class SensorApiRow(TypedDict, total=True):
     id: str
     mac_address: str
     name: str
@@ -40,31 +40,31 @@ class ClientApiRow(TypedDict, total=True):
     frame_samples: int
 
 
-def build_client_api_row(
-    snapshot: ClientSnapshot,
+def build_sensor_api_row(
+    snapshot: SensorSnapshot,
     *,
     bundled_firmware_version: str = "",
     sensor_metadata_reader: SensorSettingsService | None = None,
-) -> ClientApiRow:
-    """Build a single client row for HTTP and WebSocket payloads.
+) -> SensorApiRow:
+    """Build a single sensor row for HTTP and WebSocket payloads.
 
     ``bundled_firmware_version`` is the firmware the Pi would flash ("" when unknown).
     """
 
-    normalized_client_id = normalize_sensor_id(snapshot.client_id)
+    normalized_sensor_id = normalize_sensor_id(snapshot.sensor_id)
     name = snapshot.name
     location_code = snapshot.location_code
     if sensor_metadata_reader is not None:
         name, location_code = resolve_sensor_presentation(
-            sensor_id=snapshot.client_id,
+            sensor_id=snapshot.sensor_id,
             sensors_by_mac=sensor_metadata_reader.get_sensors(),
             fallback_name=snapshot.name,
             fallback_location_code=snapshot.location_code,
         )
-    row: ClientApiRow = {
-        "id": normalized_client_id,
+    row: SensorApiRow = {
+        "id": normalized_sensor_id,
         "mac_address": ":".join(
-            normalized_client_id[idx : idx + 2] for idx in range(0, len(normalized_client_id), 2)
+            normalized_sensor_id[idx : idx + 2] for idx in range(0, len(normalized_sensor_id), 2)
         ),
         "name": name,
         "connected": snapshot.connected,
@@ -81,16 +81,16 @@ def build_client_api_row(
     return row
 
 
-def build_client_api_rows(
-    snapshots: Iterable[ClientSnapshot],
+def build_sensor_api_rows(
+    snapshots: Iterable[SensorSnapshot],
     *,
     bundled_firmware_version: str = "",
     sensor_metadata_reader: SensorSettingsService | None = None,
-) -> list[ClientApiRow]:
+) -> list[SensorApiRow]:
     """Project runtime snapshots into the existing API/WS payload rows."""
 
     return [
-        build_client_api_row(
+        build_sensor_api_row(
             snapshot,
             bundled_firmware_version=bundled_firmware_version,
             sensor_metadata_reader=sensor_metadata_reader,
@@ -100,17 +100,17 @@ def build_client_api_rows(
 
 
 def snapshot_for_api(
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     now: float | None = None,
     *,
     bundled_firmware_version: str = "",
     now_mono: float | None = None,
     sensor_metadata_reader: SensorSettingsService | None = None,
-) -> list[ClientApiRow]:
-    """Convenience presenter from client snapshots to API rows."""
+) -> list[SensorApiRow]:
+    """Convenience presenter from sensor snapshots to API rows."""
 
-    return build_client_api_rows(
-        registry.client_snapshots(
+    return build_sensor_api_rows(
+        registry.sensor_snapshots(
             now=now,
             now_mono=now_mono,
         ),

@@ -101,7 +101,7 @@ def test_a_wheel_sensor_that_drops_out_and_rejoins_does_not_move_the_fault() -> 
                 make_sample(
                     t_s=float(i),
                     speed_kmh=80.0,
-                    client_name=sensor,
+                    sensor_name=sensor,
                     top_peaks=peaks,
                     vibration_strength_db=vib_db,
                     strength_floor_amp_g=0.003,

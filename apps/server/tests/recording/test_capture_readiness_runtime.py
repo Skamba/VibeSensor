@@ -162,26 +162,26 @@ def test_frame_loss_blocks_start_only_above_two_percent_over_ten_seconds(
         "speed_rig": speed_rig,
         "mutable_fake_settings": mutable_fake_settings,
     }
-    active_client = fake_registry.get("active")
-    assert active_client is not None
+    active_sensor = fake_registry.get("active")
+    assert active_sensor is not None
     tracker.evaluate(_observation(**observe, now_mono=200.0))
 
-    active_client.frames_total = 99
-    active_client.frames_dropped = 1
+    active_sensor.frames_total = 99
+    active_sensor.frames_dropped = 1
     one_lost = tracker.evaluate(_observation(**observe, now_mono=210.0))
     assert one_lost.is_ready
     check = _sensors_check(one_lost)
     assert (check.state, check.reason_key) == ("warn", "recent_frame_loss")
     assert ("frame_loss_pct", 1.0) in check.details
 
-    active_client.frames_total = 197
-    active_client.frames_dropped = 3
+    active_sensor.frames_total = 197
+    active_sensor.frames_dropped = 3
     two_percent = tracker.evaluate(_observation(**observe, now_mono=219.0))
     assert two_percent.is_ready
     assert _sensors_check(two_percent).reason_key == "recent_frame_loss"
 
-    active_client.frames_total = 217
-    active_client.frames_dropped = 6
+    active_sensor.frames_total = 217
+    active_sensor.frames_dropped = 6
     burst = tracker.evaluate(_observation(**observe, now_mono=221.0))
     assert not burst.is_ready
     check = _sensors_check(burst)
@@ -189,7 +189,7 @@ def test_frame_loss_blocks_start_only_above_two_percent_over_ten_seconds(
     assert ("frames_dropped", 5) in check.details
 
     # The burst leaves the 10 s window: Start is available again.
-    active_client.frames_total = 337
+    active_sensor.frames_total = 337
     recovered = tracker.evaluate(_observation(**observe, now_mono=233.0))
     assert recovered.is_ready
     assert _sensors_check(recovered).reason_key == "limited_sensor_coverage"
@@ -211,11 +211,11 @@ def test_capture_readiness_ignores_frames_lost_to_an_expected_interruption(
         "mutable_fake_settings": mutable_fake_settings,
     }
     tracker.evaluate(_observation(**observe, now_mono=200.0))
-    active_client = fake_registry.get("active")
-    assert active_client is not None
-    active_client.frames_total = 20
-    active_client.frames_dropped = 14
-    active_client.expected_frames_dropped = 13
+    active_sensor = fake_registry.get("active")
+    assert active_sensor is not None
+    active_sensor.frames_total = 20
+    active_sensor.frames_dropped = 14
+    active_sensor.expected_frames_dropped = 13
 
     one_real_loss = tracker.evaluate(_observation(**observe, now_mono=204.0))
     assert one_real_loss.is_ready is False
@@ -223,9 +223,9 @@ def test_capture_readiness_ignores_frames_lost_to_an_expected_interruption(
     assert sensors_check.reason_key == "frame_loss_high"
     assert ("frames_dropped", 1) in sensors_check.details
 
-    active_client.frames_total = 140
-    active_client.frames_dropped = 40
-    active_client.expected_frames_dropped = 39
+    active_sensor.frames_total = 140
+    active_sensor.frames_dropped = 40
+    active_sensor.expected_frames_dropped = 39
     after_window = tracker.evaluate(_observation(**observe, now_mono=216.0))
     assert _sensors_check(after_window).reason_key == "limited_sensor_coverage"
 
@@ -240,9 +240,9 @@ def test_capture_readiness_blocks_while_a_sensor_timing_is_unreliable(
     tracker = CaptureReadinessTracker()
     mutable_fake_settings.active_car = _active_car_snapshot()
     speed_rig.obd_reading(speed_kmh=86.4, rpm=2600.0)
-    active_client = fake_registry.get("active")
-    assert active_client is not None
-    active_client.timing_guard.state = "timestamp_lag"
+    active_sensor = fake_registry.get("active")
+    assert active_sensor is not None
+    active_sensor.timing_guard.state = "timestamp_lag"
 
     blocked = tracker.evaluate(
         _observation(

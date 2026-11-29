@@ -101,7 +101,7 @@ class RawTimelineChunks:
 
 @dataclass(frozen=True, slots=True)
 class RawSensorTimeline:
-    client_id: str
+    sensor_id: str
     sample_rate_hz: int
     sample_period_us: float
     chunks: RawTimelineChunks
@@ -139,7 +139,7 @@ def build_raw_sensor_timeline(
     sensor_data = raw_capture.sensor_data(sensor_id)
     if sensor_data is None:
         return RawSensorTimeline(
-            client_id=sensor_id,
+            sensor_id=sensor_id,
             sample_rate_hz=0,
             sample_period_us=0.0,
             chunks=_timeline_chunks(sensor_data=None, sample_period_us=0.0, tolerance_us=0.0),
@@ -159,7 +159,7 @@ def build_raw_sensor_timeline(
     )
     if len(chunks) == 0:
         return RawSensorTimeline(
-            client_id=sensor_id,
+            sensor_id=sensor_id,
             sample_rate_hz=sample_rate_hz,
             sample_period_us=sample_period_us,
             chunks=chunks,
@@ -176,7 +176,7 @@ def build_raw_sensor_timeline(
     gaps = delta_us > timing_tolerance_us
     overlaps = delta_us < -timing_tolerance_us
     return RawSensorTimeline(
-        client_id=sensor_id,
+        sensor_id=sensor_id,
         sample_rate_hz=sample_rate_hz,
         sample_period_us=sample_period_us,
         chunks=chunks,

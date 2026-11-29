@@ -12,12 +12,12 @@ import pytest
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
-from vibesensor.ingest.registry import ClientRegistry, DataUpdateResult
+from vibesensor.ingest.registry import DataUpdateResult, SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.live.processor import SignalProcessor
 
 # ---------------------------------------------------------------------------
-# Unit: SignalProcessor.flush_client_buffer
+# Unit: SignalProcessor.flush_sensor_buffer
 # ---------------------------------------------------------------------------
 
 
@@ -33,7 +33,7 @@ def _make_processor(**kwargs) -> SignalProcessor:
     return SignalProcessor(**defaults)
 
 
-def test_flush_client_buffer_resets_count_and_write_idx() -> None:
+def test_flush_sensor_buffer_resets_count_and_write_idx() -> None:
     proc = _make_processor()
     rng = np.random.default_rng(42)
     samples = rng.standard_normal((500, 3)).astype(np.float32)
@@ -42,19 +42,19 @@ def test_flush_client_buffer_resets_count_and_write_idx() -> None:
     proc.compute_metrics("c1", sample_rate_hz=800)
     assert proc.latest_metrics("c1")
 
-    proc.flush_client_buffer("c1")
+    proc.flush_sensor_buffer("c1")
 
     assert proc.latest_sample_xyz("c1") is None
     assert proc.latest_metrics("c1") == {}
     assert proc.latest_analysis_time_range("c1") is None
     assert proc.compute_metrics("c1") == {}
-    assert proc.multi_spectrum_payload(["c1"])["clients"] == {}
+    assert proc.multi_spectrum_payload(["c1"])["sensors"] == {}
 
 
-def test_flush_unknown_client_is_safe() -> None:
+def test_flush_unknown_sensor_is_safe() -> None:
     proc = _make_processor()
     # Should not raise
-    proc.flush_client_buffer("nonexistent")
+    proc.flush_sensor_buffer("nonexistent")
     assert proc.latest_sample_rate_hz("nonexistent") is None
 
 
@@ -72,7 +72,7 @@ def test_fft_waits_for_new_samples_after_flush() -> None:
     assert metrics.get("combined", {}).get("peaks") is not None
 
     # Flush
-    proc.flush_client_buffer("c1")
+    proc.flush_sensor_buffer("c1")
 
     # Ingest fewer than fft_n samples
     partial = np.random.default_rng(43).standard_normal((fft_n // 2, 3)).astype(np.float32)
@@ -80,7 +80,7 @@ def test_fft_waits_for_new_samples_after_flush() -> None:
     metrics = proc.compute_metrics("c1", sample_rate_hz=800)
     # Should NOT have spectrum data because count < fft_n
     assert "strength_metrics" not in metrics["combined"]
-    assert proc.multi_spectrum_payload(["c1"])["clients"] == {}
+    assert proc.multi_spectrum_payload(["c1"])["sensors"] == {}
 
 
 def test_no_pre_reset_samples_contaminate_post_reset_fft() -> None:
@@ -100,7 +100,7 @@ def test_no_pre_reset_samples_contaminate_post_reset_fft() -> None:
     assert any(abs(p["hz"] - 50.0) < 2.0 for p in pre_peaks), "Pre-reset should detect 50 Hz"
 
     # --- Sensor reset ---
-    proc.flush_client_buffer("c1")
+    proc.flush_sensor_buffer("c1")
 
     # Ingest a pure 120 Hz signal (post-reset) — completely different
     signal_120hz = (0.5 * np.sin(2 * np.pi * 120 * t)).astype(np.float32)
@@ -122,14 +122,14 @@ def test_no_pre_reset_samples_contaminate_post_reset_fft() -> None:
 # Shared constants / fixtures for registry reset tests
 # ---------------------------------------------------------------------------
 
-_CLIENT_ID = bytes.fromhex("aabbccddeeff")
+_SENSOR_ID = bytes.fromhex("aabbccddeeff")
 _SAMPLES = np.zeros((200, 3), dtype=np.int16)
 _ADDR = ("10.4.0.2", 50000)
 
 
 def _data_msg(seq: int, t0_us: int) -> DataMessage:
     return DataMessage(
-        client_id=_CLIENT_ID,
+        sensor_id=_SENSOR_ID,
         seq=seq,
         t0_us=t0_us,
         sample_count=200,
@@ -138,13 +138,13 @@ def _data_msg(seq: int, t0_us: int) -> DataMessage:
 
 
 @pytest.fixture
-def registry_ctx(tmp_path: Path) -> ClientRegistry:
-    """Registry pre-registered with a single client."""
+def registry_ctx(tmp_path: Path) -> SensorRegistry:
+    """Registry pre-registered with a single sensor."""
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+    registry = SensorRegistry(db=db)
     registry.update_from_hello(
         HelloMessage(
-            client_id=_CLIENT_ID,
+            sensor_id=_SENSOR_ID,
             control_port=9010,
             sample_rate_hz=800,
             name="node",
@@ -208,10 +208,10 @@ async def test_udp_handler_flushes_buffer_on_sensor_reset(fake_transport, drain_
 
     # processor.ingest called twice
     assert processor.ingest.call_count == 2
-    # flush_client_buffer called once (on the reset packet)
-    assert processor.flush_client_buffer.call_count == 1
-    flushed_client_id = processor.flush_client_buffer.call_args[0][0]
-    assert flushed_client_id == cid.hex()
+    # flush_sensor_buffer called once (on the reset packet)
+    assert processor.flush_sensor_buffer.call_count == 1
+    flushed_sensor_id = processor.flush_sensor_buffer.call_args[0][0]
+    assert flushed_sensor_id == cid.hex()
 
 
 @pytest.mark.asyncio
@@ -232,4 +232,4 @@ async def test_udp_handler_no_flush_on_normal_data(fake_transport, drain_queue) 
     await drain_queue(proto)
 
     assert processor.ingest.call_count == 1
-    assert processor.flush_client_buffer.call_count == 0
+    assert processor.flush_sensor_buffer.call_count == 0

@@ -20,7 +20,7 @@ def _normalize_http_host(host: str) -> str:
 
 
 def server_health_url(host: str, port: int) -> str:
-    return f"http://{_normalize_http_host(host)}:{port}/api/clients"
+    return f"http://{_normalize_http_host(host)}:{port}/api/sensors"
 
 
 def _speed_source_url(host: str, port: int) -> str:

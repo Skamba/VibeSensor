@@ -1,7 +1,7 @@
 # History DB Schema (v15)
 
 The VibeSensor server stores run history, samples, analysis results,
-application settings and client names in a single SQLite file located at
+application settings and sensor names in a single SQLite file located at
 `~/.vibesensor/history.db` (or the path specified by `--data-dir`).
 
 ## Design goals
@@ -20,7 +20,7 @@ application settings and client names in a single SQLite file located at
   `query_only` reader connection (WAL lets reads proceed during writes), each guarded by a
   `threading.Lock`, then enforces the schema and runs `PRAGMA quick_check`. It owns run
   creation/finalization, sample appends and keyset-paginated reads, analysis writes, delete
-  and free-space pruning, stale-recording recovery, settings snapshots, and client names.
+  and free-space pruning, stale-recording recovery, settings snapshots, and sensor names.
   Async callers (route handlers, history use cases) offload calls with `asyncio.to_thread`.
 - `db_schema.py`: schema DDL, `SCHEMA_VERSION`, open-time schema enforcement, quick check, and
   incompatible-schema backup/run-summary export.
@@ -66,6 +66,10 @@ One row per sensor frame — **no JSON blobs**. All `SensorFrame` scalar fields
 are stored as typed columns; peak arrays use compact JSON in a TEXT column and
 are rehydrated back into typed `SensorFrame.top_peaks` data on read (the post-run
 analysis reads them as `SamplePeaks` columns instead).
+
+The `client_id` and `client_name` columns are the stored names of `SensorFrame.sensor_id`
+and `sensor_name`: the schema has no migrations, so `history/sample_store.py` maps the
+names when it reads and writes a row. The same goes for the `client_names` table below.
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -143,7 +147,7 @@ same shape is served by `GET /api/settings/cars`, and it carries the car's
 
 ### `client_names`
 
-Legacy compatibility table for sensor client display names.
+Legacy compatibility table for sensor display names.
 
 Canonical user-managed sensor metadata now lives in the `settings_snapshot`
 payload (`sensorsByMac`). The runtime registry may still read `client_names`

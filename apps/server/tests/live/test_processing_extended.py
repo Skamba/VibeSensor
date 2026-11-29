@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from vibesensor.dsp.fft_analysis import axis_peaks_from_spectrum
-from vibesensor.live.buffers import MAX_CLIENT_SAMPLE_RATE_HZ
+from vibesensor.live.buffers import MAX_SENSOR_SAMPLE_RATE_HZ
 from vibesensor.live.processor import SignalProcessor
 
 
@@ -37,8 +37,8 @@ def _tone_samples(n: int, *, sample_rate_hz: int = 200) -> np.ndarray:
 
 def test_ingest_empty_samples() -> None:
     proc = _make_processor()
-    proc.ingest("client1", np.empty((0, 3), dtype=np.float32))
-    assert proc.latest_sample_xyz("client1") is None
+    proc.ingest("sensor1", np.empty((0, 3), dtype=np.float32))
+    assert proc.latest_sample_xyz("sensor1") is None
 
 
 # -- ingest: malformed shape ---------------------------------------------------
@@ -47,8 +47,8 @@ def test_ingest_empty_samples() -> None:
 def test_ingest_malformed_shape_dropped() -> None:
     proc = _make_processor()
     # Wrong shape: 1D array
-    proc.ingest("client1", np.array([1.0, 2.0, 3.0], dtype=np.float32))
-    assert proc.latest_sample_xyz("client1") is None
+    proc.ingest("sensor1", np.array([1.0, 2.0, 3.0], dtype=np.float32))
+    assert proc.latest_sample_xyz("sensor1") is None
 
 
 # -- ingest: accel scaling -----------------------------------------------------
@@ -57,8 +57,8 @@ def test_ingest_malformed_shape_dropped() -> None:
 def test_ingest_applies_accel_scale() -> None:
     proc = _make_processor(accel_scale_g_per_lsb=0.5)
     samples = np.array([[2.0, 4.0, 6.0]], dtype=np.float32)
-    proc.ingest("client1", samples)
-    xyz = proc.latest_sample_xyz("client1")
+    proc.ingest("sensor1", samples)
+    xyz = proc.latest_sample_xyz("sensor1")
     assert xyz is not None
     assert abs(xyz[0] - 1.0) < 1e-5  # 2.0 * 0.5
     assert abs(xyz[1] - 2.0) < 1e-5  # 4.0 * 0.5
@@ -73,8 +73,8 @@ def test_ingest_wraparound_buffer() -> None:
     # Buffer holds 10 samples, push 15
     _rng = np.random.default_rng(42)
     chunk1 = _rng.standard_normal((15, 3)).astype(np.float32)
-    proc.ingest("client1", chunk1)
-    xyz = proc.latest_sample_xyz("client1")
+    proc.ingest("sensor1", chunk1)
+    xyz = proc.latest_sample_xyz("sensor1")
     assert xyz is not None
     # Latest should be last row of chunk1
     assert abs(xyz[0] - chunk1[-1, 0]) < 1e-5
@@ -86,21 +86,21 @@ def test_ingest_wraparound_buffer() -> None:
 def test_ingest_with_sample_rate() -> None:
     proc = _make_processor()
     samples = np.array([[1.0, 2.0, 3.0]], dtype=np.float32)
-    proc.ingest("client1", samples, sample_rate_hz=400)
-    assert proc.latest_sample_rate_hz("client1") == 400
+    proc.ingest("sensor1", samples, sample_rate_hz=400)
+    assert proc.latest_sample_rate_hz("sensor1") == 400
 
 
 def test_ingest_clamps_excessive_sample_rate() -> None:
     proc = _make_processor(sample_rate_hz=200, waveform_seconds=2)
     samples = _random_samples(10)
-    proc.ingest("client1", samples, sample_rate_hz=250_000)
-    assert proc.latest_sample_rate_hz("client1") == MAX_CLIENT_SAMPLE_RATE_HZ
+    proc.ingest("sensor1", samples, sample_rate_hz=250_000)
+    assert proc.latest_sample_rate_hz("sensor1") == MAX_SENSOR_SAMPLE_RATE_HZ
 
 
 # -- latest_sample_xyz ---------------------------------------------------------
 
 
-def test_latest_sample_xyz_missing_client() -> None:
+def test_latest_sample_xyz_missing_sensor() -> None:
     proc = _make_processor()
     assert proc.latest_sample_xyz("unknown") is None
 
@@ -116,19 +116,19 @@ def test_latest_sample_rate_hz_missing() -> None:
 def test_latest_sample_rate_hz_default_zero() -> None:
     proc = _make_processor()
     samples = np.array([[1.0, 2.0, 3.0]], dtype=np.float32)
-    proc.ingest("client1", samples)
+    proc.ingest("sensor1", samples)
     # No explicit sample rate set → returns None (0 is falsy)
-    assert proc.latest_sample_rate_hz("client1") is None
+    assert proc.latest_sample_rate_hz("sensor1") is None
 
 
-# -- per-client spectrum payload ---------------------------------------------
+# -- per-sensor spectrum payload ---------------------------------------------
 
 
-def test_multi_spectrum_payload_omits_clients_without_spectrum() -> None:
+def test_multi_spectrum_payload_omits_sensors_without_spectrum() -> None:
     proc = _make_processor()
-    proc.ingest("client1", _random_samples(10))
-    proc.compute_metrics("client1")
-    assert proc.multi_spectrum_payload(["unknown", "client1"])["clients"] == {}
+    proc.ingest("sensor1", _random_samples(10))
+    proc.compute_metrics("sensor1")
+    assert proc.multi_spectrum_payload(["unknown", "sensor1"])["sensors"] == {}
 
 
 @pytest.mark.parametrize(
@@ -144,26 +144,26 @@ def test_live_peak_mg_is_the_reports_mg_of_a_tone(
     t = np.arange(2048) / 800.0
     tone = 0.03 * np.sin(2.0 * np.pi * 47.3 * t)
     samples = _random_samples(2048, scale=0.0005) + np.outer(tone, axes)
-    proc.ingest("client1", samples.astype(np.float32), sample_rate_hz=800)
-    proc.compute_metrics("client1")
+    proc.ingest("sensor1", samples.astype(np.float32), sample_rate_hz=800)
+    proc.compute_metrics("sensor1")
 
-    result = proc.multi_spectrum_payload(["client1"])["clients"]["client1"]
+    result = proc.multi_spectrum_payload(["sensor1"])["sensors"]["sensor1"]
 
     assert result["strength_metrics"]["top_peaks"][0]["hz"] == pytest.approx(47.3, abs=0.2)
     assert result["peak_mg"] == pytest.approx(expected_mg, rel=0.05)
 
 
-def test_client_spectrum_payload_is_reused_until_next_compute() -> None:
+def test_sensor_spectrum_payload_is_reused_until_next_compute() -> None:
     proc = _make_processor(sample_rate_hz=400, fft_n=128, spectrum_max_hz=150)
-    proc.ingest("client1", _random_samples(300), sample_rate_hz=400)
-    proc.compute_metrics("client1")
+    proc.ingest("sensor1", _random_samples(300), sample_rate_hz=400)
+    proc.compute_metrics("sensor1")
 
-    first = proc.multi_spectrum_payload(["client1"])["clients"]["client1"]
-    assert proc.multi_spectrum_payload(["client1"])["clients"]["client1"] is first
+    first = proc.multi_spectrum_payload(["sensor1"])["sensors"]["sensor1"]
+    assert proc.multi_spectrum_payload(["sensor1"])["sensors"]["sensor1"] is first
 
-    proc.ingest("client1", _random_samples(10), sample_rate_hz=400)
-    proc.compute_metrics("client1")
-    assert proc.multi_spectrum_payload(["client1"])["clients"]["client1"] is not first
+    proc.ingest("sensor1", _random_samples(10), sample_rate_hz=400)
+    proc.compute_metrics("sensor1")
+    assert proc.multi_spectrum_payload(["sensor1"])["sensors"]["sensor1"] is not first
 
 
 # -- multi_spectrum_payload ----------------------------------------------------
@@ -173,10 +173,10 @@ def test_multi_spectrum_payload_empty() -> None:
     proc = _make_processor()
     result = proc.multi_spectrum_payload([])
     assert result["freq"] == []
-    assert result["clients"] == {}
+    assert result["sensors"] == {}
 
 
-def test_multi_spectrum_payload_returns_per_client_freq_on_mismatch() -> None:
+def test_multi_spectrum_payload_returns_per_sensor_freq_on_mismatch() -> None:
     proc = _make_processor(sample_rate_hz=200, fft_n=128, spectrum_max_hz=100)
     samples = _random_samples(300)
 
@@ -187,9 +187,9 @@ def test_multi_spectrum_payload_returns_per_client_freq_on_mismatch() -> None:
 
     result = proc.multi_spectrum_payload(["c1", "c2"])
     assert result["freq"] == []
-    assert sorted(result["clients"]) == ["c1", "c2"]
-    assert result["clients"]["c1"]["freq"]
-    assert result["clients"]["c2"]["freq"]
+    assert sorted(result["sensors"]) == ["c1", "c2"]
+    assert result["sensors"]["c1"]["freq"]
+    assert result["sensors"]["c2"]["freq"]
 
 
 def test_multi_spectrum_payload_compares_freq_axes_without_np_asarray(
@@ -209,7 +209,7 @@ def test_multi_spectrum_payload_compares_freq_axes_without_np_asarray(
     monkeypatch.setattr("vibesensor.live.payload.np.asarray", _fail_asarray)
 
     result = proc.multi_spectrum_payload(["c1", "c2"])
-    assert sorted(result["clients"]) == ["c1", "c2"]
+    assert sorted(result["sensors"]) == ["c1", "c2"]
     assert result["freq"]
 
 
@@ -252,11 +252,11 @@ def test_multi_spectrum_payload_skips_allclose_for_shared_freq_object(
     monkeypatch.setattr("vibesensor.live.payload.np.allclose", _fail_allclose)
 
     result = proc.multi_spectrum_payload(["c1", "c2"])
-    assert sorted(result["clients"]) == ["c1", "c2"]
+    assert sorted(result["sensors"]) == ["c1", "c2"]
     assert result["freq"]
 
 
-def test_multi_spectrum_payload_reuses_shared_freq_conversion_for_matching_clients(
+def test_multi_spectrum_payload_reuses_shared_freq_conversion_for_matching_sensors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from vibesensor.dsp.fft_analysis import float_list as real_float_list
@@ -288,15 +288,15 @@ def test_multi_spectrum_payload_reuses_shared_freq_conversion_for_matching_clien
 
     assert result["freq"] == []
     assert len(calls) == 2
-    assert result["clients"]["c1"]["freq"]
-    assert result["clients"]["c2"]["freq"]
-    assert result["clients"]["c3"]["freq"]
+    assert result["sensors"]["c1"]["freq"]
+    assert result["sensors"]["c2"]["freq"]
+    assert result["sensors"]["c3"]["freq"]
 
 
 # -- compute_metrics -----------------------------------------------------------
 
 
-def test_compute_metrics_missing_client() -> None:
+def test_compute_metrics_missing_sensor() -> None:
     proc = _make_processor()
     result = proc.compute_metrics("unknown")
     assert result == {}
@@ -306,8 +306,8 @@ def test_compute_metrics_with_data() -> None:
     proc = _make_processor(sample_rate_hz=200, fft_n=64)
     # Push enough samples for FFT
     samples = _tone_samples(100)
-    proc.ingest("client1", samples)
-    metrics = proc.compute_metrics("client1")
+    proc.ingest("sensor1", samples)
+    metrics = proc.compute_metrics("sensor1")
     assert "x" in metrics
     assert "y" in metrics
     assert "z" in metrics
@@ -315,15 +315,15 @@ def test_compute_metrics_with_data() -> None:
     assert axis_peaks_from_spectrum(freq_slice=metrics["x"]["freq"], amp_slice=metrics["x"]["amp"])
 
 
-# -- evict_clients -------------------------------------------------------------
+# -- evict_sensors -------------------------------------------------------------
 
 
-def test_evict_clients() -> None:
+def test_evict_sensors() -> None:
     proc = _make_processor()
     samples = np.array([[1.0, 2.0, 3.0]], dtype=np.float32)
     proc.ingest("keep", samples)
     proc.ingest("evict", samples)
-    proc.evict_clients({"keep"})
+    proc.evict_sensors({"keep"})
     assert proc.latest_sample_xyz("keep") is not None
     assert proc.latest_sample_xyz("evict") is None
 

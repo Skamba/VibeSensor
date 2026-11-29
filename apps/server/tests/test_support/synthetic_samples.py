@@ -20,13 +20,13 @@ from vibesensor.live.payload_types import AxisMetrics
 _AXIS_SPECTRUM_FREQ_HZ = np.fft.rfftfreq(2048, d=1.0 / 800.0)[13:513].astype(np.float32)
 
 
-def sensor_mac_id(client_name: str) -> str:
-    """A stable MAC-style client id (12 hex digits) for a synthetic sensor name.
+def sensor_mac_id(sensor_name: str) -> str:
+    """A stable MAC-style sensor id (12 hex digits) for a synthetic sensor name.
 
     Real sensors are keyed by MAC, never by their name or mounting location, so
     synthetic samples keep the three distinct and joins on any of them are exercised.
     """
-    return "02" + hashlib.sha1(client_name.encode("utf-8")).hexdigest()[:10]
+    return "02" + hashlib.sha1(sensor_name.encode("utf-8")).hexdigest()[:10]
 
 
 def axis_spectrum(*tones: tuple[float, float]) -> AxisMetrics:
@@ -41,7 +41,7 @@ def make_sample(
     *,
     t_s: float,
     speed_kmh: float,
-    client_name: str,
+    sensor_name: str,
     top_peaks: list[dict[str, float]] | None = None,
     vibration_strength_db: float = 15.0,
     strength_floor_amp_g: float = 0.003,
@@ -51,7 +51,7 @@ def make_sample(
     engine_rpm: float | None = None,
     dominant_freq_hz: float | None = None,
     location: str = "",
-    client_id: str | None = None,
+    sensor_id: str | None = None,
     strength_peak_amp_g: float | None = None,
 ) -> dict[str, Any]:
     """Build a single JSONL-style sensor sample dict."""
@@ -64,8 +64,8 @@ def make_sample(
         "vibration_strength_db": vibration_strength_db,
         "strength_bucket": bucket_for_strength(vibration_strength_db),
         "strength_floor_amp_g": strength_floor_amp_g,
-        "client_name": client_name,
-        "client_id": client_id or sensor_mac_id(client_name),
+        "sensor_name": sensor_name,
+        "sensor_id": sensor_id or sensor_mac_id(sensor_name),
         "top_peaks": top_peaks or [],
         "frames_dropped_total": 0,
         "queue_overflow_drops": 0,
@@ -106,7 +106,7 @@ def make_noise_samples(
                 make_sample(
                     t_s=t,
                     speed_kmh=speed_kmh,
-                    client_name=sensor,
+                    sensor_name=sensor,
                     top_peaks=peaks,
                     vibration_strength_db=vib_db,
                     strength_floor_amp_g=noise_amp,
@@ -258,7 +258,7 @@ def make_fault_samples(
                     make_sample(
                         t_s=t,
                         speed_kmh=speed_kmh,
-                        client_name=sensor,
+                        sensor_name=sensor,
                         top_peaks=peaks,
                         vibration_strength_db=own_fault.vibration_strength_db,
                         strength_floor_amp_g=noise_amp,
@@ -282,7 +282,7 @@ def make_fault_samples(
                     make_sample(
                         t_s=t,
                         speed_kmh=speed_kmh,
-                        client_name=sensor,
+                        sensor_name=sensor,
                         top_peaks=other_peaks,
                         vibration_strength_db=noise_vib_db,
                         strength_floor_amp_g=noise_amp,
@@ -320,7 +320,7 @@ def make_engine_order_samples(
                 make_sample(
                     t_s=t,
                     speed_kmh=speed_kmh,
-                    client_name=sensor,
+                    sensor_name=sensor,
                     top_peaks=peaks,
                     vibration_strength_db=engine_vib_db,
                     strength_floor_amp_g=noise_amp,

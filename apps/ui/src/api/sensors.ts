@@ -4,36 +4,36 @@ import type * as Transport from "./types";
 
 const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
 
-export async function getClientLocations(): Promise<Local.ClientLocationsResponse> {
-  return await apiJson<Transport.ClientLocationsResponse>(
-    "/api/client-locations",
+export async function getSensorLocations(): Promise<Local.SensorLocationsResponse> {
+  return await apiJson<Transport.SensorLocationsResponse>(
+    "/api/sensor-locations",
   );
 }
 
-export async function setClientLocation(
-  clientId: string,
+export async function setSensorLocation(
+  sensorId: string,
   locationCode: string,
 ): Promise<void> {
-  await apiJson(`/api/clients/${encodeURIComponent(clientId)}/location`, {
+  await apiJson(`/api/sensors/${encodeURIComponent(sensorId)}/location`, {
     method: "POST",
     headers: JSON_HEADERS,
     body: JSON.stringify({ location_code: locationCode }),
   });
 }
 
-export async function identifyClient(
-  clientId: string,
+export async function identifySensor(
+  sensorId: string,
   durationMs = 1500,
 ): Promise<void> {
-  await apiJson(`/api/clients/${encodeURIComponent(clientId)}/identify`, {
+  await apiJson(`/api/sensors/${encodeURIComponent(sensorId)}/identify`, {
     method: "POST",
     headers: JSON_HEADERS,
     body: JSON.stringify({ duration_ms: durationMs }),
   });
 }
 
-export async function removeClient(clientId: string): Promise<void> {
-  await apiJson(`/api/clients/${encodeURIComponent(clientId)}`, {
+export async function removeSensor(sensorId: string): Promise<void> {
+  await apiJson(`/api/sensors/${encodeURIComponent(sensorId)}`, {
     method: "DELETE",
   });
 }

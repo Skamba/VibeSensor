@@ -601,10 +601,10 @@ export function healthRows(
     );
   }
   const loss = health.data_loss;
-  if (loss.affected_clients > 0) {
+  if (loss.affected_sensors > 0) {
     add(
-      "settings.update.health.affected_clients",
-      `${loss.affected_clients}/${loss.tracked_clients}`,
+      "settings.update.health.affected_sensors",
+      `${loss.affected_sensors}/${loss.tracked_sensors}`,
     );
     add(
       "settings.update.health.data_loss",

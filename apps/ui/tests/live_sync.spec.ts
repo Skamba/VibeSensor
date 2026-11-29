@@ -2,18 +2,18 @@ import { describe, expect, test } from "vitest";
 
 import { defaultLiveAnalysisConfig } from "../src/constants";
 import { demoPayload } from "../src/demo";
-import { clients, selectedClientId, syncSelection } from "../src/live_store";
+import { sensors, selectedSensorId, syncSelection } from "../src/live_store";
 import { createSelectionSender, mergeSpectra } from "../src/live_sync";
 import { adaptServerPayload } from "../src/server_payload";
 import type {
-  AdaptedClient,
+  AdaptedSensor,
   SpectrumFrameData,
 } from "../src/transport/live_models";
 
 function frame(db: number, fingerprint?: string): SpectrumFrameData {
   return {
     ...(fingerprint ? { frame_fingerprint: fingerprint } : {}),
-    clients: {
+    sensors: {
       s1: {
         freq: [1, 2, 3],
         combined: [0.01, 0.02, 0.03],
@@ -72,31 +72,31 @@ describe("selection sync", () => {
 
   test("selects the first connected sensor and replaces a selection that disappeared", () => {
     const sensor = (id: string, connected: boolean) =>
-      ({ id, connected }) as AdaptedClient;
-    clients.value = [sensor("off", false), sensor("on", true)];
-    selectedClientId.value = null;
+      ({ id, connected }) as AdaptedSensor;
+    sensors.value = [sensor("off", false), sensor("on", true)];
+    selectedSensorId.value = null;
     syncSelection();
-    expect(selectedClientId.value).toBe("on");
-    clients.value = [sensor("off", false)];
+    expect(selectedSensorId.value).toBe("on");
+    sensors.value = [sensor("off", false)];
     syncSelection();
-    expect(selectedClientId.value).toBe("off");
-    clients.value = [];
+    expect(selectedSensorId.value).toBe("off");
+    sensors.value = [];
     syncSelection();
-    expect(selectedClientId.value).toBeNull();
+    expect(selectedSensorId.value).toBeNull();
   });
 });
 
 test("the demo payload is a valid live payload with five sensors", () => {
   const adapted = adaptServerPayload(demoPayload());
-  expect(adapted.clients).toHaveLength(5);
+  expect(adapted.sensors).toHaveLength(5);
   expect(
-    adapted.clients.every(
-      (client) =>
-        client.sample_rate_hz === defaultLiveAnalysisConfig.sampleRateHz,
+    adapted.sensors.every(
+      (sensor) =>
+        sensor.sample_rate_hz === defaultLiveAnalysisConfig.sampleRateHz,
     ),
   ).toBe(true);
   expect(
-    adapted.spectra?.clients.aabbcc001122?.strength_metrics
+    adapted.spectra?.sensors.aabbcc001122?.strength_metrics
       .vibration_strength_db,
   ).toEqual(expect.any(Number));
   expect(adapted.rotational_speeds?.order_bands).toHaveLength(4);

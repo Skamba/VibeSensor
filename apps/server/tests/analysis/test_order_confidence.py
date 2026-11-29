@@ -355,7 +355,7 @@ def _hotspot_run(dominance: float) -> list[dict[str, Any]]:
                 make_sample(
                     t_s=float(i),
                     speed_kmh=speed,
-                    client_name=sensor,
+                    sensor_name=sensor,
                     top_peaks=peaks,
                     vibration_strength_db=24.0 if sensor == "front-left" else 18.0,
                     strength_floor_amp_g=0.004,

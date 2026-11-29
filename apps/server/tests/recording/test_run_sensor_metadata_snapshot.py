@@ -26,11 +26,11 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
     active_ids = [sensor_id]
     fake_registry._records[sensor_id] = replace(
         fake_registry._records.pop("active"),
-        client_id=sensor_id,
+        sensor_id=sensor_id,
         name="Front-left live name",
         location_code="front_left_wheel",
     )
-    fake_registry.active_client_ids = lambda: list(active_ids)
+    fake_registry.active_sensor_ids = lambda: list(active_ids)
     sensors_by_mac = {
         "aabbccddee01": {
             "name": "Configured front left",
@@ -85,7 +85,7 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
 
     stored_samples = run_samples(history_db, run_id)
     assert len(stored_samples) == 2
-    assert {sample.client_name for sample in stored_samples} == {"Configured front left"}
+    assert {sample.sensor_name for sample in stored_samples} == {"Configured front left"}
     assert {sample.location for sample in stored_samples} == {"front_left_wheel"}
 
 
@@ -100,7 +100,7 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
     active_ids = [active_sensor_id]
     fake_registry._records[active_sensor_id] = replace(
         fake_registry._records.pop("active"),
-        client_id=active_sensor_id,
+        sensor_id=active_sensor_id,
         name="Front-left live name",
         location_code="front_left_wheel",
     )
@@ -113,7 +113,7 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
     }
     sensor_metadata_reader = create_autospec(SensorSettingsService, instance=True)
     sensor_metadata_reader.get_sensors.side_effect = lambda: sensors_by_mac
-    fake_registry.active_client_ids = lambda: list(active_ids)
+    fake_registry.active_sensor_ids = lambda: list(active_ids)
 
     logger = make_logger(
         registry=fake_registry,
@@ -129,7 +129,7 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
 
     late_record = replace(
         fake_registry._records[active_sensor_id],
-        client_id=late_sensor_id,
+        sensor_id=late_sensor_id,
         name="Late joiner live",
         location_code="rear_left_wheel",
         firmware_version="2.0.0",
@@ -180,7 +180,7 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
     assert late_snapshot.mount_orientation == "axial"
 
     stored_samples = run_samples(history_db, run_id)
-    late_rows = [sample for sample in stored_samples if sample.client_id == late_sensor_id]
+    late_rows = [sample for sample in stored_samples if sample.sensor_id == late_sensor_id]
     assert len(late_rows) == 2
-    assert {sample.client_name for sample in late_rows} == {"Configured rear left"}
+    assert {sample.sensor_name for sample in late_rows} == {"Configured rear left"}
     assert {sample.location for sample in late_rows} == {"rear_left_wheel"}

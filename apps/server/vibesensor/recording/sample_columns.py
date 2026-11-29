@@ -30,8 +30,8 @@ SAMPLE_COLUMN_FIELDS: tuple[str, ...] = (
     "t_s",
     "analysis_window_start_us",
     "analysis_window_end_us",
-    "client_id",
-    "client_name",
+    "sensor_id",
+    "sensor_name",
     "location",
     "sample_rate_hz",
     "speed_kmh",
@@ -60,7 +60,7 @@ class SampleColumns:
     does not have is NaN: a stored float is finite or NULL, and the raw replay
     writes one that is not finite as none. A microsecond time is a float too,
     exactly: stored integers are within 2**53. A text field is an index into
-    its distinct values; a sample's sensor is its (location code, name, client
+    its distinct values; a sample's sensor is its (location code, name, sensor
     id), and a strength bucket is -1 where it has none (None or empty). The loader leaves the
     spectra none and the raw replay writes those it rebuilds, with their
     samples' readings and strengths, in place.
@@ -101,7 +101,7 @@ class SampleColumns:
         """
         size = len(values["t_s"])
         sensor_of, sensors = coded(
-            list(zip(values["location"], values["client_name"], values["client_id"], strict=True))
+            list(zip(values["location"], values["sensor_name"], values["sensor_id"], strict=True))
         )
         speed_source_of, speed_sources = coded(values["speed_source"])
         engine_rpm_source_of, engine_rpm_sources = coded(values["engine_rpm_source"])
@@ -169,15 +169,15 @@ class SampleColumns:
             spectra=[self.spectra[row] for row in rows.tolist()],
         )
 
-    def clients(self) -> tuple[_Codes, list[str]]:
-        """Each sample's sensor's client id, as an index into the client ids.
+    def sensor_ids(self) -> tuple[_Codes, list[str]]:
+        """Each sample's sensor id, as an index into the sensor ids.
 
-        The client ids come in the order a pass over the samples meets them in.
+        The sensor ids come in the order a pass over the samples meets them in.
         """
-        client_of_sensor, client_ids = coded(
-            [client_id for _location, _name, client_id in self.sensors]
+        sensor_id_of_sensor, sensor_ids = coded(
+            [sensor_id for _location, _name, sensor_id in self.sensors]
         )
-        return first_seen(client_of_sensor[self.sensor_of], client_ids)
+        return first_seen(sensor_id_of_sensor[self.sensor_of], sensor_ids)
 
     def set_strength_buckets(self, rows: Sequence[int], buckets: Sequence[str | None]) -> None:
         """Set the strength bucket of the samples at *rows* to *buckets* in turn (None: none)."""

@@ -276,7 +276,7 @@ class OrderHearing:
         self._speed: tuple[float, float] | None = None
 
     def heard_at(self, band_key: str) -> list[str]:
-        """The client ids that hear the band's order, strongest first."""
+        """The sensor ids that hear the band's order, strongest first."""
         return self._heard.get(band_key, [])
 
     def update(
@@ -291,27 +291,27 @@ class OrderHearing:
         Called on every live payload: the fixed tones are placed from every
         spectrum's peaks, the lines read once a second.
         """
-        for client_id, live in spectra.items():
-            tones = self._tones.get(client_id)
+        for sensor_id, live in spectra.items():
+            tones = self._tones.get(sensor_id)
             if tones is None:
-                tones = self._tones[client_id] = _SensorTones()
+                tones = self._tones[sensor_id] = _SensorTones()
             tones.note(speed_kmh, live)
         if now_s < self._next_read_s:
             return
         self._next_read_s = now_s + READ_INTERVAL_S
         rate = self._speed_rate(now_s, speed_kmh)
         fresh = {
-            client_id: live
-            for client_id, live in spectra.items()
-            if self._generations.get(client_id) != live.generation
+            sensor_id: live
+            for sensor_id, live in spectra.items()
+            if self._generations.get(sensor_id) != live.generation
         }
-        for client_id, live in fresh.items():
-            self._generations[client_id] = live.generation
-            self._tones[client_id].keep(now_s, live.spectrum)
+        for sensor_id, live in fresh.items():
+            self._generations[sensor_id] = live.generation
+            self._tones[sensor_id].keep(now_s, live.spectrum)
         self._place_tones(spectra)
-        for client_id, live in fresh.items():
+        for sensor_id, live in fresh.items():
             for band in bands:
-                self._read(now_s, client_id, band, live, speed_kmh, rate)
+                self._read(now_s, sensor_id, band, live, speed_kmh, rate)
         oldest_s = now_s - READ_SPAN_S
         keys = {band["key"] for band in bands}
         for key in list(self._reads):
@@ -319,10 +319,10 @@ class OrderHearing:
             reads.trim(oldest_s)
             if key[0] not in spectra or key[1] not in keys or not reads.reads:
                 del self._reads[key]
-        for client_id in [cid for cid in self._generations if cid not in spectra]:
-            del self._generations[client_id]
-        for client_id in [cid for cid in self._tones if cid not in spectra]:
-            del self._tones[client_id]
+        for sensor_id in [cid for cid in self._generations if cid not in spectra]:
+            del self._generations[sensor_id]
+        for sensor_id in [cid for cid in self._tones if cid not in spectra]:
+            del self._tones[sensor_id]
         self._heard = self._judge(speed_bin_label(speed_kmh or 0.0))
 
     def _place_tones(self, spectra: Mapping[str, LiveSpectrum]) -> None:
@@ -334,19 +334,19 @@ class OrderHearing:
         held it fixed there. Order reads already taken on a tone that now rings
         are forgotten.
         """
-        clients = sorted(client_id for client_id in self._tones if client_id in spectra)
-        if not clients:
+        sensors = sorted(sensor_id for sensor_id in self._tones if sensor_id in spectra)
+        if not sensors:
             return
-        self._tone_turn = (self._tone_turn + 1) % len(clients)
-        client_id = clients[self._tone_turn]
-        tones = self._tones[client_id]
+        self._tone_turn = (self._tone_turn + 1) % len(sensors)
+        sensor_id = sensors[self._tone_turn]
+        tones = self._tones[sensor_id]
         tones.place()
         groups = tone_groups(sorted({hz for other in self._tones.values() for hz in other.fixed}))
         before = tones.spans
-        tones.judge(groups, spectra[client_id].window_s)
+        tones.judge(groups, spectra[sensor_id].window_s)
         if tones.spans and tones.spans != before:
-            for (reads_client, _band), reads in self._reads.items():
-                if reads_client == client_id:
+            for (reads_sensor, _band), reads in self._reads.items():
+                if reads_sensor == sensor_id:
                     reads.drop_on(tones.spans)
 
     def _speed_rate(self, now_s: float, speed_kmh: float | None) -> float:
@@ -358,7 +358,7 @@ class OrderHearing:
     def _read(
         self,
         now_s: float,
-        client_id: str,
+        sensor_id: str,
         band: OrderBandPayload,
         live: LiveSpectrum,
         speed_kmh: float | None,
@@ -373,14 +373,14 @@ class OrderHearing:
         line_hz = band["center_hz"]
         half_width_hz = line_half_width_hz(line_hz, speed_kmh, rate_kmh_per_s, live.window_s)
         reach_hz = line_reach_hz(half_width_hz, spectrum.bin_hz)
-        sensor_tones = self._tones.get(client_id)
+        sensor_tones = self._tones.get(sensor_id)
         spans = sensor_tones.spans if sensor_tones is not None else ()
         if _on_tone(spans, line_hz, reach_hz):
             return
         line = spectrum.line_read(line_hz, half_width_hz)
         if line is None:
             return
-        key = (client_id, band["key"])
+        key = (sensor_id, band["key"])
         reads = self._reads.get(key)
         if reads is None:
             reads = self._reads[key] = _Reads(window_s=live.window_s)
@@ -397,17 +397,17 @@ class OrderHearing:
     def _judge(self, speed_bin: str) -> dict[str, list[str]]:
         """Each band's sensors that ``HEARD_VERDICTS`` verdicts in a row hear, strongest first."""
         levels: dict[str, list[tuple[float, str]]] = {}
-        for (client_id, band_key), reads in self._reads.items():
+        for (sensor_id, band_key), reads in self._reads.items():
             level = reads.heard_level(speed_bin)
             newest_s = reads.reads[-1].t_s
             if newest_s != reads.judged_s:
                 reads.judged_s = newest_s
                 reads.heard_verdicts = reads.heard_verdicts + 1 if level is not None else 0
             if level is not None and reads.heard_verdicts >= HEARD_VERDICTS:
-                levels.setdefault(band_key, []).append((level, client_id))
+                levels.setdefault(band_key, []).append((level, sensor_id))
         return {
             band_key: [
-                client_id for _level, client_id in sorted(found, key=lambda x: (-x[0], x[1]))
+                sensor_id for _level, sensor_id in sorted(found, key=lambda x: (-x[0], x[1]))
             ]
             for band_key, found in levels.items()
         }

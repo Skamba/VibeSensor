@@ -10,11 +10,10 @@ import pytest
 from vibesensor.common.exceptions import ProtocolError
 from vibesensor.ingest.protocol_validator import (
     ACCEL_AXES,
-    CLIENT_ID_BYTES,
     MAX_SAMPLE_COUNT,
+    SENSOR_ID_BYTES,
     VERSION,
     ProtocolVersionMismatch,
-    validate_client_id,
     validate_cmd_seq,
     validate_data_frame,
     validate_fixed_message_size,
@@ -22,6 +21,7 @@ from vibesensor.ingest.protocol_validator import (
     validate_hello_sample_rate,
     validate_minimum_size,
     validate_samples_array,
+    validate_sensor_id,
 )
 
 
@@ -55,7 +55,7 @@ def _validate_cmd_seq_examples() -> None:
         lambda: validate_hello_sample_rate(200),
         _validate_fixed_message_size_example,
         lambda: validate_minimum_size(label="HELLO", data_length=20, minimum=15),
-        lambda: validate_client_id(b"\x01\x02\x03\x04\x05\x06"),
+        lambda: validate_sensor_id(b"\x01\x02\x03\x04\x05\x06"),
         _validate_cmd_seq_examples,
     ],
     ids=[
@@ -64,7 +64,7 @@ def _validate_cmd_seq_examples() -> None:
         "hello-sample-rate",
         "fixed-size",
         "minimum-size",
-        "client-id",
+        "sensor-id",
         "cmd-seq",
     ],
 )
@@ -131,10 +131,10 @@ class TestValidateMinimumSize:
             validate_minimum_size(label="HELLO", data_length=5, minimum=15)
 
 
-class TestValidateClientId:
+class TestValidateSensorId:
     def test_wrong_length(self) -> None:
-        with pytest.raises(ValueError, match=f"{CLIENT_ID_BYTES} bytes"):
-            validate_client_id(b"\x01\x02\x03")
+        with pytest.raises(ValueError, match=f"{SENSOR_ID_BYTES} bytes"):
+            validate_sensor_id(b"\x01\x02\x03")
 
 
 class TestValidateCmdSeq:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from vibesensor.ingest.client_metadata import sanitize_client_name
+from vibesensor.ingest.sensor_metadata import sanitize_sensor_name
 
 
 @pytest.mark.parametrize(
@@ -20,5 +20,5 @@ from vibesensor.ingest.client_metadata import sanitize_client_name
     ],
     ids=["ascii", "exactly-32-bytes", "33-bytes", "multibyte", "control-chars", "only-controls"],
 )
-def test_sanitize_client_name(raw: str, expected: str) -> None:
-    assert sanitize_client_name(raw) == expected
+def test_sanitize_sensor_name(raw: str, expected: str) -> None:
+    assert sanitize_sensor_name(raw) == expected

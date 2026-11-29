@@ -53,7 +53,7 @@ def _observation(
     speed_status: _SpeedStatus,
     active_sensors: tuple[CaptureReadinessSensorObservation, ...] = (
         CaptureReadinessSensorObservation(
-            client_id="client-1",
+            sensor_id="sensor-1",
             location_code="front_left_wheel",
             frames_dropped=0,
             queue_overflow_drops=0,

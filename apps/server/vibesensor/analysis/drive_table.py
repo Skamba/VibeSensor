@@ -46,14 +46,14 @@ class DriveTable:
     saying which samples have one.
     """
 
-    # Each sample's sensor: its (location code, name, client id).
+    # Each sample's sensor: its (location code, name, sensor id).
     sensor_of: npt.NDArray[np.intp]
     sensors: Sequence[tuple[str, str, str]]
-    # Each sample's sensor label (``location_labels``) and client id.
+    # Each sample's sensor label (``location_labels``) and sensor id.
     location_of: npt.NDArray[np.intp]
     locations: Sequence[str]
-    client_of: npt.NDArray[np.intp]
-    clients: Sequence[str]
+    sensor_id_of: npt.NDArray[np.intp]
+    sensor_ids: Sequence[str]
     t_s: npt.NDArray[np.float64]
     timed: npt.NDArray[np.bool_]
     speed_kmh: npt.NDArray[np.float64]
@@ -117,7 +117,7 @@ class DriveTable:
         peak_row = renumbered[self.peak_row[peaks]]
         sensor_of, sensors = first_seen(self.sensor_of[rows], self.sensors)
         location_of, locations = first_seen(self.location_of[rows], self.locations)
-        client_of, clients = first_seen(self.client_of[rows], self.clients)
+        sensor_id_of, sensor_ids = first_seen(self.sensor_id_of[rows], self.sensor_ids)
         speed_bin_of, speed_bins = first_seen(self.speed_bin_of[rows], self.speed_bins)
         source_of, sources = first_seen(self.engine_rpm_source_of[rows], self.engine_rpm_sources)
         return DriveTable(
@@ -125,8 +125,8 @@ class DriveTable:
             sensors=sensors,
             location_of=location_of,
             locations=locations,
-            client_of=client_of,
-            clients=clients,
+            sensor_id_of=sensor_id_of,
+            sensor_ids=sensor_ids,
             t_s=self.t_s[rows],
             timed=self.timed[rows],
             speed_kmh=self.speed_kmh[rows],
@@ -196,7 +196,7 @@ def build_drive_table(samples: SampleColumns, peaks: SamplePeaks) -> DriveTable:
     """*samples*, whose peaks are *peaks*, as a ``DriveTable``."""
     sensor_of, sensors = first_seen(samples.sensor_of, samples.sensors)
     location_of, locations = location_labels(samples)
-    client_of, clients = samples.clients()
+    sensor_id_of, sensor_ids = samples.sensor_ids()
     has_speed = ~np.isnan(samples.speed_kmh)
     speed_bin_of, speed_bins = _speed_bins(samples.speed_kmh, has_speed)
     engine_rpm_source_of, engine_rpm_sources = first_seen(
@@ -212,8 +212,8 @@ def build_drive_table(samples: SampleColumns, peaks: SamplePeaks) -> DriveTable:
         sensors=sensors,
         location_of=location_of,
         locations=locations,
-        client_of=client_of,
-        clients=clients,
+        sensor_id_of=sensor_id_of,
+        sensor_ids=sensor_ids,
         t_s=samples.t_s,
         timed=~np.isnan(samples.t_s),
         speed_kmh=samples.speed_kmh,

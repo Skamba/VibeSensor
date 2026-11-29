@@ -649,7 +649,7 @@ the way the report decides it (`apps/server/vibesensor/live/order_hearing.py`):
 - **Two verdicts in a row** (`HEARD_VERDICTS`). The report gives one verdict
   per drive; one every second blinks on the floor's chance every few drives, so
   an order shows once two verdicts in a row, each on a new read, hear it.
-- **Shown.** Each band carries `heard_at`, the client ids that hear it,
+- **Shown.** Each band carries `heard_at`, the sensor ids that hear it,
   strongest first. The overview's "Orders heard" line names them ("T1 at Front
   Left Wheel"), and a band's label in the spectrum adds "heard at Front Left
   Wheel". Both say the report decides after the drive: the live view gives no

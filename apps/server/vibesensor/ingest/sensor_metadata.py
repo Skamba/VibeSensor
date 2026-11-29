@@ -1,4 +1,4 @@
-"""Persisted client metadata and user-name coordination for ``ClientRegistry``."""
+"""Persisted sensor metadata and user-name coordination for ``SensorRegistry``."""
 
 from __future__ import annotations
 
@@ -12,16 +12,16 @@ from vibesensor.domain.sensor import normalize_sensor_id
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
-    from vibesensor.ingest.registry import ClientRecord
+    from vibesensor.ingest.registry import SensorRecord
 
 LOGGER = logging.getLogger(__name__)
 
-GetOrCreateRecord = Callable[[str], "ClientRecord"]
+GetOrCreateRecord = Callable[[str], "SensorRecord"]
 
-__all__ = ["ClientMetadataManager", "sanitize_client_name"]
+__all__ = ["SensorMetadataManager", "sanitize_sensor_name"]
 
 
-def sanitize_client_name(name: str) -> str:
+def sanitize_sensor_name(name: str) -> str:
     """Strip control chars and enforce the 32-byte persisted/display name cap."""
 
     clean = "".join(c for c in name if (o := ord(c)) >= 0x20 and o != 0x7F)
@@ -35,8 +35,8 @@ def sanitize_client_name(name: str) -> str:
     return encoded[:32].decode("utf-8", errors="ignore")
 
 
-class ClientMetadataManager:
-    """Own persisted client names and related metadata mutations."""
+class SensorMetadataManager:
+    """Own persisted sensor names and related metadata mutations."""
 
     def __init__(
         self,
@@ -55,76 +55,76 @@ class ClientMetadataManager:
         if self._db is None:
             return
         try:
-            rows = self._db.list_client_names()
+            rows = self._db.list_sensor_names()
         except (sqlite3.Error, OSError) as exc:
-            LOGGER.warning("Could not load persisted client names from DB: %s", exc)
+            LOGGER.warning("Could not load persisted sensor names from DB: %s", exc)
             return
 
         with self._lock:
-            for client_id, name in rows.items():
-                clean = sanitize_client_name(name)
+            for sensor_id, name in rows.items():
+                clean = sanitize_sensor_name(name)
                 if clean:
-                    self._user_names[client_id] = clean
+                    self._user_names[sensor_id] = clean
 
-    def _persist_name(self, client_id: str, name: str) -> None:
+    def _persist_name(self, sensor_id: str, name: str) -> None:
         if self._db is None:
             return
         try:
-            self._db.upsert_client_name(client_id, name)
+            self._db.upsert_sensor_name(sensor_id, name)
         except (sqlite3.Error, OSError):
-            LOGGER.warning("Failed to persist client name to DB", exc_info=True)
+            LOGGER.warning("Failed to persist sensor name to DB", exc_info=True)
 
-    def _delete_persisted_name(self, client_id: str) -> None:
+    def _delete_persisted_name(self, sensor_id: str) -> None:
         if self._db is None:
             return
         try:
-            self._db.delete_client_name(client_id)
+            self._db.delete_sensor_name(sensor_id)
         except (sqlite3.Error, OSError):
-            LOGGER.warning("Failed to delete client name from DB", exc_info=True)
+            LOGGER.warning("Failed to delete sensor name from DB", exc_info=True)
 
     @staticmethod
-    def _default_name(client_id: str) -> str:
-        return f"client-{client_id[-4:]}"
+    def _default_name(sensor_id: str) -> str:
+        return f"sensor-{sensor_id[-4:]}"
 
-    def default_name_for(self, client_id: str) -> str:
-        normalized = normalize_sensor_id(client_id)
+    def default_name_for(self, sensor_id: str) -> str:
+        normalized = normalize_sensor_id(sensor_id)
         with self._lock:
             return self._user_names.get(normalized, self._default_name(normalized))
 
-    def apply_advertised_name(self, record: ClientRecord, advertised_name: str) -> None:
+    def apply_advertised_name(self, record: SensorRecord, advertised_name: str) -> None:
         with self._lock:
-            if record.client_id in self._user_names:
+            if record.sensor_id in self._user_names:
                 return
-            clean = sanitize_client_name(advertised_name)
+            clean = sanitize_sensor_name(advertised_name)
             if clean:
                 record.name = clean
 
-    def set_name(self, client_id: str, name: str) -> ClientRecord:
-        clean = sanitize_client_name(name)
+    def set_name(self, sensor_id: str, name: str) -> SensorRecord:
+        clean = sanitize_sensor_name(name)
         if not clean:
             raise ValueError("Name must be non-empty and <=32 UTF-8 bytes")
 
         with self._lock:
-            record = self._get_or_create(client_id)
+            record = self._get_or_create(sensor_id)
             record.name = clean
-            self._user_names[record.client_id] = clean
-            normalized = record.client_id
+            self._user_names[record.sensor_id] = clean
+            normalized = record.sensor_id
 
         self._persist_name(normalized, clean)
         return record
 
-    def clear_name(self, client_id: str) -> ClientRecord:
+    def clear_name(self, sensor_id: str) -> SensorRecord:
         with self._lock:
-            record = self._get_or_create(client_id)
-            record.name = self._default_name(record.client_id)
-            self._user_names.pop(record.client_id, None)
-            normalized = record.client_id
+            record = self._get_or_create(sensor_id)
+            record.name = self._default_name(record.sensor_id)
+            self._user_names.pop(record.sensor_id, None)
+            normalized = record.sensor_id
 
         self._delete_persisted_name(normalized)
         return record
 
-    def discard_name(self, client_id: str) -> bool:
-        normalized = normalize_sensor_id(client_id)
+    def discard_name(self, sensor_id: str) -> bool:
+        normalized = normalize_sensor_id(sensor_id)
         with self._lock:
             existed = normalized in self._user_names
             self._user_names.pop(normalized, None)
@@ -133,6 +133,6 @@ class ClientMetadataManager:
             self._delete_persisted_name(normalized)
         return existed
 
-    def known_client_ids(self, active_client_ids: Iterable[str]) -> list[str]:
+    def known_sensor_ids(self, active_sensor_ids: Iterable[str]) -> list[str]:
         with self._lock:
-            return sorted(set(active_client_ids) | set(self._user_names))
+            return sorted(set(active_sensor_ids) | set(self._user_names))

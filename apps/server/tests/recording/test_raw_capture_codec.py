@@ -26,7 +26,7 @@ def _clock_sync() -> RawCaptureSensorClockSync:
 
 def _sensor_manifest() -> RawCaptureSensorManifest:
     return RawCaptureSensorManifest(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=800,
         data_file="sensor-a.raw",
         index_file="sensor-a.idx.jsonl",
@@ -52,7 +52,7 @@ def test_raw_capture_manifest_roundtrip_preserves_nested_state() -> None:
         run_start_monotonic_us=10,
         sensor_losses=(
             RawCaptureSensorLossStats(
-                client_id="sensor-a",
+                sensor_id="sensor-a",
                 losses=RawCaptureLossStats(
                     udp_ingest_queue_drop_count=1,
                     late_packet_chunk_count=2,
@@ -74,7 +74,7 @@ def test_raw_capture_manifest_omits_unset_optional_fields() -> None:
         relative_dir="raw/run-123",
         sensors=(
             RawCaptureSensorManifest(
-                client_id="sensor-a",
+                sensor_id="sensor-a",
                 sample_rate_hz=800,
                 data_file="sensor-a.raw",
                 index_file="sensor-a.idx.jsonl",
@@ -147,3 +147,7 @@ def test_raw_capture_sensor_manifest_defaults_declared_sample_rate_to_sample_rat
     )
 
     assert manifest.declared_sample_rate_hz == 800
+    # The sensor id is read and written under the stored key "client_id".
+    assert manifest.sensor_id == "sensor-a"
+    assert manifest.to_json_object()["client_id"] == "sensor-a"
+    assert "sensor_id" not in manifest.to_json_object()

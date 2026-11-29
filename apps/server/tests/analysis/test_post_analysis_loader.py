@@ -85,7 +85,7 @@ def test_long_runs_keep_loud_events_when_thinned(
 
 def _varied_row(index: int) -> dict[str, object]:
     """Rows whose loudness ties, goes missing or hides in the peak list."""
-    row: dict[str, object] = {"t_s": 0.25 * index, "client_id": f"s{index % 3}"}
+    row: dict[str, object] = {"t_s": 0.25 * index, "sensor_id": f"s{index % 3}"}
     if index % 7:
         row["vibration_strength_db"] = float((index * 37) % 11)
     if index % 5 == 0:

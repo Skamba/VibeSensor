@@ -137,7 +137,7 @@ def create_update_routes(
             description="Return log lines strictly after this zero-based index.",
         ),
     ) -> EspFlashLogsResponse:
-        """Return incremental ESP32 flash logs for polling clients."""
+        """Return incremental ESP32 flash logs for polling sensors."""
         return EspFlashLogsResponse.model_validate(esp_flash_manager.logs_since(after))
 
     @router.post("/api/esp-flash/cancel", response_model=EspFlashCancelResponse)

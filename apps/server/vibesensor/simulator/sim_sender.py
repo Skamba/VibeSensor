@@ -31,14 +31,14 @@ from vibesensor.simulator.server_http import (
     set_server_speed_override_kmh,
     wait_for_server_gps_speed,
 )
-from vibesensor.simulator.sim_client import SimClient, make_client_id
 from vibesensor.simulator.sim_runtime import (
     active_car_order_loop,
     auto_stop,
     command_loop,
     road_scene_loop,
-    run_client,
+    run_sensor,
 )
+from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 from vibesensor.simulator.wheel_kinematics import DriveState
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,11 +56,11 @@ async def async_main(args: argparse.Namespace) -> None:
     while len(names) < args.count:
         names.append(f"sim-{len(names) + 1}")
 
-    clients = [
-        SimClient(
+    sensors = [
+        SimSensor(
             name=names[i],
-            client_id=make_client_id(i + 1),
-            control_port=0,  # run_client binds a free port and announces it
+            sensor_id=make_sensor_id(i + 1),
+            control_port=0,  # run_sensor binds a free port and announces it
             sample_rate_hz=args.sample_rate_hz,
             frame_samples=args.frame_samples,
             server_host=args.server_host,
@@ -73,24 +73,24 @@ async def async_main(args: argparse.Namespace) -> None:
     ]
 
     if args.scenario == "one-wheel-mild":
-        apply_one_wheel_mild_scenario(clients, args.fault_wheel)
+        apply_one_wheel_mild_scenario(sensors, args.fault_wheel)
     elif args.scenario == "engine-order":
-        apply_engine_order_scenario(clients)
+        apply_engine_order_scenario(sensors)
     elif args.scenario == "road-fixed":
-        apply_road_fixed_scenario(clients)
+        apply_road_fixed_scenario(sensors)
     elif is_scripted_scenario(args.scenario):
         initial_phase = SCRIPTED_SCENARIOS[args.scenario].phases[0]
-        apply_phase(clients, args.scenario, initial_phase)
-        for client in clients:
-            client.current_speed_kmh = initial_phase.speed_start_kmh
+        apply_phase(sensors, args.scenario, initial_phase)
+        for sensor in sensors:
+            sensor.current_speed_kmh = initial_phase.speed_start_kmh
 
     scripted = is_scripted_scenario(args.scenario)
     override_speed_kmh = max(0.0, float(args.speed_kmh))
     gps_feed = args.gps_port > 0 and (scripted or override_speed_kmh > 0.0)
     if override_speed_kmh > 0.0 and not scripted:
-        # Propagate speed to all clients so order-based profiles scale tones.
-        for client in clients:
-            client.current_speed_kmh = override_speed_kmh
+        # Propagate speed to all sensors so order-based profiles scale tones.
+        for sensor in sensors:
+            sensor.current_speed_kmh = override_speed_kmh
         if not gps_feed:
             applied_speed = set_server_speed_override_kmh(
                 args.server_host,
@@ -126,7 +126,7 @@ async def async_main(args: argparse.Namespace) -> None:
         server_url = f"{server_url}:{args.server_http_port}"
 
     print(
-        f"Starting {len(clients)} simulated clients -> "
+        f"Starting {len(sensors)} simulated sensors -> "
         f"{args.server_host}:{args.server_data_port} (open {server_url}) "
         f"rate={args.sample_rate_hz}Hz frame={args.frame_samples} samples "
         f"({args.sample_rate_hz / max(1, args.frame_samples):.2f} fps)"
@@ -138,11 +138,11 @@ async def async_main(args: argparse.Namespace) -> None:
         f"shaft1={SIMULATOR_CAR.shaft_hz(cruise):.3f}Hz "
         f"engine1={SIMULATOR_CAR.engine_hz(cruise):.3f}Hz"
     )
-    print("\n".join(c.summary() for c in clients))
+    print("\n".join(c.summary() for c in sensors))
 
     try:
         if gps_feed:
-            gps_server = await start_gps_feed(clients, args.gps_host, args.gps_port, stop_event)
+            gps_server = await start_gps_feed(sensors, args.gps_host, args.gps_port, stop_event)
             await asyncio.to_thread(
                 select_server_gps_speed,
                 args.server_host,
@@ -159,7 +159,7 @@ async def async_main(args: argparse.Namespace) -> None:
         if scripted:
             spawn(
                 run_scripted_scenario(
-                    clients,
+                    sensors,
                     args.scenario,
                     stop_event,
                     server_host=args.server_host,
@@ -171,17 +171,17 @@ async def async_main(args: argparse.Namespace) -> None:
         if not args.no_car_sync:
             spawn(
                 active_car_order_loop(
-                    clients,
+                    sensors,
                     stop_event,
                     server_host=args.server_host,
                     server_http_port=args.server_http_port,
                     server_check_timeout=args.server_check_timeout,
                 )
             )
-        for client in clients:
-            spawn(run_client(client, args.hello_interval, stop_event))
+        for sensor in sensors:
+            spawn(run_sensor(sensor, args.hello_interval, stop_event))
         if args.scenario == "road" and not args.no_road_scene:
-            spawn(road_scene_loop(clients, stop_event))
+            spawn(road_scene_loop(sensors, stop_event))
         elif scripted:
             print(f"[scenario] scripted={args.scenario} (complex speed/profile timeline enabled)")
         else:
@@ -192,7 +192,7 @@ async def async_main(args: argparse.Namespace) -> None:
         if args.duration > 0:
             spawn(auto_stop(args.duration, stop_event))
         if interactive:
-            spawn(command_loop(clients, stop_event))
+            spawn(command_loop(sensors, stop_event))
         await stop_event.wait()
     finally:
         stop_event.set()
@@ -269,7 +269,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--fault-wheel",
         default="front-right",
-        help="Client name to apply the mild wheel fault to when --scenario one-wheel-mild",
+        help="Sensor name to apply the mild wheel fault to when --scenario one-wheel-mild",
     )
     parser.add_argument("--interactive", action="store_true", help="Force interactive command mode")
     parser.add_argument(

@@ -30,7 +30,7 @@ def test_metrics_computer_operates_on_snapshot_without_shared_state() -> None:
     tone = (0.05 * np.sin(2.0 * np.pi * 20.0 * t)).astype(np.float32)
     block = np.stack([tone, np.zeros_like(tone), np.zeros_like(tone)], axis=0)
     snapshot = MetricsSnapshot(
-        client_id="client-2",
+        sensor_id="sensor-2",
         sample_rate_hz=config.sample_rate_hz,
         ingest_generation=7,
         fft_block=block.copy(),
@@ -38,7 +38,7 @@ def test_metrics_computer_operates_on_snapshot_without_shared_state() -> None:
 
     result = computer.compute(snapshot)
 
-    assert result.client_id == "client-2"
+    assert result.sensor_id == "sensor-2"
     assert result.ingest_generation == 7
     assert any(
         abs(float(peak["hz"]) - 20.0) < 1.0

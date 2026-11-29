@@ -1,4 +1,4 @@
-"""Deterministic frame-generation coverage for the simulator client."""
+"""Deterministic frame-generation coverage for the simulator sensor."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from vibesensor.simulator.commands import (
 )
 from vibesensor.simulator.fault_forces import OrderForce
 from vibesensor.simulator.profiles import PROFILE_LIBRARY, SIMULATOR_CAR
-from vibesensor.simulator.sim_client import SimClient, make_client_id
+from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 from vibesensor.simulator.wheel_kinematics import DriveState
 
 _ORDER_KEYS = ("wheel_1x", "wheel_2x", "shaft_1x", "engine_1x", "engine_2x")
@@ -36,10 +36,10 @@ _TEST_PROCESSOR_CONFIG = ProcessorConfig(
 _SENSORS = ("front-left", "front-right", "rear-left", "rear-right", "trunk")
 
 
-def _make_client(*, seed: int = 1, name: str = "front-left") -> SimClient:
-    return SimClient(
+def _make_sensor(*, seed: int = 1, name: str = "front-left") -> SimSensor:
+    return SimSensor(
         name=name,
-        client_id=make_client_id(seed),
+        sensor_id=make_sensor_id(seed),
         control_port=9100 + seed,
         sample_rate_hz=800,
         frame_samples=200,
@@ -52,34 +52,34 @@ def _make_client(*, seed: int = 1, name: str = "front-left") -> SimClient:
 
 
 def _measure_p95_strength_db(
-    client: SimClient,
+    sensor: SimSensor,
     *,
     frames: int = 60,
 ) -> float:
     computer = SignalMetricsComputer(_TEST_PROCESSOR_CONFIG)
     strengths: list[float] = []
     for _ in range(frames):
-        frame = client.make_frame().astype(np.float32).T
-        result = computer.compute_fft_spectrum(frame, client.sample_rate_hz)
+        frame = sensor.make_frame().astype(np.float32).T
+        result = computer.compute_fft_spectrum(frame, sensor.sample_rate_hz)
         strengths.append(float(result["strength_metrics"]["vibration_strength_db"]))
     return float(np.percentile(strengths, 95))
 
 
 def test_make_frame_is_deterministic_without_asyncio() -> None:
-    client_a = _make_client(seed=1)
-    client_b = _make_client(seed=1)
+    sensor_a = _make_sensor(seed=1)
+    sensor_b = _make_sensor(seed=1)
 
-    np.testing.assert_array_equal(client_a.make_frame(), client_b.make_frame())
+    np.testing.assert_array_equal(sensor_a.make_frame(), sensor_b.make_frame())
 
 
 def test_make_frame_keeps_noise_floor_when_scene_gains_are_zero() -> None:
-    client = _make_client(seed=2)
-    client.scene_gain = 0.0
-    client.scene_noise_gain = 0.0
-    client.amp_scale = 0.0
-    client.noise_scale = 0.0
+    sensor = _make_sensor(seed=2)
+    sensor.scene_gain = 0.0
+    sensor.scene_noise_gain = 0.0
+    sensor.amp_scale = 0.0
+    sensor.noise_scale = 0.0
 
-    frame = client.make_frame()
+    frame = sensor.make_frame()
 
     assert frame.dtype == np.int16
     assert np.abs(frame).sum() > 0
@@ -92,17 +92,17 @@ def test_speed_following_tone_stays_phase_continuous_across_frames() -> None:
     once the speed changed, splitting a driveshaft order into peaks 4 Hz away
     that other orders then matched.
     """
-    client = _make_client(seed=3, name="rear-left")
-    client.profile_name = "driveshaft_imbalance"
-    client.phase_s = 20.0
+    sensor = _make_sensor(seed=3, name="rear-left")
+    sensor.profile_name = "driveshaft_imbalance"
+    sensor.phase_s = 20.0
     frames = []
     for index in range(16):
-        client.current_speed_kmh = 92.0 - 0.5 * index
-        frames.append(client.make_frame().astype(np.float64)[:, 2])
+        sensor.current_speed_kmh = 92.0 - 0.5 * index
+        frames.append(sensor.make_frame().astype(np.float64)[:, 2])
     signal = np.concatenate(frames)
-    freqs = np.fft.rfftfreq(signal.size, d=1.0 / client.sample_rate_hz)
+    freqs = np.fft.rfftfreq(signal.size, d=1.0 / sensor.sample_rate_hz)
     spectrum = np.abs(np.fft.rfft(signal * np.hanning(signal.size)))
-    frame_rate_hz = client.sample_rate_hz / client.frame_samples
+    frame_rate_hz = sensor.sample_rate_hz / sensor.frame_samples
     shaft_hz = SIMULATOR_CAR.shaft_hz(DriveState(92.0 - 0.5 * 7.5))
     offset_hz = np.abs(freqs - shaft_hz)
 
@@ -112,11 +112,11 @@ def test_speed_following_tone_stays_phase_continuous_across_frames() -> None:
     assert sidebands < 0.1 * main
 
 
-def _order_prominence(client: SimClient, order_hz: float) -> float:
+def _order_prominence(sensor: SimSensor, order_hz: float) -> float:
     """Return the order bin's magnitude over the median of its +/-5 Hz neighbourhood."""
-    frames = [client.make_frame().astype(np.float32) for _ in range(20)]
+    frames = [sensor.make_frame().astype(np.float32) for _ in range(20)]
     signal = np.concatenate(frames, axis=0)[:, 0]
-    freqs = np.fft.rfftfreq(signal.shape[0], d=1.0 / client.sample_rate_hz)
+    freqs = np.fft.rfftfreq(signal.shape[0], d=1.0 / sensor.sample_rate_hz)
     spectrum = np.abs(np.fft.rfft(signal))
     order_index = int(np.argmin(np.abs(freqs - order_hz)))
     neighbourhood = spectrum[(np.abs(freqs - order_hz) <= 5.0) & (np.abs(freqs - order_hz) > 1.0)]
@@ -124,26 +124,26 @@ def _order_prominence(client: SimClient, order_hz: float) -> float:
 
 
 def test_fault_free_road_carries_no_order_tones() -> None:
-    clients = [_make_client(seed=seed, name=name) for seed, name in enumerate(_SENSORS, start=1)]
-    apply_road_fixed_scenario(clients)
+    sensors = [_make_sensor(seed=seed, name=name) for seed, name in enumerate(_SENSORS, start=1)]
+    apply_road_fixed_scenario(sensors)
 
-    for client in clients:
+    for sensor in sensors:
         for order_key in _ORDER_KEYS:
-            prominence = _order_prominence(client, client.order_tone_hz(order_key))
-            assert prominence < 4.0, (client.name, order_key, prominence)
+            prominence = _order_prominence(sensor, sensor.order_tone_hz(order_key))
+            assert prominence < 4.0, (sensor.name, order_key, prominence)
 
 
 def test_one_wheel_fault_injects_only_wheel_orders() -> None:
-    clients = [_make_client(seed=seed, name=name) for seed, name in enumerate(_SENSORS, start=1)]
-    apply_one_wheel_mild_scenario(clients, "front-right")
-    fault = next(client for client in clients if client.name == "front-right")
+    sensors = [_make_sensor(seed=seed, name=name) for seed, name in enumerate(_SENSORS, start=1)]
+    apply_one_wheel_mild_scenario(sensors, "front-right")
+    fault = next(sensor for sensor in sensors if sensor.name == "front-right")
 
     assert _order_prominence(fault, fault.order_tone_hz("wheel_1x")) > 20.0
     # engine_1x is left out: on the default car it sits within 0.4 Hz of wheel_2x.
-    for client in clients:
+    for sensor in sensors:
         for order_key in ("shaft_1x", "engine_2x"):
-            prominence = _order_prominence(client, client.order_tone_hz(order_key))
-            assert prominence < 4.0, (client.name, order_key, prominence)
+            prominence = _order_prominence(sensor, sensor.order_tone_hz(order_key))
+            assert prominence < 4.0, (sensor.name, order_key, prominence)
 
 
 def test_a_wheels_unbalance_shakes_its_own_knuckle_far_harder_than_any_other_sensor(
@@ -164,16 +164,16 @@ def test_a_wheels_unbalance_shakes_its_own_knuckle_far_harder_than_any_other_sen
         road_resonances=(),
     )
     monkeypatch.setitem(PROFILE_LIBRARY, profile.name, profile)
-    clients = {name: _make_client(seed=seed, name=name) for seed, name in enumerate(_SENSORS, 1)}
+    sensors = {name: _make_sensor(seed=seed, name=name) for seed, name in enumerate(_SENSORS, 1)}
     levels = {}
-    for name, client in clients.items():
-        client.profile_name = profile.name
-        client.current_speed_kmh = 100.0
-        levels[name] = math.hypot(*client.order_force_tone(force)[1])
+    for name, sensor in sensors.items():
+        sensor.profile_name = profile.name
+        sensor.current_speed_kmh = 100.0
+        levels[name] = math.hypot(*sensor.order_force_tone(force)[1])
 
     assert levels["front-left"] == pytest.approx(410.0, rel=0.05)
     # The knuckle's frames carry the tone at that level.
-    knuckle = clients["front-left"]
+    knuckle = sensors["front-left"]
     knuckle.noise_floor_std = 0.0
     frames = np.concatenate([knuckle.make_frame() for _ in range(40)]).astype(np.float64)
     window = np.hanning(frames.shape[0])
@@ -189,14 +189,14 @@ def test_a_wheels_unbalance_shakes_its_own_knuckle_far_harder_than_any_other_sen
 
 @pytest.mark.parametrize("fault_wheel", ["front-left", "front-right", "rear-left"])
 def test_one_wheel_runs_keep_fault_corner_strongest_by_p95(fault_wheel: str) -> None:
-    clients = [
-        _make_client(seed=1, name="front-left"),
-        _make_client(seed=2, name="front-right"),
-        _make_client(seed=3, name="rear-left"),
-        _make_client(seed=4, name="rear-right"),
+    sensors = [
+        _make_sensor(seed=1, name="front-left"),
+        _make_sensor(seed=2, name="front-right"),
+        _make_sensor(seed=3, name="rear-left"),
+        _make_sensor(seed=4, name="rear-right"),
     ]
-    apply_one_wheel_mild_scenario(clients, fault_wheel)
+    apply_one_wheel_mild_scenario(sensors, fault_wheel)
 
-    p95_by_name = {client.name: _measure_p95_strength_db(client) for client in clients}
+    p95_by_name = {sensor.name: _measure_p95_strength_db(sensor) for sensor in sensors}
 
     assert max(p95_by_name, key=p95_by_name.get) == fault_wheel

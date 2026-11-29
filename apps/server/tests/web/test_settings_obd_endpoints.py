@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from vibesensor.common.operational_errors import ExternalCommandError
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.recording.recorder import RunRecorder
 from vibesensor.settings.services import build_settings_services
 from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
@@ -56,7 +56,7 @@ def _build_client(*, recording: bool = False, db: HistoryDB | None = None) -> _H
         stale_timeout_s=8.0,
     )
     obd_admin_service = create_autospec(ObdService, instance=True)
-    registry = create_autospec(ClientRegistry, instance=True)
+    registry = create_autospec(SensorRegistry, instance=True)
     run_recorder = create_autospec(RunRecorder, instance=True)
     run_recorder.enabled = recording
     app = FastAPI()

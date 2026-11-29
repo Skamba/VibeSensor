@@ -1,6 +1,6 @@
 """Live spectrum payload formatting.
 
-Pure functions that assemble the WebSocket ``spectra`` payload from client
+Pure functions that assemble the WebSocket ``spectra`` payload from sensor
 buffers. :class:`~vibesensor.live.processor.SignalProcessor` calls
 them while holding its buffer lock.
 """
@@ -17,7 +17,7 @@ from vibesensor.dsp.window_spectrum import tone_line_level_g
 from vibesensor.live.payload_types import SpectraPayload, SpectrumSeriesPayload
 
 if TYPE_CHECKING:
-    from vibesensor.live.buffers import ClientBuffer
+    from vibesensor.live.buffers import SensorBuffer
 
 _EMPTY_F32: np.ndarray = np.array([], dtype=np.float32)
 
@@ -30,22 +30,22 @@ def _axis_data_or_empty(
 
 
 def _build_spectrum_frame_fingerprint(
-    buffers: dict[str, ClientBuffer],
-    client_ids: list[str],
+    buffers: dict[str, SensorBuffer],
+    sensor_ids: list[str],
 ) -> str:
     parts: list[str] = []
-    for client_id in sorted(dict.fromkeys(client_ids)):
-        buf = buffers.get(client_id)
+    for sensor_id in sorted(dict.fromkeys(sensor_ids)):
+        buf = buffers.get(sensor_id)
         if buf is None or not buf.latest_spectrum:
             continue
         parts.append(
-            f"{client_id}:{buf.buffer_epoch}:{buf.reset_generation}:{buf.spectrum_generation}"
+            f"{sensor_id}:{buf.buffer_epoch}:{buf.reset_generation}:{buf.spectrum_generation}"
         )
     return "|".join(parts)
 
 
-def build_spectrum_payload(buf: ClientBuffer) -> SpectrumSeriesPayload:
-    """Build a per-client spectrum payload from the buffer's latest spectrum.
+def build_spectrum_payload(buf: SensorBuffer) -> SpectrumSeriesPayload:
+    """Build a per-sensor spectrum payload from the buffer's latest spectrum.
 
     Manages the ``cached_spectrum_payload`` / ``cached_spectrum_payload_generation``
     fields on *buf* for fast subsequent lookups.
@@ -75,55 +75,55 @@ def build_spectrum_payload(buf: ClientBuffer) -> SpectrumSeriesPayload:
 
 
 def build_multi_spectrum_payload(
-    buffers: dict[str, ClientBuffer],
-    client_ids: list[str],
+    buffers: dict[str, SensorBuffer],
+    sensor_ids: list[str],
 ) -> SpectraPayload:
-    """Build the combined multi-client spectrum payload.
+    """Build the combined multi-sensor spectrum payload.
 
-    *buffers* must already be locked by the caller. When all clients share the
+    *buffers* must already be locked by the caller. When all sensors share the
     same frequency axis, a single top-level ``freq`` is emitted.
     """
     shared_freq: np.ndarray | None = None
-    clients: dict[str, SpectrumSeriesPayload] = {}
+    sensors: dict[str, SpectrumSeriesPayload] = {}
     mismatch_ids: list[str] = []
-    per_client_freq: dict[str, np.ndarray] = {}
+    per_sensor_freq: dict[str, np.ndarray] = {}
 
-    for client_id in client_ids:
-        buf = buffers.get(client_id)
+    for sensor_id in sensor_ids:
+        buf = buffers.get(sensor_id)
         if buf is None or not buf.latest_spectrum:
             continue
-        client_freq = buf.latest_spectrum["x"]["freq"]
+        sensor_freq = buf.latest_spectrum["x"]["freq"]
         if shared_freq is None:
-            shared_freq = client_freq
-        elif client_freq is not shared_freq and (
-            len(client_freq) != len(shared_freq)
+            shared_freq = sensor_freq
+        elif sensor_freq is not shared_freq and (
+            len(sensor_freq) != len(shared_freq)
             or not np.allclose(
-                client_freq,
+                sensor_freq,
                 shared_freq,
                 rtol=0.0,
                 atol=1e-6,
             )
         ):
-            mismatch_ids.append(client_id)
-        per_client_freq[client_id] = client_freq
-        clients[client_id] = build_spectrum_payload(buf)
+            mismatch_ids.append(sensor_id)
+        per_sensor_freq[sensor_id] = sensor_freq
+        sensors[sensor_id] = build_spectrum_payload(buf)
 
-    # When all clients share the same frequency axis, emit a single
-    # top-level "freq" and omit per-client "freq" to reduce payload size.
+    # When all sensors share the same frequency axis, emit a single
+    # top-level "freq" and omit per-sensor "freq" to reduce payload size.
     shared_freq_list: list[float]
     if mismatch_ids:
         shared_freq_list = float_list(shared_freq) if shared_freq is not None else []
         mismatch_set = set(mismatch_ids)
-        for cid in clients:
-            clients[cid]["freq"] = (
-                float_list(per_client_freq[cid]) if cid in mismatch_set else shared_freq_list
+        for cid in sensors:
+            sensors[cid]["freq"] = (
+                float_list(per_sensor_freq[cid]) if cid in mismatch_set else shared_freq_list
             )
         shared_freq_list = []
     else:
         shared_freq_list = float_list(shared_freq) if shared_freq is not None else []
 
     return {
-        "frame_fingerprint": _build_spectrum_frame_fingerprint(buffers, client_ids),
+        "frame_fingerprint": _build_spectrum_frame_fingerprint(buffers, sensor_ids),
         "freq": shared_freq_list,
-        "clients": clients,
+        "sensors": sensors,
     }

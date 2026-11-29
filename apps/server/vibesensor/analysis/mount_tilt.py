@@ -58,7 +58,7 @@ _MIN_SENSORS = 3
 class LooseMount:
     """A sensor whose reading turned more than the car did."""
 
-    client_id: str
+    sensor_id: str
     location: str
     turn_deg: float
 
@@ -72,12 +72,12 @@ def find_loose_mounts(
     """The sensors that turned on their fixing during the drive (needs three or more)."""
     if len(window_means) != len(samples):
         return ()
-    client_of, clients = samples.clients()
+    sensor_id_of, sensor_ids = samples.sensor_ids()
     label_of, location_names = location_labels(samples, metadata)
     # Timed driving samples (a NaN time or speed is none, and fails the test).
     driving = (samples.speed_kmh >= _MIN_SPEED_KMH) & ~np.isnan(samples.t_s)
     times = samples.t_s.tolist()
-    client_codes = client_of.tolist()
+    sensor_id_codes = sensor_id_of.tolist()
     label_codes = label_of.tolist()
     rows: dict[str, list[tuple[float, tuple[float, float, float]]]] = defaultdict(list)
     labels: dict[str, str] = {}
@@ -85,9 +85,9 @@ def find_loose_mounts(
         mean = window_means[index]
         if mean is None:
             continue
-        client_id = clients[client_codes[index]]
-        rows[client_id].append((times[index], mean))
-        labels.setdefault(client_id, location_names[label_codes[index]])
+        sensor_id = sensor_ids[sensor_id_codes[index]]
+        rows[sensor_id].append((times[index], mean))
+        labels.setdefault(sensor_id, location_names[label_codes[index]])
     if len(rows) < _MIN_SENSORS:
         return ()
     sensors = sorted(rows)

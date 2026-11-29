@@ -151,7 +151,7 @@ run's persisted analysis.
 (`build_drive_table` in `analysis/drive_table.py`, kept as
 `PreparedRunData.drive_table`): one NumPy array per field (time, speed, the
 floor estimate, engine RPM and its source, gear, final drive, the sensor, its
-label and client, the speed bin) and the analysed peaks (each sample's ranked
+label and sensor, the speed bin) and the analysed peaks (each sample's ranked
 peaks above the analysis floor) as one flat table, with where each sample's
 run of peaks starts. The stages that walk the samples' peaks, floors, speeds
 and sensors read it instead of the samples: the noise baseline, the engine

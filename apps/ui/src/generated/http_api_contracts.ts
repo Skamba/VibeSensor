@@ -269,29 +269,6 @@ export interface components {
             active_car_id: string | null;
             cars: components["schemas"]["CarConfigPayload"][];
         };
-        ClientApiRow: {
-            connected: boolean;
-            dropped_frames: number;
-            firmware_status: components["schemas"]["FirmwareStatus"];
-            firmware_version: string;
-            frame_loss_recent: boolean;
-            frame_samples: number;
-            frames_total: number;
-            id: string;
-            last_seen_age_ms: number | null;
-            location_code: string;
-            mac_address: string;
-            name: string;
-            sample_rate_hz: number;
-        };
-        /** Response body with available sensor-location options. */
-        ClientLocationsResponse: {
-            locations: components["schemas"]["LocationOptionResponse"][];
-        };
-        /** Response body listing known sensor clients and their live connection state. */
-        ClientsResponse: {
-            clients: components["schemas"]["ClientApiRow"][];
-        };
         ConfidenceLevelValue: "strong" | "moderate" | "weak";
         /** Response body for acceleration sanity diagnostics. */
         DataQualityAccelSanityResponse: {
@@ -583,19 +560,24 @@ export interface components {
         HTTPValidationError: {
             detail?: components["schemas"]["ValidationError"][];
         };
-        /** Response body for aggregated client data-loss counters. */
+        /** Response body for aggregated sensor data-loss counters. */
         HealthDataLossResponse: {
-            affected_clients: number;
+            affected_sensors: number;
             buffer_overflow_drops: number;
             frames_dropped: number;
             parse_errors: number;
             queue_overflow_drops: number;
             server_queue_drops: number;
-            tracked_clients: number;
+            tracked_sensors: number;
         };
-        HealthIngestClientResponse: {
+        HealthIngestResponse: {
+            raw_capture: components["schemas"]["HealthRawCaptureResponse"];
+            sensors: components["schemas"]["HealthIngestSensorResponse"][];
+            udp: components["schemas"]["HealthUdpIngestResponse"];
+            ws_publish: components["schemas"]["HealthWsPublishResponse"];
+        };
+        HealthIngestSensorResponse: {
             advertised_sample_rate_hz: number;
-            client_id: string;
             duplicates_received: number;
             effective_sample_rate_hz: number | null;
             estimated_ingest_hz: number;
@@ -611,15 +593,10 @@ export interface components {
             processed_packets: number;
             processed_samples: number;
             queue_overflow_drops: number;
+            sensor_id: string;
             server_queue_drops: number;
             timing_min_lag_ms: number | null;
             timing_state: components["schemas"]["SensorTimingState"];
-        };
-        HealthIngestResponse: {
-            clients: components["schemas"]["HealthIngestClientResponse"][];
-            raw_capture: components["schemas"]["HealthRawCaptureResponse"];
-            udp: components["schemas"]["HealthUdpIngestResponse"];
-            ws_publish: components["schemas"]["HealthWsPublishResponse"];
         };
         HealthRawCaptureResponse: {
             dropped_chunks: number;
@@ -632,7 +609,7 @@ export interface components {
         HealthRecentDataLossResponse: {
             buffer_overflow_drops: number;
             expected_frames_dropped: number;
-            frame_loss_clients: number;
+            frame_loss_sensors: number;
             frames_dropped: number;
             parse_errors: number;
             queue_overflow_drops: number;
@@ -955,7 +932,7 @@ export interface components {
             sample_count: number;
             status: string;
         };
-        /** Request body for the ``/api/clients/{id}/identify`` endpoint. */
+        /** Request body for the ``/api/sensors/{id}/identify`` endpoint. */
         IdentifyRequest: {
             duration_ms: number;
         };
@@ -1281,8 +1258,8 @@ export interface components {
         };
         RecordingStopReason: "manual" | "restart" | "shutdown" | "no_data_timeout" | "max_duration";
         ReferenceProvenanceValue: "user_confirmed" | "official_exact" | "official_derived" | "reputable_secondary_crosschecked" | "family_default" | "unverified" | "missing";
-        /** Response body confirming removal of a disconnected client. */
-        RemoveClientResponse: {
+        /** Response body confirming removal of a disconnected sensor. */
+        RemoveSensorResponse: {
             id: string;
             status: string;
         };
@@ -1311,6 +1288,21 @@ export interface components {
             explanation?: components["schemas"]["PayloadValue"];
             state: string;
         };
+        SensorApiRow: {
+            connected: boolean;
+            dropped_frames: number;
+            firmware_status: components["schemas"]["FirmwareStatus"];
+            firmware_version: string;
+            frame_loss_recent: boolean;
+            frame_samples: number;
+            frames_total: number;
+            id: string;
+            last_seen_age_ms: number | null;
+            location_code: string;
+            mac_address: string;
+            name: string;
+            sample_rate_hz: number;
+        };
         /**
          * HTTP contract for an order's own level at one sensor (``SensorOrderLevel``).
          *
@@ -1324,17 +1316,25 @@ export interface components {
             location: string;
             windows: number;
         };
+        /** Response body with available sensor-location options. */
+        SensorLocationsResponse: {
+            locations: components["schemas"]["LocationOptionResponse"][];
+        };
         SensorTimingState: "unknown" | "ok" | "timestamp_lag" | "rate_mismatch";
-        /** Response body confirming the new location assignment for a client. */
-        SetClientLocationResponse: {
-            id: string;
-            location_code: string;
-            mac_address: string;
-            name: string;
+        /** Response body listing known sensors and their live connection state. */
+        SensorsResponse: {
+            sensors: components["schemas"]["SensorApiRow"][];
         };
         /** Request body for setting the sensor location code. */
         SetLocationRequest: {
             location_code: string;
+        };
+        /** Response body confirming the new location assignment for a sensor. */
+        SetSensorLocationResponse: {
+            id: string;
+            location_code: string;
+            mac_address: string;
+            name: string;
         };
         /** Whether one source family was the candidate, ruled out, or not testable. */
         SourceCheck: {

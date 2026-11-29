@@ -12,7 +12,7 @@ from vibesensor.simulator.adxl345_front_end import Adxl345FrontEnd
 from vibesensor.simulator.profiles import PROFILE_LIBRARY
 from vibesensor.simulator.road_surface import RoadImpact, RoadSection, RoadSurface, uniform_road
 from vibesensor.simulator.road_vibration import RoadVibration, SensorMount, mount_for_name
-from vibesensor.simulator.sim_client import SimClient, make_client_id
+from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 
 _FS = 800
 _FRAME = 200
@@ -184,9 +184,9 @@ def test_a_tone_above_nyquist_folds_into_the_band(monkeypatch: pytest.MonkeyPatc
         modulation_depth=0.0,
     )
     monkeypatch.setitem(PROFILE_LIBRARY, "whine", whine)
-    client = SimClient(
+    sensor = SimSensor(
         name="VS-72 gearbox",
-        client_id=make_client_id(5),
+        sensor_id=make_sensor_id(5),
         control_port=0,
         sample_rate_hz=_FS,
         frame_samples=_FRAME,
@@ -196,9 +196,9 @@ def test_a_tone_above_nyquist_folds_into_the_band(monkeypatch: pytest.MonkeyPatc
         profile_name="whine",
         road=uniform_road("A"),
     )
-    client.current_speed_kmh = 0.0
+    sensor.current_speed_kmh = 0.0
 
-    out = np.concatenate([client.make_frame() for _ in range(40)]).astype(np.float64)
+    out = np.concatenate([sensor.make_frame() for _ in range(40)]).astype(np.float64)
 
     freq, psd = welch(out[:, 0] - out[:, 0].mean(), fs=_FS, nperseg=1600, scaling="spectrum")
     assert _band_peak_hz(freq, psd, 5.0, 400.0) == pytest.approx(100.0, abs=0.5)

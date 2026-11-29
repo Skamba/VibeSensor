@@ -4,7 +4,7 @@ import type {
   LiveWsPayload,
   StrengthMetricPeak,
   StrengthMetricsPayload,
-  WsClientInfo,
+  WsSensorInfo,
   WsRotationalSpeeds,
   WsRotationalSpeedValue,
   WsSpectraPayload,
@@ -51,7 +51,7 @@ const strengthMetricsSchema = v.looseObject({
   top_peaks: v.array(strengthPeakSchema),
 });
 
-const wsClientSchema = v.looseObject({
+const wsSensorSchema = v.looseObject({
   id: v.string(),
   mac_address: v.string(),
   name: v.string(),
@@ -100,15 +100,15 @@ const spectrumSeriesSchema = v.looseObject({
 const spectraSchema = v.looseObject({
   frame_fingerprint: v.optional(v.string()),
   freq: v.optional(finiteNumberArraySchema),
-  clients: v.optional(v.record(v.string(), spectrumSeriesSchema)),
+  sensors: v.optional(v.record(v.string(), spectrumSeriesSchema)),
 });
 
 const liveWsPayloadSchema = v.looseObject({
   schema_version: v.string(),
   server_time: v.string(),
   speed_mps: nullableNumberSchema,
-  clients: v.array(wsClientSchema),
-  selected_client_id: nullableStringSchema,
+  sensors: v.array(wsSensorSchema),
+  selected_sensor_id: nullableStringSchema,
   rotational_speeds: v.nullable(rotationalSpeedsSchema),
   spectra: v.optional(spectraSchema),
 });
@@ -123,7 +123,7 @@ export function validateLiveWsPayload(payload: unknown): LiveWsPayload {
 
 void (strengthPeakSchema satisfies v.GenericSchema<StrengthMetricPeak>);
 void (strengthMetricsSchema satisfies v.GenericSchema<StrengthMetricsPayload>);
-void (wsClientSchema satisfies v.GenericSchema<WsClientInfo>);
+void (wsSensorSchema satisfies v.GenericSchema<WsSensorInfo>);
 void (rotationalSpeedValueSchema satisfies v.GenericSchema<WsRotationalSpeedValue>);
 void (rotationalSpeedsSchema satisfies v.GenericSchema<WsRotationalSpeeds>);
 void (spectrumSeriesSchema satisfies v.GenericSchema<WsSpectrumSeries>);

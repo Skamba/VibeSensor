@@ -8,13 +8,13 @@ from test_support.runtime_lifecycle import (
     FakeAckMessage as _FakeAckMessage,
 )
 from test_support.runtime_lifecycle import (
-    FakeClientNameStore as _FakeClientNameStore,
-)
-from test_support.runtime_lifecycle import (
     FakeDataMessage as _FakeDataMessage,
 )
 from test_support.runtime_lifecycle import (
     FakeHelloMessage as _FakeHelloMessage,
+)
+from test_support.runtime_lifecycle import (
+    FakeSensorNameStore as _FakeSensorNameStore,
 )
 from test_support.runtime_lifecycle import (
     build_history_db as _build_history_db,
@@ -27,16 +27,16 @@ from test_support.runtime_lifecycle import (
 )
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.ingest.client_payloads import snapshot_for_api
 from vibesensor.ingest.protocol_messages import HelloMessage
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
+from vibesensor.ingest.sensor_payloads import snapshot_for_api
 
 
 def test_registry_accepts_protocol_shaped_messages() -> None:
-    registry = ClientRegistry()
-    client_id = bytes.fromhex("aabbccddeeff")
+    registry = SensorRegistry()
+    sensor_id = bytes.fromhex("aabbccddeeff")
     hello = _FakeHelloMessage(
-        client_id=client_id,
+        sensor_id=sensor_id,
         control_port=9010,
         sample_rate_hz=800,
         name="node-1",
@@ -45,12 +45,12 @@ def test_registry_accepts_protocol_shaped_messages() -> None:
     registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0)
 
     result = registry.update_from_data(
-        _FakeDataMessage(client_id=client_id, seq=5, t0_us=10, sample_count=200),
+        _FakeDataMessage(sensor_id=sensor_id, seq=5, t0_us=10, sample_count=200),
         ("10.4.0.2", 50000),
         now=2.0,
     )
     registry.update_from_ack(
-        _FakeAckMessage(client_id=client_id, cmd_seq=77, status=1),
+        _FakeAckMessage(sensor_id=sensor_id, cmd_seq=77, status=1),
         now=3.0,
     )
 
@@ -61,14 +61,14 @@ def test_registry_accepts_protocol_shaped_messages() -> None:
 
 
 def test_registry_persists_names_with_protocol_shaped_store() -> None:
-    store = _FakeClientNameStore()
-    registry = ClientRegistry(db=store)
+    store = _FakeSensorNameStore()
+    registry = SensorRegistry(db=store)
     registry.set_name("001122334455", "rear")
 
-    reloaded = ClientRegistry(db=store)
+    reloaded = SensorRegistry(db=store)
     reloaded.update_from_hello(
         _FakeHelloMessage(
-            client_id=bytes.fromhex("001122334455"),
+            sensor_id=bytes.fromhex("001122334455"),
             control_port=9011,
             sample_rate_hz=800,
             name="ignored",
@@ -82,9 +82,9 @@ def test_registry_persists_names_with_protocol_shaped_store() -> None:
     assert row["name"] == "rear"
 
 
-def test_registry_rename_normalizes_client_id(tmp_path: Path) -> None:
+def test_registry_rename_normalizes_sensor_id(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+    registry = SensorRegistry(db=db)
     lower_id = "001122334455"
     upper_id = lower_id.upper()
 
@@ -99,13 +99,13 @@ def test_registry_rename_normalizes_client_id(tmp_path: Path) -> None:
 
 def test_registry_persist_keeps_offline_names(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+    registry = SensorRegistry(db=db)
     offline_id = "001122334455"
     active_id = "aabbccddeeff"
 
     registry.set_name(offline_id, "offline-node")
     hello = HelloMessage(
-        client_id=bytes.fromhex(active_id),
+        sensor_id=bytes.fromhex(active_id),
         control_port=9010,
         sample_rate_hz=800,
         name="active-node",
@@ -113,11 +113,11 @@ def test_registry_persist_keeps_offline_names(tmp_path: Path) -> None:
     )
     registry.update_from_hello(hello, ("10.4.0.2", 9010), now=2.0)
 
-    registry2 = ClientRegistry(db=db)
+    registry2 = SensorRegistry(db=db)
     registry2.update_from_hello(hello, ("10.4.0.2", 9010), now=3.0)
     registry2.update_from_hello(
         HelloMessage(
-            client_id=bytes.fromhex(offline_id),
+            sensor_id=bytes.fromhex(offline_id),
             control_port=9011,
             sample_rate_hz=800,
             name="should-not-overwrite",
@@ -150,16 +150,16 @@ def test_registry_hello_uses_advertised_control_port(tmp_path: Path) -> None:
     assert row["frame_samples"] == 200
 
 
-def test_registry_remove_client_clears_persisted_entry(tmp_path: Path) -> None:
+def test_registry_remove_sensor_clears_persisted_entry(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
-    client_id = "001122334455"
-    registry.set_name(client_id, "front-left")
+    registry = SensorRegistry(db=db)
+    sensor_id = "001122334455"
+    registry.set_name(sensor_id, "front-left")
 
-    assert registry.remove_client(client_id) is True
-    assert registry.remove_client(client_id) is False
+    assert registry.remove_sensor(sensor_id) is True
+    assert registry.remove_sensor(sensor_id) is False
 
-    registry2 = ClientRegistry(db=db)
+    registry2 = SensorRegistry(db=db)
     rows = snapshot_for_api(registry2, now=1.0)
     assert rows == []
 
@@ -167,32 +167,32 @@ def test_registry_remove_client_clears_persisted_entry(tmp_path: Path) -> None:
 def test_registry_clear_name_reverts_to_default(tmp_path: Path) -> None:
     """clear_name() should remove the user-assigned name and revert to default."""
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
-    client_id = "001122334455"
+    registry = SensorRegistry(db=db)
+    sensor_id = "001122334455"
 
     # Assign a user name
-    registry.set_name(client_id, "Front Left Wheel")
-    record = registry.get(client_id)
+    registry.set_name(sensor_id, "Front Left Wheel")
+    record = registry.get(sensor_id)
     assert record is not None
     assert record.name == "Front Left Wheel"
 
     # Clear the name
-    cleared = registry.clear_name(client_id)
-    assert cleared.name == f"client-{client_id[-4:]}"
+    cleared = registry.clear_name(sensor_id)
+    assert cleared.name == f"sensor-{sensor_id[-4:]}"
     row = snapshot_for_api(registry, now=1.0)[0]
-    assert row["id"] == client_id
-    assert row["name"] == f"client-{client_id[-4:]}"
+    assert row["id"] == sensor_id
+    assert row["name"] == f"sensor-{sensor_id[-4:]}"
 
     # Verify persistence: the cleared name should NOT come back after reload
-    assert db.list_client_names() == {}
-    registry2 = ClientRegistry(db=db)
+    assert db.list_sensor_names() == {}
+    registry2 = SensorRegistry(db=db)
     assert snapshot_for_api(registry2, now=1.0) == []
 
 
-def test_registry_clear_name_preserves_other_clients(tmp_path: Path) -> None:
-    """Clearing one client's name should not affect other clients."""
+def test_registry_clear_name_preserves_other_sensors(tmp_path: Path) -> None:
+    """Clearing one sensor's name should not affect other sensors."""
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+    registry = SensorRegistry(db=db)
 
     registry.set_name("001122334455", "Front Left Wheel")
     registry.set_name("aabbccddeeff", "Rear Right Wheel")
@@ -204,14 +204,14 @@ def test_registry_clear_name_preserves_other_clients(tmp_path: Path) -> None:
     assert record_other.name == "Rear Right Wheel"
 
 
-def test_set_location_populates_client_record(tmp_path: Path) -> None:
-    """set_location must write to ClientRecord so snapshot_for_api returns it."""
+def test_set_location_populates_sensor_record(tmp_path: Path) -> None:
+    """set_location must write to SensorRecord so snapshot_for_api returns it."""
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
-    client_id = bytes.fromhex("aabbccddeeff")
+    registry = SensorRegistry(db=db)
+    sensor_id = bytes.fromhex("aabbccddeeff")
 
     hello = HelloMessage(
-        client_id=client_id,
+        sensor_id=sensor_id,
         control_port=9010,
         sample_rate_hz=800,
         name="node-1",
@@ -235,7 +235,7 @@ def test_set_location_populates_client_record(tmp_path: Path) -> None:
 
 def test_set_location_trims_whitespace(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+    registry = SensorRegistry(db=db)
     hex_id = "001122334455"
     registry.set_location(hex_id, "  rear_axle  ")
     row = snapshot_for_api(registry, now=1.0)[0]

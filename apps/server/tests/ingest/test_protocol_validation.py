@@ -37,9 +37,9 @@ from vibesensor.ingest.protocol_wire import (
 
 
 def test_parse_hello_rejects_missing_capabilities() -> None:
-    client_id = bytes.fromhex("a1b2c3d4e5f6")
+    sensor_id = bytes.fromhex("a1b2c3d4e5f6")
     legacy_packet = pack_hello(
-        client_id=client_id,
+        sensor_id=sensor_id,
         control_port=9123,
         sample_rate_hz=800,
         name="front-left",
@@ -108,8 +108,8 @@ def test_parse_rejects_invalid_headers(
 
 
 def test_parse_hello_missing_name() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
-    header = pack_hello(client_id, 9000, 800, "test")
+    sensor_id = bytes.fromhex("aabbccddeeff")
+    header = pack_hello(sensor_id, 9000, 800, "test")
     truncated = header[: HELLO_BASE.size]
     truncated = truncated[:-1] + b"\xff"
 
@@ -118,8 +118,8 @@ def test_parse_hello_missing_name() -> None:
 
 
 def test_parse_hello_firmware_length_out_of_range() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
-    pkt = bytearray(pack_hello(client_id, 9000, 800, "test", firmware_version=""))
+    sensor_id = bytes.fromhex("aabbccddeeff")
+    pkt = bytearray(pack_hello(sensor_id, 9000, 800, "test", firmware_version=""))
 
     fw_len_offset = HELLO_BASE.size + len("test")
     pkt[fw_len_offset] = 10
@@ -129,20 +129,20 @@ def test_parse_hello_firmware_length_out_of_range() -> None:
 
 
 def test_parse_data_payload_size_mismatch() -> None:
-    client_id = bytes.fromhex("010203040506")
+    sensor_id = bytes.fromhex("010203040506")
     samples = np.zeros((1, 3), dtype="<i2")
-    pkt = pack_data(client_id, seq=1, t0_us=0, samples=samples)
+    pkt = pack_data(sensor_id, seq=1, t0_us=0, samples=samples)
 
     with pytest.raises(ProtocolError, match="payload size mismatch"):
         parse_data(pkt[:-1])
 
 
 def test_pack_data_rejects_wrong_shape() -> None:
-    client_id = bytes.fromhex("010203040506")
+    sensor_id = bytes.fromhex("010203040506")
     bad_samples = np.array([1, 2, 3], dtype=np.int16)
 
     with pytest.raises(ValueError, match="shaped.*N.*3"):
-        pack_data(client_id, seq=1, t0_us=0, samples=bad_samples)
+        pack_data(sensor_id, seq=1, t0_us=0, samples=bad_samples)
 
 
 @pytest.mark.parametrize(
@@ -166,9 +166,9 @@ def test_parse_ack_rejects_unknown_extended_size() -> None:
 
 
 def test_parse_hello_rejects_zero_sample_rate() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
+    sensor_id = bytes.fromhex("aabbccddeeff")
     name_bytes = b"sensor"
-    raw = HELLO_BASE.pack(MSG_HELLO, 1, client_id, 9000, 0, 200, len(name_bytes))
+    raw = HELLO_BASE.pack(MSG_HELLO, 1, sensor_id, 9000, 0, 200, len(name_bytes))
     raw += name_bytes + bytes([0]) + struct.pack("<I", 0) + bytes([HELLO_CAP_EXPLICIT_ACK])
 
     with pytest.raises(ProtocolError, match="sample_rate_hz must not be zero"):
@@ -176,9 +176,9 @@ def test_parse_hello_rejects_zero_sample_rate() -> None:
 
 
 def test_parse_hello_warns_on_zero_control_port(caplog: pytest.LogCaptureFixture) -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
+    sensor_id = bytes.fromhex("aabbccddeeff")
     name_bytes = b"sensor"
-    raw = HELLO_BASE.pack(MSG_HELLO, 1, client_id, 0, 800, 200, len(name_bytes))
+    raw = HELLO_BASE.pack(MSG_HELLO, 1, sensor_id, 0, 800, 200, len(name_bytes))
     raw += name_bytes + bytes([0]) + struct.pack("<I", 0) + bytes([HELLO_CAP_EXPLICIT_ACK])
 
     with caplog.at_level(logging.WARNING, logger="vibesensor.ingest.protocol"):
@@ -188,38 +188,38 @@ def test_parse_hello_warns_on_zero_control_port(caplog: pytest.LogCaptureFixture
     assert any("control_port is 0" in r.message for r in caplog.records)
 
 
-def test_pack_hello_rejects_wrong_client_id_length() -> None:
-    with pytest.raises(ValueError, match="client_id must be 6 bytes"):
+def test_pack_hello_rejects_wrong_sensor_id_length() -> None:
+    with pytest.raises(ValueError, match="sensor_id must be 6 bytes"):
         pack_hello(b"\x01\x02\x03", 9000, 800, "test")
 
 
 def test_pack_data_rejects_empty_samples() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
+    sensor_id = bytes.fromhex("aabbccddeeff")
     with pytest.raises(ValueError, match="must not be empty"):
-        pack_data(client_id, seq=1, t0_us=0, samples=np.zeros((0, 3), dtype="<i2"))
+        pack_data(sensor_id, seq=1, t0_us=0, samples=np.zeros((0, 3), dtype="<i2"))
 
 
 def test_parse_cmd_rejects_unknown_cmd_id() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
-    raw = struct.pack("<BB6sBI", 3, 1, client_id, 99, 42)
+    sensor_id = bytes.fromhex("aabbccddeeff")
+    raw = struct.pack("<BB6sBI", 3, 1, sensor_id, 99, 42)
 
     with pytest.raises(ProtocolError, match="unsupported cmd_id=99"):
         parse_cmd(raw)
 
 
 def test_pack_cmd_identify_rejects_negative_cmd_seq() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
+    sensor_id = bytes.fromhex("aabbccddeeff")
     with pytest.raises(ValueError, match="cmd_seq must be non-negative"):
-        pack_cmd_identify(client_id, cmd_seq=-1, duration_ms=500)
+        pack_cmd_identify(sensor_id, cmd_seq=-1, duration_ms=500)
 
 
 def test_pack_cmd_sync_clock_rejects_negative_cmd_seq() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
+    sensor_id = bytes.fromhex("aabbccddeeff")
     with pytest.raises(ValueError, match="cmd_seq must be non-negative"):
-        pack_cmd_sync_clock(client_id, cmd_seq=-5, server_time_us=1_000_000)
+        pack_cmd_sync_clock(sensor_id, cmd_seq=-5, server_time_us=1_000_000)
 
 
 def test_pack_ack_rejects_negative_cmd_seq() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
+    sensor_id = bytes.fromhex("aabbccddeeff")
     with pytest.raises(ValueError, match="cmd_seq must be non-negative"):
-        pack_ack(client_id, cmd_seq=-1)
+        pack_ack(sensor_id, cmd_seq=-1)

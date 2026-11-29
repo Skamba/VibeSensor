@@ -17,10 +17,10 @@ from tests_e2e.e2e_helpers import (
     api_json,
     history_run_ids,
     pdf_text,
-    registered_client_ids,
-    remove_all_clients,
+    registered_sensor_ids,
+    remove_all_sensors,
     run_simulator,
-    sim_client_ids,
+    sim_sensor_ids,
     wait_for,
     wait_report_pdf_ready,
     wait_run_status,
@@ -38,9 +38,9 @@ def test_logging_start_while_recording_rollover(e2e_env: dict[str, str]) -> None
         run_ids.append(run_1)
         _simulate(e2e_env, duration=8.0)
         wait_for(
-            lambda: registered_client_ids(base) >= set(sim_client_ids(4)) or None,
+            lambda: registered_sensor_ids(base) >= set(sim_sensor_ids(4)) or None,
             timeout_s=15.0,
-            message="rollover test did not observe live clients before second start",
+            message="rollover test did not observe live sensors before second start",
         )
 
         second = api_json(base, "/api/recording/start", method="POST")
@@ -87,8 +87,8 @@ def test_readiness_never_waits_on_speed_and_names_what_a_typed_in_speed_can_test
     the run can test nothing for sure (docs/run_lifecycle.md, "capabilities").
     """
     base = e2e_env["base_url"]
-    remove_all_clients(base)
-    (sensor_id,) = sim_client_ids(1)
+    remove_all_sensors(base)
+    (sensor_id,) = sim_sensor_ids(1)
     simulator = threading.Thread(
         target=run_simulator,
         kwargs={
@@ -108,13 +108,13 @@ def test_readiness_never_waits_on_speed_and_names_what_a_typed_in_speed_can_test
     seen: list[dict] = []
     try:
         wait_for(
-            lambda: sensor_id in registered_client_ids(base) or None,
+            lambda: sensor_id in registered_sensor_ids(base) or None,
             timeout_s=10.0,
             message="simulated sensor never registered",
         )
         api_json(
             base,
-            f"/api/clients/{sensor_id}/location",
+            f"/api/sensors/{sensor_id}/location",
             method="POST",
             body={"location_code": "front_left_wheel"},
         )
@@ -139,7 +139,7 @@ def test_readiness_never_waits_on_speed_and_names_what_a_typed_in_speed_can_test
         assert "fail" not in speed_states, seen
     finally:
         simulator.join()
-        remove_all_clients(base)
+        remove_all_sensors(base)
 
 
 def test_logging_stop_when_idle_noop(e2e_env: dict[str, str]) -> None:
@@ -158,9 +158,9 @@ def test_delete_active_run_returns_409_e2e(e2e_env: dict[str, str]) -> None:
         run_id = str(api_json(base, "/api/recording/start", method="POST")["run_id"])
         _simulate(e2e_env, duration=5.0)
         wait_for(
-            lambda: registered_client_ids(base) >= set(sim_client_ids(4)) or None,
+            lambda: registered_sensor_ids(base) >= set(sim_sensor_ids(4)) or None,
             timeout_s=15.0,
-            message="active-run delete test did not observe live clients",
+            message="active-run delete test did not observe live sensors",
         )
         wait_for(
             lambda: (

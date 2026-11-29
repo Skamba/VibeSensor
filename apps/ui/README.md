@@ -218,8 +218,8 @@ Top-level `LiveWsPayload` fields:
 - `schema_version` — current live-payload contract version.
 - `server_time` — server UTC timestamp for the tick.
 - `speed_mps` — resolved vehicle speed, or `null` when unavailable.
-- `clients` — current lightweight client snapshots (connectivity, identity, latest metrics metadata).
-- `selected_client_id` — the client whose heavier per-sensor detail the UI is currently focused on, or `null`.
+- `sensors` — current lightweight sensor snapshots (connectivity, identity, latest metrics metadata).
+- `selected_sensor_id` — the sensor whose heavier per-sensor detail the UI is currently focused on, or `null`.
 - `rotational_speeds` — derived wheel/driveshaft/engine speed estimates and current order-band context, or `null`.
 - `spectra` — heavier FFT payload data; omitted on light ticks and present on heavy ticks.
 

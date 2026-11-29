@@ -49,7 +49,7 @@ async def test_a_quiet_sensor_shows_while_recording_and_stops_the_run_after_a_mi
     assert snapshot is not None
     assert logger.status().no_data_timeout_s == 60.0
     # The sensor has gone quiet: the registry dropped it from the live set.
-    monkeypatch.setattr(logger.registry, "active_client_ids", lambda: [])
+    monkeypatch.setattr(logger.registry, "active_sensor_ids", lambda: [])
     # One clock, set by the test, for the status and for the ticks' stop check.
     # Times sit clear of the 60 s boundary: start + 60.0 - start can round below 60.
     now_s = snapshot.start_mono_s

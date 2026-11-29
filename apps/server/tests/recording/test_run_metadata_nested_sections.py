@@ -31,6 +31,7 @@ def test_metadata_sections_decode_reference_context_and_symptom() -> None:
 def test_metadata_sections_decode_sensor_snapshot_map_and_list_payloads() -> None:
     snapshots = run_sensor_snapshots_from_payload(
         {
+            # Older run metadata stored these snapshots under "client" names.
             "sensor-b": {
                 "client_name": "Rear",
                 "location_code": "rear",

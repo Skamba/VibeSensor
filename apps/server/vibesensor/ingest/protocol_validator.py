@@ -12,7 +12,7 @@ import numpy as np
 from vibesensor.common.exceptions import ProtocolError
 
 VERSION = 1
-CLIENT_ID_BYTES = 6
+SENSOR_ID_BYTES = 6
 HELLO_MAX_NAME_BYTES: int = 32
 MAX_SAMPLE_COUNT: int = 1024
 ACCEL_AXES: int = 3
@@ -85,10 +85,10 @@ def validate_minimum_size(*, label: str, data_length: int, minimum: int) -> None
         raise ProtocolError(f"{label} too short")
 
 
-def validate_client_id(client_id: bytes) -> None:
-    """Raise if *client_id* is not exactly 6 bytes."""
-    if len(client_id) != CLIENT_ID_BYTES:
-        raise ValueError(f"client_id must be {CLIENT_ID_BYTES} bytes, got {len(client_id)}")
+def validate_sensor_id(sensor_id: bytes) -> None:
+    """Raise if *sensor_id* is not exactly 6 bytes."""
+    if len(sensor_id) != SENSOR_ID_BYTES:
+        raise ValueError(f"sensor_id must be {SENSOR_ID_BYTES} bytes, got {len(sensor_id)}")
 
 
 def validate_cmd_seq(cmd_seq: int) -> None:

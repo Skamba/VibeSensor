@@ -33,7 +33,7 @@ _SYNC = RawCaptureSensorClockSync(
 def _chunk(index: int, *, samples: int = 4) -> RawCaptureChunk:
     values = np.full((samples, 3), index, dtype=np.int16)
     return RawCaptureChunk(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=800,
         t0_us=_RUN_START_MONOTONIC_US + index * 5_000,
         sample_count=samples,
@@ -47,7 +47,7 @@ def _record_until_the_power_cut(db_path: Path, run_id: str) -> None:
     create_recording_run(db, run_id, started_at=_START)
     db.append_samples(
         run_id,
-        [sensor_frame_from_mapping({"t_s": 0.5 + 0.25 * i, "client_id": "a"}) for i in range(13)],
+        [sensor_frame_from_mapping({"t_s": 0.5 + 0.25 * i, "sensor_id": "a"}) for i in range(13)],
     )
     for index in range(3):
         db.append_raw_capture_chunk(run_id, _chunk(index))
@@ -131,7 +131,7 @@ def test_a_run_cut_off_after_its_raw_capture_was_finalized_keeps_that_manifest(
     db_path = tmp_path / "history.db"
     db = HistoryDB(db_path)
     create_recording_run(db, "run-late", started_at=_START)
-    db.append_samples("run-late", [sensor_frame_from_mapping({"t_s": 2.0, "client_id": "a"})])
+    db.append_samples("run-late", [sensor_frame_from_mapping({"t_s": 2.0, "sensor_id": "a"})])
     db.append_raw_capture_chunk("run-late", _chunk(0))
     finalized = db.finalize_raw_capture(
         "run-late",

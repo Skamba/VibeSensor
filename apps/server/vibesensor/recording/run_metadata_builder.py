@@ -27,16 +27,16 @@ from vibesensor.recording.run_schema import (
 )
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.power.monitor import PowerIssue
     from vibesensor.settings.ui_preferences import UiPreferencesService
 
 
-def firmware_version_for_run(registry: ClientRegistry) -> str | None:
-    """Collect firmware version string(s) from active clients."""
+def firmware_version_for_run(registry: SensorRegistry) -> str | None:
+    """Collect firmware version string(s) from active sensors."""
     versions: set[str] = set()
-    for client_id in registry.active_client_ids():
-        record = registry.get(client_id)
+    for sensor_id in registry.active_sensor_ids():
+        record = registry.get(sensor_id)
         if record is None:
             continue
         firmware_version = record.firmware_version.strip()

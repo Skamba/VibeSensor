@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from vibesensor.ingest.protocol_messages import HelloMessage
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 
 
-def _make_registry_with_client() -> tuple[ClientRegistry, str]:
-    registry = ClientRegistry()
-    client_id = "aabbccddeeff"
+def _make_registry_with_sensor() -> tuple[SensorRegistry, str]:
+    registry = SensorRegistry()
+    sensor_id = "aabbccddeeff"
     registry.update_from_hello(
         HelloMessage(
-            client_id=bytes.fromhex(client_id),
+            sensor_id=bytes.fromhex(sensor_id),
             control_port=9010,
             sample_rate_hz=800,
             name="node-1",
@@ -22,32 +22,32 @@ def _make_registry_with_client() -> tuple[ClientRegistry, str]:
         now=1.0,
         now_mono=1.0,
     )
-    return registry, client_id
+    return registry, sensor_id
 
 
 def test_registry_get_returns_detached_copy() -> None:
-    registry, client_id = _make_registry_with_client()
+    registry, sensor_id = _make_registry_with_sensor()
 
-    record = registry.get(client_id)
+    record = registry.get(sensor_id)
 
     assert record is not None
     assert record.control_addr == ("10.4.0.2", 9010)
     record.name = "mutated"
-    current = registry.get(client_id)
+    current = registry.get(sensor_id)
     assert current is not None
     assert current.name == "node-1"
 
 
 def test_registry_get_returns_point_in_time_snapshot() -> None:
-    registry, client_id = _make_registry_with_client()
+    registry, sensor_id = _make_registry_with_sensor()
 
-    first = registry.get(client_id)
+    first = registry.get(sensor_id)
     assert first is not None
 
-    registry.set_name(client_id, "renamed-node")
-    registry.set_location(client_id, "front-left")
+    registry.set_name(sensor_id, "renamed-node")
+    registry.set_location(sensor_id, "front-left")
 
-    second = registry.get(client_id)
+    second = registry.get(sensor_id)
     assert second is not None
 
     assert first.name == "node-1"

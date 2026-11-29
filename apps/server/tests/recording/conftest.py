@@ -22,7 +22,7 @@ from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
-from vibesensor.live.payload_types import ClientMetrics
+from vibesensor.live.payload_types import SensorMetrics
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
@@ -38,10 +38,10 @@ from vibesensor.speed.source_coordinator import SpeedSourceService
 
 @dataclass(slots=True)
 class _FakeRecord:
-    client_id: str
+    sensor_id: str
     name: str
     sample_rate_hz: int
-    latest_metrics: ClientMetrics
+    latest_metrics: SensorMetrics
     firmware_version: str = "1.0.0"
     location_code: str = ""
     frames_total: int = 0
@@ -56,16 +56,16 @@ class _FakeRecord:
 
 @dataclass(frozen=True, slots=True)
 class _FakeSnapshot:
-    client_id: str
+    sensor_id: str
 
 
 class _FakeRegistry:
-    """Registry with one active and one stale client."""
+    """Registry with one active and one stale sensor."""
 
     def __init__(self) -> None:
         self._records: dict[str, _FakeRecord] = {
             "active": _FakeRecord(
-                client_id="active",
+                sensor_id="active",
                 name="front-left wheel",
                 location_code="front_left_wheel",
                 sample_rate_hz=800,
@@ -93,7 +93,7 @@ class _FakeRegistry:
                 },
             ),
             "stale": _FakeRecord(
-                client_id="stale",
+                sensor_id="stale",
                 name="rear-right wheel",
                 location_code="rear_right_wheel",
                 sample_rate_hz=800,
@@ -122,14 +122,14 @@ class _FakeRegistry:
             ),
         }
 
-    def active_client_ids(self) -> list[str]:
+    def active_sensor_ids(self) -> list[str]:
         return ["active"]
 
-    def client_snapshots(self) -> list[_FakeSnapshot]:
-        return [_FakeSnapshot(client_id) for client_id in self.active_client_ids()]
+    def sensor_snapshots(self) -> list[_FakeSnapshot]:
+        return [_FakeSnapshot(sensor_id) for sensor_id in self.active_sensor_ids()]
 
-    def get(self, client_id: str) -> _FakeRecord | None:
-        return self._records.get(client_id)
+    def get(self, sensor_id: str) -> _FakeRecord | None:
+        return self._records.get(sensor_id)
 
 
 class _SingleSensorRegistry(_FakeRegistry):
@@ -138,18 +138,18 @@ class _SingleSensorRegistry(_FakeRegistry):
     def __init__(self, sensor_id: str) -> None:
         super().__init__()
         record = self._records["active"]
-        record.client_id = sensor_id
+        record.sensor_id = sensor_id
         record.name = sensor_id
         record.location_code = ""
         self._sensor_id = sensor_id
         self._records = {sensor_id: record}
 
-    def active_client_ids(self) -> list[str]:
+    def active_sensor_ids(self) -> list[str]:
         return [self._sensor_id]
 
 
 class _NoActiveRegistry(_FakeRegistry):
-    def active_client_ids(self) -> list[str]:
+    def active_sensor_ids(self) -> list[str]:
         return []
 
 
@@ -226,34 +226,34 @@ class _FakeProcessor:
         self._registry = registry
         self.flush_calls: list[tuple[str, str]] = []
 
-    def flush_client_buffer(
+    def flush_sensor_buffer(
         self,
-        client_id: str,
+        sensor_id: str,
         *,
         reason: str = "sensor reset",
     ) -> None:
-        self.flush_calls.append((client_id, reason))
+        self.flush_calls.append((sensor_id, reason))
 
-    def latest_sample_xyz(self, client_id: str):
+    def latest_sample_xyz(self, sensor_id: str):
         return (0.01, 0.02, 0.03)
 
-    def latest_sample_rate_hz(self, client_id: str):
+    def latest_sample_rate_hz(self, sensor_id: str):
         return 800
 
-    def latest_analysis_time_range(self, client_id: str):
+    def latest_analysis_time_range(self, sensor_id: str):
         return None
 
-    def compute_metrics(self, client_id: str, sample_rate_hz: int | None = None) -> ClientMetrics:
-        return self.latest_metrics(client_id)
+    def compute_metrics(self, sensor_id: str, sample_rate_hz: int | None = None) -> SensorMetrics:
+        return self.latest_metrics(sensor_id)
 
-    def latest_metrics(self, client_id: str) -> ClientMetrics:
+    def latest_metrics(self, sensor_id: str) -> SensorMetrics:
         if self._registry is None:
             return {}
-        rec = self._registry.get(client_id)
+        rec = self._registry.get(sensor_id)
         return rec.latest_metrics if rec is not None else {}
 
-    def clients_with_recent_data(self, client_ids: list[str], max_age_s: float = 3.0) -> list[str]:
-        return list(client_ids)
+    def sensors_with_recent_data(self, sensor_ids: list[str], max_age_s: float = 3.0) -> list[str]:
+        return list(sensor_ids)
 
 
 class _FakeAnalysisSettings:

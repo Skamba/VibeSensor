@@ -6,34 +6,34 @@ import {
   sensorLabel,
 } from "../src/sensor_locations";
 import { layoutConsequence, sensorLayout } from "../src/sensor_layout";
-import type { AdaptedClient } from "../src/transport/live_models";
+import type { AdaptedSensor } from "../src/transport/live_models";
 
 const codes = ["front_left_wheel", "rear_right_wheel", "driver_seat", "trunk"];
 const t = (key: string, vars?: Record<string, unknown>) =>
   ({ "location.trunk": "Trunk" })[key] ??
   (vars ? `${key}:${JSON.stringify(vars)}` : key);
-const client = (fields: Partial<AdaptedClient>) =>
-  ({ id: "025a00000001", ...fields }) as AdaptedClient;
+const sensor = (fields: Partial<AdaptedSensor>) =>
+  ({ id: "025a00000001", ...fields }) as AdaptedSensor;
 
 test("only an assigned, known location places a sensor; a name never does", () => {
   expect(
     assignedLocation(
-      client({ location_code: " rear_right_wheel ", name: "front left" }),
+      sensor({ location_code: " rear_right_wheel ", name: "front left" }),
       codes,
     ),
   ).toBe("rear_right_wheel");
-  expect(assignedLocation(client({ location_code: "roof" }), codes)).toBe("");
+  expect(assignedLocation(sensor({ location_code: "roof" }), codes)).toBe("");
   for (const name of ["front-left", "Front Left Wheel", "driver", "Trunk"]) {
-    expect(assignedLocation(client({ name }), codes)).toBe("");
+    expect(assignedLocation(sensor({ name }), codes)).toBe("");
   }
 });
 
 test("Live names a placed sensor by location, an unplaced one by its own name", () => {
-  expect(sensorLabel(client({ name: "front-left" }), "trunk", t)).toBe("Trunk");
-  expect(sensorLabel(client({ name: " front-left " }), "", t)).toBe(
+  expect(sensorLabel(sensor({ name: "front-left" }), "trunk", t)).toBe("Trunk");
+  expect(sensorLabel(sensor({ name: " front-left " }), "", t)).toBe(
     'sensors.unplaced_name:{"name":"front-left"}',
   );
-  expect(sensorLabel(client({ name: "" }), "", t)).toBe(
+  expect(sensorLabel(sensor({ name: "" }), "", t)).toBe(
     'sensors.unplaced_name:{"name":"025a00000001"}',
   );
 });

@@ -1,4 +1,4 @@
-"""Regression tests for ClientRegistry.set_location 64-byte cap — Jack3 fixes.
+"""Regression tests for SensorRegistry.set_location 64-byte cap — Jack3 fixes.
 
 Prior to the fix, set_location accepted arbitrarily long strings, which could
 bloat in-memory records and cause storage issues.  The fix caps at 64 UTF-8 bytes
@@ -12,15 +12,15 @@ from __future__ import annotations
 from pathlib import Path
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.ingest.client_payloads import snapshot_for_api
-from vibesensor.ingest.registry import ClientRegistry, _resolve_now_mono
+from vibesensor.ingest.registry import SensorRegistry, _resolve_now_mono
+from vibesensor.ingest.sensor_payloads import snapshot_for_api
 
-_CLIENT_ID = "aabbccddeeff"
+_SENSOR_ID = "aabbccddeeff"
 
 
-def _make_registry(tmp_path: Path) -> ClientRegistry:
+def _make_registry(tmp_path: Path) -> SensorRegistry:
     db = HistoryDB(tmp_path / "history.db")
-    return ClientRegistry(db=db)
+    return SensorRegistry(db=db)
 
 
 # ── Location cap at 64 bytes ──────────────────────────────────────────────────
@@ -29,7 +29,7 @@ def _make_registry(tmp_path: Path) -> ClientRegistry:
 def test_set_location_short_string_preserved(tmp_path: Path) -> None:
     """A short location label is stored verbatim."""
     registry = _make_registry(tmp_path)
-    record = registry.set_location(_CLIENT_ID, "front-left")
+    record = registry.set_location(_SENSOR_ID, "front-left")
     assert record.location_code == "front-left"
 
 
@@ -37,7 +37,7 @@ def test_set_location_exactly_64_ascii_bytes_preserved(tmp_path: Path) -> None:
     """A location string that is exactly 64 ASCII bytes is not truncated."""
     label = "x" * 64  # 64 bytes in UTF-8 (all ASCII)
     registry = _make_registry(tmp_path)
-    record = registry.set_location(_CLIENT_ID, label)
+    record = registry.set_location(_SENSOR_ID, label)
     assert len(record.location_code.encode("utf-8")) == 64
     assert record.location_code == label
 
@@ -46,7 +46,7 @@ def test_set_location_over_64_ascii_bytes_capped(tmp_path: Path) -> None:
     """A location string exceeding 64 ASCII bytes is truncated to 64 bytes."""
     label = "a" * 100  # 100 bytes in UTF-8
     registry = _make_registry(tmp_path)
-    record = registry.set_location(_CLIENT_ID, label)
+    record = registry.set_location(_SENSOR_ID, label)
     encoded = record.location_code.encode("utf-8")
     assert len(encoded) == 64
     assert record.location_code == "a" * 64
@@ -61,7 +61,7 @@ def test_set_location_multibyte_truncation_safe(tmp_path: Path) -> None:
     # Each '€' is 3 bytes.  25 × '€' = 75 bytes → must be truncated.
     label = "€" * 25
     registry = _make_registry(tmp_path)
-    record = registry.set_location(_CLIENT_ID, label)
+    record = registry.set_location(_SENSOR_ID, label)
     # Must be valid UTF-8 (no UnicodeDecodeError)
     encoded = record.location_code.encode("utf-8")
     assert len(encoded) <= 64
@@ -74,24 +74,24 @@ def test_set_location_strips_whitespace_before_cap(tmp_path: Path) -> None:
     """Leading/trailing whitespace is stripped before the 64-byte cap is applied."""
     padded = "  front-left  "
     registry = _make_registry(tmp_path)
-    record = registry.set_location(_CLIENT_ID, padded)
+    record = registry.set_location(_SENSOR_ID, padded)
     assert record.location_code == "front-left"
 
 
 def test_set_location_empty_string_stored(tmp_path: Path) -> None:
     """An empty location (after stripping) is accepted and stored."""
     registry = _make_registry(tmp_path)
-    record = registry.set_location(_CLIENT_ID, "")
+    record = registry.set_location(_SENSOR_ID, "")
     assert record.location_code == ""
 
 
 def test_set_location_visible_on_snapshot(tmp_path: Path) -> None:
     """The location is visible in the registry snapshot after set_location."""
     registry = _make_registry(tmp_path)
-    registry.set_location(_CLIENT_ID, "rear-right")
+    registry.set_location(_SENSOR_ID, "rear-right")
     snapshot = snapshot_for_api(registry, now=1.0)
-    matched = [s for s in snapshot if s.get("id") == _CLIENT_ID]
-    assert matched, "client_id not found in snapshot"
+    matched = [s for s in snapshot if s.get("id") == _SENSOR_ID]
+    assert matched, "sensor_id not found in snapshot"
     assert matched[0].get("location_code") == "rear-right"
 
 

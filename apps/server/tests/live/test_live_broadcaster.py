@@ -11,8 +11,8 @@ import pytest
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 from test_support.ws_hub import build_broadcaster, sent_json, sent_json_sequence
 
-from vibesensor.ingest.client_payloads import ClientApiRow
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
+from vibesensor.ingest.sensor_payloads import SensorApiRow
 from vibesensor.live import broadcaster as broadcaster_module
 from vibesensor.live.broadcaster import ERROR_PAYLOAD_TEXT
 from vibesensor.live.payload_types import (
@@ -23,10 +23,10 @@ from vibesensor.live.payload_types import (
 from vibesensor.live.runtime_failures import BroadcastTickLoopFailure
 
 
-def _client_row(client_id: str, name: str) -> ClientApiRow:
+def _sensor_row(sensor_id: str, name: str) -> SensorApiRow:
     return {
-        "id": client_id,
-        "mac_address": client_id,
+        "id": sensor_id,
+        "mac_address": sensor_id,
         "name": name,
         "connected": True,
         "location_code": "",
@@ -51,17 +51,17 @@ def _rotational_payload() -> RotationalSpeedsPayload:
 
 def _shared_payload(
     *,
-    clients: list[ClientApiRow] | None = None,
+    sensors: list[SensorApiRow] | None = None,
     server_time: str = "2026-04-05T00:00:00Z",
 ) -> LiveWsPayload:
     return {
         "schema_version": SCHEMA_VERSION,
         "server_time": server_time,
         "speed_mps": 12.5,
-        "clients": clients or [],
-        "selected_client_id": None,
+        "sensors": sensors or [],
+        "selected_sensor_id": None,
         "rotational_speeds": _rotational_payload(),
-        "spectra": {"freq": [], "clients": {}},
+        "spectra": {"freq": [], "sensors": {}},
     }
 
 
@@ -77,46 +77,46 @@ class _StubPayloadSource:
 
 
 @pytest.mark.parametrize(
-    ("clients", "selected_client", "expected_selected"),
+    ("sensors", "selected_sensor", "expected_selected"),
     [
         pytest.param(
-            [_client_row("aaaaaaaaaaaa", "front-left")],
+            [_sensor_row("aaaaaaaaaaaa", "front-left")],
             "aaaaaaaaaaaa",
             "aaaaaaaaaaaa",
             id="explicit-selection",
         ),
         pytest.param(
             [
-                _client_row("aaaaaaaaaaaa", "front-left"),
-                _client_row("bbbbbbbbbbbb", "rear-right"),
+                _sensor_row("aaaaaaaaaaaa", "front-left"),
+                _sensor_row("bbbbbbbbbbbb", "rear-right"),
             ],
             None,
             "aaaaaaaaaaaa",
-            id="auto-selects-first-client",
+            id="auto-selects-first-sensor",
         ),
-        pytest.param([], None, None, id="no-clients"),
+        pytest.param([], None, None, id="no-sensors"),
     ],
 )
-async def test_selected_client_defaults_to_first_client(
-    clients: list[ClientApiRow],
-    selected_client: str | None,
+async def test_selected_sensor_defaults_to_first_sensor(
+    sensors: list[SensorApiRow],
+    selected_sensor: str | None,
     expected_selected: str | None,
 ) -> None:
     broadcaster, [ws] = build_broadcaster(
-        _StubPayloadSource([_shared_payload(clients=clients)]),
-        selected_client,
+        _StubPayloadSource([_shared_payload(sensors=sensors)]),
+        selected_sensor,
     )
 
     await broadcaster.broadcast(include_heavy=True)
 
     payload = sent_json(ws)
-    assert payload["clients"] == clients
-    assert payload["selected_client_id"] == expected_selected
+    assert payload["sensors"] == sensors
+    assert payload["selected_sensor_id"] == expected_selected
 
 
 async def test_one_payload_build_per_tick_shared_across_selections() -> None:
-    clients = [_client_row("aaaaaaaaaaaa", "front-left"), _client_row("bbbbbbbbbbbb", "rear")]
-    source = _StubPayloadSource([_shared_payload(clients=clients)])
+    sensors = [_sensor_row("aaaaaaaaaaaa", "front-left"), _sensor_row("bbbbbbbbbbbb", "rear")]
+    source = _StubPayloadSource([_shared_payload(sensors=sensors)])
     broadcaster, [ws_a, ws_b, ws_default] = build_broadcaster(
         source,
         "aaaaaaaaaaaa",
@@ -127,16 +127,16 @@ async def test_one_payload_build_per_tick_shared_across_selections() -> None:
     await broadcaster.broadcast(include_heavy=False)
 
     assert source.calls == [False]
-    assert sent_json(ws_a)["selected_client_id"] == "aaaaaaaaaaaa"
-    assert sent_json(ws_b)["selected_client_id"] == "bbbbbbbbbbbb"
-    assert sent_json(ws_default)["selected_client_id"] == "aaaaaaaaaaaa"
+    assert sent_json(ws_a)["selected_sensor_id"] == "aaaaaaaaaaaa"
+    assert sent_json(ws_b)["selected_sensor_id"] == "bbbbbbbbbbbb"
+    assert sent_json(ws_default)["selected_sensor_id"] == "aaaaaaaaaaaa"
     assert sent_json(ws_a)["server_time"] == sent_json(ws_b)["server_time"]
 
 
 async def test_select_and_remove_route_payloads() -> None:
-    clients = [_client_row("aaaaaaaaaaaa", "front-left"), _client_row("bbbbbbbbbbbb", "rear")]
+    sensors = [_sensor_row("aaaaaaaaaaaa", "front-left"), _sensor_row("bbbbbbbbbbbb", "rear")]
     broadcaster, [ws, removed] = build_broadcaster(
-        _StubPayloadSource([_shared_payload(clients=clients)]),
+        _StubPayloadSource([_shared_payload(sensors=sensors)]),
         None,
         None,
     )
@@ -147,7 +147,7 @@ async def test_select_and_remove_route_payloads() -> None:
 
     await broadcaster.broadcast(include_heavy=True)
 
-    assert sent_json(ws)["selected_client_id"] == "bbbbbbbbbbbb"
+    assert sent_json(ws)["selected_sensor_id"] == "bbbbbbbbbbbb"
     removed.send_text.assert_not_awaited()
     assert broadcaster.connection_count() == 1
 
@@ -156,9 +156,9 @@ async def test_selection_change_and_removal_mid_tick_use_the_tick_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A browser selecting a sensor or leaving while the tick serializes (Pi KeyError)."""
-    clients = [_client_row("aaaaaaaaaaaa", "front-left"), _client_row("bbbbbbbbbbbb", "rear")]
+    sensors = [_sensor_row("aaaaaaaaaaaa", "front-left"), _sensor_row("bbbbbbbbbbbb", "rear")]
     broadcaster, [selecting, leaving, default] = build_broadcaster(
-        _StubPayloadSource([_shared_payload(clients=clients)]),
+        _StubPayloadSource([_shared_payload(sensors=sensors)]),
         "aaaaaaaaaaaa",
         "aaaaaaaaaaaa",
         None,
@@ -180,11 +180,11 @@ async def test_selection_change_and_removal_mid_tick_use_the_tick_snapshot(
     await broadcaster.broadcast(include_heavy=True)
     await broadcaster.broadcast(include_heavy=True)
 
-    assert [p["selected_client_id"] for p in sent_json_sequence(selecting)] == [
+    assert [p["selected_sensor_id"] for p in sent_json_sequence(selecting)] == [
         "aaaaaaaaaaaa",
         "bbbbbbbbbbbb",
     ]
-    assert [p["selected_client_id"] for p in sent_json_sequence(default)] == ["aaaaaaaaaaaa"] * 2
+    assert [p["selected_sensor_id"] for p in sent_json_sequence(default)] == ["aaaaaaaaaaaa"] * 2
     leaving.send_text.assert_not_awaited()
     leaving.on_drop.assert_not_called()
     assert broadcaster.connection_count() == 2
@@ -239,7 +239,7 @@ async def test_serialization_replaces_non_finite_and_numpy_values(
 ) -> None:
     payload = _shared_payload()
     payload["speed_mps"] = float("nan")
-    payload["spectra"] = {"freq": np.array([1.0, np.inf], dtype=np.float32), "clients": {}}  # type: ignore[typeddict-item]
+    payload["spectra"] = {"freq": np.array([1.0, np.inf], dtype=np.float32), "sensors": {}}  # type: ignore[typeddict-item]
     broadcaster, [ws] = build_broadcaster(_StubPayloadSource([payload]), None)
 
     with caplog.at_level(logging.WARNING):
@@ -247,7 +247,7 @@ async def test_serialization_replaces_non_finite_and_numpy_values(
 
     sent = sent_json(ws)
     assert sent["speed_mps"] is None
-    assert sent["spectra"] == {"freq": [1.0, None], "clients": {}}
+    assert sent["spectra"] == {"freq": [1.0, None], "sensors": {}}
     assert "NaN/Inf" in caplog.text
 
 

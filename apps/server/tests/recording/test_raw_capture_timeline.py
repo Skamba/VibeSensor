@@ -152,7 +152,7 @@ def _gappy_chunk_rows(rng: random.Random) -> list[RawCaptureChunkIndex]:
 def _capture(rows: list[RawCaptureChunkIndex]) -> RawRunCapture:
     total = sum(row.sample_count for row in rows)
     sensor = RawCaptureSensorManifest(
-        client_id="s1",
+        sensor_id="s1",
         sample_rate_hz=_RATE_HZ,
         data_file="s1.i16",
         index_file="s1.jsonl",

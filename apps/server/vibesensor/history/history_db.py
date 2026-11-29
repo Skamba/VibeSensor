@@ -1,4 +1,4 @@
-"""Synchronous SQLite history repository: runs, samples, settings, and client names.
+"""Synchronous SQLite history repository: runs, samples, settings, and sensor names.
 
 One process, a few threads. A writer connection and a ``query_only`` reader
 connection (WAL lets reads proceed during a write) are each guarded by a
@@ -996,25 +996,30 @@ class HistoryDB:
                 (settings_snapshot_to_json(snapshot), utc_now_iso()),
             )
 
-    # -- client names ---------------------------------------------------------
+    # -- sensor names ---------------------------------------------------------
+    # The table and its key column keep their stored "client" names: the history
+    # DB has no migrations, and a schema change would move it aside.
 
-    def list_client_names(self) -> dict[str, str]:
+    def list_sensor_names(self) -> dict[str, str]:
         with self._read() as cur:
             cur.execute("SELECT client_id, name FROM client_names")
             return {row[0]: row[1] for row in cur.fetchall()}
 
-    def upsert_client_name(self, client_id: str, name: str) -> None:
+    def upsert_sensor_name(self, sensor_id: str, name: str) -> None:
         with self._write() as cur:
             cur.execute(
                 "INSERT INTO client_names (client_id, name, updated_at) VALUES (?, ?, ?) "
                 "ON CONFLICT(client_id) DO UPDATE SET name = excluded.name, "
                 "updated_at = excluded.updated_at",
-                (client_id, name, utc_now_iso()),
+                (sensor_id, name, utc_now_iso()),
             )
 
-    def delete_client_name(self, client_id: str) -> bool:
+    def delete_sensor_name(self, sensor_id: str) -> bool:
         with self._write() as cur:
-            cur.execute("DELETE FROM client_names WHERE client_id = ?", (client_id,))
+            cur.execute(
+                "DELETE FROM client_names WHERE client_id = ?",
+                (sensor_id,),
+            )
             return int(cur.rowcount) > 0
 
 

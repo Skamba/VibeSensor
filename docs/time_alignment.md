@@ -66,7 +66,7 @@ longer change it.
 
 ### 2. Per-Buffer Timing Metadata
 
-`ClientBuffer` now stores:
+`SensorBuffer` now stores:
 
 | Field | Purpose |
 |-------|---------|
@@ -91,7 +91,7 @@ its window energy present (`FFT_MIN_WINDOW_COVERAGE`).
 
 ### 3. Analysis Time-Range Computation
 
-`ClientBuffer.analysis_time_range()` returns an `AnalysisTimeRange`
+`SensorBuffer.analysis_time_range()` returns an `AnalysisTimeRange`
 (`start_s`, `end_s`, `synced`) for the newest FFT block (`fft_n` samples,
 2.56 s at 800 Hz): the spectrum, its peaks and the vibration strength describe
 only that block, not the longer waveform buffer. Each metrics snapshot records
@@ -245,9 +245,9 @@ under a second on a healthy link. A link too slow to drain it keeps the sensor
 up to 3 s behind; its stamps are still right, so that is not `timestamp_lag`.
 
 A flagged sensor shows up as the health degradation reason
-`sensor_timestamp_lag` / `sensor_rate_mismatch` (with per-client
+`sensor_timestamp_lag` / `sensor_rate_mismatch` (with per-sensor
 `timing_state`, `timing_min_lag_ms` and `effective_sample_rate_hz` under
-`ingest.clients`), fails the `sensors_ready` capture-readiness check with
+`ingest.sensors`), fails the `sensors_ready` capture-readiness check with
 `sensor_timing_unreliable`, and gets the raw-capture clock proof
 `timing_unreliable`. A run that still ends without samples is recorded in
 History with the error "No samples collected during run".

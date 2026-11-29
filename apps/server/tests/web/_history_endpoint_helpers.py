@@ -62,8 +62,8 @@ def sample(i: int) -> dict[str, Any]:
         "run_id": "run-1",
         "timestamp_utc": f"2026-01-01T00:00:{i:02d}Z",
         "t_s": float(i),
-        "client_id": "aabbccddeeff",
-        "client_name": "front-left wheel",
+        "sensor_id": "aabbccddeeff",
+        "sensor_name": "front-left wheel",
         "speed_kmh": 60.0 + i,
         "accel_x_g": 0.02,
         "accel_y_g": 0.02,
@@ -221,14 +221,14 @@ class FakeHistoryDB:
 class FakeLiveWs:
     selected_updates: list[str | None] = field(default_factory=list)
 
-    def add(self, websocket, selected_client_id: str | None, *, on_drop) -> None:
-        self.selected_updates.append(selected_client_id)
+    def add(self, websocket, selected_sensor_id: str | None, *, on_drop) -> None:
+        self.selected_updates.append(selected_sensor_id)
 
     def remove(self, websocket) -> None:
         return None
 
-    def select(self, websocket, client_id: str | None) -> None:
-        self.selected_updates.append(client_id)
+    def select(self, websocket, sensor_id: str | None) -> None:
+        self.selected_updates.append(sensor_id)
 
 
 def history_state(

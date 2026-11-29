@@ -10,22 +10,22 @@ import websockets
 from websockets.exceptions import WebSocketException
 
 
-def _client_ids(payload: dict[str, Any]) -> list[str]:
-    clients = payload.get("clients")
-    if not isinstance(clients, list):
+def _sensor_ids(payload: dict[str, Any]) -> list[str]:
+    sensors = payload.get("sensors")
+    if not isinstance(sensors, list):
         return []
     out: list[str] = []
-    for row in clients:
+    for row in sensors:
         if isinstance(row, dict):
-            client_id = row.get("id")
-            if isinstance(client_id, str):
-                out.append(client_id)
+            sensor_id = row.get("id")
+            if isinstance(sensor_id, str):
+                out.append(sensor_id)
     return out
 
 
 async def run(
     uri: str,
-    min_clients: int,
+    min_sensors: int,
     timeout_s: float,
     debug: bool,
     report_every_s: float,
@@ -49,16 +49,16 @@ async def run(
                     raw = await asyncio.wait_for(ws.recv(), timeout=2.0)
                     payload = json.loads(raw)
                     recv_count += 1
-                    client_ids = _client_ids(payload)
+                    sensor_ids = _sensor_ids(payload)
                     last_payload_summary = (
-                        f"clients={len(client_ids)} ids={client_ids} "
-                        f"selected={payload.get('selected_client_id')!r}"
+                        f"sensors={len(sensor_ids)} ids={sensor_ids} "
+                        f"selected={payload.get('selected_sensor_id')!r}"
                     )
                     if debug and ((time.monotonic() - last_report_ts) >= max(0.1, report_every_s)):
                         last_report_ts = time.monotonic()
                         print(f"[ws_smoke] recv#{recv_count} {last_payload_summary}")
-                    if len(client_ids) >= min_clients:
-                        print(f"WS smoke OK: {len(client_ids)} clients visible")
+                    if len(sensor_ids) >= min_sensors:
+                        print(f"WS smoke OK: {len(sensor_ids)} sensors visible")
                         return
         except (OSError, TimeoutError, WebSocketException, json.JSONDecodeError) as exc:
             last_exception = f"{type(exc).__name__}: {exc}"
@@ -67,7 +67,7 @@ async def run(
             await asyncio.sleep(0.5)
     raise RuntimeError(
         "Did not receive ws payload with at least "
-        f"{min_clients} clients within timeout. "
+        f"{min_sensors} sensors within timeout. "
         f"attempts={attempt} recv_count={recv_count} "
         f"last_exception={last_exception!r} last_payload={last_payload_summary}"
     )
@@ -76,7 +76,7 @@ async def run(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="WebSocket smoke test for VibeSensor")
     parser.add_argument("--uri", default="ws://127.0.0.1:8000/ws")
-    parser.add_argument("--min-clients", type=int, default=1)
+    parser.add_argument("--min-sensors", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=20.0)
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--report-every", type=float, default=2.0)
@@ -88,7 +88,7 @@ def main() -> None:
     asyncio.run(
         run(
             args.uri,
-            args.min_clients,
+            args.min_sensors,
             args.timeout,
             args.debug,
             args.report_every,

@@ -10,12 +10,12 @@ from test_support.runtime_lifecycle import build_registry as _build_registry
 from test_support.runtime_lifecycle import make_hello_message as _make_hello_message
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.ingest.client_payloads import snapshot_for_api
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
+from vibesensor.ingest.sensor_payloads import snapshot_for_api
 
 
-def test_registry_evicts_stale_clients(tmp_path: Path) -> None:
+def test_registry_evicts_stale_sensors(tmp_path: Path) -> None:
     db = _build_history_db(tmp_path)
     registry = _build_registry(db=db, live_ttl_seconds=2.0, retention_ttl_seconds=2.0)
 
@@ -24,7 +24,7 @@ def test_registry_evicts_stale_clients(tmp_path: Path) -> None:
     registry.update_from_hello(stale, ("10.4.0.2", 9000), now=1.0, now_mono=1.0)
     registry.update_from_hello(fresh, ("10.4.0.3", 9001), now=3.0, now_mono=3.0)
 
-    assert set(registry.active_client_ids(now_mono=3.1)) == {"001122334455"}
+    assert set(registry.active_sensor_ids(now_mono=3.1)) == {"001122334455"}
     evicted = registry.evict_stale(now_mono=3.1)
     assert evicted == ["aabbccddeeff"]
     assert registry.get("aabbccddeeff") is None
@@ -47,28 +47,28 @@ def test_registry_staleness_uses_monotonic_clock_when_now_not_provided(
     now["wall"] = 50_000.0
     now["mono"] = 105.0
 
-    assert registry.active_client_ids() == ["001122334455"]
+    assert registry.active_sensor_ids() == ["001122334455"]
     row = snapshot_for_api(
         registry,
     )[0]
     assert row["connected"] is True
 
     now["mono"] = 120.1
-    assert registry.active_client_ids() == []
+    assert registry.active_sensor_ids() == []
     stale_row = snapshot_for_api(registry)[0]
     assert stale_row["connected"] is False
     assert stale_row["last_seen_age_ms"] is not None
 
 
-def test_registry_retains_stale_client_until_retention_ttl(tmp_path: Path) -> None:
+def test_registry_retains_stale_sensor_until_retention_ttl(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(
+    registry = SensorRegistry(
         db=db,
         live_ttl_seconds=5.0,
         retention_ttl_seconds=30.0,
     )
     hello = HelloMessage(
-        client_id=bytes.fromhex("001122334455"),
+        sensor_id=bytes.fromhex("001122334455"),
         control_port=9010,
         sample_rate_hz=800,
         name="sensor",
@@ -76,11 +76,11 @@ def test_registry_retains_stale_client_until_retention_ttl(tmp_path: Path) -> No
     )
     registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0, now_mono=1.0)
 
-    assert registry.active_client_ids(now_mono=4.0) == ["001122334455"]
+    assert registry.active_sensor_ids(now_mono=4.0) == ["001122334455"]
     stale_row = snapshot_for_api(registry, now=9.0, now_mono=9.0)[0]
     assert stale_row["connected"] is False
     assert stale_row["last_seen_age_ms"] == 8000
-    assert registry.active_client_ids(now_mono=9.0) == []
+    assert registry.active_sensor_ids(now_mono=9.0) == []
     assert registry.evict_stale(now_mono=9.0) == []
 
     assert registry.evict_stale(now_mono=32.0) == ["001122334455"]
@@ -89,10 +89,10 @@ def test_registry_retains_stale_client_until_retention_ttl(tmp_path: Path) -> No
 
 def test_registry_data_loss_snapshot_preserves_public_counter_shape(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
-    client_id = bytes.fromhex("001122334455")
+    registry = SensorRegistry(db=db)
+    sensor_id = bytes.fromhex("001122334455")
     hello = HelloMessage(
-        client_id=client_id,
+        sensor_id=sensor_id,
         control_port=9010,
         sample_rate_hz=800,
         name="sensor",
@@ -103,12 +103,12 @@ def test_registry_data_loss_snapshot_preserves_public_counter_shape(tmp_path: Pa
 
     samples = np.zeros((200, 3), dtype=np.int16)
     registry.update_from_data(
-        DataMessage(client_id=client_id, seq=0, t0_us=10, sample_count=200, samples=samples),
+        DataMessage(sensor_id=sensor_id, seq=0, t0_us=10, sample_count=200, samples=samples),
         ("10.4.0.2", 50000),
         now=2.0,
     )
     registry.update_from_data(
-        DataMessage(client_id=client_id, seq=2, t0_us=20, sample_count=200, samples=samples),
+        DataMessage(sensor_id=sensor_id, seq=2, t0_us=20, sample_count=200, samples=samples),
         ("10.4.0.2", 50000),
         now=3.0,
     )
@@ -116,8 +116,8 @@ def test_registry_data_loss_snapshot_preserves_public_counter_shape(tmp_path: Pa
     registry.note_server_queue_drop("001122334455")
 
     assert registry.data_loss_snapshot() == {
-        "tracked_clients": 1,
-        "affected_clients": 1,
+        "tracked_sensors": 1,
+        "affected_sensors": 1,
         "frames_dropped": 1,
         "queue_overflow_drops": 2,
         "server_queue_drops": 1,
@@ -127,10 +127,10 @@ def test_registry_data_loss_snapshot_preserves_public_counter_shape(tmp_path: Pa
 
 def test_registry_tracks_latest_frame_t0(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
-    client_id = bytes.fromhex("001122334455")
+    registry = SensorRegistry(db=db)
+    sensor_id = bytes.fromhex("001122334455")
     hello = HelloMessage(
-        client_id=client_id,
+        sensor_id=sensor_id,
         control_port=9010,
         sample_rate_hz=1000,
         name="node",
@@ -139,15 +139,15 @@ def test_registry_tracks_latest_frame_t0(tmp_path: Path) -> None:
     registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0)
     samples = np.zeros((100, 3), dtype=np.int16)
     registry.update_from_data(
-        DataMessage(client_id=client_id, seq=1, t0_us=1_000_000, sample_count=100, samples=samples),
+        DataMessage(sensor_id=sensor_id, seq=1, t0_us=1_000_000, sample_count=100, samples=samples),
         ("10.4.0.2", 50000),
         now=2.0,
     )
     registry.update_from_data(
-        DataMessage(client_id=client_id, seq=2, t0_us=1_105_000, sample_count=100, samples=samples),
+        DataMessage(sensor_id=sensor_id, seq=2, t0_us=1_105_000, sample_count=100, samples=samples),
         ("10.4.0.2", 50000),
         now=3.0,
     )
-    record = registry.get(client_id.hex())
+    record = registry.get(sensor_id.hex())
     assert record is not None
     assert record.last_t0_us == 1_105_000

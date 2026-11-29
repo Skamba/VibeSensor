@@ -14,11 +14,11 @@ from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data, pack_hello, pack_hello_ack
 from vibesensor.ingest.protocol_parsing import parse_ack, parse_cmd, parse_data
 from vibesensor.ingest.protocol_wire import CMD_SYNC_CLOCK, HELLO_CAP_EXPLICIT_ACK, MSG_HELLO_ACK
-from vibesensor.ingest.registry import ClientRegistry, firmware_control_port
+from vibesensor.ingest.registry import SensorRegistry, firmware_control_port
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
-from vibesensor.simulator.sim_client import SimClient, make_client_id
-from vibesensor.simulator.sim_runtime import ClientProtocol, data_loop
+from vibesensor.simulator.sim_runtime import SensorProtocol, data_loop
+from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 
 
 class _CapturingTransport:
@@ -29,10 +29,10 @@ class _CapturingTransport:
         self.sent.append((bytes(data), addr))
 
 
-def _make_sim(*, frame_samples: int = 200) -> SimClient:
-    return SimClient(
+def _make_sim(*, frame_samples: int = 200) -> SimSensor:
+    return SimSensor(
         name="front-left",
-        client_id=make_client_id(1),
+        sensor_id=make_sensor_id(1),
         control_port=9101,
         sample_rate_hz=800,
         frame_samples=frame_samples,
@@ -47,12 +47,12 @@ def test_sim_clock_sync_rounds_put_t0_in_the_server_clock_domain() -> None:
     sim = _make_sim()
     sim_control = _CapturingTransport()
     sim.control_transport = cast(asyncio.DatagramTransport, sim_control)
-    sim_protocol = ClientProtocol(sim)
+    sim_protocol = SensorProtocol(sim)
 
-    registry = ClientRegistry()
+    registry = SensorRegistry()
     registry.update_from_hello(
         HelloMessage(
-            client_id=sim.client_id,
+            sensor_id=sim.sensor_id,
             control_port=sim.control_port,
             sample_rate_hz=sim.sample_rate_hz,
             name=sim.name,
@@ -82,7 +82,7 @@ def test_sim_clock_sync_rounds_put_t0_in_the_server_clock_domain() -> None:
             # Like the firmware, the first exchange carries no RTT, so no offset is applied.
             assert sim.clock_offset_us == 0
 
-    record = registry.get(sim.client_id.hex())
+    record = registry.get(sim.sensor_id.hex())
     assert record is not None
     assert record.sync_rtt_us is not None
     assert record.sync_rtt_us < 50_000
@@ -99,14 +99,14 @@ def test_a_connecting_sensor_is_on_the_server_clock_right_after_its_hello() -> N
     sim = _make_sim()
     sim_control = _CapturingTransport()
     sim.control_transport = cast(asyncio.DatagramTransport, sim_control)
-    sim_protocol = ClientProtocol(sim)
-    registry = ClientRegistry()
+    sim_protocol = SensorProtocol(sim)
+    registry = SensorRegistry()
     server_control = _CapturingTransport()
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = cast(asyncio.DatagramTransport, server_control)
     plane.protocol.transport = plane.transport
     hello = pack_hello(
-        client_id=sim.client_id,
+        sensor_id=sim.sensor_id,
         control_port=sim.control_port,
         sample_rate_hz=sim.sample_rate_hz,
         name=sim.name,
@@ -128,7 +128,7 @@ def test_a_connecting_sensor_is_on_the_server_clock_right_after_its_hello() -> N
     plane.protocol.datagram_received(hello, ("127.0.0.1", sim.control_port))
     deliver_until_quiet()
 
-    record = registry.get(sim.client_id.hex())
+    record = registry.get(sim.sensor_id.hex())
     assert record is not None
     assert sim.handshake_complete is True
     assert record.clock_offset_applied is True
@@ -149,13 +149,13 @@ def test_a_sensor_streaming_before_its_hello_is_synced_from_its_data() -> None:
     once ~1.6 s of raw capture; its DATA now starts the exchanges, one at a time."""
     sim = _make_sim()
     # Like the firmware, the sensor listens on its MAC-derived control port.
-    sim.control_port = firmware_control_port(sim.client_id.hex())
+    sim.control_port = firmware_control_port(sim.sensor_id.hex())
     sim.handshake_complete = True
     sim.clock_offset_us = 7_000_000  # the offset the restarted server had applied
     sim_control = _CapturingTransport()
     sim.control_transport = cast(asyncio.DatagramTransport, sim_control)
-    sim_protocol = ClientProtocol(sim)
-    registry = ClientRegistry()
+    sim_protocol = SensorProtocol(sim)
+    registry = SensorRegistry()
     server_control = _CapturingTransport()
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = cast(asyncio.DatagramTransport, server_control)
@@ -170,7 +170,7 @@ def test_a_sensor_streaming_before_its_hello_is_synced_from_its_data() -> None:
         for _ in range(count):
             t0_us = sim.device_time_us() + sim.clock_offset_us
             samples = np.zeros((sim.frame_samples, 3), dtype=np.int16)
-            packet = pack_data(sim.client_id, next(seq), t0_us, samples)
+            packet = pack_data(sim.sensor_id, next(seq), t0_us, samples)
             data_protocol._process_datagram(packet, data_addr)
 
     def deliver_control(packets: list[tuple[bytes, tuple[str, int]]], start: int) -> None:
@@ -194,7 +194,7 @@ def test_a_sensor_streaming_before_its_hello_is_synced_from_its_data() -> None:
     deliver_control(server_control.sent, 1)
     plane.protocol.datagram_received(sim_control.sent[-1][0], ("127.0.0.1", sim.control_port))
 
-    record = registry.get(sim.client_id.hex())
+    record = registry.get(sim.sensor_id.hex())
     assert record is not None
     assert record.clock_offset_applied is True
     server_now_us = int(time.monotonic() * 1_000_000)
@@ -208,12 +208,12 @@ def test_a_sensor_streaming_before_its_hello_is_synced_from_its_data() -> None:
 
 def test_sim_marks_handshake_complete_only_for_its_own_hello_ack() -> None:
     sim = _make_sim()
-    protocol = ClientProtocol(sim)
+    protocol = SensorProtocol(sim)
 
-    protocol.datagram_received(pack_hello_ack(make_client_id(2)), ("127.0.0.1", 9001))
+    protocol.datagram_received(pack_hello_ack(make_sensor_id(2)), ("127.0.0.1", 9001))
     assert sim.handshake_complete is False
 
-    protocol.datagram_received(pack_hello_ack(sim.client_id), ("127.0.0.1", 9001))
+    protocol.datagram_received(pack_hello_ack(sim.sensor_id), ("127.0.0.1", 9001))
     assert sim.handshake_complete is True
 
 

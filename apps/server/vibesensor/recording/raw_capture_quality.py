@@ -73,7 +73,7 @@ def assess_raw_capture_loss_policy(
             max_sensor_loss_events_per_minute=0.0,
         )
     sensor_durations = {
-        sensor.client_id: _sensor_duration_s(
+        sensor.sensor_id: _sensor_duration_s(
             sample_count=sensor.sample_count,
             sample_rate_hz=sensor.sample_rate_hz,
             first_t0_us=sensor.first_t0_us,
@@ -82,7 +82,7 @@ def assess_raw_capture_loss_policy(
         for sensor in manifest.sensors
     }
     sensor_chunk_counts = {
-        sensor.client_id: max(0, int(sensor.chunk_count)) for sensor in manifest.sensors
+        sensor.sensor_id: max(0, int(sensor.chunk_count)) for sensor in manifest.sensors
     }
     affected_sensor_count = 0
     queue_overflow_sensor_count = 0
@@ -96,13 +96,13 @@ def assess_raw_capture_loss_policy(
             queue_overflow_sensor_count += 1
         max_sensor_drop_ratio = max(
             max_sensor_drop_ratio,
-            _sensor_drop_ratio(sensor_loss, sensor_chunk_counts.get(sensor_loss.client_id, 0)),
+            _sensor_drop_ratio(sensor_loss, sensor_chunk_counts.get(sensor_loss.sensor_id, 0)),
         )
         max_sensor_loss_events_per_minute = max(
             max_sensor_loss_events_per_minute,
             _loss_events_per_minute(
                 sensor_loss.total_loss_event_count,
-                sensor_durations.get(sensor_loss.client_id),
+                sensor_durations.get(sensor_loss.sensor_id),
             ),
         )
     total_chunk_count = manifest.total_chunk_count

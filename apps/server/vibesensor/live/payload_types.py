@@ -7,7 +7,7 @@ import numpy.typing as npt
 
 from vibesensor.dsp.order_bands import OrderBandPayload
 from vibesensor.dsp.vibration_strength import StrengthPeak, VibrationStrengthMetrics
-from vibesensor.ingest.client_payloads import ClientApiRow
+from vibesensor.ingest.sensor_payloads import SensorApiRow
 
 # Bump this when the payload shape changes in a backwards-incompatible way.
 SCHEMA_VERSION: str = "1"
@@ -33,7 +33,7 @@ class CombinedMetrics(TypedDict, total=False):
     strength_metrics: VibrationStrengthMetrics
 
 
-class ClientMetrics(TypedDict, total=False):
+class SensorMetrics(TypedDict, total=False):
     x: AxisMetrics
     y: AxisMetrics
     z: AxisMetrics
@@ -52,7 +52,7 @@ class SpectrumSeriesPayload(TypedDict, total=False):
 class SpectraPayload(TypedDict, total=False):
     frame_fingerprint: str
     freq: list[float]
-    clients: dict[str, SpectrumSeriesPayload]
+    sensors: dict[str, SpectrumSeriesPayload]
 
 
 WsErrorCode = Literal["payload_build_failed"]
@@ -62,8 +62,8 @@ class WsErrorPayload(TypedDict):
     error: WsErrorCode
 
 
-class WsClientSelectionPayload(TypedDict, total=False):
-    client_id: str | None
+class WsSensorSelectionPayload(TypedDict, total=False):
+    sensor_id: str | None
 
 
 class RotationalSpeedValuePayload(TypedDict):
@@ -84,7 +84,7 @@ class LiveWsPayload(TypedDict):
     schema_version: str
     server_time: str
     speed_mps: float | None
-    clients: list[ClientApiRow]
-    selected_client_id: str | None
+    sensors: list[SensorApiRow]
+    selected_sensor_id: str | None
     rotational_speeds: RotationalSpeedsPayload | None
     spectra: NotRequired[SpectraPayload]

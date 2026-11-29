@@ -106,11 +106,11 @@ def test_all_mutating_http_routes_are_classified_by_method(fake_state) -> None:
     }
 
     assert unsafe_routes == {
-        ("DELETE", "/api/clients/{client_id}"),
+        ("DELETE", "/api/sensors/{sensor_id}"),
         ("DELETE", "/api/history/{run_id}"),
         ("DELETE", "/api/settings/cars/{car_id}"),
-        ("POST", "/api/clients/{client_id}/identify"),
-        ("POST", "/api/clients/{client_id}/location"),
+        ("POST", "/api/sensors/{sensor_id}/identify"),
+        ("POST", "/api/sensors/{sensor_id}/location"),
         ("POST", "/api/esp-flash/cancel"),
         ("POST", "/api/esp-flash/start"),
         ("POST", "/api/recording/guided-phase"),

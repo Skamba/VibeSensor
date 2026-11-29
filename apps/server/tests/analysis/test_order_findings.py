@@ -361,7 +361,7 @@ def _drive(
             sample = make_sample(
                 t_s=step * 0.5,
                 speed_kmh=speed_kmh,
-                client_name=location,
+                sensor_name=location,
                 location=location,
                 top_peaks=peaks,
                 vibration_strength_db=28.0 * share,

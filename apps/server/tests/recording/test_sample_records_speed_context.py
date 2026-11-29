@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, create_autospec
 import pytest
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
-from vibesensor.ingest.registry import ClientRecord, ClientRegistry
+from vibesensor.ingest.registry import SensorRecord, SensorRegistry
 from vibesensor.live.analysis_time_range import AnalysisTimeRange
 from vibesensor.live.processor import SignalProcessor
 from vibesensor.recording.sample_builder import build_sample_records
@@ -14,28 +14,28 @@ from vibesensor.speed.aligned_speed_context import AlignedSpeedContextSnapshot
 
 
 def test_sample_records_resolve_speed_context_per_sensor_analysis_window() -> None:
-    first = MagicMock(spec=ClientRecord)
-    first.client_id = "client-a"
+    first = MagicMock(spec=SensorRecord)
+    first.sensor_id = "sensor-a"
     first.name = "Front Left"
     first.location_code = "fl"
     first.sample_rate_hz = 400
     first.frames_dropped = 0
     first.queue_overflow_drops = 0
 
-    second = MagicMock(spec=ClientRecord)
-    second.client_id = "client-b"
+    second = MagicMock(spec=SensorRecord)
+    second.sensor_id = "sensor-b"
     second.name = "Rear Right"
     second.location_code = "rr"
     second.sample_rate_hz = 400
     second.frames_dropped = 0
     second.queue_overflow_drops = 0
 
-    reg = create_autospec(ClientRegistry, instance=True)
-    reg.active_client_ids.return_value = ["client-a", "client-b"]
-    reg.get.side_effect = lambda client_id: {"client-a": first, "client-b": second}[client_id]
+    reg = create_autospec(SensorRegistry, instance=True)
+    reg.active_sensor_ids.return_value = ["sensor-a", "sensor-b"]
+    reg.get.side_effect = lambda sensor_id: {"sensor-a": first, "sensor-b": second}[sensor_id]
 
     proc = create_autospec(SignalProcessor, instance=True)
-    proc.clients_with_recent_data.return_value = ["client-a", "client-b"]
+    proc.sensors_with_recent_data.return_value = ["sensor-a", "sensor-b"]
     proc.latest_metrics.return_value = {"combined": {"strength_metrics": {}}}
     proc.latest_sample_xyz.return_value = None
     proc.latest_sample_rate_hz.return_value = 400
@@ -81,7 +81,7 @@ def test_sample_records_resolve_speed_context_per_sensor_analysis_window() -> No
         run_start_mono_s=99.0,
     )
 
-    assert [record.client_id for record in records] == ["client-a", "client-b"]
+    assert [record.sensor_id for record in records] == ["sensor-a", "sensor-b"]
     assert speed_provider.targets == [100.5, 102.5]
     assert records[0].speed_kmh == pytest.approx(36.0)
     assert records[1].speed_kmh == pytest.approx(90.0)
@@ -89,20 +89,20 @@ def test_sample_records_resolve_speed_context_per_sensor_analysis_window() -> No
 
 
 def test_sample_records_mark_unaligned_vehicle_context_missing_for_analysis_window() -> None:
-    record = MagicMock(spec=ClientRecord)
-    record.client_id = "client-a"
+    record = MagicMock(spec=SensorRecord)
+    record.sensor_id = "sensor-a"
     record.name = "Front Left"
     record.location_code = "fl"
     record.sample_rate_hz = 400
     record.frames_dropped = 0
     record.queue_overflow_drops = 0
 
-    reg = create_autospec(ClientRegistry, instance=True)
-    reg.active_client_ids.return_value = ["client-a"]
+    reg = create_autospec(SensorRegistry, instance=True)
+    reg.active_sensor_ids.return_value = ["sensor-a"]
     reg.get.return_value = record
 
     proc = create_autospec(SignalProcessor, instance=True)
-    proc.clients_with_recent_data.return_value = ["client-a"]
+    proc.sensors_with_recent_data.return_value = ["sensor-a"]
     proc.latest_metrics.return_value = {"combined": {"strength_metrics": {}}}
     proc.latest_sample_xyz.return_value = None
     proc.latest_sample_rate_hz.return_value = 400

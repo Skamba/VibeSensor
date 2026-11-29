@@ -17,7 +17,7 @@ Pi hotspot path:
 
 ```bash
 curl -sf http://10.4.0.1/api/health || curl -sf http://10.4.0.1:8000/api/health
-curl -sf http://10.4.0.1/api/clients || curl -sf http://10.4.0.1:8000/api/clients
+curl -sf http://10.4.0.1/api/sensors || curl -sf http://10.4.0.1:8000/api/sensors
 ```
 
 When interpreting `/api/health`, check `startup_state`, `startup_phase`, and
@@ -33,7 +33,7 @@ Data-loss warnings (`frames_dropped`, `buffer_overflow_drops`,
 `queue_overflow_drops`, `server_queue_drops`, `parse_errors`) come from
 `recent_data_loss`, which covers the last 60 s (`window_s`). `frames_dropped`
 warns only when a sensor lost at least 1 % of its recent frames
-(`frame_loss_clients`), so an occasional lost Wi-Fi datagram does not warn.
+(`frame_loss_sensors`), so an occasional lost Wi-Fi datagram does not warn.
 `data_loss` keeps the totals since start for diagnostics; they never reset and
 no longer keep `status` at `warn`. The dashboard's frame-loss chip uses the
 same per-sensor `frame_loss_recent` flag.
@@ -44,7 +44,7 @@ capture readiness: the frames a sensor loses in the first 5 s of its stream
 and the frames lost while a Bluetooth OBD scan or pairing has the Pi's shared
 radio (plus 3 s for frames in flight). They still count in
 `data_loss.frames_dropped`; `recent_data_loss.expected_frames_dropped` and the
-per-client `expected_frames_dropped` / `last_expected_loss_reason`
+per-sensor `expected_frames_dropped` / `last_expected_loss_reason`
 (`stream_start`, `bluetooth_scan`, `bluetooth_pairing`) show them. Scans and
 pairing are refused with 409 while a recording runs.
 
@@ -132,10 +132,10 @@ root side ([Installing a release's root side](#installing-a-releases-root-side))
 
 ## Diagnose high dropped frames
 
-1. Confirm the health endpoint responds and inspect connected clients. Compare
+1. Confirm the health endpoint responds and inspect connected sensors. Compare
    `recent_data_loss.frames_dropped` (last minute) with `data_loss.frames_dropped`
    (since start) to tell ongoing loss from a past burst. Subtract
-   `ingest.clients[].expected_frames_dropped` for loss with a known cause
+   `ingest.sensors[].expected_frames_dropped` for loss with a known cause
    (`last_expected_loss_reason`).
 2. Check whether the simulator or live devices reproduce the drop pattern consistently.
 3. Reduce Wi-Fi contention and confirm the Pi hotspot channel and proximity are reasonable.
@@ -154,11 +154,11 @@ docker compose logs --tail 100
 
 ## Diagnose stale or missing live updates
 
-1. Verify `/api/health` and `/api/clients` still respond.
+1. Verify `/api/health` and `/api/sensors` still respond.
 2. Confirm WebSocket access with the smoke tool:
 
 ```bash
-vibesensor-ws-smoke --uri ws://127.0.0.1:8000/ws --min-clients 1 --timeout 20
+vibesensor-ws-smoke --uri ws://127.0.0.1:8000/ws --min-sensors 1 --timeout 20
 ```
 
 3. Reproduce with the simulator to separate data-ingest issues from UI-only issues:

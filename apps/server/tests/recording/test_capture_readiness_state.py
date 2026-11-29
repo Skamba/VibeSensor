@@ -18,7 +18,7 @@ def _sensor(
     frames_received: int = 0,
 ) -> CaptureReadinessSensorObservation:
     return CaptureReadinessSensorObservation(
-        client_id="client-1",
+        sensor_id="sensor-1",
         location_code=location_code,
         frames_received=frames_received,
         frames_dropped=frames_dropped,
@@ -82,11 +82,11 @@ def test_capture_readiness_state_clears_speed_history_when_sample_is_invalid() -
     state = CaptureReadinessState(
         CaptureReadinessPolicy(integrity_window_s=10.0, stable_speed_dwell_s=8.0)
     )
-    client = _sensor()
+    sensor = _sensor()
 
-    first = state.observe(_observation(100.0, client, speed_kmh=80.0))
-    second = state.observe(_observation(104.0, client, speed_kmh=82.0))
-    reset = state.observe(_observation(108.0, client, speed_kmh=None))
+    first = state.observe(_observation(100.0, sensor, speed_kmh=80.0))
+    second = state.observe(_observation(104.0, sensor, speed_kmh=82.0))
+    reset = state.observe(_observation(108.0, sensor, speed_kmh=None))
 
     assert len(first.speed_history) == 1
     assert len(second.speed_history) == 2

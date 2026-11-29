@@ -10,13 +10,13 @@ added contention instead of speedup.
 ## Live processing tick
 
 - The async processing loop (`apps/server/vibesensor/live/processing_loop.py`)
-  filters to active clients with fresh data and calls
+  filters to active sensors with fresh data and calls
   `SignalProcessor.compute_all()` via `anyio.to_thread.run_sync()`, so the event
   loop never performs FFT work directly.
-- `compute_all()` computes each client in turn. One client's failure is logged
-  and skipped; the remaining clients still compute.
+- `compute_all()` computes each sensor in turn. One sensor's failure is logged
+  and skipped; the remaining sensors still compute.
 - `compute_metrics()` uses snapshot-based locking: copy the ring buffer under the
-  client lock, compute without the lock, then commit results under the lock if the
+  sensor lock, compute without the lock, then commit results under the lock if the
   buffer generation still matches. `ingest()` is therefore blocked only briefly.
 
 ### Measured cost (8 sensors, 800 Hz, `FFT_N=2048`, 8 s window)

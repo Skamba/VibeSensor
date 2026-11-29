@@ -2,8 +2,8 @@
  * Tests for WS payload contract (schema_version) and shared-freq optimization.
  *
  * Validates:
- *  1. adaptServerPayload uses shared top-level freq when per-client freq is absent
- *  2. adaptServerPayload prefers per-client freq when present (mismatch case)
+ *  1. adaptServerPayload uses shared top-level freq when per-sensor freq is absent
+ *  2. adaptServerPayload prefers per-sensor freq when present (mismatch case)
  *  3. adaptServerPayload rejects missing schema version and warns on mismatches
  *  4. EXPECTED_SCHEMA_VERSION matches the server's current version
  */
@@ -12,7 +12,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   EXPECTED_SCHEMA_VERSION,
   type StrengthMetricsPayload,
-  type WsClientInfo,
+  type WsSensorInfo,
 } from "../src/contracts/ws_payload_types";
 import type { components as HttpComponents } from "../src/generated/http_api_contracts";
 import { adaptServerPayload } from "../src/server_payload";
@@ -25,10 +25,10 @@ type RequiredKeys<T> = {
 }[keyof T];
 
 type _WsFrameSamplesRequired =
-  "frame_samples" extends RequiredKeys<WsClientInfo> ? true : never;
+  "frame_samples" extends RequiredKeys<WsSensorInfo> ? true : never;
 type _HttpFrameSamplesRequired =
   "frame_samples" extends RequiredKeys<
-    HttpComponents["schemas"]["ClientApiRow"]
+    HttpComponents["schemas"]["SensorApiRow"]
   >
     ? true
     : never;
@@ -57,8 +57,8 @@ function makeStrengthMetrics(
 const basePayload = {
   schema_version: EXPECTED_SCHEMA_VERSION,
   server_time: "2026-01-01T00:00:00Z",
-  clients: [],
-  selected_client_id: null,
+  sensors: [],
+  selected_sensor_id: null,
   rotational_speeds: null,
   speed_mps: 10,
 };
@@ -151,13 +151,13 @@ describe("shared freq optimization", () => {
     expect(adapted.spectra).toBeNull();
   });
 
-  test("uses shared top-level freq when per-client freq is absent", () => {
+  test("uses shared top-level freq when per-sensor freq is absent", () => {
     const adapted = adaptServerPayload({
       ...basePayload,
       spectra: {
         frame_fingerprint: "sensor1:0:0:1|sensor2:1:0:2",
         freq: [10, 20, 30],
-        clients: {
+        sensors: {
           sensor1: {
             combined_spectrum_amp_g: [0.01, 0.02, 0.03],
             peak_mg: 100,
@@ -175,19 +175,19 @@ describe("shared freq optimization", () => {
     });
     const spectra = requireSpectra(adapted);
     expect(spectra.frame_fingerprint).toBe("sensor1:0:0:1|sensor2:1:0:2");
-    expect(spectra.clients.sensor1.freq).toEqual([10, 20, 30]);
-    expect(spectra.clients.sensor2.freq).toEqual([10, 20, 30]);
-    expect(spectra.clients.sensor1.strength_metrics.peak_amp_g).toBe(0);
-    expect(spectra.clients.sensor1.strength_metrics.noise_floor_amp_g).toBe(0);
-    expect(spectra.clients.sensor1.strength_metrics.top_peaks).toEqual([]);
+    expect(spectra.sensors.sensor1.freq).toEqual([10, 20, 30]);
+    expect(spectra.sensors.sensor2.freq).toEqual([10, 20, 30]);
+    expect(spectra.sensors.sensor1.strength_metrics.peak_amp_g).toBe(0);
+    expect(spectra.sensors.sensor1.strength_metrics.noise_floor_amp_g).toBe(0);
+    expect(spectra.sensors.sensor1.strength_metrics.top_peaks).toEqual([]);
   });
 
-  test("prefers per-client freq over shared when both present", () => {
+  test("prefers per-sensor freq over shared when both present", () => {
     const adapted = adaptServerPayload({
       ...basePayload,
       spectra: {
         freq: [10, 20, 30],
-        clients: {
+        sensors: {
           sensor1: {
             freq: [15, 25, 35],
             combined_spectrum_amp_g: [0.01, 0.02, 0.03],
@@ -200,16 +200,16 @@ describe("shared freq optimization", () => {
       },
     });
     const spectra = requireSpectra(adapted);
-    // Per-client freq takes precedence
-    expect(spectra.clients.sensor1.freq).toEqual([15, 25, 35]);
+    // Per-sensor freq takes precedence
+    expect(spectra.sensors.sensor1.freq).toEqual([15, 25, 35]);
   });
 
-  test("still works with old-style per-client freq (no shared)", () => {
+  test("still works with old-style per-sensor freq (no shared)", () => {
     const adapted = adaptServerPayload({
       ...basePayload,
       spectra: {
         freq: [],
-        clients: {
+        sensors: {
           sensor1: {
             freq: [10, 20, 30],
             combined_spectrum_amp_g: [0.01, 0.02, 0.03],
@@ -222,15 +222,15 @@ describe("shared freq optimization", () => {
       },
     });
     const spectra = requireSpectra(adapted);
-    expect(spectra.clients.sensor1.freq).toEqual([10, 20, 30]);
+    expect(spectra.sensors.sensor1.freq).toEqual([10, 20, 30]);
   });
 
-  test("skips client when neither shared nor per-client freq available", () => {
+  test("skips sensor when neither shared nor per-sensor freq available", () => {
     const adapted = adaptServerPayload({
       ...basePayload,
       spectra: {
         freq: [],
-        clients: {
+        sensors: {
           sensor1: {
             combined_spectrum_amp_g: [0.01, 0.02, 0.03],
             peak_mg: 100,
@@ -241,16 +241,16 @@ describe("shared freq optimization", () => {
         },
       },
     });
-    // No freq at all → client should be skipped
+    // No freq at all → sensor should be skipped
     const spectra = requireSpectra(adapted);
-    expect(Object.keys(spectra.clients)).toHaveLength(0);
+    expect(Object.keys(spectra.sensors)).toHaveLength(0);
   });
 
-  test("skips client when freq and amplitude bin counts differ", () => {
+  test("skips sensor when freq and amplitude bin counts differ", () => {
     const adapted = adaptServerPayload({
       ...basePayload,
       spectra: {
-        clients: {
+        sensors: {
           sensor1: {
             freq: [10, 20],
             combined_spectrum_amp_g: [0.01, 0.02, 0.03],
@@ -263,14 +263,14 @@ describe("shared freq optimization", () => {
       },
     });
     const spectra = requireSpectra(adapted);
-    expect(Object.keys(spectra.clients)).toHaveLength(0);
+    expect(Object.keys(spectra.sensors)).toHaveLength(0);
   });
 
-  test("skips client when strength metrics are missing", () => {
+  test("skips sensor when strength metrics are missing", () => {
     const adapted = adaptServerPayload({
       ...basePayload,
       spectra: {
-        clients: {
+        sensors: {
           bad: { freq: [10], combined_spectrum_amp_g: [0.01] },
           good: {
             freq: [10, 20],
@@ -283,16 +283,16 @@ describe("shared freq optimization", () => {
     });
 
     const spectra = requireSpectra(adapted);
-    expect(spectra.clients).not.toHaveProperty("bad");
-    expect(spectra.clients).toHaveProperty("good");
+    expect(spectra.sensors).not.toHaveProperty("bad");
+    expect(spectra.sensors).toHaveProperty("good");
   });
 
-  test("handles mixed: some clients with per-client freq, some without", () => {
+  test("handles mixed: some sensors with per-sensor freq, some without", () => {
     const adapted = adaptServerPayload({
       ...basePayload,
       spectra: {
         freq: [10, 20, 30],
-        clients: {
+        sensors: {
           sensor1: {
             combined_spectrum_amp_g: [0.01, 0.02, 0.03],
             peak_mg: 100,
@@ -311,13 +311,13 @@ describe("shared freq optimization", () => {
     });
     const spectra = requireSpectra(adapted);
     // sensor1 uses shared freq
-    expect(spectra.clients.sensor1.freq).toEqual([10, 20, 30]);
-    // sensor2 uses its own per-client freq
-    expect(spectra.clients.sensor2.freq).toEqual([15, 25, 35]);
+    expect(spectra.sensors.sensor1.freq).toEqual([10, 20, 30]);
+    // sensor2 uses its own per-sensor freq
+    expect(spectra.sensors.sensor2.freq).toEqual([15, 25, 35]);
   });
 
-  test("reuses validated client and rotational speed references in hot path", () => {
-    const client = {
+  test("reuses validated sensor and rotational speed references in hot path", () => {
+    const sensor = {
       id: "sensor1",
       name: "Front Left",
       connected: true,
@@ -344,12 +344,12 @@ describe("shared freq optimization", () => {
 
     const adapted = adaptServerPayload({
       ...basePayload,
-      clients: [client],
+      sensors: [sensor],
       rotational_speeds: rotationalSpeeds,
     });
 
-    expect(adapted.clients).toHaveLength(1);
-    expect(adapted.clients[0]).toBe(client);
+    expect(adapted.sensors).toHaveLength(1);
+    expect(adapted.sensors[0]).toBe(sensor);
     expect(adapted.rotational_speeds).toBe(rotationalSpeeds);
   });
 
@@ -361,7 +361,7 @@ describe("shared freq optimization", () => {
       ...basePayload,
       spectra: {
         freq: sharedFreq,
-        clients: {
+        sensors: {
           sensor1: {
             combined_spectrum_amp_g: [0.01, 0.02, 0.03],
             peak_mg: 100,
@@ -372,7 +372,7 @@ describe("shared freq optimization", () => {
     });
     const spectra = requireSpectra(adapted);
 
-    expect(spectra.clients.sensor1.freq).toBe(sharedFreq);
-    expect(spectra.clients.sensor1.strength_metrics).toBe(strengthMetrics);
+    expect(spectra.sensors.sensor1.freq).toBe(sharedFreq);
+    expect(spectra.sensors.sensor1.strength_metrics).toBe(strengthMetrics);
   });
 });

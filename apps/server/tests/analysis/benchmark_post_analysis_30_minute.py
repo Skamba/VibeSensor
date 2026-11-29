@@ -55,7 +55,7 @@ def test_post_analysis_30_minute_benchmark(benchmark: Any, tmp_path: Path) -> No
             "sensors": _SENSORS,
             "scenario_name": "benchmark-30-minute",
             "phases": _PHASES,
-            "client_seed": 1,
+            "sensor_seed": 1,
             "trace_post_analysis_memory": True,
         },
         iterations=1,

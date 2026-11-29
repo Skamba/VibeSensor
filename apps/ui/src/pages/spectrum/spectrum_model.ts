@@ -138,13 +138,13 @@ const EV_BAND_NAME: Record<string, string> = {
 
 /**
  * Order reference bands from the server's rotational speeds, each labelled
- * with the sensors that hear its order (`sensorName` names a client id).
+ * with the sensors that hear its order (`sensorName` names a sensor id).
  */
 export function orderBands(
   speeds: RotationalSpeeds | null,
   fuelType: FuelType,
   t: Translate,
-  sensorName: (clientId: string) => string | null = () => null,
+  sensorName: (sensorId: string) => string | null = () => null,
 ): ChartBand[] {
   const electric = fuelType === "EV";
   const bands = speeds?.order_bands;

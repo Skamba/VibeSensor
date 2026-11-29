@@ -21,7 +21,7 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
   const deletes: string[] = [];
 
   await installCommonRoutes(page);
-  await page.route("**/api/clients/**", async (route) => {
+  await page.route("**/api/sensors/**", async (route) => {
     const path = requestPath(route);
     const method = route.request().method();
     const id = decodeURIComponent(path.split("/")[3] ?? "");
@@ -36,7 +36,7 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
   });
   await installFakeWebSocket(page, {
     payload: {
-      clients: [
+      sensors: [
         {
           id: CONNECTED_ID,
           name: "Front Left Wheel",
@@ -62,7 +62,7 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
           firmware_version: "fw-1.0.0",
         },
       ],
-      spectra: { clients: {} },
+      spectra: { sensors: {} },
     },
   });
   await page.goto("/");
@@ -70,7 +70,7 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
 
   // The unplaced sensor is a chip (named by its id) and is selected to place.
   await expect(page.locator("#sensorsToPlace")).toHaveText("1 sensor to place");
-  const chip = page.locator(`.sensor-chip[data-client-id="${OFFLINE_ID}"]`);
+  const chip = page.locator(`.sensor-chip[data-sensor-id="${OFFLINE_ID}"]`);
   await expect(chip).toHaveText(OFFLINE_ID);
   await expect(chip).toHaveAttribute("aria-pressed", "true");
   const selection = page.locator("#sensorSelection");
@@ -78,7 +78,7 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
   await expect(selection.locator(".sensor-identify")).toBeDisabled();
   // The placed sensor sits on its spot, shown by its short id.
   const frontLeft = page.locator('.car-spot[data-code="front_left_wheel"]');
-  await expect(frontLeft).toHaveAttribute("data-client-id", CONNECTED_ID);
+  await expect(frontLeft).toHaveAttribute("data-sensor-id", CONNECTED_ID);
   await expect(frontLeft).toContainText("44:55");
 
   // Tapping a free spot places the selected sensor; nothing is left to place.
@@ -150,7 +150,7 @@ test("journey: Sensors tab shows the empty state without live sensors", async ({
 }) => {
   await installCommonRoutes(page);
   await installFakeWebSocket(page, {
-    payload: { clients: [], spectra: { clients: {} } },
+    payload: { sensors: [], spectra: { sensors: {} } },
   });
   await page.goto("/");
   await openSensorsTab(page);
@@ -176,7 +176,7 @@ test("journey: Settings fits a phone and every spot on the car is a full-size ta
   await installCommonRoutes(page);
   await installFakeWebSocket(page, {
     payload: {
-      clients: [
+      sensors: [
         {
           id: CONNECTED_ID,
           name: "Front Left",
@@ -190,7 +190,7 @@ test("journey: Settings fits a phone and every spot on the car is a full-size ta
           firmware_version: "fw-1.0.0",
         },
       ],
-      spectra: { clients: {} },
+      spectra: { sensors: {} },
     },
   });
   await page.goto("/");
@@ -250,7 +250,7 @@ test("journey: an outdated sensor shows its firmware and the USB update path", a
   };
   await installFakeWebSocket(page, {
     payload: {
-      clients: [
+      sensors: [
         {
           ...sensor,
           id: CONNECTED_ID,
@@ -268,7 +268,7 @@ test("journey: an outdated sensor shows its firmware and the USB update path", a
           firmware_status: "current",
         },
       ],
-      spectra: { clients: {} },
+      spectra: { sensors: {} },
     },
   });
   await page.goto("/");
@@ -280,7 +280,7 @@ test("journey: an outdated sensor shows its firmware and the USB update path", a
   // On a phone the car sits below the chips; picking one brings it into view.
   const diagram = page.locator("#sensorCarDiagram");
   await expect(diagram).not.toBeInViewport({ ratio: 1 });
-  await page.locator(`.sensor-chip[data-client-id="${OFFLINE_ID}"]`).click();
+  await page.locator(`.sensor-chip[data-sensor-id="${OFFLINE_ID}"]`).click();
   await expect(firmware).toHaveText(
     /Firmware fw-20261005\.1200\+0123456789ab\s*up to date/,
   );

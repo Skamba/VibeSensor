@@ -10,7 +10,9 @@ hand-written ``from_mapping``/``to_json_object`` bodies:
   then runs the dataclass ``__post_init__`` invariants;
 - encoding (``to_json_object``) omits ``None`` values, so optional fields stay
   absent from persisted JSON; HTTP models embed contracts as
-  ``Annotated[Contract, AsJsonObject]`` to serve that same JSON;
+  ``Annotated[Contract, AsJsonObject]`` to serve that same JSON; a field whose
+  stored key differs from its name carries a pydantic ``Field(alias=...)`` and
+  is read and written under that key;
 - the JSON schema marks every non-nullable field as required because encoding
   always emits it, and leaves nullable fields optional.
 
@@ -75,7 +77,7 @@ class JsonContract:
         """Encode this contract as a JSON object without ``None`` values."""
         return cast(
             JsonObject,
-            _adapter(type(self)).dump_python(self, mode="json", exclude_none=True),
+            _adapter(type(self)).dump_python(self, mode="json", exclude_none=True, by_alias=True),
         )
 
     @classmethod

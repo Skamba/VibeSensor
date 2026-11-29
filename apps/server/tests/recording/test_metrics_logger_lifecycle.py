@@ -212,14 +212,14 @@ def test_start_recording_flushes_active_signal_buffers(
     logger = make_logger()
     flush_calls: list[tuple[str, str]] = []
 
-    def fake_flush_client_buffer(
-        client_id: str,
+    def fake_flush_sensor_buffer(
+        sensor_id: str,
         *,
         reason: str = "sensor reset",
     ) -> None:
-        flush_calls.append((client_id, reason))
+        flush_calls.append((sensor_id, reason))
 
-    monkeypatch.setattr(logger.processor, "flush_client_buffer", fake_flush_client_buffer)
+    monkeypatch.setattr(logger.processor, "flush_sensor_buffer", fake_flush_sensor_buffer)
 
     logger.start_recording()
     logger.start_recording()
@@ -265,8 +265,8 @@ def test_stop_recording_refreshes_recent_metrics_before_final_flush(
         },
     }
 
-    def fake_compute_metrics(client_id: str, sample_rate_hz: int | None = None):
-        compute_calls.append((client_id, sample_rate_hz))
+    def fake_compute_metrics(sensor_id: str, sample_rate_hz: int | None = None):
+        compute_calls.append((sensor_id, sample_rate_hz))
         active.latest_metrics = refreshed_metrics
         return refreshed_metrics
 

@@ -17,10 +17,10 @@ from vibesensor.recording.status_reporting import RunRecorderHealthSnapshot
 
 @with_config(ConfigDict(extra="forbid"))
 class HealthDataLossResponse(TypedDict):
-    """Response body for aggregated client data-loss counters."""
+    """Response body for aggregated sensor data-loss counters."""
 
-    tracked_clients: int
-    affected_clients: int
+    tracked_sensors: int
+    affected_sensors: int
     frames_dropped: int
     buffer_overflow_drops: int
     queue_overflow_drops: int
@@ -33,8 +33,8 @@ class HealthRecentDataLossResponse(TypedDict):
     """Data loss in the last ``window_s`` seconds; health warnings use only these."""
 
     window_s: int
-    frame_loss_clients: int
-    """Clients that lost at least 1 % of their frames in the window."""
+    frame_loss_sensors: int
+    """Sensors that lost at least 1 % of their frames in the window."""
     frames_dropped: int
     expected_frames_dropped: int
     """Frames lost to an expected interruption (a sensor's first seconds after a
@@ -77,8 +77,8 @@ class HealthWsPublishResponse(TypedDict):
 
 
 @with_config(ConfigDict(extra="forbid"))
-class HealthIngestClientResponse(TypedDict):
-    client_id: str
+class HealthIngestSensorResponse(TypedDict):
+    sensor_id: str
     firmware_version: str
     firmware_status: FirmwareStatus
     """The reported firmware against the firmware this Pi flashes."""
@@ -107,7 +107,7 @@ class HealthIngestResponse(TypedDict):
     udp: HealthUdpIngestResponse
     raw_capture: HealthRawCaptureResponse
     ws_publish: HealthWsPublishResponse
-    clients: list[HealthIngestClientResponse]
+    sensors: list[HealthIngestSensorResponse]
 
 
 @with_config(ConfigDict(extra="forbid"))

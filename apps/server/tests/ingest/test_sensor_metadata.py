@@ -1,4 +1,4 @@
-"""Cover runtime client-name persistence, clearing, and advertised-name application."""
+"""Cover runtime sensor-name persistence, clearing, and advertised-name application."""
 
 from __future__ import annotations
 
@@ -7,26 +7,26 @@ from threading import RLock
 
 from vibesensor.domain.sensor import normalize_sensor_id
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.ingest.client_metadata import ClientMetadataManager
-from vibesensor.ingest.registry import ClientRecord
+from vibesensor.ingest.registry import SensorRecord
+from vibesensor.ingest.sensor_metadata import SensorMetadataManager
 
 
-def _build_manager(db_path: Path) -> tuple[ClientMetadataManager, dict[str, ClientRecord]]:
-    records: dict[str, ClientRecord] = {}
+def _build_manager(db_path: Path) -> tuple[SensorMetadataManager, dict[str, SensorRecord]]:
+    records: dict[str, SensorRecord] = {}
 
-    def _get_or_create(client_id: str) -> ClientRecord:
-        normalized = normalize_sensor_id(client_id)
+    def _get_or_create(sensor_id: str) -> SensorRecord:
+        normalized = normalize_sensor_id(sensor_id)
         record = records.get(normalized)
         if record is None:
-            record = ClientRecord(
-                client_id=normalized,
-                name=f"client-{normalized[-4:]}",
+            record = SensorRecord(
+                sensor_id=normalized,
+                name=f"sensor-{normalized[-4:]}",
             )
             records[normalized] = record
         return record
 
     db = HistoryDB(db_path)
-    manager = ClientMetadataManager(
+    manager = SensorMetadataManager(
         lock=RLock(),
         get_or_create=_get_or_create,
         db=db,
@@ -40,7 +40,7 @@ def test_set_name_persists_and_updates_record(tmp_path: Path) -> None:
 
     record = manager.set_name("001122334455", "Front Left Wheel")
 
-    assert record.client_id == "001122334455"
+    assert record.sensor_id == "001122334455"
     assert record.name == "Front Left Wheel"
 
     reloaded, _ = _build_manager(db_path)
@@ -54,10 +54,10 @@ def test_clear_name_restores_default_and_deletes_persisted_entry(tmp_path: Path)
 
     cleared = manager.clear_name("001122334455")
 
-    assert cleared.name == "client-4455"
+    assert cleared.name == "sensor-4455"
 
     reloaded, _ = _build_manager(db_path)
-    assert reloaded.default_name_for("001122334455") == "client-4455"
+    assert reloaded.default_name_for("001122334455") == "sensor-4455"
 
 
 def test_apply_advertised_name_respects_user_override(tmp_path: Path) -> None:
@@ -70,7 +70,7 @@ def test_apply_advertised_name_respects_user_override(tmp_path: Path) -> None:
 
     advertised = records.setdefault(
         "aabbccddeeff",
-        ClientRecord(client_id="aabbccddeeff", name="client-eeff"),
+        SensorRecord(sensor_id="aabbccddeeff", name="sensor-eeff"),
     )
     manager.apply_advertised_name(advertised, "Rear Sensor")
     assert advertised.name == "Rear Sensor"

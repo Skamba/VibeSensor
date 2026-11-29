@@ -8,7 +8,7 @@ from vibesensor.simulator import scripted_targeting as _targeting
 from vibesensor.simulator.scripted_scenario_models import PhasePulse, phase_speed_kmh
 from vibesensor.simulator.scripted_speed_sync import apply_scripted_speed
 from vibesensor.simulator.server_http import mark_server_guided_phase
-from vibesensor.simulator.sim_client import SimClient
+from vibesensor.simulator.sim_sensor import SimSensor
 
 __all__ = ["run_scripted_scenario"]
 
@@ -20,7 +20,7 @@ def _pulse_order_key(pulse: PhasePulse) -> float:
 
 
 async def run_scripted_scenario(
-    clients: list[SimClient],
+    sensors: list[SimSensor],
     scenario_name: str,
     stop_event: asyncio.Event,
     *,
@@ -48,7 +48,7 @@ async def run_scripted_scenario(
             if stop_event.is_set():
                 return
 
-            _targeting.apply_phase(clients, scenario.name, phase)
+            _targeting.apply_phase(sensors, scenario.name, phase)
             print(
                 f"[scenario] phase={phase.name} "
                 f"speed={phase.speed_start_kmh:.1f}->{phase.speed_end_kmh:.1f}km/h "
@@ -74,8 +74,8 @@ async def run_scripted_scenario(
                 elapsed_s = loop.time() - phase_start
                 while pending_pulses and elapsed_s >= pending_pulses[0].at_s:
                     pulse = pending_pulses.pop(0)
-                    for client in _targeting.target_clients(clients, pulse.target):
-                        client.pulse(pulse.strength)
+                    for sensor in _targeting.target_sensors(sensors, pulse.target):
+                        sensor.pulse(pulse.strength)
 
                 speed_kmh = phase_speed_kmh(phase, elapsed_s)
                 if (
@@ -84,7 +84,7 @@ async def run_scripted_scenario(
                     or elapsed_s >= phase.duration_s
                 ):
                     sync_error = await apply_scripted_speed(
-                        clients,
+                        sensors,
                         speed_kmh,
                         server_host=server_host,
                         server_http_port=server_http_port,

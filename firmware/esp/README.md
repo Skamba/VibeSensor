@@ -263,7 +263,7 @@ build_flags =
 
 Settings that still remain in `src/runtime_config.h`:
 
-- `kClientName`
+- `kSensorName`
 - I2C settings (`kI2cSdaPin`, `kI2cSclPin`, `kAdxlI2cAddr`)
 
 ## Sample timing

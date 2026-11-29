@@ -1,15 +1,15 @@
-"""Client-management HTTP API models."""
+"""Sensor-management HTTP API models."""
 
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from vibesensor.ingest.client_payloads import ClientApiRow
+from vibesensor.ingest.sensor_payloads import SensorApiRow
 from vibesensor.web.models.base import FrozenBase
 
 
 class IdentifyRequest(FrozenBase):
-    """Request body for the ``/api/clients/{id}/identify`` endpoint."""
+    """Request body for the ``/api/sensors/{id}/identify`` endpoint."""
 
     duration_ms: int = Field(default=1500, ge=100, le=60_000)
 
@@ -20,10 +20,10 @@ class SetLocationRequest(FrozenBase):
     location_code: str = Field(min_length=0, max_length=64)
 
 
-class ClientsResponse(BaseModel):
-    """Response body listing known sensor clients and their live connection state."""
+class SensorsResponse(BaseModel):
+    """Response body listing known sensors and their live connection state."""
 
-    clients: list[ClientApiRow]
+    sensors: list[SensorApiRow]
 
 
 class LocationOptionResponse(BaseModel):
@@ -33,7 +33,7 @@ class LocationOptionResponse(BaseModel):
     label: str
 
 
-class ClientLocationsResponse(BaseModel):
+class SensorLocationsResponse(BaseModel):
     """Response body with available sensor-location options."""
 
     locations: list[LocationOptionResponse]
@@ -46,8 +46,8 @@ class IdentifyResponse(BaseModel):
     cmd_seq: int | None = None
 
 
-class SetClientLocationResponse(BaseModel):
-    """Response body confirming the new location assignment for a client."""
+class SetSensorLocationResponse(BaseModel):
+    """Response body confirming the new location assignment for a sensor."""
 
     id: str
     mac_address: str
@@ -55,8 +55,8 @@ class SetClientLocationResponse(BaseModel):
     name: str
 
 
-class RemoveClientResponse(BaseModel):
-    """Response body confirming removal of a disconnected client."""
+class RemoveSensorResponse(BaseModel):
+    """Response body confirming removal of a disconnected sensor."""
 
     id: str
     status: str
