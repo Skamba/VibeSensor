@@ -21,6 +21,7 @@
       "src/**/*.tsx",
       "tests/**/*.ts",
       "playwright.smoke.config.ts",
+      "playwright.real.config.ts",
       "vite.config.ts",
       "vitest.config.ts"
     ],
@@ -41,6 +42,7 @@
       "tests/**/*.ts",
       "index.html",
       "playwright.smoke.config.ts",
+      "playwright.real.config.ts",
       "vite.config.ts",
       "vitest.config.ts",
       "tsconfig.json",

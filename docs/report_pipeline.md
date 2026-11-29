@@ -170,4 +170,4 @@ file.pdf]` (`vibesensor.cli.report`) renders the same report from a stored run.
 3. Draw it in the matching page function in `report/pdf.py`.
 4. Cover it in `tests/report/test_report_view_model.py` (text per scenario) and
    `tests/report/test_report_pdf.py` (rendered text per variant). Check long
-   values visually by rendering sample pages to PNG (`pypdfium2`).
+   values visually by opening the rendered PDF.

@@ -24,6 +24,7 @@ from test_support.core import TEST_CAR_ASPECTS
 from test_support.polling import async_wait_until
 from test_support.power import unknown_power
 from test_support.speed import observed_speed
+from test_support.udp_transports import DiscardTransport
 
 from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.tire_spec import TireSpec
@@ -70,11 +71,6 @@ class _IngestSmokeContext:
     recorder: RunRecorder
     proto: DataDatagramProtocol
     ws_broadcaster: LiveBroadcaster
-
-
-class _FakeTransport:
-    def sendto(self, _data: bytes, _addr: tuple[str, int]) -> None:
-        return None
 
 
 @pytest.fixture
@@ -200,7 +196,7 @@ def _build_smoke_context(history_db: HistoryDB) -> _IngestSmokeContext:
         ingest_diagnostics=ingest_diagnostics,
         queue_maxsize=max(24, sensor_count * 6),
     )
-    proto.connection_made(_FakeTransport())
+    proto.connection_made(DiscardTransport())
     _register_sensors(registry, sensors)
     return _IngestSmokeContext(
         sensors=sensors,

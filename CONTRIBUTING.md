@@ -18,7 +18,7 @@ Primary references:
 - API surface and contracts: [apps/server/README.md#http-and-websocket-surface](apps/server/README.md#http-and-websocket-surface), [apps/ui/README.md#websocket-contract-boundary](apps/ui/README.md#websocket-contract-boundary), and [docs/operational-runbooks.md](docs/operational-runbooks.md)
 - Testing layout and commands: [docs/testing.md](docs/testing.md)
 - Operational runbooks: [docs/operational-runbooks.md](docs/operational-runbooks.md)
-- Full command reference: [.github/copilot-instructions.md](.github/copilot-instructions.md) § "Commands"
+- Full command reference: [docs/testing.md](docs/testing.md) ("Quick router" and "Command tiers"); bare `make` prints every target
 
 ## Local setup
 
@@ -89,11 +89,8 @@ files. Do not run competing Python formatters in this repo.
 Use `make test` (or a targeted `pytest` path) during iteration and `make ci`
 before pushing; it runs lint, type checks, backend tests, and UI unit tests.
 
-For the recurring repo-wide commands (lint, type checks, focused pytest, and
-Docker bring-up), use the command
-list in [.github/copilot-instructions.md](.github/copilot-instructions.md)
-§ "Commands". Use [docs/testing.md](docs/testing.md) for the test-layout map
-and CI-parity guidance.
+For the recurring repo-wide commands (lint, type checks, focused pytest), the
+test-layout map and CI-parity guidance, use [docs/testing.md](docs/testing.md).
 
 Additional local-only convenience commands:
 
@@ -109,17 +106,17 @@ Additional local-only convenience commands:
 ## CI jobs and local reproduction
 
 The blocking jobs live in
-[.github/workflows/ci.yml](.github/workflows/ci.yml). Use the command list in
-[.github/copilot-instructions.md](.github/copilot-instructions.md) §
-"Commands" plus [docs/testing.md](docs/testing.md) when you need the matching
-local reproduction flow.
+[.github/workflows/ci.yml](.github/workflows/ci.yml). Use the "CI job
+reference" section of [docs/testing.md](docs/testing.md) when you need the
+matching local reproduction flow.
 
 Each CI job (`backend`, `frontend`, `ui-smoke`, `integration`, `firmware`)
 runs the same make targets you run locally; the mapping is in the "CI job
 reference" section of [docs/testing.md](docs/testing.md). The `integration` job
-covers contract drift, the process-backed e2e suite, and release smoke (packaged
-wheel plus bundled static UI); those cover different delivery contracts and
-neither replaces the other.
+covers contract drift, the process-backed e2e suite, the browser journey against
+the real server, and release smoke (packaged wheel plus bundled static UI);
+each covers a different delivery contract. `make ci-full` runs `make ci` and
+then all four.
 
 When a CI job fails, run the corresponding focused suite locally first instead of rerunning everything.
 
@@ -127,9 +124,8 @@ When a CI job fails, run the corresponding focused suite locally first instead o
 
 - Work on a branch, not directly on `main`.
 - Before asking for merge, run the relevant local validation plus the smallest broader suite that matches your change.
-- After opening or updating a PR, monitor checks until they are green with the
-  PR-watcher command from
-  [.github/copilot-instructions.md](.github/copilot-instructions.md) § "Commands".
+- After opening or updating a PR, monitor checks until they are green with
+  `gh pr checks <PR_NUMBER> --watch`.
 
 - Do not merge until required checks are green.
 
@@ -148,30 +144,26 @@ ownership boundaries only when that distinction matters to maintenance.
 
 ## Configuration
 
-The backend uses a layered config system. Values are merged in this order (later wins):
+The server loads built-in defaults
+(`vibesensor.app.config_defaults.DEFAULT_CONFIG`) and merges one YAML override
+file over them, the file passed with `--config` (or named by
+`VIBESENSOR_CONFIG_PATH`). Environment variables do not override individual
+config keys.
 
-1. **Built-in defaults** (`vibesensor.app.config_defaults.DEFAULT_CONFIG`) — always present, never edited
-2. **`config.yaml`** — local overrides (gitignored; mostly empty by default)
-3. **Environment variables** — override individual keys at runtime
-
-Preset files ship with the repo for common environments:
+Preset files ship with the repo; pass the one you want instead of copying it:
 
 | File | Purpose |
 |---|---|
-| `config.dev.yaml` | Native-dev overrides (port 8000, no GPS, relative paths) |
-| `config.docker.yaml` | Docker-compose overrides |
-| `config.pi.yaml` | Raspberry Pi deployment overlay copied to `/etc/vibesensor/config.yaml` by install/image flows |
-
-**Quick start for local dev:**
+| `apps/server/config.dev.yaml` | Native dev: port 8000, GPS off |
+| `apps/server/config.docker.yaml` | Docker Compose: port 8000, GPS off |
+| `apps/server/config.pi.yaml` | Raspberry Pi deployment overlay copied to `/etc/vibesensor/config.yaml` by install/image flows |
 
 ```bash
-cp apps/server/config.dev.yaml apps/server/config.yaml
+vibesensor-server --config apps/server/config.dev.yaml
 ```
 
-Then edit `config.yaml` as needed. The file is gitignored, so your local changes won't affect others.
-
 Use [docs/configuration_reference.md](docs/configuration_reference.md) for the
-full key-by-key runtime config reference.
+load order and the full key-by-key reference.
 
 ## API contract sync
 
@@ -189,7 +181,7 @@ unless a hot-path custom validator is explicitly justified.
 
 ## Common failure cases
 
-- Privacy hook failure: remove the secret material or replace it with a documented placeholder, then rerun the commit or push.
+- Secret-scan (gitleaks) hook failure: remove the secret material or replace it with a documented placeholder, then rerun the commit or push.
 - Port confusion: production-style access is usually `http://127.0.0.1`, while native dev often uses `http://127.0.0.1:8000`.
 - UI contract drift: follow [apps/ui/README.md#contract-sync](apps/ui/README.md#contract-sync) for the authoritative HTTP/WS/constants sync flow and rerun `make sync-contracts`.
 - Slow or failing end-to-end runs: check Docker status and the operational runbook before debugging application logic.
@@ -214,7 +206,7 @@ unless a hot-path custom validator is explicitly justified.
   installed into before running repo commands. If you use a local `.venv`, run
   `source .venv/bin/activate` first; otherwise, make sure the installing
   interpreter's script directory is on your `PATH` and rerun `make setup` or
-  `.venv/bin/python -m pip install -e "./apps/server[dev]"`.
+  `.venv/bin/python -m pip install -c apps/server/constraints.txt -e "./apps/server[dev]"`.
 - Backend bootstrap looks half-installed or editable installs behave strangely:
   avoid mixing global and virtualenv installs. Recreate the environment you
   intend to use, then rerun either `make setup` or the native bootstrap flow in

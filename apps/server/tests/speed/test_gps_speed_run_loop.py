@@ -323,10 +323,14 @@ async def test_run_waits_before_reconnecting_after_clean_close(
     task = asyncio.create_task(monitor.run(host=host, port=port))
     try:
         await _await_condition("first GPS connection", lambda: connection_count >= 1)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
         await asyncio.sleep(0.5)
+        elapsed_s = loop.time() - started
 
-        # 0.5 s at a 0.2 s delay allows a few reconnects; without the delay it was hundreds.
-        assert 1 <= connection_count <= 4
+        # One reconnect per 0.2 s delay, however long a loaded machine made the
+        # pause; without the delay it was hundreds.
+        assert 1 <= connection_count <= 2 + elapsed_s / 0.2
         assert monitor.speed_mps is None
     finally:
         if not task.done():

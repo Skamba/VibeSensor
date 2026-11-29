@@ -11,24 +11,6 @@ target state) and the code.
 - Evidence names files and functions, not line numbers.
 - Delete this file (and its links) when the last gap is gone.
 
-WP0 (diagnosis queued fixes: J16, J30, J31, J32, J33, J34) shipped in #4109.
-J09 (variant tire options) shipped in #4110. WP1a (references may be missing:
-J02, J03, J06, J18, J25, the backend half of J01 and the measured-RPM bands of
-J24) shipped in #4115. WP1b (provenance-aware source checks: J27, the
-analysis half of J15, the report half of J24, and the provenance data for J35)
-shipped in #4117. WP3 (speed source, readiness and dashboard UI: J14, J15,
-J17, J19, J20, J21, J24 and most of J13) shipped in #4125. WP4 (report and
-History wording: J28, J29, J35) shipped in #4127. WP2 (settings and car wizard
-UI: J01, J04, J05, J07, J08) shipped in #4128. The rest of J13 (a paired
-OBD-II adapter is the speed source until the user picks one) shipped with the
-Pi-verification server fixes. WP7 (EV and PHEV handling: J12) shipped in
-#4138. Its remaining EV wording (the car row's reduction ratio, the estimate
-note, the one-sensor hints and the speed-variation check) shipped with the
-second round of Pi-verification UI fixes. WP6 (the printable hotspot QR card:
-J23) shipped in #4139. The picker half of J10 (one picker model per
-generation, the model year resolved in the variant step) shipped in #4153.
-J36 (the guided drive's firm-stops step) shipped in #4211.
-
 Owner decisions that bound the fixes (settled):
 
 - Estimated engine RPM keeps assuming top gear for the whole drive. No

@@ -1,8 +1,10 @@
 # History DB Schema (v15)
 
 The VibeSensor server stores run history, samples, analysis results and
-application settings in a single SQLite file located at
-`~/.vibesensor/history.db` (or the path specified by `--data-dir`).
+application settings in a single SQLite file. Its location is the history DB
+path setting in [configuration_reference.md](configuration_reference.md): by
+default `data/history.db` next to the config file, and
+`/var/lib/vibesensor/history.db` on the Pi.
 
 ## Design goals
 
@@ -189,21 +191,6 @@ raises a clear error; reset or reinstall to create a fresh current-schema DB.
 | `mmap_size` | 256 MiB (reader connection) | Reads pages straight from the mapped file instead of copying them into SQLite's cache; the post-analysis sample loads fetch 10-20% faster on the Pi. Mapped pages show up as file-backed RSS but are ordinary reclaimable page cache |
 | Batch insert size | 256 | Balances transaction overhead vs. memory usage |
 | Read batch size | 1000 (default) | Keyset pagination for streaming reads |
-
-## Historical storage comparison (approximate)
-
-This comparison records why the schema moved from older opaque sample JSON blobs
-to typed `samples_v2` columns. It is historical design context, not current
-guidance for choosing a storage version; current databases use schema v15.
-
-For a 30-minute run at 4 Hz × 4 sensors (~28,800 samples):
-
-| Metric | v4 (JSON blobs) | v5 (structured) |
-|--------|-----------------|-----------------|
-| Storage | ~42 MB | ~15 MB |
-| Write speed | Slower (JSON serialize per row) | Faster (typed bind params) |
-| Read speed | Slower (JSON parse per row) | Faster (direct column access) |
-| Queryable | No (opaque blobs) | Yes (indexed typed columns) |
 
 ## Run export
 

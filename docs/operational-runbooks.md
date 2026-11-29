@@ -587,21 +587,20 @@ panel can start an update.
 
 ## Local release readiness
 
-Run these before treating a branch as release-ready:
+Run these before treating a branch as release-ready. `make ci-full` is
+`make ci` plus the gates CI's `integration` job adds; [testing.md](testing.md)
+says what each covers.
 
 ```bash
-make lint
-make typecheck-backend
-make ui-typecheck
+make ci-full
 make coverage
-make ci
 docker compose build --pull
 docker compose up -d
 docker compose ps
 vibesensor-sim --count 5 --duration 10 --no-interactive
 ```
 
-If the stack does not serve on port `80`, use `http://127.0.0.1:8000` as the dev fallback.
+The Docker stack serves on port `8000` (`apps/server/config.docker.yaml`).
 On Linux/Docker/Pi, this stack should be running on Granian with the canonical
 `uvloop` event loop by default; unsupported non-Linux local development is the
 only place the default asyncio loop remains expected.

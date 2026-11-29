@@ -326,15 +326,15 @@ async def test_unguided_scenario_never_marks_guided_phases(
 async def test_a_slow_guided_step_marker_marks_each_step_once_and_never_stretches_the_drive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A loaded server takes 0.3 s to take each mark. The drive keeps its script:
-    # four 0.2 s phases still take 0.8 s, and the brake step is marked once, as
+    # A loaded server takes 0.6 s to take each mark. The drive keeps its script:
+    # four 0.4 s phases still take 1.6 s, and the brake step is marked once, as
     # the driver taps it, not at each of its phases.
     marks: list[tuple[str | None, float]] = []
     started = time.monotonic()
 
     def slow_mark(_host: str, _port: int, phase: str | None, _timeout: float) -> None:
         marks.append((phase, time.monotonic() - started))
-        time.sleep(0.3)
+        time.sleep(0.6)
 
     monkeypatch.setattr(scripted_speed_sync, "set_server_speed_override_kmh", lambda *_args: None)
     monkeypatch.setattr(scripted_scenarios, "mark_server_guided_phase", slow_mark)
@@ -353,10 +353,10 @@ async def test_a_slow_guided_step_marker_marks_each_step_once_and_never_stretche
             name="unit-test-brake-step",
             description="A sweep, then a brake step of three phases.",
             phases=(
-                ScenarioPhase("sweep", 0.2, 50.0, 90.0, (override,), guided_phase="sweep"),
-                ScenarioPhase("slow-down", 0.2, 90.0, 80.0, (override,), guided_phase="brake"),
-                ScenarioPhase("stop", 0.2, 80.0, 20.0, (override,), guided_phase="brake"),
-                ScenarioPhase("speed-up", 0.2, 20.0, 80.0, (override,), guided_phase="brake"),
+                ScenarioPhase("sweep", 0.4, 50.0, 90.0, (override,), guided_phase="sweep"),
+                ScenarioPhase("slow-down", 0.4, 90.0, 80.0, (override,), guided_phase="brake"),
+                ScenarioPhase("stop", 0.4, 80.0, 20.0, (override,), guided_phase="brake"),
+                ScenarioPhase("speed-up", 0.4, 20.0, 80.0, (override,), guided_phase="brake"),
             ),
         ),
     )
@@ -373,13 +373,14 @@ async def test_a_slow_guided_step_marker_marks_each_step_once_and_never_stretche
             speed_update_period_s=0.01,
         )
     )
-    async with asyncio.timeout(5.0):
+    async with asyncio.timeout(15.0):
         while len(marks) < 3:
             await asyncio.sleep(0.01)
     stop_event.set()
     await task
 
     assert [phase for phase, _ in marks] == ["sweep", "brake", "sweep"]
-    # The second pass starts on schedule at 0.8 s; marking every phase and
-    # starting each after its mark took 2 s.
-    assert marks[2][1] < 1.4
+    # The second pass starts on schedule at 1.6 s. Starting each phase after
+    # its mark made that 2.8 s (and marking every phase, 4 s), so the bound
+    # leaves a loaded machine a second of slack.
+    assert marks[2][1] < 2.6

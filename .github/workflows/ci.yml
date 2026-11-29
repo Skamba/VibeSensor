@@ -16,11 +16,16 @@ jobs:
     name: Changed paths
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # A push to main runs every job whatever it changed. paths-filter compares a
+    # push with the commit before it, so a filtered green run would say nothing
+    # about code an earlier (possibly red) push brought in. main-release.yml
+    # builds only from a commit whose push run was green, so that run must be
+    # the whole suite.
     outputs:
-      backend: ${{ steps.filter.outputs.backend }}
-      frontend: ${{ steps.filter.outputs.frontend }}
-      firmware: ${{ steps.filter.outputs.firmware }}
-      diagnosis: ${{ steps.filter.outputs.diagnosis }}
+      backend: ${{ github.event_name == 'push' || steps.filter.outputs.backend }}
+      frontend: ${{ github.event_name == 'push' || steps.filter.outputs.frontend }}
+      firmware: ${{ github.event_name == 'push' || steps.filter.outputs.firmware }}
+      diagnosis: ${{ github.event_name == 'push' || steps.filter.outputs.diagnosis }}
 
     steps:
       - uses: actions/checkout@v7
@@ -49,18 +54,31 @@ jobs:
               - 'Makefile'
               - '.nvmrc'
               - '.github/workflows/ci.yml'
+            # Every package the accuracy benchmark runs through
+            # (tests/test_support/sim_pipeline.py builds the real runtime), the
+            # dependency versions, and the benchmark's own support code.
             diagnosis:
               - 'apps/server/vibesensor/analysis/**'
+              - 'apps/server/vibesensor/app/**'
+              - 'apps/server/vibesensor/clock/**'
+              - 'apps/server/vibesensor/common/**'
               - 'apps/server/vibesensor/data/**'
               - 'apps/server/vibesensor/domain/**'
               - 'apps/server/vibesensor/dsp/**'
+              - 'apps/server/vibesensor/history/**'
               - 'apps/server/vibesensor/ingest/**'
+              - 'apps/server/vibesensor/live/**'
               - 'apps/server/vibesensor/recording/**'
               - 'apps/server/vibesensor/report/**'
+              - 'apps/server/vibesensor/settings/**'
               - 'apps/server/vibesensor/simulator/**'
+              - 'apps/server/vibesensor/speed/**'
               - 'apps/server/vibesensor/summary/**'
+              - 'apps/server/pyproject.toml'
+              - 'apps/server/constraints.txt'
               - 'apps/server/tests/integration/test_diagnosis_accuracy_benchmark.py'
-              - 'apps/server/tests/test_support/sim_pipeline.py'
+              - 'apps/server/tests/test_support/**'
+              - '.github/actions/**'
               - '.github/workflows/ci.yml'
             firmware:
               - 'firmware/**'
@@ -126,8 +144,54 @@ jobs:
 
       - name: Tests
         env:
-          PYTEST_ADDOPTS: --shard=${{ matrix.shard }}/2
-        run: make test
+          # Each shard records coverage; the coverage job combines them and
+          # checks the floor, which half the suite cannot meet on its own.
+          PYTEST_ADDOPTS: >-
+            --shard=${{ matrix.shard }}/2
+            --cov --cov-config=apps/server/pyproject.toml --cov-report=
+            --cov-fail-under=0
+          COVERAGE_FILE: ${{ github.workspace }}/coverage-data/shard-${{ matrix.shard }}
+        run: |
+          mkdir -p coverage-data
+          make test
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: coverage-data/
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage:
+    # Combined line+branch coverage of `make test`; fails below `fail_under`
+    # in apps/server/pyproject.toml.
+    name: Backend coverage
+    needs: backend-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-backend
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-shard-*
+          path: coverage-data
+          merge-multiple: true
+
+      - name: Combine and check the floor
+        working-directory: apps/server
+        env:
+          COVERAGE_FILE: ${{ github.workspace }}/coverage-data/combined
+        run: |
+          python -m coverage combine ../../coverage-data/shard-*
+          total="$(python -m coverage report --format=total --fail-under=0)"
+          echo "Backend coverage: ${total}%" >> "${GITHUB_STEP_SUMMARY}"
+          # Exits non-zero below fail_under in pyproject.toml.
+          python -m coverage report --skip-covered --sort=-cover
 
   diagnosis-matrix:
     # The accuracy benchmark over five more sensor-id seeds (4/5 must pass per
@@ -226,11 +290,11 @@ jobs:
           retention-days: 5
 
   integration:
-    name: Integration (contracts, e2e, release smoke)
+    name: Integration (contracts, e2e, browser journey, release smoke)
     needs: changes
     if: ${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -248,15 +312,36 @@ jobs:
         run: node ../../tools/ui/ensure_ui_bootstrap.mjs
 
       - name: Contract drift
-        run: |
-          make sync-contracts
-          git diff --exit-code
+        run: make contract-drift
 
       - name: Process-backed e2e suite
         run: make test-e2e
 
+      - id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ hashFiles('apps/ui/package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
+        working-directory: apps/ui
+        run: npx playwright install chromium
+
+      - name: Browser journey (built UI against the real server and simulator)
+        run: make test-e2e-browser
+
+      - name: Upload browser journey failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-journey-artifacts
+          path: apps/ui/test-results/playwright-real/
+          if-no-files-found: ignore
+          retention-days: 5
+
       - name: Release smoke (UI build + packaged wheel)
-        run: python tools/tests/run_release_smoke.py
+        run: make release-smoke
 
   firmware:
     name: Firmware

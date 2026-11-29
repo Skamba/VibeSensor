@@ -1,0 +1,31 @@
+name: Weekly Benchmark
+
+# The 30-minute simulated recording through the real pipeline. The test asserts
+# ceilings on post-analysis time and peak memory, so a regression at realistic
+# recording length fails this run instead of first showing on a Pi.
+
+on:
+  schedule:
+    - cron: "17 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-benchmark
+  cancel-in-progress: true
+
+jobs:
+  post-analysis-30min:
+    name: Post-analysis of a 30-minute recording
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-backend
+
+      - name: Benchmark with time and memory ceilings
+        run: make benchmark-post-analysis-30min
