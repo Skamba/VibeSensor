@@ -145,9 +145,9 @@ sync-contracts: ## Regenerate committed UI contract types/constants and docs/pro
 	@$(RESOLVE_PYTHON) \
 	"$$PYTHON" tools/config/sync_contracts.py
 
-coverage: ## Run backend coverage with optional COV_OPTS overrides
+coverage: ## Run backend tests under coverage and fail below the floor in pyproject.toml (COV_OPTS adds report options)
 	@$(RESOLVE_PYTHON) \
-	cd $(SERVER_DIR) && "$$PYTHON" -m pytest -q --cov=vibesensor --cov-report=term-missing:skip-covered $(COV_OPTS) tests
+	cd $(SERVER_DIR) && "$$PYTHON" -m pytest -q -m "not diagnostic_matrix" --cov --cov-report=term-missing:skip-covered $(COV_OPTS) tests
 
 smoke: ## Run simulator and websocket smoke checks against a local server
 	@$(RESOLVE_PYTHON) \

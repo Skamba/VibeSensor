@@ -144,8 +144,54 @@ jobs:
 
       - name: Tests
         env:
-          PYTEST_ADDOPTS: --shard=${{ matrix.shard }}/2
-        run: make test
+          # Each shard records coverage; the coverage job combines them and
+          # checks the floor, which half the suite cannot meet on its own.
+          PYTEST_ADDOPTS: >-
+            --shard=${{ matrix.shard }}/2
+            --cov --cov-config=apps/server/pyproject.toml --cov-report=
+            --cov-fail-under=0
+          COVERAGE_FILE: ${{ github.workspace }}/coverage-data/shard-${{ matrix.shard }}
+        run: |
+          mkdir -p coverage-data
+          make test
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: coverage-data/
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage:
+    # Combined line+branch coverage of `make test`; fails below `fail_under`
+    # in apps/server/pyproject.toml.
+    name: Backend coverage
+    needs: backend-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-backend
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-shard-*
+          path: coverage-data
+          merge-multiple: true
+
+      - name: Combine and check the floor
+        working-directory: apps/server
+        env:
+          COVERAGE_FILE: ${{ github.workspace }}/coverage-data/combined
+        run: |
+          python -m coverage combine ../../coverage-data/shard-*
+          total="$(python -m coverage report --format=total --fail-under=0)"
+          echo "Backend coverage: ${total}%" >> "${GITHUB_STEP_SUMMARY}"
+          # Exits non-zero below fail_under in pyproject.toml.
+          python -m coverage report --skip-covered --sort=-cover
 
   diagnosis-matrix:
     # The accuracy benchmark over five more sensor-id seeds (4/5 must pass per

@@ -97,6 +97,16 @@ filterwarnings = [
     "ignore:cannot collect test class 'TestRun':pytest.PytestCollectionWarning",
 ]
 
+[tool.coverage.run]
+source = ["vibesensor"]
+branch = true
+
+[tool.coverage.report]
+# Line and branch coverage of `make coverage` (the `make test` selection).
+# A floor a little under today's figure; raise it when coverage rises.
+fail_under = 92
+precision = 1
+
 [tool.ruff]
 line-length = 100
 # Backend Ruff formatting/lint stays on the packaged-server syntax floor

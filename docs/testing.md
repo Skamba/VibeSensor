@@ -192,7 +192,8 @@ Blocking jobs live in `.github/workflows/ci.yml`; each reuses the local make tar
 |---|---|---|
 | `secret-scan` | always | gitleaks |
 | `backend` | backend paths | `pip check`, `make lint` (Ruff, ShellCheck, deptry, import layers, config preflight), `make typecheck-backend` |
-| `backend-tests` (2 shards) | backend paths | `make test` |
+| `backend-tests` (2 shards) | backend paths | `make test` (each shard records coverage) |
+| `coverage` | after `backend-tests` | `coverage combine` of the two shards' data; fails below the `make coverage` floor |
 | `frontend` | frontend paths | `make ui-typecheck`, `make ui-test` |
 | `ui-smoke` | frontend paths | `cd apps/ui && npm run test:smoke` |
 | `diagnosis-matrix` (8 shards) | any package the benchmark runs through (analysis, app, clock, common, data, domain, dsp, history, ingest, live, recording, report, settings, simulator, speed, summary), the dependency pins, or `tests/test_support/` | `make test-diagnostic-matrix` |
@@ -211,9 +212,15 @@ The release's Pi wheelhouse is downloaded with `apps/server/constraints.txt`, th
 
 ```bash
 make coverage
-COV_OPTS="--cov-report=html --cov-report=term-missing:skip-covered" make coverage
-cd apps/server && python -m pytest -q --cov=vibesensor --cov-report=term-missing:skip-covered tests
+COV_OPTS="--cov-report=html" make coverage
 .venv/bin/python tools/dev/characterize_aliasing.py
 ```
 
-Treat coverage as a risk-finding tool, not the only quality signal. High-risk backend areas (`analysis`, `live` processing, the `history` DB, `updates`) should stay above the repo baseline when practical.
+`make coverage` runs the `make test` selection under coverage.py (line and
+branch, in-process only: code a test runs in a child process, such as the
+boot-check launcher, reads as missed) and fails below
+`fail_under` in `[tool.coverage.report]` of `apps/server/pyproject.toml`. CI
+checks the same floor in the `coverage` job from the two test shards' combined
+data and writes the figure to the job summary. The floor sits a little under
+the measured figure; raise it when coverage rises, and do not lower it to land
+a change. Treat coverage as a risk-finding tool, not the only quality signal.
