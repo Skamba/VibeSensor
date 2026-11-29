@@ -57,12 +57,6 @@ links onward to the scoped instruction files and repo map below.
 | `docs/metrics_to_report_mapping.md` | How metrics map to report sections. |
 | `docs/protocol.md` | UDP and WebSocket protocol details between ESP32 and server. |
 
-## Audits
-
-| File | Description |
-|------|-------------|
-| `docs/audit/README.md` | 2026-11-29 technical-debt audit by five reviewers: ranked findings and fix workstreams; full reviews in `docs/audit/reviews/`, fix records in `docs/audit/fixes/`. |
-
 ## Infrastructure & Operations
 
 | File | Description |

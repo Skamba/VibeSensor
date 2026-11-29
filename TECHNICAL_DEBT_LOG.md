@@ -21,6 +21,131 @@ ui-typecheck` and `make ui-test`.
     `NO_ACTIONABLE_FINDINGS_WERE_GENERATED_FROM_CURRENT_DATA`. Analyses
     saved by older versions may still refer to them by key.
 
+## 2026-11-29
+
+### Five-reviewer audit and six fix workstreams
+
+- Five read-only reviews of `4546abe`, each with its own lens: reliability,
+  architecture, accretion, tests and onboarding. They found 67 findings (10
+  high). They were fixed in six parallel workstreams, grouped by the code each
+  fix touches. The review and fix records lived under `docs/audit/` on the
+  working branch and were removed before merging. This entry is what remains.
+- Breaking changes, approved by the owner:
+  - The config section that holds `history_db_path` and `app_log_path` is now
+    `storage`, not `logging`. A config with only `logging` is refused, and the
+    update smoke test loads the device's own config. A device installed from
+    an older image therefore needs a `storage` section before it can update.
+    `docs/operational-runbooks.md` ("Renamed `logging` config section") gives
+    the steps.
+  - A sensor node is called a sensor everywhere, no longer a client. Modules,
+    identifiers, firmware names and docs follow; the routes are now
+    `/api/sensors/...` and `/api/sensor-locations`, and the HTTP and WebSocket
+    payload fields are renamed too. There are no aliases.
+  - Stored names stay. The SQLite `client_id`/`client_name` columns, the
+    `client_names` table, persisted JSON keys and the UDP byte layout are
+    unchanged, and the new names map to them where data is saved and loaded.
+    The re-runnable `tools/dev/rename_client_to_sensor.py` was removed once
+    the rename was complete.
+  - A bind failure on `server.port` ends the server. The silent port-80 to
+    8000 fallback is gone.
+  - The one-time `whole-run-artifacts/` clean-up on DB open is gone.
+- Runtime and updater:
+  - Every supervised task restarts with backoff. Ingest, processing and
+    persistence end the process after repeated failures, so systemd restarts
+    it.
+  - An in-process liveness watchdog ends a hung server. It is not
+    `WatchdogSec`, because an older release in the other A/B slot never sends
+    the keep-alive.
+  - The Pi image enables the SoC hardware watchdog (`RuntimeWatchdogSec=15s`).
+  - An unopenable or other-version history DB is moved aside once (newest two
+    kept). The server then starts on a fresh DB and reports
+    `history_db_quarantined`, instead of restarting forever and writing a
+    backup each time.
+  - The health verdict lives in `health/`.
+  - The updater records unexpected exceptions as an issue and rolls the
+    transport back on any error.
+  - A cancelled download stops at the next chunk.
+  - The boot-check deadline exceeds the smoke-test timeout and grows with DB
+    size.
+  - Shutdown budgets fit inside `TimeoutStopSec=20`.
+  - Two uncalled console scripts are gone.
+  - `ResourceWarning` is an error in the suite, which exposed and fixed
+    raw-capture files left open by `HistoryDB.close()`.
+- Firmware, image and root side:
+  - The sampling task is covered by the task watchdog.
+  - The image build and image validation fail without baseline sensor firmware
+    (`ALLOW_MISSING_BASELINE_FIRMWARE=1` for offline builds).
+  - Hotspot provisioning no longer needs a writable `/var/log` and no longer
+    rewrites its profile on every boot.
+  - The root-helper directory is swapped with one
+    `renameat2(RENAME_EXCHANGE)`.
+  - `protocol_wire.py` declares each packet's fields once; `docs/protocol.md`
+    and the firmware's port constants are generated from it.
+  - A native test runs the real ADXL345 driver against a fake `TwoWire`.
+  - Test-only firmware helpers and dead macros are gone.
+- Analysis data model (`PERSISTED_ANALYSIS_SCHEMA_VERSION` 9 -> 10; stored
+  runs are re-analysed by the existing re-queue):
+  - Dropped from the stored summary, since nothing read them: `data_quality`,
+    `plots.peaks_table`, `record_length` and
+    `sensor_locations_connected_throughout`.
+  - Also gone: `DiagnosticCase`/`Symptom`/`case_id`, about 20 write-only
+    fields, unchecked version stamps and triple-named analysis-settings
+    constants.
+  - The capability rule is one function in `domain/capture_readiness.py`; its
+    table is generated into the UI constants.
+  - Two suitability explanations are stored as i18n references.
+  - `analysis_metadata` is typed.
+  - `analysis/diagnosis.py` is the `analysis/diagnosis/` package. Saved
+    analyses of 26 benchmark drives matched before and after, apart from ids
+    and dates.
+- Sensors, history and web seams:
+  - Sensor name and location have one owner (`SensorSettingsService`); typed
+    errors pick 400 or 409. The `client_names` read and write path is gone,
+    but the table stays.
+  - The settings snapshot is read and written by `settings/settings_store.py`.
+  - Readiness reason codes are typed end to end.
+  - The History insights response is built in `report/history_insights.py`.
+  - The UI API modules are split by route group.
+  - A committed `test.only` fails lint, and Playwright refuses one in CI.
+- Docs, CI and tooling:
+  - Corrected: severity bands, config load order, the server README, DB
+    location, the import-contract description, the hooks text and the doc
+    index. A glossary was added.
+  - `apps/server/data/` is ignored. `make doctor` reports the real Python
+    mismatch.
+  - A push to `main` runs every CI job. The release builds only a SHA with a
+    green CI push run.
+  - Coverage is gated at 92%.
+  - `apps/server/constraints.txt` pins the dependencies that CI and the Pi
+    wheelhouse share.
+  - The ELM327 session is tested over a socket pair.
+  - One browser journey drives the built UI against the real server (`make
+    test-e2e-browser`, part of the new `make ci-full`).
+  - The 30-minute benchmark runs weekly with time and memory ceilings.
+  - Four wall-clock test waits wait for the event instead.
+  - Removed: the superseded report design, `pypdfium2`, an orphan benchmark,
+    the `long_sim` marker and `test-full-suite`.
+- Left open:
+  - ARC-1 in part: `recording` and `clock` still reach `HistoryDB`, so moving
+    the store below them remains.
+  - The UI half of ARC-9: `history_model.ts` still decides harmonics and
+    secondary candidates.
+  - Moving the verdict rules onto `Finding`/`TestRun`.
+  - An ARM CI job for the wheelhouse.
+  - mypy over tests.
+  - Consolidating the remaining registry and processor fakes.
+  - De-duplicating the validation recipes across the guidance files.
+- Verified on the final merged tree:
+  - `make lint`, `make typecheck-backend`, `make sync-contracts` (no diff),
+    the UI type check and 282 UI tests pass; `make coverage` passed 4151
+    backend tests at 92.95% coverage (floor 92%); `make test-e2e` passed 27.
+  - Before merging, each workstream also ran `make test-e2e`. Per workstream:
+    firmware `pio run` and `pio test -e native` passed (82 cases), and the UI
+    smoke suite passed apart from the keep-awake video journey, which fails
+    the same way on the starting commit.
+  - Not run: a Pi image build, image validation, a real OTA update and the
+    diagnostic matrix.
+
 ## 2026-11-28
 
 ### Heatmap placed by the server's location codes; one unused UI key
