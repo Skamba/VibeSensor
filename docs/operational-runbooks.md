@@ -205,9 +205,16 @@ python -c "import granian, uvloop"
 ```
 
 4. For hotspot bring-up or DHCP failures, inspect the files under `/var/log/wifi/`:
-   - `hotspot.log` — full timestamped hotspot script output
-   - `summary.txt` — last status/rc plus effective interface, SSID, and IP
-   - `*_nm_dev.txt`, `*_nm_conn_active.txt`, `*_rfkill.txt` — captured NetworkManager/radio diagnostics
+   - `hotspot.log` — full timestamped hotspot script output (the same lines are in
+     `journalctl -u vibesensor-hotspot.service`, which is all there is when
+     `/var/log` is full or read-only)
+   - `summary.txt` — last status/rc plus effective interface, SSID, and IP, and
+     `ap_profile=kept` or `recreated`
+   - `*_nm_dev.txt`, `*_nm_conn_active.txt`, `*_rfkill.txt` — captured NetworkManager/radio
+     diagnostics. They are written when the script (re)creates the AP profile
+     (`pre_*`, `post_*`) or fails (`error_*`, `ap_failed_*`, `nm_not_ready_*`,
+     `no_wifi_interface_*`); a boot that finds the stored profile matching the
+     config keeps it and writes none
 5. If the hotspot service failed after boot, restart only the AP path first:
 
 ```bash

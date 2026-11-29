@@ -19,41 +19,32 @@ run_as_root() {
 }
 
 LOG_DIR=/var/log/wifi
-install -d -m 0755 "${LOG_DIR}"
 LOG_FILE="${LOG_DIR}/hotspot.log"
+LOG_TO_FILE=1
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-touch "${LOG_FILE}"
-
-if [ -f "${LOG_FILE}" ]; then
+prepare_log_file() {
+  local size_bytes=0
+  install -d -m 0755 "${LOG_DIR}" || return 1
+  touch "${LOG_FILE}" || return 1
   size_bytes=$(stat -c '%s' "${LOG_FILE}" 2>/dev/null || echo 0)
   if [ "${size_bytes}" -gt 5242880 ]; then
-    mv -f "${LOG_FILE}" "${LOG_FILE}.1"
-    : >"${LOG_FILE}"
+    mv -f "${LOG_FILE}" "${LOG_FILE}.1" || return 1
+    : >"${LOG_FILE}" || return 1
   fi
-fi
+}
 
-exec > >(awk '{ print strftime("%Y-%m-%dT%H:%M:%S%z"), $0 }' >>"${LOG_FILE}") 2>&1
-
-CONFIG_PATH="${VIBESENSOR_CONFIG_PATH:-/etc/vibesensor/config.yaml}"
-
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --config)
-      if [[ $# -lt 2 ]]; then
-        echo "Missing value for --config"
-        exit 1
-      fi
-      CONFIG_PATH="$2"
-      shift 2
-      ;;
-    *)
-      echo "Unknown argument: $1"
-      echo "Usage: $0 [--config /path/to/config.yaml]"
-      exit 1
-      ;;
-  esac
-done
+# Copies the script's output to stdout (the journal, under systemd) and, with a
+# timestamp, to LOG_FILE. A failed file write never stops the script.
+log_lines() {
+  local line=""
+  while IFS= read -r line || [ -n "${line}" ]; do
+    printf '%s\n' "${line}"
+    if [ "${LOG_TO_FILE}" = "1" ]; then
+      printf '%(%Y-%m-%dT%H:%M:%S%z)T %s\n' -1 "${line}" >>"${LOG_FILE}" 2>/dev/null || true
+    fi
+  done
+}
 
 dump_cmd() {
   local name="$1"
@@ -106,7 +97,9 @@ write_summary() {
 
   final_status="$(run_as_root nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status 2>/dev/null || true)"
 
-  cat >"${summary_file}" <<EOF
+  # Best-effort like the log file: a full or read-only /var/log must not turn
+  # a working hotspot into a failed unit.
+  cat >"${summary_file}" 2>/dev/null <<EOF || echo "WARNING: could not write ${summary_file}"
 status=${status}
 rc=${rc}
 timestamp=$(date -Is)
@@ -118,6 +111,7 @@ channel=${CHANNEL:-}
 con_name=${CON_NAME:-}
 ip=${IP:-}
 ap_connection_exists=${ap_exists}
+ap_profile=${AP_PROFILE_ACTION:-}
 
 final_nmcli_device_status:
 ${final_status}
@@ -127,6 +121,36 @@ EOF
 # shellcheck disable=SC2154  # Bash expands BASH_LINENO/BASH_COMMAND inside the ERR trap at runtime.
 trap 'rc=$?; failed_line=${BASH_LINENO[0]:-0}; failed_cmd=${BASH_COMMAND:-unknown}; echo "ERROR rc=${rc} line=${failed_line} cmd=${failed_cmd}" >&2; dump_all error; write_summary FAILED "${rc}"; exit "${rc}"' ERR
 trap 'rc=$?; echo "EXIT rc=${rc}"' EXIT
+
+# The log file is best-effort: with a full or read-only /var/log the hotspot
+# must still come up, and the journal still says why when it does not.
+if ! prepare_log_file 2>/dev/null; then
+  LOG_TO_FILE=0
+fi
+exec > >(set +eE; trap - ERR; log_lines) 2>&1
+if [ "${LOG_TO_FILE}" != "1" ]; then
+  echo "WARNING: ${LOG_DIR} is not writable; logging to the journal only"
+fi
+
+CONFIG_PATH="${VIBESENSOR_CONFIG_PATH:-/etc/vibesensor/config.yaml}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --config)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --config"
+        exit 1
+      fi
+      CONFIG_PATH="$2"
+      shift 2
+      ;;
+    *)
+      echo "Unknown argument: $1"
+      echo "Usage: $0 [--config /path/to/config.yaml]"
+      exit 1
+      ;;
+  esac
+done
 
 # vibesensor_hotspot.py shell-quotes every value it prints.
 HOTSPOT_CONFIG_EXPORTS="$(/usr/bin/python3 -I "${SCRIPT_DIR}/vibesensor_hotspot.py" config "${CONFIG_PATH}")"
@@ -146,8 +170,11 @@ detect_wifi_ifname() {
 # Boot invariant:
 # 1) bring up AP offline first (must succeed with no internet),
 # 2) optional uplink update remains non-fatal and must never block AP startup.
-
-dump_all pre
+#
+# A boot that finds the hotspot already provisioned changes nothing on disk:
+# the NetworkManager drop-ins and the AP profile are rewritten only when they
+# differ, and the diagnostic dumps are taken only when the profile is
+# (re)created or something fails.
 
 if ! command -v nmcli >/dev/null 2>&1; then
   echo "nmcli not found. Install NetworkManager first."
@@ -168,6 +195,7 @@ if ! interface_exists "${IFNAME}"; then
     IFNAME="${DETECTED_IFNAME}"
   else
     echo "Configured IFNAME '${IFNAME}' not found and no wifi interface detected"
+    dump_all no_wifi_interface
     write_summary FAILED 20
     exit 20
   fi
@@ -193,8 +221,21 @@ for attempt in $(seq 1 20); do
   sleep 1
 done
 
-run_as_root install -d /etc/NetworkManager/conf.d
-run_as_root tee /etc/NetworkManager/conf.d/99-vibesensor-dnsmasq.conf >/dev/null <<'EOF'
+# Writes stdin to a NetworkManager drop-in, only when its content differs.
+NM_CONFIG_CHANGED=0
+write_nm_config() {
+  local path="$1"
+  local content=""
+  content="$(cat)"
+  if [ -f "${path}" ] && [ "$(cat "${path}")" = "${content}" ]; then
+    return 0
+  fi
+  run_as_root install -d "$(dirname "${path}")"
+  printf '%s\n' "${content}" | run_as_root tee "${path}" >/dev/null
+  NM_CONFIG_CHANGED=1
+}
+
+write_nm_config /etc/NetworkManager/conf.d/99-vibesensor-dnsmasq.conf <<'EOF'
 [main]
 dns=dnsmasq
 EOF
@@ -203,35 +244,64 @@ EOF
 # interface) resolves the OS connectivity-probe hosts to the Pi, and the app
 # redirects those probes to the UI, so phones open it automatically. The Pi's
 # own resolver is untouched, so uplink updates still reach the real hosts.
-run_as_root install -d /etc/NetworkManager/dnsmasq-shared.d
-run_as_root tee /etc/NetworkManager/dnsmasq-shared.d/vibesensor-captive-portal.conf >/dev/null <<EOF
+write_nm_config /etc/NetworkManager/dnsmasq-shared.d/vibesensor-captive-portal.conf <<EOF
 address=${CAPTIVE_DNS_ADDRESS}
 EOF
 
 run_as_root systemctl disable --now dnsmasq.service >/dev/null 2>&1 || true
-if ! run_as_root nmcli general reload >/dev/null 2>&1; then
-  if ! run_as_root systemctl reload NetworkManager >/dev/null 2>&1; then
-    run_as_root systemctl restart NetworkManager
+if [ "${NM_CONFIG_CHANGED}" = "1" ]; then
+  if ! run_as_root nmcli general reload >/dev/null 2>&1; then
+    if ! run_as_root systemctl reload NetworkManager >/dev/null 2>&1; then
+      run_as_root systemctl restart NetworkManager
+    fi
   fi
 fi
 
-# Always recreate the profile: it must not keep stale security fields
+# Every setting recreate_ap_profile applies, plus the stored PSK, in the order
+# ap_profile_is_current lists their expected values.
+AP_PROFILE_FIELDS="connection.interface-name,connection.autoconnect,802-11-wireless.ssid"
+AP_PROFILE_FIELDS+=",802-11-wireless.mode,802-11-wireless.band,802-11-wireless.channel"
+AP_PROFILE_FIELDS+=",ipv4.method,ipv4.addresses,ipv6.method"
+AP_PROFILE_FIELDS+=",802-11-wireless-security.key-mgmt,802-11-wireless-security.psk"
+
+# Whether the stored profile already is what recreate_ap_profile would create.
+# The PSK is compared too: NetworkManager uses a stored PSK over the one
+# "connection up" supplies, so a profile with an old PSK must be recreated. The
+# stored PSK stays in shell variables; it never reaches a command line or the
+# log. Any difference, or a nmcli that cannot answer, means "recreate".
+ap_profile_is_current() {
+  local stored=""
+  local expected=""
+  local key_mgmt=""
+  if [ -n "${PSK}" ]; then
+    key_mgmt="wpa-psk"
+  fi
+  stored="$(run_as_root nmcli -s --escape no -g "${AP_PROFILE_FIELDS}" \
+    connection show "${CON_NAME}" 2>/dev/null)" || return 1
+  expected="$(printf '%s\n' "${IFNAME}" yes "${SSID}" ap bg "${CHANNEL}" shared "${IP}" ignore \
+    "${key_mgmt}" "${PSK}")"
+  [ "${stored}" = "${expected}" ]
+}
+
+# Recreate rather than modify: the profile must not keep stale security fields
 # (WEP/WPA remnants) or an old PSK, which NetworkManager stores only when
 # "connection up" below supplies it.
-run_as_root nmcli connection delete "${CON_NAME}" >/dev/null 2>&1 || true
-run_as_root nmcli connection add type wifi ifname "${IFNAME}" con-name "${CON_NAME}" autoconnect yes ssid "${SSID}"
+recreate_ap_profile() {
+  run_as_root nmcli connection delete "${CON_NAME}" >/dev/null 2>&1 || true
+  run_as_root nmcli connection add type wifi ifname "${IFNAME}" con-name "${CON_NAME}" autoconnect yes ssid "${SSID}"
 
-run_as_root nmcli connection modify "${CON_NAME}" \
-  802-11-wireless.mode ap \
-  802-11-wireless.band bg \
-  802-11-wireless.channel "${CHANNEL}" \
-  ipv4.method shared \
-  ipv4.addresses "${IP}" \
-  ipv6.method ignore
+  run_as_root nmcli connection modify "${CON_NAME}" \
+    802-11-wireless.mode ap \
+    802-11-wireless.band bg \
+    802-11-wireless.channel "${CHANNEL}" \
+    ipv4.method shared \
+    ipv4.addresses "${IP}" \
+    ipv6.method ignore
 
-if [ -n "${PSK}" ]; then
-  run_as_root nmcli connection modify "${CON_NAME}" 802-11-wireless-security.key-mgmt wpa-psk
-fi
+  if [ -n "${PSK}" ]; then
+    run_as_root nmcli connection modify "${CON_NAME}" 802-11-wireless-security.key-mgmt wpa-psk
+  fi
+}
 
 bring_up_hotspot() {
   if [ -z "${PSK}" ]; then
@@ -244,13 +314,30 @@ bring_up_hotspot() {
     passwd-file <(/usr/bin/python3 -I "${SCRIPT_DIR}/vibesensor_hotspot.py" passwd-file "${CONFIG_PATH}")
 }
 
-if ! bring_up_hotspot; then
-  echo "AP connection bring-up failed for ${CON_NAME}"
-  dump_all ap_failed
-  write_summary FAILED 22
-  exit 22
+AP_PROFILE_ACTION=""
+if ap_profile_is_current; then
+  echo "AP profile ${CON_NAME} already matches the configuration; keeping it"
+  if bring_up_hotspot; then
+    AP_PROFILE_ACTION="kept"
+  else
+    echo "Stored AP profile ${CON_NAME} did not come up; recreating it"
+  fi
+fi
+
+if [ -z "${AP_PROFILE_ACTION}" ]; then
+  dump_all pre
+  recreate_ap_profile
+  if ! bring_up_hotspot; then
+    echo "AP connection bring-up failed for ${CON_NAME}"
+    dump_all ap_failed
+    write_summary FAILED 22
+    exit 22
+  fi
+  AP_PROFILE_ACTION="recreated"
 fi
 
 run_as_root nmcli -f GENERAL.STATE,IP4.ADDRESS connection show "${CON_NAME}"
-dump_all post
+if [ "${AP_PROFILE_ACTION}" = "recreated" ]; then
+  dump_all post
+fi
 write_summary OK 0
