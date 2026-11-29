@@ -250,11 +250,6 @@ class TestDiagnosticSampleMaskGpsDropout:
         assert mask == [False, True, False]
 
 
-# ---------------------------------------------------------------------------
-# phase_summary (integration: DrivingPhaseSegment population)
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("seed", range(20))
 def test_span_lookup_agrees_with_checking_every_span(seed: int) -> None:
     # Sorted, overlapping, nested, touching, empty, reversed and NaN-bounded spans.

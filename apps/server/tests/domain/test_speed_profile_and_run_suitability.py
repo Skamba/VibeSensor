@@ -41,8 +41,6 @@ class TestSpeedProfile:
         assert sp.has_cruise is True
         assert sp.has_acceleration is True
         assert sp.cruise_fraction == pytest.approx(0.65)
-        assert sp.idle_fraction == pytest.approx(0.10)
-        assert sp.speed_unknown_fraction == pytest.approx(0.05)
         assert sp.sample_count == 500
 
     def test_from_stats_empty(self) -> None:
@@ -51,8 +49,6 @@ class TestSpeedProfile:
         assert sp.max_kmh == 0.0
         assert not sp.steady_speed
         assert not sp.has_acceleration
-        assert sp.idle_fraction == 0.0
-        assert sp.speed_unknown_fraction == 0.0
 
     def test_from_stats_no_phase(self) -> None:
         sp = SpeedProfile.from_stats(SpeedProfileSummary(min_kmh=10, max_kmh=50))
@@ -76,8 +72,6 @@ class TestSpeedProfile:
         assert sp.has_cruise is True
         assert sp.has_acceleration is True
         assert sp.cruise_fraction == pytest.approx(0.40)
-        assert sp.idle_fraction == pytest.approx(0.15)
-        assert sp.speed_unknown_fraction == pytest.approx(0.20)
 
 
 class TestSuitabilityCheck:

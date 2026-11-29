@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -13,7 +13,6 @@ from vibesensor.analysis._run_input import (
 from vibesensor.analysis.post_analysis_loader import LoadedPostAnalysisRun
 from vibesensor.analysis.raw_capture_replay import (
     RawReplaySummary,
-    RawReplayWindowCoverage,
     replay_raw_windows,
 )
 from vibesensor.dsp.strength_bands import bucket_for_strength
@@ -39,7 +38,6 @@ class PostAnalysisRunInput:
     raw_min_sensor_sample_count: int | None
     raw_min_sensor_duration_s: float | None
     raw_replay: RawReplaySummary
-    raw_replay_window_coverages: tuple[RawReplayWindowCoverage, ...] = field(default_factory=tuple)
 
     @property
     def run_id(self) -> str:
@@ -99,7 +97,6 @@ def build_post_analysis_input(loaded: LoadedPostAnalysisRun) -> PostAnalysisRunI
         raw_min_sensor_sample_count=raw_min_sensor_sample_count,
         raw_min_sensor_duration_s=raw_min_sensor_duration_s,
         raw_replay=replay_result.summary,
-        raw_replay_window_coverages=replay_result.window_coverages,
     )
 
 
