@@ -290,11 +290,11 @@ jobs:
           retention-days: 5
 
   integration:
-    name: Integration (contracts, e2e, release smoke)
+    name: Integration (contracts, e2e, browser journey, release smoke)
     needs: changes
     if: ${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -312,15 +312,36 @@ jobs:
         run: node ../../tools/ui/ensure_ui_bootstrap.mjs
 
       - name: Contract drift
-        run: |
-          make sync-contracts
-          git diff --exit-code
+        run: make contract-drift
 
       - name: Process-backed e2e suite
         run: make test-e2e
 
+      - id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ hashFiles('apps/ui/package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
+        working-directory: apps/ui
+        run: npx playwright install chromium
+
+      - name: Browser journey (built UI against the real server and simulator)
+        run: make test-e2e-browser
+
+      - name: Upload browser journey failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-journey-artifacts
+          path: apps/ui/test-results/playwright-real/
+          if-no-files-found: ignore
+          retention-days: 5
+
       - name: Release smoke (UI build + packaged wheel)
-        run: python tools/tests/run_release_smoke.py
+        run: make release-smoke
 
   firmware:
     name: Firmware

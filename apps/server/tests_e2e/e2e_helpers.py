@@ -11,6 +11,7 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -141,7 +142,7 @@ def non_ref_findings(data: dict) -> list[dict]:
     ]
 
 
-def run_simulator(
+def simulator_command(
     *,
     base_url: str,
     sim_host: str,
@@ -154,8 +155,8 @@ def run_simulator(
     scenario: str = "one-wheel-mild",
     fault_wheel: str = "rear-left",
     speed_kmh: float = 0.0,
-) -> None:
-    sim_cmd = [
+) -> list[str]:
+    return [
         sys.executable,
         "-m",
         "vibesensor.simulator.sim_sender",
@@ -183,7 +184,11 @@ def run_simulator(
         "--no-interactive",
         *(["--gps-port", gps_port] if gps_port is not None else []),
     ]
-    subprocess.run(sim_cmd, cwd=str(ROOT), check=True)
+
+
+def run_simulator(**kwargs: Any) -> None:
+    """Run ``vibesensor-sim`` to completion; ``kwargs`` are ``simulator_command``'s."""
+    subprocess.run(simulator_command(**kwargs), cwd=str(ROOT), check=True)
 
 
 def sim_client_ids(count: int) -> list[str]:

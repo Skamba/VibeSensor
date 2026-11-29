@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help doctor setup dev clean pristine format shell-lint lint typecheck-backend typecheck ui-lint ui-typecheck ui-test test test-diagnostic-matrix ci test-e2e test-full-suite benchmark-backend benchmark-post-analysis-30min benchmark-compare-backend sync-contracts update-constraints coverage smoke
+.PHONY: help doctor setup dev clean pristine format shell-lint lint typecheck-backend typecheck ui-lint ui-typecheck ui-test test test-diagnostic-matrix ci ci-full contract-drift release-smoke test-e2e test-e2e-browser benchmark-backend benchmark-post-analysis-30min benchmark-compare-backend sync-contracts update-constraints coverage smoke
 
 SERVER_DIR := apps/server
 UI_DIR := apps/ui
@@ -13,6 +13,8 @@ VENV_DIR := $(CURDIR)/.venv
 VENV_PYTHON := $(VENV_DIR)/bin/python
 # Exact runtime dependency versions shared by setup, CI, Docker and the Pi wheelhouse.
 CONSTRAINTS_FILE := $(SERVER_DIR)/constraints.txt
+# What `make sync-contracts` writes (tools/config/sync_contracts.py).
+GENERATED_CONTRACT_PATHS := $(UI_DIR)/src/generated $(UI_DIR)/src/contracts $(UI_DIR)/src/constants.ts $(UI_DIR)/tests/generated docs/protocol.md
 BACKEND_BENCHMARK_TARGETS ?= tests/analysis/benchmark_post_analysis_30_minute.py tests/updates/benchmark_update_status_codec.py
 CLEAN_PATHS := \
 	$(SERVER_DIR)/build \
@@ -114,15 +116,27 @@ test-diagnostic-matrix: ## Repeat the diagnosis accuracy benchmark over five mor
 ci: ## Run the main local CI gates: lint, type checks, backend tests, and UI unit tests
 ci: lint typecheck test ui-test
 
+ci-full: ## Run make ci plus the integration gates CI adds: contract drift, e2e, the browser journey, release smoke
+ci-full: ci contract-drift test-e2e test-e2e-browser release-smoke
+
+contract-drift: ## Fail when make sync-contracts changes a generated contract file
+	@$(MAKE) --no-print-directory sync-contracts
+	git diff --exit-code -- $(GENERATED_CONTRACT_PATHS)
+
+release-smoke: ## Build the UI and the server wheel, install it in a fresh venv, and smoke-test it
+	@$(RESOLVE_PYTHON) \
+	"$$PYTHON" tools/tests/run_release_smoke.py
+
 E2E_WORKERS ?= 6
 
-test-e2e: ## Run the fast process-backed e2e suite (one isolated server per xdist worker)
+test-e2e: ## Run the process-backed e2e suite (one isolated server per xdist worker)
 	@$(RESOLVE_PYTHON) \
-	"$$PYTHON" -m pytest -q -m "e2e and not long_sim" -n $(E2E_WORKERS) apps/server/tests_e2e
+	"$$PYTHON" -m pytest -q -m "e2e and not browser" -n $(E2E_WORKERS) apps/server/tests_e2e
 
-test-full-suite: ## Run the full process-backed e2e suite, including long_sim cases
+test-e2e-browser: ## Build the UI and drive it in Chromium against a real server and simulator (needs Playwright's Chromium)
 	@$(RESOLVE_PYTHON) \
-	"$$PYTHON" -m pytest -q -m e2e -n $(E2E_WORKERS) apps/server/tests_e2e
+	"$$PYTHON" tools/build_ui_static.py && \
+	"$$PYTHON" -m pytest -q -m browser -n 0 apps/server/tests_e2e
 
 benchmark-backend: ## Run explicit backend benchmark suite (set BENCHMARK_OPTS / BACKEND_BENCHMARK_TARGETS as needed)
 	@$(RESOLVE_PYTHON) \

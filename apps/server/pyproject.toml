@@ -88,8 +88,8 @@ pythonpath = [".", "tests", "../../tools/car_library"]
 testpaths = ["tests"]
 markers = [
     "e2e: end-to-end tests",
-      "diagnostic_matrix: accuracy benchmark repeated over more sensor-id seeds (make test-diagnostic-matrix)",
-    "long_sim: longer simulated-run tests (>20 s of synthetic data)",
+    "browser: e2e journeys that drive the built UI in a real browser (make test-e2e-browser)",
+    "diagnostic_matrix: accuracy benchmark repeated over more sensor-id seeds (make test-diagnostic-matrix)",
     "smoke: minimal critical path checks",
     "benchmark: explicit performance regression benchmarks run outside default CI",
 ]
