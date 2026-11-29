@@ -13,6 +13,7 @@ import numpy as np
 from test_support.power import sensorless_power_monitor
 from vibesensor.app.lifecycle import LifecycleManager, LifecycleRuntime
 from vibesensor.clock.run_times import RunTimeCorrector
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
@@ -26,7 +27,6 @@ from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.speed.obd.service import ObdService
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.manager import UpdateManager
-from vibesensor.web.health_state import RuntimeHealthState
 
 
 @dataclass(slots=True)

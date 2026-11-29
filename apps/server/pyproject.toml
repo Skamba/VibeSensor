@@ -171,6 +171,7 @@ layers = [
   "vibesensor.report",
   "vibesensor.history",
   "vibesensor.summary",
+  "vibesensor.health",
   "vibesensor.recording",
   "vibesensor.live",
   "vibesensor.ingest | vibesensor.dsp",

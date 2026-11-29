@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from vibesensor.app.lifecycle import LifecycleManager, LifecycleRuntime
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.web.health_state import RuntimeHealthState
 
 
 def _make_runtime(started: list[str]) -> LifecycleRuntime:

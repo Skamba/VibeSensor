@@ -15,8 +15,8 @@ from unittest.mock import MagicMock, patch
 from test_support.runtime_lifecycle import fail_on_process_exit
 
 from vibesensor.app.lifecycle import LifecycleManager, LifecycleRuntime
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.web.health_state import RuntimeHealthState
 
 # ---------------------------------------------------------------------------
 # Minimal stubs

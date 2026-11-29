@@ -47,6 +47,7 @@ export function createHealthyUpdateStatus(
     startup_warnings: [],
     background_task_failures: {},
     db_corruption_detected: false,
+    history_db_quarantined: [],
     db_last_write_duration_s: 0,
     db_max_write_duration_s: 0,
     processing_state: "idle",

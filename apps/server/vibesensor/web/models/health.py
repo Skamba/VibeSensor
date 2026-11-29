@@ -138,6 +138,10 @@ class HealthResponse(TypedDict):
     startup_warnings: list[str]
     background_task_failures: dict[str, str]
     db_corruption_detected: bool
+    history_db_quarantined: list[str]
+    """Entries under ``history-db-backups/``: history databases set aside because
+    a version could not open them (docs/operational-runbooks.md). Not part of
+    ``status``."""
     processing_state: str
     processing_failures: int
     processing_failure_categories: dict[str, int]

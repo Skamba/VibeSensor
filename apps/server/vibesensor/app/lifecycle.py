@@ -32,9 +32,9 @@ from vibesensor.app.background_tasks import (
 )
 from vibesensor.app.liveness_watchdog import LivenessWatchdog, LoopHeartbeat
 from vibesensor.app.process_exit import ExitProcess, exit_process_for_restart
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
-from vibesensor.web.health_state import RuntimeHealthState
 
 if TYPE_CHECKING:
     from vibesensor.clock.run_times import RunTimeCorrector

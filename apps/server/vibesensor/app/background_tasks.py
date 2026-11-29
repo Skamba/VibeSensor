@@ -24,7 +24,7 @@ from anyio.abc import TaskGroup
 
 from vibesensor.app.process_exit import ExitProcess
 from vibesensor.common.failure_utils import bounded_failure_message
-from vibesensor.web.health_state import RuntimeHealthState
+from vibesensor.health.state import RuntimeHealthState
 
 __all__ = [
     "BackgroundTaskCoordinator",

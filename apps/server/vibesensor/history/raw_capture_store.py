@@ -40,7 +40,7 @@ _MANIFEST_FILE_NAME = "manifest.json"
 _CHECKPOINT_FILE_NAME = "checkpoint.json"
 _DATA_SUFFIX = ".raw.i16le"
 _INDEX_SUFFIX = ".index.jsonl"
-_RAW_CAPTURE_DIR_NAME = "raw-runs"
+RAW_CAPTURE_DIR_NAME = "raw-runs"
 _DECLARED_SAMPLE_RATE_ALIGNMENT_TOLERANCE = 0.01
 
 
@@ -102,7 +102,7 @@ class HistoryRawCaptureStore:
 
     def __init__(self, *, data_dir: Path) -> None:
         self._data_dir = data_dir
-        self._base_dir = data_dir / _RAW_CAPTURE_DIR_NAME
+        self._base_dir = data_dir / RAW_CAPTURE_DIR_NAME
         self._lock = RLock()
         self._open_runs: dict[str, dict[str, _OpenSensorStream]] = {}
 
@@ -304,7 +304,7 @@ class HistoryRawCaptureStore:
                 total_losses = total_losses.merged(losses)
         manifest = RawCaptureManifest(
             run_id=run_id,
-            relative_dir=str(Path(_RAW_CAPTURE_DIR_NAME) / run_id),
+            relative_dir=str(Path(RAW_CAPTURE_DIR_NAME) / run_id),
             sensors=tuple(sensor_manifests),
             total_samples=total_samples,
             total_bytes=total_bytes,

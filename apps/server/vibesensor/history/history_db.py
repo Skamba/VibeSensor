@@ -108,9 +108,12 @@ _STORED_RUN_COLUMNS = (
 class HistoryDB:
     """Own the history SQLite file plus the raw-capture sidecar files.
 
-    Constructing it opens the database, enforces the current schema (backing up and
-    rejecting incompatible files), and runs ``PRAGMA quick_check``. If corruption is
-    found, reads stay available and every write raises ``sqlite3.DatabaseError``.
+    Constructing it opens the database, enforces the current schema (any other
+    version raises ``IncompatibleHistoryDatabaseError``), and runs ``PRAGMA
+    quick_check``. If corruption is found, reads stay available and every write
+    raises ``sqlite3.DatabaseError``. The server opens it through
+    ``db_quarantine.open_history_db``, which sets a file that cannot be opened
+    at all aside and starts a fresh one.
     """
 
     __slots__ = (
@@ -144,16 +147,21 @@ class HistoryDB:
 
     def _connect(self, *, read_only: bool) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        conn.execute("PRAGMA journal_mode=WAL")
-        if not read_only:
-            conn.execute("PRAGMA wal_autocheckpoint=500")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA busy_timeout=5000")
-        if read_only:
-            conn.execute("PRAGMA query_only=ON")
-            # Memory-mapped reads skip SQLite's copy of every page into its own cache;
-            # the post-analysis sample loads fetch 10-20% faster on the Pi.
-            conn.execute(f"PRAGMA mmap_size={_READ_MMAP_BYTES}")
+        try:
+            # The first statement to read the file: not a database raises here.
+            conn.execute("PRAGMA journal_mode=WAL")
+            if not read_only:
+                conn.execute("PRAGMA wal_autocheckpoint=500")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA busy_timeout=5000")
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+                # Memory-mapped reads skip SQLite's copy of every page into its own cache;
+                # the post-analysis sample loads fetch 10-20% faster on the Pi.
+                conn.execute(f"PRAGMA mmap_size={_READ_MMAP_BYTES}")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _open(self) -> None:

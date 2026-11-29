@@ -18,8 +18,8 @@ from vibesensor.app.lifecycle import (
     LifecycleManager,
     LifecycleRuntime,
 )
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.web.health_state import RuntimeHealthState
 
 
 def _make_lifecycle(*, update_job_task: asyncio.Task[None] | None = None) -> LifecycleManager:

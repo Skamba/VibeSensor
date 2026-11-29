@@ -28,6 +28,8 @@ from vibesensor.dsp.constants import (
     WAVEFORM_BUFFER_SECONDS,
     WAVEFORM_DISPLAY_HZ,
 )
+from vibesensor.health.state import RuntimeHealthState
+from vibesensor.history.db_quarantine import list_quarantined_databases, open_history_db
 from vibesensor.history.exports import HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
@@ -51,7 +53,6 @@ from vibesensor.speed.obd.service import ObdService
 from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.runtime import build_update_manager
-from vibesensor.web.health_state import RuntimeHealthState
 from vibesensor.web.history_services import (
     ProjectedHistoryExportService,
     ProjectedHistoryRunService,
@@ -88,8 +89,12 @@ def create_history_db(
     *,
     corruption_reporter: Callable[[str], None] | None = None,
 ) -> HistoryDB:
-    """Open the history DB, recover cut-off runs and free disk space if it runs low."""
-    history = HistoryDB(
+    """Open the history DB, recover cut-off runs and free disk space if it runs low.
+
+    A database file this version cannot open is moved aside and replaced by an
+    empty one (``history/db_quarantine.py``) instead of failing every start.
+    """
+    history = open_history_db(
         config.logging.history_db_path,
         corruption_reporter=corruption_reporter,
     )
@@ -146,6 +151,9 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     history = create_history_db(
         config,
         corruption_reporter=health_state.mark_db_corrupted,
+    )
+    health_state.history_db_quarantined = list_quarantined_databases(
+        Path(config.logging.history_db_path)
     )
 
     # Speed sources (GPS, OBD) and the selected-source coordination.

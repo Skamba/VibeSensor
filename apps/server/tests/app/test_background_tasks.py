@@ -13,7 +13,7 @@ import anyio
 import pytest
 
 from vibesensor.app.background_tasks import BackgroundTaskCoordinator, TaskSupervisor
-from vibesensor.web.health_state import RuntimeHealthState
+from vibesensor.health.state import RuntimeHealthState
 
 
 def _supervisor(

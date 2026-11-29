@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 __all__ = [
+    "DEGRADED_TIMING_STATES",
     "SENSOR_TIMING_MAX_LAG_US",
     "SENSOR_TIMING_MAX_RATE_ERROR",
     "SENSOR_TIMING_SETTLE_S",
@@ -42,6 +43,9 @@ __all__ = [
 ]
 
 type SensorTimingState = Literal["unknown", "ok", "timestamp_lag", "rate_mismatch"]
+
+DEGRADED_TIMING_STATES: tuple[SensorTimingState, ...] = ("timestamp_lag", "rate_mismatch")
+"""States of a sensor whose data analysis cannot use, in the order health reports them."""
 
 SENSOR_TIMING_WINDOW_S = 20.0
 # The sensor holds a frame back at most 3 s (``kDataMaxFrameAgeMs``), plus up to
@@ -88,7 +92,7 @@ class SensorTimingGuard:
 
     @property
     def degraded(self) -> bool:
-        return self.state in {"timestamp_lag", "rate_mismatch"}
+        return self.state in DEGRADED_TIMING_STATES
 
     def observe(
         self,

@@ -650,6 +650,7 @@ export interface components {
             db_max_write_duration_s: number;
             degradation_reasons: string[];
             frame_size_mismatch_count: number;
+            history_db_quarantined: string[];
             ingest: components["schemas"]["HealthIngestResponse"];
             intake_stats: components["schemas"]["IntakeStatsPayload"];
             max_tick_duration_s: number;

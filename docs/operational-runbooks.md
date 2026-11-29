@@ -369,6 +369,35 @@ sudo journalctl -u vibesensor.service -n 200 --no-pager
    as storage integrity or free-space triage first, then rerun the health checks
    before attempting new recordings.
 
+### The history is empty and `history_db_quarantined` lists an entry
+
+The server could not open `history.db` at a start (the file was damaged, or
+written by a version with another schema), moved it aside and started with an
+empty history, so that the UI stays reachable. The journal has two `CRITICAL`
+lines from `vibesensor.history.db_quarantine` naming the reason and the
+directory. Each entry of `/var/lib/vibesensor/history-db-backups/` is one such
+database with the raw captures of its runs; only the newest two are kept.
+`/api/health` lists them and reports the `database` subsystem as `degraded`
+until the directory is empty. `status` stays as it was.
+
+- Reason `unreadable`: the file is not a usable SQLite database. Copy the
+  entry off the device if the runs matter; `sqlite3 history.db ".recover"` on
+  another machine may save part of it.
+- Reason `newer-schema-vN` / `unsupported-schema-vN`: the database belongs to
+  another release. To get it back, install that release (or revert to it),
+  then put the files back:
+
+```bash
+sudo systemctl stop vibesensor.service
+cd /var/lib/vibesensor
+sudo mkdir -p set-aside && sudo mv history.db* raw-runs set-aside/ 2>/dev/null
+sudo mv history-db-backups/<entry>/* .
+sudo rmdir history-db-backups/<entry>
+sudo systemctl start vibesensor.service
+```
+
+- To acknowledge and discard: `sudo rm -r /var/lib/vibesensor/history-db-backups`.
+
 ## Update and revert checks
 
 1. Confirm current runtime and update status from the UI or update endpoints.
