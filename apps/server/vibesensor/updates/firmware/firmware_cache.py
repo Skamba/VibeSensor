@@ -35,15 +35,11 @@ from vibesensor.updates.firmware.firmware_bundle import (
     write_meta,
 )
 from vibesensor.updates.firmware.firmware_release_fetcher import GitHubReleaseFetcher
-from vibesensor.updates.firmware.firmware_types import (
-    BundleMeta,
-    FirmwareCacheConfig,
-    FirmwareCacheInfoPayload,
-)
+from vibesensor.updates.firmware.firmware_types import BundleMeta, FirmwareCacheConfig
 
 LOGGER = logging.getLogger(__name__)
 
-__all__ = ["FirmwareCache", "cache_info_cli", "refresh_cache_cli"]
+__all__ = ["FirmwareCache", "refresh_cache_cli"]
 
 type _ManifestStamp = tuple[int, int, int] | None
 
@@ -201,40 +197,6 @@ class FirmwareCache:
             if staging_dir.exists():
                 shutil.rmtree(staging_dir, ignore_errors=True)
 
-    def info(self) -> FirmwareCacheInfoPayload:
-        """Return info about the active firmware cache."""
-        bundle = self.active_bundle_dir()
-        if bundle is None:
-            return {
-                "status": "no_firmware",
-                "message": (
-                    "No valid firmware bundle found. "
-                    "Run the updater while online or reinstall Pi image."
-                ),
-            }
-        source = "downloaded" if bundle == self.current_dir else "baseline"
-        try:
-            meta = read_meta(bundle)
-        except ValueError as exc:
-            return {
-                "status": "metadata_invalid",
-                "message": str(exc),
-                "source": source,
-                "cache_dir": str(self._cache_dir),
-                "bundle_path": str(bundle),
-            }
-        resolved_meta = meta or BundleMeta(source=source)
-        return {
-            "status": "ok",
-            "source": resolved_meta.source or source,
-            "tag": resolved_meta.tag,
-            "asset": resolved_meta.asset,
-            "timestamp": resolved_meta.timestamp,
-            "sha256": resolved_meta.sha256,
-            "cache_dir": str(self._cache_dir),
-            "bundle_path": str(bundle),
-        }
-
 
 def refresh_cache_cli() -> None:
     """CLI entry point: refresh the firmware cache."""
@@ -268,24 +230,3 @@ def refresh_cache_cli() -> None:
             file=sys.stderr,
         )
         sys.exit(1)
-
-
-def cache_info_cli() -> None:
-    """CLI entry point: print active firmware cache info."""
-    import argparse
-
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-
-    parser = argparse.ArgumentParser(description="Show active ESP firmware cache info")
-    parser.add_argument("--cache-dir", default="", help="Cache directory")
-    args = parser.parse_args()
-
-    config = FirmwareCacheConfig(cache_dir=args.cache_dir)
-    cache = FirmwareCache(config)
-    info = cache.info()
-    for key, val in info.items():
-        print(f"{key}: {val}")
-
-
-if __name__ == "__main__":
-    refresh_cache_cli()

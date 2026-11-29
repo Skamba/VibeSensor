@@ -199,30 +199,6 @@ def test_cache_falls_back_when_current_is_invalid(tmp_path: Path) -> None:
     assert _firmware_cache(cache_dir).active_bundle_dir() == cache_dir / "baseline"
 
 
-def test_cache_info_reports_source_and_tag(tmp_path: Path) -> None:
-    cache_dir = _make_cache(tmp_path, with_current=True)
-    info = _firmware_cache(cache_dir).info()
-    assert info["status"] == "ok"
-    assert info["source"] == "downloaded"
-    assert info["tag"] == "fw-main-abc1234"
-
-
-def test_cache_info_no_firmware(tmp_path: Path) -> None:
-    cache_dir = _make_cache(tmp_path)
-    assert _firmware_cache(cache_dir).info()["status"] == "no_firmware"
-
-
-def test_cache_info_reports_corrupt_metadata_explicitly(tmp_path: Path) -> None:
-    cache_dir = _make_cache(tmp_path, with_current=True)
-    (cache_dir / "current" / "_meta.json").write_text("{not-json", encoding="utf-8")
-
-    info = _firmware_cache(cache_dir).info()
-
-    assert info["status"] == "metadata_invalid"
-    assert info["source"] == "downloaded"
-    assert "metadata is corrupt" in info["message"]
-
-
 # ── Flash Manager Tests (using cached bundles) ──
 
 
