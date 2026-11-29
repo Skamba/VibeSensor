@@ -27,7 +27,7 @@ This file is the repo map, not a workflow or policy guide. On-demand navigation 
 One package per feature under `apps/server/vibesensor/`; each owns its types, logic, and persistence glue.
 
 - `app/`: FastAPI/Granian bootstrap, config loading, the composition root (`composition.py`), and the runtime lifecycle.
-- `web/`: HTTP/WebSocket routes, Pydantic request/response models, middleware, health snapshot, `WebServices` + `create_router()`.
+- `web/`: HTTP/WebSocket routes, Pydantic request/response models, middleware, the `/api/health` serialiser (`health_snapshot.py`), `WebServices` + `create_router()`.
 - `ingest/`: UDP wire protocol, data receiver/control plane, client registry, ingest diagnostics.
 - `live/`: signal processor, processing loop, live WebSocket payload and broadcaster.
 - `dsp/`: FFT, order bands, canonical dB strength math (many spectra at once as columns, `StrengthRows`, for the post-stop replay; the live tick's metrics are one row), the order-line significance rule over arrays that the report and the live view share (`line_significance.py`), DSP constants.
@@ -35,7 +35,8 @@ One package per feature under `apps/server/vibesensor/`; each owns its types, lo
 - `analysis/`: post-run diagnostics (findings, `orders/`, `peaks/`) and the post-analysis worker; `drive_table.py` holds a drive's samples as columns and its analysed peaks as one flat table, built once per analysis and read by the findings stages ("Drive table" in `docs/analysis_pipeline.md`); `orders/matching.py` keeps each hypothesis's matched windows as columns (`MatchedWindows`) and `orders/tracking.py` its line reads (`CellReads`, `TrackedCells`).
 - `summary/`: the persisted analysis-summary contract and its (de)serialization; read by history, report, and web.
 - `report/`: PDF report of a stored run: `view_model.py` (stored analysis + run metadata -> localized text; `build_owner_page` is also History's opened-run page 1), `pdf.py` (ReportLab pages and charts), `service.py` (history delivery + cache), `i18n.py`.
-- `history/`: `HistoryDB` (SQLite), history queries/projections, exports.
+- `health/`: the system health verdict (`verdict.py::evaluate_health`: `status`, `degradation_reasons`, `subsystems`) and the mutable `RuntimeHealthState` (`state.py`) that startup and supervision write.
+- `history/`: `HistoryDB` (SQLite), its open path (`db_quarantine.py` sets an unopenable DB aside), history queries/projections, exports.
 - `settings/`: persisted car/sensor/speed-source/analysis/UI settings and the car library.
 - `speed/`: GPS (gpsd), Bluetooth OBD (`obd/`), selected-speed-source coordination.
 - `updates/`: wheel/firmware updater, releases, Wi-Fi uplink.
