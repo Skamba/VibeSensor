@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 from vibesensor.domain.capture_readiness import (
     DrivelineCapability,
     EngineCapability,
+    ReadinessCheckKey,
+    ReadinessReason,
     WheelCapability,
 )
 from vibesensor.recording.lifecycle_state import RecordingStopReason
@@ -18,9 +20,9 @@ from vibesensor.recording.run_schema import GuidedPhaseName
 class RecordingCaptureReadinessCheckResponse(BaseModel):
     """One capture-readiness checklist item returned by the recording status route."""
 
-    check_key: str
+    check_key: ReadinessCheckKey
     state: Literal["pass", "warn", "fail"]
-    reason_key: str | None = None
+    reason_key: ReadinessReason | None = None
     details: dict[str, int | float | str] = Field(default_factory=dict)
 
 

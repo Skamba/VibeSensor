@@ -13,7 +13,6 @@ def test_sample_records_use_canonical_sensor_metadata_when_runtime_fields_are_st
     record = MagicMock(spec=ClientRecord)
     record.client_id = "001122334455"
     record.name = "advertised-name"
-    record.location_code = ""
     record.sample_rate_hz = 400
     record.frames_dropped = 0
     record.queue_overflow_drops = 0

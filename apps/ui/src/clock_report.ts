@@ -1,4 +1,4 @@
-import { reportBrowserClock } from "./api/settings";
+import { reportBrowserClock } from "./api/system";
 import type { BrowserClockPayload } from "./api/types";
 import { runsChanged } from "./live_store";
 import { uiLogger } from "./ui_logger";

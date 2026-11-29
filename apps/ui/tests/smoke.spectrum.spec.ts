@@ -8,7 +8,7 @@ import {
   type LiveClientFixture,
   requestPath,
 } from "./smoke.helpers";
-import type { CarsPayload, LoggingStatusPayload } from "../src/api/types";
+import type { CarsPayload, RecordingStatusPayload } from "../src/api/types";
 import {
   EXPECTED_SCHEMA_VERSION,
   type WsSpectrumSeries,
@@ -83,7 +83,7 @@ async function installReadyDashboardRoutes(page: Page): Promise<void> {
     },
   });
   await page.route("**/api/recording/status", async (route) => {
-    await fulfillJson<LoggingStatusPayload>(route, {
+    await fulfillJson<RecordingStatusPayload>(route, {
       enabled: false,
       run_id: null,
       write_error: null,

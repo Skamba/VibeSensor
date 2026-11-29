@@ -27,7 +27,7 @@ def test_sanitize_drops_invalid_values(raw: dict[str, float]) -> None:
 
 def test_update_rejects_invalid_and_keeps_old(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "test.db")
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
     initial = services.car_settings.add_car({"name": "Test"})
     services.car_settings.set_active_car(initial.cars[0]["id"])
     services.car_settings.update_active_car_aspects({"tire_width_mm": -5.0})

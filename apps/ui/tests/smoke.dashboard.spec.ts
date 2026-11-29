@@ -4,7 +4,7 @@ import type {
   BrowserClockPayload,
   CarsPayload,
   HistoryEntry,
-  LoggingStatusPayload,
+  RecordingStatusPayload,
   SpeedSourcePayload,
   SpeedSourceStatusPayload,
 } from "../src/api/types";
@@ -36,8 +36,8 @@ const READY = buildCaptureReadiness({
 });
 
 function idleStatus(
-  overrides: Partial<LoggingStatusPayload> = {},
-): LoggingStatusPayload {
+  overrides: Partial<RecordingStatusPayload> = {},
+): RecordingStatusPayload {
   return {
     enabled: false,
     run_id: null,
@@ -624,7 +624,7 @@ test("journey: the guided test drive walks sweep, hold, neutral coast-down and f
   await bootWithStatus(page, (route) => fulfillJson(route, status));
   await page.route("**/api/recording/guided-phase", async (route) => {
     const phase = (route.request().postDataJSON() as { phase: string | null })
-      .phase as LoggingStatusPayload["guided_phase"];
+      .phase as RecordingStatusPayload["guided_phase"];
     marked.push(phase ?? null);
     const finishedStep = status.guided_phase;
     status = {
@@ -866,7 +866,7 @@ test.describe("on a phone", () => {
         driveline: "manual_speed",
         engine: "manual_speed",
       },
-    } satisfies LoggingStatusPayload["capture_readiness"];
+    } satisfies RecordingStatusPayload["capture_readiness"];
     await installCommonRoutes(page, {
       settingsHandler: async (route) => {
         const path = requestPath(route);
@@ -1030,7 +1030,7 @@ test.describe("on a phone", () => {
     });
     await page.route("**/api/recording/guided-phase", async (route) => {
       const phase = (route.request().postDataJSON() as { phase: string })
-        .phase as LoggingStatusPayload["guided_phase"];
+        .phase as RecordingStatusPayload["guided_phase"];
       status = { ...status, guided_phase: phase };
       await fulfillJson(route, status);
     });

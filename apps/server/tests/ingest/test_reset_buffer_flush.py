@@ -9,7 +9,6 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
 from vibesensor.ingest.registry import ClientRegistry, DataUpdateResult
@@ -140,8 +139,7 @@ def _data_msg(seq: int, t0_us: int) -> DataMessage:
 @pytest.fixture
 def registry_ctx(tmp_path: Path) -> ClientRegistry:
     """Registry pre-registered with a single client."""
-    db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+    registry = ClientRegistry()
     registry.update_from_hello(
         HelloMessage(
             client_id=_CLIENT_ID,

@@ -2,22 +2,17 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
-from test_support.runtime_lifecycle import build_history_db as _build_history_db
 from test_support.runtime_lifecycle import build_registry as _build_registry
 from test_support.runtime_lifecycle import make_hello_message as _make_hello_message
 
-from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.client_payloads import snapshot_for_api
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
 from vibesensor.ingest.registry import ClientRegistry
 
 
-def test_registry_evicts_stale_clients(tmp_path: Path) -> None:
-    db = _build_history_db(tmp_path)
-    registry = _build_registry(db=db, live_ttl_seconds=2.0, retention_ttl_seconds=2.0)
+def test_registry_evicts_stale_clients() -> None:
+    registry = _build_registry(live_ttl_seconds=2.0, retention_ttl_seconds=2.0)
 
     fresh = _make_hello_message("001122334455", control_port=9010, name="fresh")
     stale = _make_hello_message(control_port=9011, name="stale")
@@ -31,11 +26,9 @@ def test_registry_evicts_stale_clients(tmp_path: Path) -> None:
 
 
 def test_registry_staleness_uses_monotonic_clock_when_now_not_provided(
-    tmp_path: Path,
     monkeypatch,
 ) -> None:
-    db = _build_history_db(tmp_path)
-    registry = _build_registry(db=db, live_ttl_seconds=10.0, retention_ttl_seconds=30.0)
+    registry = _build_registry(live_ttl_seconds=10.0, retention_ttl_seconds=30.0)
     now = {"wall": 1_000.0, "mono": 100.0}
 
     monkeypatch.setattr("vibesensor.ingest.registry.time.time", lambda: now["wall"])
@@ -60,10 +53,8 @@ def test_registry_staleness_uses_monotonic_clock_when_now_not_provided(
     assert stale_row["last_seen_age_ms"] is not None
 
 
-def test_registry_retains_stale_client_until_retention_ttl(tmp_path: Path) -> None:
-    db = HistoryDB(tmp_path / "history.db")
+def test_registry_retains_stale_client_until_retention_ttl() -> None:
     registry = ClientRegistry(
-        db=db,
         live_ttl_seconds=5.0,
         retention_ttl_seconds=30.0,
     )
@@ -87,9 +78,8 @@ def test_registry_retains_stale_client_until_retention_ttl(tmp_path: Path) -> No
     assert registry.get("001122334455") is None
 
 
-def test_registry_data_loss_snapshot_preserves_public_counter_shape(tmp_path: Path) -> None:
-    db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+def test_registry_data_loss_snapshot_preserves_public_counter_shape() -> None:
+    registry = ClientRegistry()
     client_id = bytes.fromhex("001122334455")
     hello = HelloMessage(
         client_id=client_id,
@@ -125,9 +115,8 @@ def test_registry_data_loss_snapshot_preserves_public_counter_shape(tmp_path: Pa
     }
 
 
-def test_registry_tracks_latest_frame_t0(tmp_path: Path) -> None:
-    db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+def test_registry_tracks_latest_frame_t0() -> None:
+    registry = ClientRegistry()
     client_id = bytes.fromhex("001122334455")
     hello = HelloMessage(
         client_id=client_id,

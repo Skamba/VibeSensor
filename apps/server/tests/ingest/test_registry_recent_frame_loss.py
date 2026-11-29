@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from pathlib import Path
 
 from test_support.runtime_lifecycle import (
-    build_history_db,
     build_registry,
     build_registry_with_hello,
     make_data_message,
@@ -34,8 +32,8 @@ def _feed(registry, client_id: bytes, seqs: range | list[int], start_mono: float
     return mono
 
 
-def test_frame_loss_warning_clears_a_minute_after_the_loss(tmp_path: Path) -> None:
-    registry, client_id = build_registry_with_hello(tmp_path)
+def test_frame_loss_warning_clears_a_minute_after_the_loss() -> None:
+    registry, client_id = build_registry_with_hello()
     # Ten frames lost out of about forty, well after the stream started.
     mono = _feed(registry, client_id, [*range(30), *range(40, 50)], start_mono=10.0)
 
@@ -52,8 +50,8 @@ def test_frame_loss_warning_clears_a_minute_after_the_loss(tmp_path: Path) -> No
     assert registry.data_loss_snapshot()["frames_dropped"] == 10
 
 
-def test_an_occasional_lost_frame_is_not_a_warning(tmp_path: Path) -> None:
-    registry, client_id = build_registry_with_hello(tmp_path)
+def test_an_occasional_lost_frame_is_not_a_warning() -> None:
+    registry, client_id = build_registry_with_hello()
     # One frame lost among a minute of frames: well under 1 %.
     mono = _feed(registry, client_id, [*range(120), *range(121, 240)], start_mono=10.0)
 
@@ -62,10 +60,8 @@ def test_an_occasional_lost_frame_is_not_a_warning(tmp_path: Path) -> None:
     assert registry.recent_data_loss_snapshot(now_mono=mono)["frames_dropped"] == 1
 
 
-def test_queue_overflow_while_streaming_warns_and_its_total_survives_reboots(
-    tmp_path: Path,
-) -> None:
-    registry, client_id = build_registry_with_hello(tmp_path)
+def test_queue_overflow_while_streaming_warns_and_its_total_survives_reboots() -> None:
+    registry, client_id = build_registry_with_hello()
 
     def hello(drops: int, mono: float) -> None:
         registry.update_from_hello(
@@ -91,11 +87,9 @@ def test_queue_overflow_while_streaming_warns_and_its_total_survives_reboots(
     assert registry.data_loss_snapshot()["queue_overflow_drops"] == 9
 
 
-def test_queue_overflow_reported_after_a_server_restart_is_stream_start_loss(
-    tmp_path: Path,
-) -> None:
+def test_queue_overflow_reported_after_a_server_restart_is_stream_start_loss() -> None:
     """The sensor kept streaming through a server update and its queue overflowed."""
-    registry = build_registry(db=build_history_db(tmp_path))
+    registry = build_registry()
     hello_msg = make_hello_message("aabbccddeeff", queue_overflow_drops=31)
     client_id = hello_msg.client_id
     # Its DATA can arrive first; its first HELLO here reports the overflow.
@@ -117,11 +111,9 @@ def test_queue_overflow_reported_after_a_server_restart_is_stream_start_loss(
     )
 
 
-def test_frames_lost_as_a_stream_starts_are_kept_but_not_a_recent_warning(
-    tmp_path: Path,
-) -> None:
+def test_frames_lost_as_a_stream_starts_are_kept_but_not_a_recent_warning() -> None:
     """Frames the sensor queued while the server was down age out at the first ACKs."""
-    registry, client_id = build_registry_with_hello(tmp_path)
+    registry, client_id = build_registry_with_hello()
     assert 3 * _FRAME_S < STREAM_START_GRACE_S
     mono = _feed(registry, client_id, [0, 1, 2, *range(6, 40)], start_mono=10.0)
 
@@ -137,10 +129,8 @@ def test_frames_lost_as_a_stream_starts_are_kept_but_not_a_recent_warning(
     )
 
 
-def test_frames_lost_to_a_bluetooth_scan_are_annotated_until_the_drain_ends(
-    tmp_path: Path,
-) -> None:
-    registry, client_id = build_registry_with_hello(tmp_path)
+def test_frames_lost_to_a_bluetooth_scan_are_annotated_until_the_drain_ends() -> None:
+    registry, client_id = build_registry_with_hello()
     # Fake sensor time stays behind the real clock that times the drain window.
     mono = _feed(registry, client_id, range(40), start_mono=time.monotonic() - 30.0)
 

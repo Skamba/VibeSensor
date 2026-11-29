@@ -14,14 +14,11 @@ if TYPE_CHECKING:
     from vibesensor.ingest.registry import ClientRegistry
     from vibesensor.settings.sensor_settings import SensorSettingsService
 
-    pass
-
 
 def build_run_sensor_snapshot(
     *,
     sensor_id: str,
     fallback_name: str,
-    fallback_location_code: str,
     sample_rate_hz: int | None,
     firmware_version: str | None,
     sensors_by_mac: Mapping[str, SensorConfigPayload],
@@ -32,7 +29,6 @@ def build_run_sensor_snapshot(
         sensor_id=sensor_id,
         sensors_by_mac=sensors_by_mac,
         fallback_name=fallback_name,
-        fallback_location_code=fallback_location_code,
     )
     mount_orientation = _mount_orientation_or_none(
         sensor_id=sensor_id,
@@ -68,7 +64,6 @@ def capture_run_sensor_snapshots(
         snapshots[client_id] = build_run_sensor_snapshot(
             sensor_id=record.client_id or client_id,
             fallback_name=record.name,
-            fallback_location_code=record.location_code,
             sample_rate_hz=record.sample_rate_hz if record.sample_rate_hz > 0 else None,
             firmware_version=record.firmware_version.strip() or None,
             sensors_by_mac=sensors_by_mac,

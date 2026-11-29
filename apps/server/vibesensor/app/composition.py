@@ -154,10 +154,10 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     obd = ObdService(monotonic=lambda: time.monotonic())
     speed_source = SpeedSourceService(gps_monitor=gps_monitor, obd=obd)
 
-    settings = build_settings_services(history, speed_control=speed_source)
+    settings = build_settings_services(history.settings_store(), speed_control=speed_source)
 
     # Live ingest, processing, broadcast, and recording.
-    registry = ClientRegistry(db=history)
+    registry = ClientRegistry()
     processor = SignalProcessor(
         sample_rate_hz=SAMPLE_RATE_HZ,
         waveform_seconds=WAVEFORM_BUFFER_SECONDS,
@@ -276,12 +276,12 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         processor=processor,
         run_recorder=run_recorder,
         ws_broadcaster=ws_broadcaster,
-        sensor_metadata_store=settings.sensor_settings,
+        sensor_settings=settings.sensor_settings,
         car_settings=settings.car_settings,
         ui_preferences=settings.ui_preferences,
-        speed_source_service=settings.speed_source_settings,
-        speed_status_service=speed_source,
-        obd_admin_service=obd,
+        speed_source_settings=settings.speed_source_settings,
+        speed_source=speed_source,
+        obd=obd,
         run_service=ProjectedHistoryRunService(
             HistoryRunService(history),
             current_car_reader=settings.car_settings,

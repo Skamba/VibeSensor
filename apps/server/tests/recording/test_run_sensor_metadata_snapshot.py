@@ -25,10 +25,9 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
     sensor_id = "AA:BB:CC:DD:EE:01"
     active_ids = [sensor_id]
     fake_registry._records[sensor_id] = replace(
-        fake_registry._records.pop("active"),
+        fake_registry._records.pop("aabbccddee01"),
         client_id=sensor_id,
         name="Front-left live name",
-        location_code="front_left_wheel",
     )
     fake_registry.active_client_ids = lambda: list(active_ids)
     sensors_by_mac = {
@@ -61,7 +60,6 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
         if sleep_calls == 1:
             active_record.frames_total = 2
             active_record.name = "Renamed live sensor"
-            active_record.location_code = "rear_right_wheel"
             sensors_by_mac["aabbccddee01"] = {
                 "name": "Configured rear right",
                 "location_code": "rear_right_wheel",
@@ -99,10 +97,9 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
     late_sensor_id = "AA:BB:CC:DD:EE:02"
     active_ids = [active_sensor_id]
     fake_registry._records[active_sensor_id] = replace(
-        fake_registry._records.pop("active"),
+        fake_registry._records.pop("aabbccddee01"),
         client_id=active_sensor_id,
         name="Front-left live name",
-        location_code="front_left_wheel",
     )
     sensors_by_mac = {
         "aabbccddee01": {
@@ -131,7 +128,6 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
         fake_registry._records[active_sensor_id],
         client_id=late_sensor_id,
         name="Late joiner live",
-        location_code="rear_left_wheel",
         firmware_version="2.0.0",
         frames_total=0,
     )
@@ -158,7 +154,6 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
                 "mount_orientation": "rearward",
             }
             fake_registry._records[late_sensor_id].name = "Late joiner renamed live"
-            fake_registry._records[late_sensor_id].location_code = "front_right_wheel"
             active_record.frames_total = 3
             fake_registry._records[late_sensor_id].frames_total = 2
             return

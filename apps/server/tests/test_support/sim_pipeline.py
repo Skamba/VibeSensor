@@ -660,12 +660,12 @@ def _record(
         # Before the drive: the simulator starts in its first phase, the user
         # assigns locations once the sensors show up.
         if speed_source == "obd2":
-            web.speed_source_service.update_speed_source(
+            web.speed_source_settings.update_speed_source(
                 {"speedSource": "obd2", "manualSpeedKph": fallback_speed_kmh, **_OBD_ADAPTER}  # type: ignore[typeddict-item]
             )
             lifecycle.obd_runner.mark_connected()
         else:
-            web.speed_source_service.update_speed_source(
+            web.speed_source_settings.update_speed_source(
                 {"speedSource": "gps", "manualSpeedKph": fallback_speed_kmh}
             )
             lifecycle.gps_monitor.gps_enabled = True
@@ -938,11 +938,7 @@ def _speed_reporter(
 
 def _assign_location(runtime: AppRuntime, client_id: str, location_code: str) -> None:
     """Mirror ``POST /api/clients/{id}/location``."""
-    web = runtime.web
-    stored = web.sensor_metadata_store.assign_sensor_location(client_id, location_code)
-    stored_sensor = stored[client_id]
-    web.registry.set_location(client_id, stored_sensor["location_code"])
-    web.registry.set_name(client_id, stored_sensor["name"])
+    runtime.web.sensor_settings.assign_sensor_location(client_id, location_code)
 
 
 def _schedule_phase(

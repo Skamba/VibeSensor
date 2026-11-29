@@ -224,7 +224,10 @@ export interface BandStatus {
   families: BandFamily[];
 }
 
-const MISSING_REFERENCES = new Set([
+type BandReason = NonNullable<RotationalSpeeds["wheel"]["reason"]>;
+
+/** The reasons that name a missing reference; `speed_unavailable` only waits. */
+const MISSING_REFERENCES: ReadonlySet<BandReason> = new Set([
   "missing_tire",
   "missing_final_drive",
   "missing_gear_ratio",
@@ -272,8 +275,8 @@ export function bandStatus(
           note: key === "engine" && speeds ? engineBasis(speeds, t) : null,
         };
       }
-      const reason = value?.reason ?? "";
-      return MISSING_REFERENCES.has(reason)
+      const reason = value?.reason ?? null;
+      return reason !== null && MISSING_REFERENCES.has(reason)
         ? {
             key,
             label,

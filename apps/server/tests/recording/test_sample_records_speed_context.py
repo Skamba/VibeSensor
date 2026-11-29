@@ -17,7 +17,6 @@ def test_sample_records_resolve_speed_context_per_sensor_analysis_window() -> No
     first = MagicMock(spec=ClientRecord)
     first.client_id = "client-a"
     first.name = "Front Left"
-    first.location_code = "fl"
     first.sample_rate_hz = 400
     first.frames_dropped = 0
     first.queue_overflow_drops = 0
@@ -25,7 +24,6 @@ def test_sample_records_resolve_speed_context_per_sensor_analysis_window() -> No
     second = MagicMock(spec=ClientRecord)
     second.client_id = "client-b"
     second.name = "Rear Right"
-    second.location_code = "rr"
     second.sample_rate_hz = 400
     second.frames_dropped = 0
     second.queue_overflow_drops = 0
@@ -92,7 +90,6 @@ def test_sample_records_mark_unaligned_vehicle_context_missing_for_analysis_wind
     record = MagicMock(spec=ClientRecord)
     record.client_id = "client-a"
     record.name = "Front Left"
-    record.location_code = "fl"
     record.sample_rate_hz = 400
     record.frames_dropped = 0
     record.queue_overflow_drops = 0

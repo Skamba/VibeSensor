@@ -11,6 +11,8 @@ from vibesensor.domain.engine_profile import UNKNOWN_ENGINE_ORDERS, EngineOrder
 from vibesensor.domain.speed_source import SpeedSource
 from vibesensor.dsp.order_bands import build_order_bands, vehicle_orders_hz
 from vibesensor.live.payload_types import (
+    RotationalSpeedMode,
+    RotationalSpeedReason,
     RotationalSpeedsPayload,
     RotationalSpeedValuePayload,
 )
@@ -62,15 +64,22 @@ def build_rotational_speeds_payload(
         measured_engine_rpm=measured_rpm,
     )
     spec = order_reference_spec_from_snapshot(analysis_settings)
-    wheel_missing = None if spec is not None and spec.supports_wheel_reference else "missing_tire"
-    drive_missing = wheel_missing or (
+    wheel_missing: RotationalSpeedReason | None = (
+        None if spec is not None and spec.supports_wheel_reference else "missing_tire"
+    )
+    drive_missing: RotationalSpeedReason | None = wheel_missing or (
         None if spec is not None and spec.supports_driveshaft_reference else "missing_final_drive"
     )
-    engine_missing = drive_missing or (
+    engine_missing: RotationalSpeedReason | None = drive_missing or (
         None if spec is not None and spec.supports_engine_reference else "missing_gear_ratio"
     )
 
-    def _value(hz: float | None, *, mode: str, missing: str | None) -> RotationalSpeedValuePayload:
+    def _value(
+        hz: float | None,
+        *,
+        mode: RotationalSpeedMode,
+        missing: RotationalSpeedReason | None,
+    ) -> RotationalSpeedValuePayload:
         if hz is None:
             return {"rpm": None, "mode": "calculated", "reason": missing or "speed_unavailable"}
         return {"rpm": hz * SECONDS_PER_MINUTE, "mode": mode, "reason": None}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import cast
+from typing import cast, get_args
 
 import msgspec
 
@@ -46,9 +46,11 @@ from vibesensor.settings.car_config import (
 _LOGGER = logging.getLogger(__name__)
 
 _RAW_CAPTURE_FINALIZE_STATUSES: frozenset[str] = frozenset(
-    {"completed", "not_configured", "enqueue_timeout", "timeout", "failed"}
+    get_args(RawCaptureFinalizeStatus.__value__)
 )
-_FINALIZATION_STAGE_STATUSES: frozenset[str] = frozenset({"ok", "skipped", "degraded", "failed"})
+_FINALIZATION_STAGE_STATUSES: frozenset[str] = frozenset(
+    get_args(RunFinalizationStageStatus.__value__)
+)
 
 
 def _text(data: Mapping[str, object], key: str) -> str:

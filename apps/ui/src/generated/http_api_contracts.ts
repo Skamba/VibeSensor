@@ -125,6 +125,8 @@ export interface components {
         ApiPayloadObject: {
             [key: string]: components["schemas"]["JsonSchemaValue"];
         };
+        ArtifactAvailabilityState: "not_recorded" | "pending" | "available" | "missing" | "degraded";
+        ArtifactLifecycleState: "not_recorded" | "pending" | "ready" | "degraded" | "missing";
         /** The browser's clock and IANA time zone, reported when the UI connects. */
         BrowserClockRequest: {
             epoch_ms: number;
@@ -704,7 +706,7 @@ export interface components {
         };
         /** Response body describing persisted artifact availability for a history run. */
         HistoryArtifactAvailabilityResponse: {
-            raw_capture: "not_recorded" | "pending" | "available" | "missing" | "degraded";
+            raw_capture: components["schemas"]["ArtifactAvailabilityState"];
         };
         HistoryCheckLineResponse: {
             label: string;
@@ -770,7 +772,7 @@ export interface components {
             diagnostic_context?: components["schemas"]["ApiPayloadObject"];
             duration_ms: number;
             stage_name: string;
-            status: "ok" | "skipped" | "degraded" | "failed";
+            status: components["schemas"]["RunFinalizationStageStatus"];
             warnings?: string[];
         };
         /** Response body for a localized history/run trust warning. */
@@ -918,7 +920,7 @@ export interface components {
         HistoryRawCaptureFinalizeResponse: {
             error_summary?: string | null;
             queue_depth?: number | null;
-            status: "completed" | "not_configured" | "enqueue_timeout" | "timeout" | "failed";
+            status: components["schemas"]["RawCaptureFinalizeStatus"];
         };
         /** Response body describing raw-capture loss policy for one run. */
         HistoryRawCaptureQualityResponse: {
@@ -928,17 +930,17 @@ export interface components {
             queue_overflow_chunk_count: number;
             queue_overflow_sensor_count: number;
             reason: string;
-            severity: "ok" | "warn" | "degraded" | "fatal";
+            severity: components["schemas"]["RawCaptureLossPolicySeverity"];
             total_chunk_count: number;
             total_dropped_chunk_count: number;
             total_loss_event_count: number;
         };
         /** Response body describing the canonical derived lifecycle for a history run. */
         HistoryRunLifecycleResponse: {
-            post_analysis: "pending" | "running" | "ready" | "degraded";
-            raw_capture: "not_recorded" | "pending" | "ready" | "degraded" | "missing";
-            report: "pending" | "ready" | "degraded";
-            stage: "recording" | "post_analysis_pending" | "post_analysis_running" | "post_analysis_ready" | "post_analysis_degraded";
+            post_analysis: components["schemas"]["PostAnalysisLifecycleState"];
+            raw_capture: components["schemas"]["ArtifactLifecycleState"];
+            report: components["schemas"]["ReportLifecycleState"];
+            stage: components["schemas"]["RunLifecycleStage"];
         };
         /** Response body for a single history run with metadata and optional analysis. */
         HistoryRunResponse: {
@@ -1218,6 +1220,7 @@ export interface components {
         PlotDataResult: {
             peaks_table: components["schemas"]["PeakTableRow"][];
         };
+        PostAnalysisLifecycleState: "pending" | "running" | "ready" | "degraded";
         /** The Pi's supply voltage and SoC temperature, as ``/api/health`` reports them. */
         PowerSnapshot: {
             hottest_state_seen: "unknown" | "normal" | "warm" | "hot";
@@ -1226,6 +1229,10 @@ export interface components {
             undervoltage_now: boolean | null;
             undervoltage_seen: boolean;
         };
+        RawCaptureFinalizeStatus: "completed" | "not_configured" | "enqueue_timeout" | "timeout" | "failed";
+        RawCaptureLossPolicySeverity: "ok" | "warn" | "degraded" | "fatal";
+        ReadinessCheckKey: "sensors_ready" | "reference_ready" | "speed_stable" | "capture_ready";
+        ReadinessReason: "sensors_ready" | "no_live_sensors" | "sensor_locations_missing" | "frame_loss_high" | "sensor_timing_unreliable" | "recent_frame_loss" | "limited_sensor_coverage" | "reference_ready" | "active_car_missing" | "speed_source_missing" | "speed_source_not_live" | "speed_source_fallback_active" | "speed_sample_missing" | "speed_sample_stale" | "obd_rpm_missing" | "obd_rpm_stale" | "speed_stable" | "speed_too_low" | "speed_stabilizing" | "speed_variation_high" | "capture_ready" | "capture_blocked" | "ready_with_warnings";
         /** Which order families the active car can test; informational, never blocks capture. */
         RecordingCaptureCapabilitiesResponse: {
             driveline: components["schemas"]["DrivelineCapability"];
@@ -1234,11 +1241,11 @@ export interface components {
         };
         /** One capture-readiness checklist item returned by the recording status route. */
         RecordingCaptureReadinessCheckResponse: {
-            check_key: string;
+            check_key: components["schemas"]["ReadinessCheckKey"];
             details?: {
                 [key: string]: number | string;
             };
-            reason_key?: string | null;
+            reason_key?: components["schemas"]["ReadinessReason"] | null;
             state: "pass" | "warn" | "fail";
         };
         /** Backend-owned live capture-readiness summary for idle/pre-record states. */
@@ -1286,8 +1293,11 @@ export interface components {
             id: string;
             status: string;
         };
+        ReportLifecycleState: "pending" | "ready" | "degraded";
         ResolvedSpeedSource: "gps" | "obd2" | "manual" | "fallback_manual" | "none";
         RpmSourceValue: "measured" | "estimated_top_gear" | "none";
+        RunFinalizationStageStatus: "ok" | "skipped" | "degraded" | "failed";
+        RunLifecycleStage: "recording" | "post_analysis_pending" | "post_analysis_running" | "post_analysis_ready" | "post_analysis_degraded";
         /** Health snapshot dict returned by ``RunRecorder.health_snapshot()``. */
         RunRecorderHealthSnapshot: {
             analysis_active_run_id: string | null;

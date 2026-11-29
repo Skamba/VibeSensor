@@ -4,7 +4,7 @@ import {
   pairSettingsObdDevice,
   scanSettingsObdDevices,
   updateSettingsSpeedSource,
-} from "../../api/settings";
+} from "../../api/speed_source";
 import type { ObdDevicePayload, SpeedSourceKind } from "../../api/types";
 import {
   errorMessage,

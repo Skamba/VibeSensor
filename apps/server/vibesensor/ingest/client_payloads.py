@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, TypedDict
 
 from vibesensor.domain.sensor import normalize_sensor_id
 from vibesensor.domain.sensor_firmware import FirmwareStatus, firmware_status
+from vibesensor.ingest.client_metadata import default_client_name
+from vibesensor.ingest.registry import ClientSnapshot
+from vibesensor.settings.sensor_config import SensorConfigPayload
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry, ClientSnapshot
+    from vibesensor.ingest.registry import ClientRegistry
     from vibesensor.settings.sensor_settings import SensorSettingsService
 
 __all__ = [
     "ClientApiRow",
     "build_client_api_row",
-    "build_client_api_rows",
     "snapshot_for_api",
 ]
 
@@ -44,23 +46,21 @@ def build_client_api_row(
     snapshot: ClientSnapshot,
     *,
     bundled_firmware_version: str = "",
-    sensor_metadata_reader: SensorSettingsService | None = None,
+    sensors_by_mac: Mapping[str, SensorConfigPayload] | None = None,
 ) -> ClientApiRow:
     """Build a single client row for HTTP and WebSocket payloads.
 
     ``bundled_firmware_version`` is the firmware the Pi would flash ("" when unknown).
+    ``sensors_by_mac`` is the stored sensor settings, which own each sensor's
+    assigned name and location.
     """
 
     normalized_client_id = normalize_sensor_id(snapshot.client_id)
-    name = snapshot.name
-    location_code = snapshot.location_code
-    if sensor_metadata_reader is not None:
-        name, location_code = resolve_sensor_presentation(
-            sensor_id=snapshot.client_id,
-            sensors_by_mac=sensor_metadata_reader.get_sensors(),
-            fallback_name=snapshot.name,
-            fallback_location_code=snapshot.location_code,
-        )
+    name, location_code = resolve_sensor_presentation(
+        sensor_id=snapshot.client_id,
+        sensors_by_mac=sensors_by_mac or {},
+        fallback_name=snapshot.name,
+    )
     row: ClientApiRow = {
         "id": normalized_client_id,
         "mac_address": ":".join(
@@ -81,24 +81,6 @@ def build_client_api_row(
     return row
 
 
-def build_client_api_rows(
-    snapshots: Iterable[ClientSnapshot],
-    *,
-    bundled_firmware_version: str = "",
-    sensor_metadata_reader: SensorSettingsService | None = None,
-) -> list[ClientApiRow]:
-    """Project runtime snapshots into the existing API/WS payload rows."""
-
-    return [
-        build_client_api_row(
-            snapshot,
-            bundled_firmware_version=bundled_firmware_version,
-            sensor_metadata_reader=sensor_metadata_reader,
-        )
-        for snapshot in snapshots
-    ]
-
-
 def snapshot_for_api(
     registry: ClientRegistry,
     now: float | None = None,
@@ -107,13 +89,31 @@ def snapshot_for_api(
     now_mono: float | None = None,
     sensor_metadata_reader: SensorSettingsService | None = None,
 ) -> list[ClientApiRow]:
-    """Convenience presenter from client snapshots to API rows."""
+    """The client rows of the API and WebSocket payloads, ordered by sensor id.
 
-    return build_client_api_rows(
-        registry.client_snapshots(
-            now=now,
-            now_mono=now_mono,
-        ),
-        bundled_firmware_version=bundled_firmware_version,
-        sensor_metadata_reader=sensor_metadata_reader,
+    Besides the sensors the registry holds, a sensor with a stored location that
+    the registry no longer holds (offline since before the server started, or
+    evicted) is listed as disconnected.
+    """
+
+    sensors_by_mac = sensor_metadata_reader.get_sensors() if sensor_metadata_reader else {}
+    snapshots = registry.client_snapshots(now=now, now_mono=now_mono)
+    held = {normalize_sensor_id(snapshot.client_id) for snapshot in snapshots}
+    snapshots.extend(
+        ClientSnapshot(
+            client_id=sensor_id,
+            name=default_client_name(sensor_id),
+            connected=False,
+        )
+        for sensor_id, sensor in sensors_by_mac.items()
+        if sensor["location_code"] and sensor_id not in held
     )
+    snapshots.sort(key=lambda snapshot: snapshot.client_id)
+    return [
+        build_client_api_row(
+            snapshot,
+            bundled_firmware_version=bundled_firmware_version,
+            sensors_by_mac=sensors_by_mac,
+        )
+        for snapshot in snapshots
+    ]

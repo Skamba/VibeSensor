@@ -2,23 +2,19 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 from test_support.runtime_lifecycle import (
     build_registry_with_hello as _make_registry_with_hello,
 )
 from test_support.runtime_lifecycle import make_data_message as _data_msg
 
-from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.client_payloads import snapshot_for_api
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
 from vibesensor.ingest.registry import ClientRegistry
 
 
-def test_registry_sequence_gap(tmp_path: Path) -> None:
-    db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+def test_registry_sequence_gap() -> None:
+    registry = ClientRegistry()
     client_id = bytes.fromhex("aabbccddeeff")
 
     hello = HelloMessage(
@@ -42,9 +38,8 @@ def test_registry_sequence_gap(tmp_path: Path) -> None:
     assert row["mac_address"] == "aa:bb:cc:dd:ee:ff"
 
 
-def test_registry_rejects_far_behind_duplicate_without_clearing_dedup(tmp_path: Path) -> None:
-    db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+def test_registry_rejects_far_behind_duplicate_without_clearing_dedup() -> None:
+    registry = ClientRegistry()
     client_id = bytes.fromhex("aabbccddeeff")
 
     hello = HelloMessage(
@@ -89,9 +84,8 @@ def test_registry_rejects_far_behind_duplicate_without_clearing_dedup(tmp_path: 
     assert record.last_t0_us == 1_250_000
 
 
-def test_registry_detects_sensor_reset_on_large_sequence_backstep(tmp_path: Path) -> None:
-    db = HistoryDB(tmp_path / "history.db")
-    registry = ClientRegistry(db=db)
+def test_registry_detects_sensor_reset_on_large_sequence_backstep() -> None:
+    registry = ClientRegistry()
     client_id = bytes.fromhex("aabbccddeeff")
     hello = HelloMessage(
         client_id=client_id,
@@ -129,9 +123,9 @@ def test_registry_detects_sensor_reset_on_large_sequence_backstep(tmp_path: Path
     assert row["dropped_frames"] == 0
 
 
-def test_duplicate_does_not_inflate_frames_total(tmp_path: Path) -> None:
+def test_duplicate_does_not_inflate_frames_total() -> None:
     """Duplicate retransmits must not inflate the frames_total counter."""
-    registry, client_id = _make_registry_with_hello(tmp_path)
+    registry, client_id = _make_registry_with_hello()
 
     for seq in range(5):
         msg = _data_msg(client_id, seq, seq * 10000)
@@ -148,11 +142,9 @@ def test_duplicate_does_not_inflate_frames_total(tmp_path: Path) -> None:
     assert row["dropped_frames"] == 0
 
 
-def test_out_of_order_packet_is_marked_late_without_rewinding_live_state(
-    tmp_path: Path,
-) -> None:
+def test_out_of_order_packet_is_marked_late_without_rewinding_live_state() -> None:
     """A late non-duplicate frame should not mutate the live sequence state."""
-    registry, client_id = _make_registry_with_hello(tmp_path)
+    registry, client_id = _make_registry_with_hello()
 
     # Send seq 0, 2 (skip 1), then 1 arrives late
     for seq in (0, 2):
@@ -172,9 +164,9 @@ def test_out_of_order_packet_is_marked_late_without_rewinding_live_state(
     assert registry.get(client_id.hex()).last_t0_us == 20_000
 
 
-def test_reset_clears_seen_seqs(tmp_path: Path) -> None:
+def test_reset_clears_seen_seqs() -> None:
     """After a sensor reset, the same low seq numbers should be accepted again."""
-    registry, client_id = _make_registry_with_hello(tmp_path)
+    registry, client_id = _make_registry_with_hello()
 
     # First session: seq 5000
     msg_high = _data_msg(client_id, 5000, 1_000_000)
@@ -196,9 +188,9 @@ def test_reset_clears_seen_seqs(tmp_path: Path) -> None:
     assert registry.get(client_id.hex()).duplicates_received == 0
 
 
-def test_rebooted_sensor_with_rewound_clock_starts_a_new_session(tmp_path: Path) -> None:
+def test_rebooted_sensor_with_rewound_clock_starts_a_new_session() -> None:
     """A rebooted sensor restarts seq and device time; its frames must not be dropped as late."""
-    registry, client_id = _make_registry_with_hello(tmp_path)
+    registry, client_id = _make_registry_with_hello()
 
     # Previous session ran for a while: seq 400, t0 = 60 s (server-synced clock).
     registry.update_from_data(_data_msg(client_id, 400, 60_000_000), ("10.4.0.2", 50000), now=2.0)
@@ -216,9 +208,9 @@ def test_rebooted_sensor_with_rewound_clock_starts_a_new_session(tmp_path: Path)
     assert record.last_t0_us == 500_000
 
 
-def test_reordered_frame_slightly_behind_is_still_late(tmp_path: Path) -> None:
+def test_reordered_frame_slightly_behind_is_still_late() -> None:
     """Millisecond-scale reordering must keep the late-packet path, not a session reset."""
-    registry, client_id = _make_registry_with_hello(tmp_path)
+    registry, client_id = _make_registry_with_hello()
     registry.update_from_data(_data_msg(client_id, 400, 60_000_000), ("10.4.0.2", 50000), now=2.0)
 
     r = registry.update_from_data(
@@ -228,15 +220,13 @@ def test_reordered_frame_slightly_behind_is_still_late(tmp_path: Path) -> None:
     assert r.reset_detected is False
 
 
-def test_short_session_restart_beyond_dedup_window_not_flagged_as_duplicate(
-    tmp_path: Path,
-) -> None:
+def test_short_session_restart_beyond_dedup_window_not_flagged_as_duplicate() -> None:
     """Short-session restart must not depend on the dedup window retaining seq=0.
 
     Reproduces the E2E failure where the simulator runs twice with the same
     client IDs but fewer than 1000 frames (below the hard-reset threshold).
     """
-    registry, client_id = _make_registry_with_hello(tmp_path)
+    registry, client_id = _make_registry_with_hello()
 
     # First session: seq 0..199 (below the hard-reset threshold, but well past
     # the 128-entry dedup window so the second session cannot rely on seen-seq
@@ -260,9 +250,9 @@ def test_short_session_restart_beyond_dedup_window_not_flagged_as_duplicate(
     assert registry.get(client_id.hex()).duplicates_received == 0
 
 
-def test_ultra_short_session_restart_not_flagged_as_duplicate(tmp_path: Path) -> None:
+def test_ultra_short_session_restart_not_flagged_as_duplicate() -> None:
     """A four-frame restart must not drop the next seq=0..3 window."""
-    registry, client_id = _make_registry_with_hello(tmp_path)
+    registry, client_id = _make_registry_with_hello()
 
     for seq in range(4):
         msg = _data_msg(client_id, seq, seq * 10_000)

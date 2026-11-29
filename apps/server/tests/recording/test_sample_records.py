@@ -37,7 +37,6 @@ class TestBuildSampleRecords:
         record = MagicMock(spec=ClientRecord)
         record.client_id = "client-1"
         record.name = "Front Left"
-        record.location_code = "fl"
         record.sample_rate_hz = 400
         record.frames_dropped = 1
         record.queue_overflow_drops = 2
@@ -118,7 +117,6 @@ class TestBuildSampleRecords:
         record = MagicMock(spec=ClientRecord)
         record.client_id = "client-1"
         record.name = "Front Left"
-        record.location_code = "fl"
         record.sample_rate_hz = 400
         record.frames_dropped = 0
         record.queue_overflow_drops = 0
@@ -172,7 +170,6 @@ class TestBuildSampleRecords:
         record = MagicMock(spec=ClientRecord)
         record.client_id = "client-1"
         record.name = "Front Left"
-        record.location_code = "fl"
         record.sample_rate_hz = 400
         record.frames_dropped = 0
         record.queue_overflow_drops = 0

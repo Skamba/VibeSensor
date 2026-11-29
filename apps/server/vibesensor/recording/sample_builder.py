@@ -125,19 +125,16 @@ def build_sample_records(
             or None
         )
         fallback_name = str(record.name or "")
-        fallback_location_code = record.location_code
         if run_sensor_presentation_resolver is None:
             resolved_name, resolved_location = resolve_sensor_presentation(
                 sensor_id=record.client_id,
                 sensors_by_mac=sensors_by_mac,
                 fallback_name=fallback_name,
-                fallback_location_code=fallback_location_code,
             )
         else:
             resolved_name, resolved_location = run_sensor_presentation_resolver(
                 client_id=record.client_id,
                 fallback_name=fallback_name,
-                fallback_location_code=fallback_location_code,
                 sample_rate_hz=int(sample_rate_hz) if sample_rate_hz else None,
                 firmware_version=record.firmware_version or None,
                 sensors_by_mac=sensors_by_mac,

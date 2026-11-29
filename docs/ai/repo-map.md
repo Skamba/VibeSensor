@@ -34,8 +34,8 @@ One package per feature under `apps/server/vibesensor/`; each owns its types, lo
 - `recording/`: `RunRecorder`, sample flush, raw-capture writer, run metadata/sensor-frame codecs, capture readiness, the guided brake step's stop counter; `sample_peaks.py` holds a run's sample peaks as columns (`SamplePeaks`), which the post-run analysis reads instead of `SensorFrame.top_peaks`; `sample_columns.py` holds the post-run analysis's samples as columns (`SampleColumns`), which it reads instead of `SensorFrame`s.
 - `analysis/`: post-run diagnostics (findings, `orders/`, `peaks/`) and the post-analysis worker; `drive_table.py` holds a drive's samples as columns and its analysed peaks as one flat table, built once per analysis and read by the findings stages ("Drive table" in `docs/analysis_pipeline.md`); `orders/matching.py` keeps each hypothesis's matched windows as columns (`MatchedWindows`) and `orders/tracking.py` its line reads (`CellReads`, `TrackedCells`).
 - `summary/`: the persisted analysis-summary contract and its (de)serialization; read by history, report, and web.
-- `report/`: PDF report of a stored run: `view_model.py` (stored analysis + run metadata -> localized text; `build_owner_page` is also History's opened-run page 1), `pdf.py` (ReportLab pages and charts), `service.py` (history delivery + cache), `i18n.py`.
-- `history/`: `HistoryDB` (SQLite), history queries/projections, exports.
+- `report/`: PDF report of a stored run: `view_model.py` (stored analysis + run metadata -> localized text; `build_owner_page` is also History's opened-run page 1), `history_insights.py` (History's insights response, built from the same view model), `pdf.py` (ReportLab pages and charts), `service.py` (history delivery + cache), `i18n.py`.
+- `history/`: `HistoryDB` (SQLite), history queries/projections, exports. The settings snapshot table in the same file is read and written by `settings/settings_store.py`.
 - `settings/`: persisted car/sensor/speed-source/analysis/UI settings and the car library.
 - `speed/`: GPS (gpsd), Bluetooth OBD (`obd/`), selected-speed-source coordination.
 - `updates/`: wheel/firmware updater, releases, Wi-Fi uplink.
@@ -68,6 +68,7 @@ Enforced by the import-linter contracts in `apps/server/pyproject.toml` (annotat
 - `apps/ui/src/pages/<page>/`: page component, page store, pure helpers; pages never import each other.
 - `apps/ui/src/live_store.ts` + `live_transport.ts`: live data the pages share and the WebSocket feed that fills it.
 - `apps/ui/src/api/http.ts`, `apps/ui/src/ws.ts`, generated contracts, validators: canonical transport/contract seams.
+- `apps/ui/src/api/<group>.ts`: one module per server route group (`settings`, `speed_source`, `recording`, `history`, `clients`, `car_library`, `update`, `esp_flash`, `system`), typed with the aliases in `api/types.ts`.
 - Contract sync details: `apps/ui/README.md`.
 
 ## Firmware and Pi image

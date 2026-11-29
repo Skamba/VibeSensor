@@ -27,7 +27,11 @@ GET /api/history/{run_id}/report.pdf?lang=nl   [vibesensor.web.history]
 History opens a run's diagnosis with the same page 1. The insights response
 (`GET /api/history/{run_id}/insights?lang=nl`) carries it as `owner`, built by
 `build_owner_page(analysis, lang=..., speed_unit=...)`, the function the PDF's
-page 1 comes from, so the app never words a verdict itself. `owner.result` is
+page 1 comes from, so the app never words a verdict itself. One function
+assembles the whole response, `build_history_insights`
+(`vibesensor.report.history_insights`): the owner page, the checks, and the
+warnings worded as on the PDF's quality page; `web/history_services.py` only
+validates it against the response model. `owner.result` is
 the run's result in a few words ("Front-left wheel", "No result"), which the
 History list titles each run with, and `owner.tone` is the verdict box color
 both draw: green only when the run checked something and found nothing, and

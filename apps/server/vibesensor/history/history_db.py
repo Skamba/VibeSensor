@@ -1,4 +1,7 @@
-"""Synchronous SQLite history repository: runs, samples, settings, and client names.
+"""Synchronous SQLite history repository: runs, samples, and raw capture.
+
+The settings snapshot shares this file; ``HistoryDB.settings_store`` hands its
+table to ``vibesensor.settings``.
 
 One process, a few threads. A writer connection and a ``query_only`` reader
 connection (WAL lets reads proceed during a write) are each guarded by a
@@ -65,11 +68,7 @@ from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SAMPLE_COLUMN_FIELDS, SampleColumns
 from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
-from vibesensor.settings.snapshot_codec import (
-    settings_snapshot_from_json,
-    settings_snapshot_to_json,
-)
+from vibesensor.settings.settings_store import SettingsSnapshotStore
 from vibesensor.summary.persisted_analysis import (
     PERSISTED_ANALYSIS_SCHEMA_VERSION,
     STORAGE_SCHEMA_VERSION_KEY,
@@ -981,41 +980,9 @@ class HistoryDB:
 
     # -- settings snapshot ----------------------------------------------------
 
-    def get_settings_snapshot(self) -> SettingsSnapshotPayload | None:
-        with self._read() as cur:
-            cur.execute("SELECT value_json FROM settings_snapshot WHERE id = 1")
-            row = cur.fetchone()
-        return None if row is None else settings_snapshot_from_json(row[0])
-
-    def set_settings_snapshot(self, snapshot: SettingsSnapshotPayload) -> None:
-        with self._write() as cur:
-            cur.execute(
-                "INSERT INTO settings_snapshot (id, value_json, updated_at) VALUES (1, ?, ?) "
-                "ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, "
-                "updated_at = excluded.updated_at",
-                (settings_snapshot_to_json(snapshot), utc_now_iso()),
-            )
-
-    # -- client names ---------------------------------------------------------
-
-    def list_client_names(self) -> dict[str, str]:
-        with self._read() as cur:
-            cur.execute("SELECT client_id, name FROM client_names")
-            return {row[0]: row[1] for row in cur.fetchall()}
-
-    def upsert_client_name(self, client_id: str, name: str) -> None:
-        with self._write() as cur:
-            cur.execute(
-                "INSERT INTO client_names (client_id, name, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(client_id) DO UPDATE SET name = excluded.name, "
-                "updated_at = excluded.updated_at",
-                (client_id, name, utc_now_iso()),
-            )
-
-    def delete_client_name(self, client_id: str) -> bool:
-        with self._write() as cur:
-            cur.execute("DELETE FROM client_names WHERE client_id = ?", (client_id,))
-            return int(cur.rowcount) > 0
+    def settings_store(self) -> SettingsSnapshotStore:
+        """The settings snapshot's store, on this database's connections."""
+        return SettingsSnapshotStore(read=self._read, write=self._write)
 
 
 def _str_or_none(value: object) -> str | None:

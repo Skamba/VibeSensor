@@ -1,16 +1,29 @@
-"""Shared location-assignment validation for runtime and settings infrastructure."""
+"""Location-assignment validation for the sensor settings, and its errors."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-__all__ = ["AssignedLocation", "LocationAssignmentValidator"]
+__all__ = [
+    "AssignedLocation",
+    "LocationAssignmentValidator",
+    "LocationConflictError",
+    "UnknownLocationError",
+]
+
+
+class UnknownLocationError(ValueError):
+    """The location code is not one a sensor can be assigned to."""
+
+
+class LocationConflictError(ValueError):
+    """The location is already assigned to another sensor."""
 
 
 @dataclass(frozen=True, slots=True)
 class AssignedLocation:
-    """A currently claimed location code owned by a specific runtime/config record."""
+    """A location code currently claimed by one sensor."""
 
     owner_id: str
     owner_name: str
@@ -18,7 +31,7 @@ class AssignedLocation:
 
 
 class LocationAssignmentValidator:
-    """Normalize registry locations and reject duplicate assignments."""
+    """Normalize location codes and reject duplicate assignments."""
 
     __slots__ = ("_max_utf8_bytes",)
 
@@ -49,6 +62,6 @@ class LocationAssignmentValidator:
             if assigned.owner_id == owner_id or assigned.location_code != location_code:
                 continue
             conflict_name = assigned.owner_name or assigned.owner_id
-            raise ValueError(
+            raise LocationConflictError(
                 f"Location '{location_code}' already assigned to {conflict_name}",
             )

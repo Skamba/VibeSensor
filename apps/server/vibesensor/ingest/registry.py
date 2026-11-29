@@ -3,8 +3,9 @@
 Maintains per-client state (sequence numbers, dedup windows, last-seen
 timestamps, transport-error counters), applies HELLO/DATA/ACK bookkeeping,
 owns the live/retained/stale liveness policy, and projects raw client
-snapshots for transport presenters. User-assigned client names live in
-``client_metadata``.
+snapshots for transport presenters. A record's ``name`` is the runtime name
+(what the sensor advertises, or a default); the name and location a user
+assigns are owned by ``settings.sensor_settings``.
 """
 
 from __future__ import annotations
@@ -21,19 +22,13 @@ from typing import TYPE_CHECKING, Literal
 
 from vibesensor.common.recent_counter import RECENT_WINDOW_S, RecentCounter
 from vibesensor.domain.sensor import normalize_sensor_id
-from vibesensor.ingest.client_metadata import ClientMetadataManager
+from vibesensor.ingest.client_metadata import default_client_name, sanitize_client_name
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
-from vibesensor.settings.location_assignment_validator import (
-    AssignedLocation,
-    LocationAssignmentValidator,
-)
 
 if TYPE_CHECKING:
-    from vibesensor.history.history_db import HistoryDB
     from vibesensor.ingest.protocol_messages import AckMessage, DataMessage, HelloMessage
 
 LOGGER = logging.getLogger(__name__)
-_LOCATION_VALIDATOR = LocationAssignmentValidator()
 
 __all__ = [
     "ClientLivenessPolicy",
@@ -191,7 +186,6 @@ class ClientRecord:
     frame_samples: int = 0
     last_seen: float = 0.0
     last_seen_mono: float = 0.0
-    location_code: str = ""
     control_addr: tuple[str, int] | None = None
     frames_total: int = 0
     frames_dropped: int = 0
@@ -247,7 +241,6 @@ class ClientSnapshot:
     client_id: str
     name: str
     connected: bool
-    location_code: str = ""
     firmware_version: str = ""
     sample_rate_hz: int = 0
     frame_samples: int = 0
@@ -659,7 +652,6 @@ def _continues_device_timeline(
 
 def project_client_snapshots(
     clients: dict[str, ClientRecord],
-    metadata: ClientMetadataManager,
     *,
     now_wall: float,
     now_mono: float,
@@ -667,17 +659,7 @@ def project_client_snapshots(
 ) -> list[ClientSnapshot]:
     """Build transport-facing ``ClientSnapshot`` rows from registry state."""
     snapshots: list[ClientSnapshot] = []
-    for client_id in metadata.known_client_ids(clients):
-        record = clients.get(client_id)
-        if record is None:
-            snapshots.append(
-                ClientSnapshot(
-                    client_id=client_id,
-                    name=metadata.default_name_for(client_id),
-                    connected=False,
-                ),
-            )
-            continue
+    for _client_id, record in sorted(clients.items()):
         age_ms = int(max(0.0, now_wall - record.last_seen) * 1000) if record.last_seen else None
         connected = policy.is_live(record, now_mono)
         snapshots.append(
@@ -685,7 +667,6 @@ def project_client_snapshots(
                 client_id=record.client_id,
                 name=record.name,
                 connected=connected,
-                location_code=record.location_code,
                 firmware_version=record.firmware_version,
                 sample_rate_hz=record.sample_rate_hz,
                 frame_samples=record.frame_samples,
@@ -703,7 +684,6 @@ class ClientRegistry:
 
     def __init__(
         self,
-        db: HistoryDB | None = None,
         live_ttl_seconds: float = 10.0,
         retention_ttl_seconds: float = 120.0,
     ):
@@ -715,11 +695,6 @@ class ClientRegistry:
         self._clients: dict[str, ClientRecord] = {}
         self._expected_loss: ExpectedFrameLoss | None = None
         self._expected_loss_until_mono = 0.0
-        self._metadata = ClientMetadataManager(
-            lock=self._lock,
-            get_or_create=self._get_or_create,
-            db=db,
-        )
 
     @staticmethod
     def _normalize_wire_client_id(client_id: bytes) -> str:
@@ -729,8 +704,7 @@ class ClientRegistry:
         normalized = normalize_sensor_id(client_id)
         record = self._clients.get(normalized)
         if record is None:
-            default_name = self._metadata.default_name_for(normalized)
-            record = ClientRecord(client_id=normalized, name=default_name)
+            record = ClientRecord(client_id=normalized, name=default_client_name(normalized))
             self._clients[normalized] = record
         return record
 
@@ -776,7 +750,9 @@ class ClientRegistry:
                 mono=mono,
                 expected_loss=self._active_expected_loss(mono),
             )
-            self._metadata.apply_advertised_name(record, hello.name)
+            advertised_name = sanitize_client_name(hello.name)
+            if advertised_name:
+                record.name = advertised_name
             # An exchange still pending with a silent sensor was lost with it.
             return was_silent or _sync_exchange_due(record, mono)
 
@@ -915,54 +891,13 @@ class ClientRegistry:
     def note_server_queue_drop(self, client_id: str | None) -> None:
         self._note_client_counter(client_id, "server_queue_drops")
 
-    def set_name(self, client_id: str, name: str) -> ClientRecord:
-        return self._metadata.set_name(client_id, name)
-
-    def clear_name(self, client_id: str) -> ClientRecord:
-        """Remove the user-assigned name and revert to the default."""
-        return self._metadata.clear_name(client_id)
-
-    def set_location(self, client_id: str, location: str) -> ClientRecord:
-        """Assign a location code (e.g. ``"front-left"``) to a sensor.
-
-        The value is stripped of leading/trailing whitespace and capped at
-        64 UTF-8 bytes to bound stored string size (consistent with the
-        32-byte cap applied to client names).
-
-        Raises
-        ------
-        ValueError
-            If the location is already assigned to a different client.
-        """
-        normalized_client_id = normalize_sensor_id(client_id)
-        clean = _LOCATION_VALIDATOR.normalize(location)
-        with self._lock:
-            _LOCATION_VALIDATOR.validate_assignment(
-                owner_id=normalized_client_id,
-                location_code=clean,
-                assigned_locations=(
-                    AssignedLocation(
-                        owner_id=cid,
-                        owner_name=rec.name or cid,
-                        location_code=rec.location_code,
-                    )
-                    for cid, rec in self._clients.items()
-                ),
-            )
-            record = self._get_or_create(normalized_client_id)
-            record.location_code = clean
-            return record
-
     def remove_client(self, client_id: str) -> bool:
         try:
             normalized = normalize_sensor_id(client_id)
         except ValueError:
             return False
         with self._lock:
-            had_client = normalized in self._clients
-            self._clients.pop(normalized, None)
-        had_name = self._metadata.discard_name(normalized)
-        return had_client or had_name
+            return self._clients.pop(normalized, None) is not None
 
     def get(self, client_id: str) -> ClientRecord | None:
         """Return a point-in-time copy of *client_id*'s record."""
@@ -1068,7 +1003,6 @@ class ClientRegistry:
         with self._lock:
             return project_client_snapshots(
                 self._clients,
-                self._metadata,
                 now_wall=_resolve_now_wall(now),
                 now_mono=_resolve_now_mono(now_mono),
                 policy=self._liveness_policy,

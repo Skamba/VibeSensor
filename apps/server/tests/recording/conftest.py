@@ -3,7 +3,7 @@
 ``make_logger`` builds a ``RunRecorder`` with test defaults. Speed comes from
 real GPS/OBD speed-source services (``speed_rig``) and persistence from a real
 sqlite ``HistoryDB`` (``history_db``); only the sensor registry/processor and
-settings reader are lightweight stubs.
+settings readers are lightweight stubs.
 """
 
 from __future__ import annotations
@@ -43,7 +43,6 @@ class _FakeRecord:
     sample_rate_hz: int
     latest_metrics: ClientMetrics
     firmware_version: str = "1.0.0"
-    location_code: str = ""
     frames_total: int = 0
     frames_dropped: int = 0
     expected_frames_dropped: int = 0
@@ -64,10 +63,9 @@ class _FakeRegistry:
 
     def __init__(self) -> None:
         self._records: dict[str, _FakeRecord] = {
-            "active": _FakeRecord(
-                client_id="active",
+            "aabbccddee01": _FakeRecord(
+                client_id="aabbccddee01",
                 name="front-left wheel",
-                location_code="front_left_wheel",
                 sample_rate_hz=800,
                 latest_metrics={
                     "combined": {
@@ -92,10 +90,9 @@ class _FakeRegistry:
                     "z": axis_spectrum((14.0, 0.07)),
                 },
             ),
-            "stale": _FakeRecord(
-                client_id="stale",
+            "aabbccddee02": _FakeRecord(
+                client_id="aabbccddee02",
                 name="rear-right wheel",
-                location_code="rear_right_wheel",
                 sample_rate_hz=800,
                 latest_metrics={
                     "combined": {
@@ -123,7 +120,7 @@ class _FakeRegistry:
         }
 
     def active_client_ids(self) -> list[str]:
-        return ["active"]
+        return ["aabbccddee01"]
 
     def client_snapshots(self) -> list[_FakeSnapshot]:
         return [_FakeSnapshot(client_id) for client_id in self.active_client_ids()]
@@ -132,15 +129,24 @@ class _FakeRegistry:
         return self._records.get(client_id)
 
 
+class _FakeSensorSettings:
+    """Stored locations of ``_FakeRegistry``'s two sensors; the names are placeholders."""
+
+    def get_sensors(self) -> dict[str, dict[str, str]]:
+        return {
+            "aabbccddee01": {"name": "aabbccddee01", "location_code": "front_left_wheel"},
+            "aabbccddee02": {"name": "aabbccddee02", "location_code": "rear_right_wheel"},
+        }
+
+
 class _SingleSensorRegistry(_FakeRegistry):
-    """One live sensor whose runtime record carries no location code."""
+    """One live sensor, which the default sensor settings give no location."""
 
     def __init__(self, sensor_id: str) -> None:
         super().__init__()
-        record = self._records["active"]
+        record = self._records["aabbccddee01"]
         record.client_id = sensor_id
         record.name = sensor_id
-        record.location_code = ""
         self._sensor_id = sensor_id
         self._records = {sensor_id: record}
 
@@ -353,6 +359,7 @@ def _make_logger(
         ),
     )
     reg = registry or _FakeRegistry()
+    extra.setdefault("sensor_metadata_reader", _FakeSensorSettings())
     return RunRecorder(
         config,
         registry=reg,
@@ -426,7 +433,7 @@ def failing_append_once_db(tmp_path: Path):
 
 @pytest.fixture
 def single_sensor_registry():
-    """Factory for a one-sensor registry without a runtime location."""
+    """Factory for a one-sensor registry whose sensor has no stored location."""
     return _SingleSensorRegistry
 
 

@@ -10,7 +10,10 @@ from fastapi import APIRouter, HTTPException
 from vibesensor.domain.locations import all_locations
 from vibesensor.ingest.client_payloads import snapshot_for_api
 from vibesensor.ingest.protocol_messages import client_id_mac
-from vibesensor.settings.sensor_config import SensorConfigPayload
+from vibesensor.settings.location_assignment_validator import (
+    LocationConflictError,
+    UnknownLocationError,
+)
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 from vibesensor.web._helpers import (
     OpenAPIResponses,
@@ -55,7 +58,7 @@ _REMOVE_CLIENT_RESPONSES: OpenAPIResponses = {
 def create_client_routes(
     registry: ClientRegistry,
     control_plane: UDPControlPlane,
-    sensor_settings_store: SensorSettingsService,
+    sensor_settings: SensorSettingsService,
     esp_flash_manager: EspFlashManager,
 ) -> APIRouter:
     """Create and return the client-management API routes."""
@@ -68,7 +71,7 @@ def create_client_routes(
             clients=snapshot_for_api(
                 registry,
                 bundled_firmware_version=esp_flash_manager.bundled_firmware_version(),
-                sensor_metadata_reader=sensor_settings_store,
+                sensor_metadata_reader=sensor_settings,
             ),
         )
 
@@ -109,47 +112,28 @@ def create_client_routes(
     ) -> SetClientLocationResponse:
         """Assign or clear the logical location for a sensor and persist the updated mapping."""
         normalized_client_id = normalize_client_id_or_400(client_id)
-        if registry.get(normalized_client_id) is None:
+        record = registry.get(normalized_client_id)
+        if record is None:
             raise HTTPException(status_code=404, detail="Sensor not found")
-
-        updated = registry.get(normalized_client_id)
         try:
             stored = await asyncio.to_thread(
-                sensor_settings_store.assign_sensor_location,
+                sensor_settings.assign_sensor_location,
                 normalized_client_id,
                 req.location_code,
             )
-        except ValueError as exc:
-            status_code = 400 if str(exc) == "Unknown location_code" else 409
-            raise http_exception_for_value_error(exc, status_code=status_code) from exc
-        stored_sensor = stored.get(normalized_client_id)
-        code = str(stored_sensor["location_code"] if stored_sensor is not None else "").strip()
-        await asyncio.to_thread(registry.set_location, normalized_client_id, code)
-        if code:
-            await asyncio.to_thread(
-                registry.set_name,
-                normalized_client_id,
-                str(stored_sensor["name"] if stored_sensor is not None else "").strip(),
-            )
-        else:
-            await asyncio.to_thread(registry.clear_name, normalized_client_id)
-        mac = client_id_mac(normalized_client_id)
-        fallback_sensor: SensorConfigPayload = {
-            "name": normalized_client_id,
-            "location_code": code,
-        }
-        stored_sensor = stored_sensor or fallback_sensor
-        fallback_name = updated.name if updated and updated.name is not None else ""
-        name, _ = resolve_sensor_presentation(
+        except UnknownLocationError as exc:
+            raise http_exception_for_value_error(exc, status_code=400) from exc
+        except LocationConflictError as exc:
+            raise http_exception_for_value_error(exc, status_code=409) from exc
+        name, location_code = resolve_sensor_presentation(
             sensor_id=normalized_client_id,
-            sensors_by_mac={normalized_client_id: stored_sensor},
-            fallback_name=fallback_name,
-            fallback_location_code=code,
+            sensors_by_mac=stored,
+            fallback_name=record.name,
         )
         return SetClientLocationResponse(
             id=normalized_client_id,
-            mac_address=mac,
-            location_code=code,
+            mac_address=client_id_mac(normalized_client_id),
+            location_code=location_code,
             name=name,
         )
 
@@ -162,18 +146,14 @@ def create_client_routes(
         """Remove a disconnected sensor and release its assigned location."""
         normalized_client_id = normalize_client_id_or_400(client_id)
         removed = await asyncio.to_thread(registry.remove_client, normalized_client_id)
-        if not removed:
-            raise HTTPException(status_code=404, detail="Sensor not found")
         # A removed sensor can no longer be addressed by the location route, so a
         # location left assigned here would block its replacement with a 409.
-        stored = await asyncio.to_thread(sensor_settings_store.get_sensors)
-        stored_sensor = stored.get(normalized_client_id)
-        if stored_sensor is not None and stored_sensor["location_code"]:
-            await asyncio.to_thread(
-                sensor_settings_store.assign_sensor_location,
-                normalized_client_id,
-                "",
-            )
+        released = await asyncio.to_thread(
+            sensor_settings.release_sensor_location,
+            normalized_client_id,
+        )
+        if not (removed or released):
+            raise HTTPException(status_code=404, detail="Sensor not found")
         return RemoveClientResponse(id=normalized_client_id, status="removed")
 
     return router

@@ -36,9 +36,11 @@ export interface components {
             key: string;
             tolerance: number;
         };
+        RotationalSpeedMode: "calculated" | "measured";
+        RotationalSpeedReason: "missing_tire" | "missing_final_drive" | "missing_gear_ratio" | "speed_unavailable";
         RotationalSpeedValuePayload: {
-            mode: string | null;
-            reason: string | null;
+            mode: components["schemas"]["RotationalSpeedMode"] | null;
+            reason: components["schemas"]["RotationalSpeedReason"] | null;
             rpm: number | null;
         };
         RotationalSpeedsPayload: {

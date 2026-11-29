@@ -30,6 +30,13 @@ def _run_context(mutable_fake_settings):
     )
 
 
+def _located_sensor_settings():
+    """Real sensor settings with the fake registry's active sensor on a wheel."""
+    sensor_settings = build_settings_services().sensor_settings
+    sensor_settings.assign_sensor_location("aabbccddee01", "front_left_wheel")
+    return sensor_settings
+
+
 def _observation(
     *,
     fake_registry,
@@ -42,7 +49,7 @@ def _observation(
         registry=fake_registry,
         run_context=_run_context(mutable_fake_settings),
         speed_provider=speed_rig.service,
-        sensor_metadata_reader=sensor_metadata_reader,
+        sensor_metadata_reader=sensor_metadata_reader or _located_sensor_settings(),
         now_mono=now_mono,
     )
 
@@ -107,7 +114,7 @@ def test_capture_readiness_accepts_manual_speed_source_for_start_gate(
     assert speed_check.reason_key == "speed_stable"
 
 
-def test_capture_readiness_uses_persisted_sensor_location_metadata_when_runtime_location_is_blank(
+def test_capture_readiness_reads_sensor_locations_from_the_sensor_settings(
     single_sensor_registry,
     speed_rig,
     mutable_fake_settings,
@@ -162,7 +169,7 @@ def test_frame_loss_blocks_start_only_above_two_percent_over_ten_seconds(
         "speed_rig": speed_rig,
         "mutable_fake_settings": mutable_fake_settings,
     }
-    active_client = fake_registry.get("active")
+    active_client = fake_registry.get("aabbccddee01")
     assert active_client is not None
     tracker.evaluate(_observation(**observe, now_mono=200.0))
 
@@ -211,7 +218,7 @@ def test_capture_readiness_ignores_frames_lost_to_an_expected_interruption(
         "mutable_fake_settings": mutable_fake_settings,
     }
     tracker.evaluate(_observation(**observe, now_mono=200.0))
-    active_client = fake_registry.get("active")
+    active_client = fake_registry.get("aabbccddee01")
     assert active_client is not None
     active_client.frames_total = 20
     active_client.frames_dropped = 14
@@ -240,7 +247,7 @@ def test_capture_readiness_blocks_while_a_sensor_timing_is_unreliable(
     tracker = CaptureReadinessTracker()
     mutable_fake_settings.active_car = _active_car_snapshot()
     speed_rig.obd_reading(speed_kmh=86.4, rpm=2600.0)
-    active_client = fake_registry.get("active")
+    active_client = fake_registry.get("aabbccddee01")
     assert active_client is not None
     active_client.timing_guard.state = "timestamp_lag"
 

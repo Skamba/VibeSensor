@@ -174,9 +174,9 @@ class FakeState:
     run_recorder: RunRecorder = field(default_factory=_run_recorder_mock)
     settings: SettingsServices = field(default_factory=build_settings_services)
     car_settings: object | None = None
-    sensor_metadata_store: object | None = None
+    sensor_settings: object | None = None
     ui_preferences: object | None = None
-    speed_source_service: object | None = None
+    speed_source_settings: object | None = None
     history_db: object = field(default_factory=lambda: create_autospec(HistoryDB, instance=True))
     update_manager: UpdateManager = field(default_factory=_update_manager_mock)
     esp_flash_manager: EspFlashManager = field(default_factory=_esp_flash_manager_mock)
@@ -200,12 +200,12 @@ class FakeState:
         self.health_state.mark_ready()
         if self.car_settings is None:
             self.car_settings = self.settings.car_settings
-        if self.sensor_metadata_store is None:
-            self.sensor_metadata_store = self.settings.sensor_settings
+        if self.sensor_settings is None:
+            self.sensor_settings = self.settings.sensor_settings
         if self.ui_preferences is None:
             self.ui_preferences = self.settings.ui_preferences
-        if self.speed_source_service is None:
-            self.speed_source_service = self.settings.speed_source_settings
+        if self.speed_source_settings is None:
+            self.speed_source_settings = self.settings.speed_source_settings
         # Keep router assembly tests focused on dependency wiring rather than
         # bespoke history/export service setup in each caller.
         if self.run_service is None:
@@ -228,9 +228,9 @@ class FakeState:
             )
 
     @property
-    def speed_status_service(self) -> GPSSpeedMonitor:
+    def speed_source(self) -> GPSSpeedMonitor:
         return self.gps_monitor
 
     @property
-    def obd_admin_service(self) -> GPSSpeedMonitor:
+    def obd(self) -> GPSSpeedMonitor:
         return self.gps_monitor

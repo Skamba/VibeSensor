@@ -11,6 +11,7 @@ import pytest
 from vibesensor.common.exceptions import PersistenceError
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.settings.services import build_settings_services
+from vibesensor.settings.settings_store import SettingsSnapshotStore
 
 
 @pytest.mark.parametrize(
@@ -33,11 +34,11 @@ def test_failed_settings_write_keeps_the_previous_settings(
     expected_type: type[BaseException],
     match: str,
 ) -> None:
-    services = build_settings_services(db=HistoryDB(tmp_path / "test.db"))
+    services = build_settings_services(store=HistoryDB(tmp_path / "test.db").settings_store())
     before = services.car_settings.get_cars()
 
     with (
-        patch.object(HistoryDB, "set_settings_snapshot", side_effect=error),
+        patch.object(SettingsSnapshotStore, "save", side_effect=error),
         pytest.raises(expected_type, match=match),
     ):
         services.car_settings.add_car({"name": "Test"})

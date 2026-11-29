@@ -53,9 +53,9 @@ _RECORDING_ACTIVE_DETAIL = {
 
 
 def create_obd_admin_routes(
-    speed_source_service: SpeedSourceSettingsService,
-    speed_status_service: SpeedSourceService,
-    obd_admin_service: ObdService,
+    speed_source_settings: SpeedSourceSettingsService,
+    speed_source: SpeedSourceService,
+    obd: ObdService,
     registry: ClientRegistry,
     run_recorder: RunRecorder,
 ) -> APIRouter:
@@ -84,7 +84,7 @@ def create_obd_admin_routes(
         """Scan nearby Bluetooth OBD adapters (about 10 s; sensor data pauses meanwhile)."""
 
         with bluetooth_radio_busy("bluetooth_scan"):
-            devices = await asyncio.to_thread(obd_admin_service.scan_obd_devices)
+            devices = await asyncio.to_thread(obd.scan_obd_devices)
         return obd_scan_response(devices)
 
     @router.post(
@@ -98,12 +98,12 @@ def create_obd_admin_routes(
         normalized_mac = normalize_mac_or_400(req.mac_address)
         with bluetooth_radio_busy("bluetooth_pairing"):
             device = await asyncio.to_thread(
-                obd_admin_service.pair_obd_device,
+                obd.pair_obd_device,
                 normalized_mac,
             )
         try:
             persisted = await asyncio.to_thread(
-                speed_source_service.update_speed_source,
+                speed_source_settings.update_speed_source,
                 {
                     "obdDeviceMac": device.mac_address,
                     "obdDeviceName": device.name,
@@ -126,8 +126,8 @@ def create_obd_admin_routes(
         """Return detailed Bluetooth OBD runtime/admin status for diagnostics."""
 
         with route_errors_to_http():
-            await asyncio.to_thread(obd_admin_service.refresh_obd_status)
-            snapshot = await asyncio.to_thread(speed_status_service.obd_status)
+            await asyncio.to_thread(obd.refresh_obd_status)
+            snapshot = await asyncio.to_thread(speed_source.obd_status)
         return obd_status_response(snapshot)
 
     return router

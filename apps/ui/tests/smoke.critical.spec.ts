@@ -6,7 +6,7 @@ import type {
   CarsPayload,
   HistoryInsightsPayload,
   HistoryListPayload,
-  LoggingStatusPayload,
+  RecordingStatusPayload,
   UpdateStatusPayload,
 } from "../src/api/types";
 import {
@@ -66,7 +66,7 @@ test("critical journey: live dashboard records and opens History", async ({
 }) => {
   let startCalls = 0;
   let stopCalls = 0;
-  let recordingStatus: LoggingStatusPayload = {
+  let recordingStatus: RecordingStatusPayload = {
     enabled: false,
     run_id: null,
     write_error: null,

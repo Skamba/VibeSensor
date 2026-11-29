@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { apiJson } from "../src/api/http";
-import { scanSettingsObdDevices } from "../src/api/settings";
+import { scanSettingsObdDevices } from "../src/api/speed_source";
 import {
   createDeferred,
   installTimerHarness,

@@ -69,8 +69,15 @@ const wsClientSchema = v.looseObject({
 
 const rotationalSpeedValueSchema = v.looseObject({
   rpm: nullableNumberSchema,
-  mode: nullableStringSchema,
-  reason: nullableStringSchema,
+  mode: v.nullable(v.picklist(["calculated", "measured"])),
+  reason: v.nullable(
+    v.picklist([
+      "missing_tire",
+      "missing_final_drive",
+      "missing_gear_ratio",
+      "speed_unavailable",
+    ]),
+  ),
 });
 
 const orderBandSchema = v.looseObject({

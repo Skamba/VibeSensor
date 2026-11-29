@@ -55,20 +55,6 @@ class FakeAckMessage:
     status: int
 
 
-class FakeClientNameStore:
-    def __init__(self) -> None:
-        self._names: dict[str, str] = {}
-
-    def list_client_names(self) -> dict[str, str]:
-        return dict(self._names)
-
-    def upsert_client_name(self, client_id: str, name: str) -> None:
-        self._names[client_id] = name
-
-    def delete_client_name(self, client_id: str) -> bool:
-        return self._names.pop(client_id, None) is not None
-
-
 @dataclass(slots=True)
 class StubProcessingConfig:
     fft_update_hz: int = 10
@@ -165,17 +151,13 @@ def build_history_db(tmp_path: Path) -> HistoryDB:
 
 def build_registry(
     *,
-    db: object | None = None,
     live_ttl_seconds: float = 10.0,
     retention_ttl_seconds: float = 120.0,
 ) -> ClientRegistry:
-    kwargs: dict[str, object] = {
-        "live_ttl_seconds": live_ttl_seconds,
-        "retention_ttl_seconds": retention_ttl_seconds,
-    }
-    if db is not None:
-        kwargs["db"] = db if isinstance(db, HistoryDB) else db
-    return ClientRegistry(**kwargs)
+    return ClientRegistry(
+        live_ttl_seconds=live_ttl_seconds,
+        retention_ttl_seconds=retention_ttl_seconds,
+    )
 
 
 def make_hello_message(
@@ -217,11 +199,9 @@ def make_data_message(
 
 
 def build_registry_with_hello(
-    tmp_path: Path,
     client_id_hex: str = "aabbccddeeff",
 ) -> tuple[ClientRegistry, bytes]:
-    db = build_history_db(tmp_path)
-    registry = build_registry(db=db)
+    registry = build_registry()
     hello = make_hello_message(client_id_hex)
     registry.update_from_hello(hello, ("10.4.0.2", hello.control_port), now=1.0)
     return registry, hello.client_id

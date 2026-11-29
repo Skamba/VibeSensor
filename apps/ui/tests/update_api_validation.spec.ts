@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, test } from "vitest";
 
-import {
-  getHealthStatus,
-  getUpdateInternetStatus,
-  getUpdateStatus,
-} from "../src/api/settings";
+import { getHealthStatus } from "../src/api/system";
+import { getUpdateInternetStatus, getUpdateStatus } from "../src/api/update";
 import { installWindowGlobal } from "./async_test_helpers";
 import { json, route, stubFetch } from "./fetch_stub";
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import type { CarRecord, LoggingStatusPayload } from "../src/api/types";
+import type { CarRecord, RecordingStatusPayload } from "../src/api/types";
 import {
   classifyFreshness,
   driveAlerts,
@@ -30,6 +30,8 @@ import {
   checklist,
   checkDetail,
   type Readiness,
+  type ReadinessCheck,
+  type ReadinessReason,
 } from "../src/pages/dashboard/readiness";
 import { setLanguage, t as activeT } from "../src/i18n";
 import type {
@@ -61,15 +63,20 @@ function client(overrides: Partial<AdaptedClient> = {}): AdaptedClient {
 }
 
 function status(
-  overrides: Partial<LoggingStatusPayload> = {},
-): LoggingStatusPayload {
+  overrides: Partial<RecordingStatusPayload> = {},
+): RecordingStatusPayload {
   return { ...IDLE_STATUS, ...overrides };
 }
 
 function readiness(
   isReady: boolean,
   checks: Array<
-    [string, "pass" | "warn" | "fail", string, Record<string, number>?]
+    [
+      ReadinessCheck["check_key"],
+      ReadinessCheck["state"],
+      ReadinessReason,
+      Record<string, number>?,
+    ]
   >,
 ): Readiness {
   return {
@@ -84,7 +91,7 @@ function readiness(
 }
 
 const NOT_READY = readiness(false, [
-  ["sensors_ready", "pass", "ready", { live_sensor_count: 4 }],
+  ["sensors_ready", "pass", "sensors_ready", { live_sensor_count: 4 }],
   ["reference_ready", "fail", "speed_source_missing"],
   ["speed_stable", "warn", "speed_sample_missing"],
   ["capture_ready", "fail", "capture_blocked"],
@@ -207,7 +214,7 @@ describe("recording card", () => {
       status: status({
         last_completed_run_id: "run-1",
         capture_readiness: readiness(true, [
-          ["sensors_ready", "pass", "ready"],
+          ["sensors_ready", "pass", "sensors_ready"],
         ]),
       }),
     });
@@ -217,8 +224,8 @@ describe("recording card", () => {
 
   test("a parked car can start: unsteady speed is only advice", () => {
     const parked = readiness(true, [
-      ["sensors_ready", "pass", "ready", { live_sensor_count: 4 }],
-      ["reference_ready", "pass", "ready"],
+      ["sensors_ready", "pass", "sensors_ready", { live_sensor_count: 4 }],
+      ["reference_ready", "pass", "reference_ready"],
       ["speed_stable", "warn", "speed_too_low", { minimum_speed_kmh: 30 }],
       ["capture_ready", "pass", "ready_with_warnings"],
     ]);
@@ -231,7 +238,7 @@ describe("recording card", () => {
     const model = recording({
       status: status({
         capture_readiness: readiness(false, [
-          ["sensors_ready", "pass", "ready"],
+          ["sensors_ready", "pass", "sensors_ready"],
           ["reference_ready", "fail", "active_car_missing"],
         ]),
       }),
@@ -247,8 +254,8 @@ describe("recording card", () => {
         "limited_sensor_coverage",
         { live_sensor_count: 1 },
       ],
-      ["reference_ready", "pass", "ready"],
-      ["speed_stable", "pass", "ready"],
+      ["reference_ready", "pass", "reference_ready"],
+      ["speed_stable", "pass", "speed_stable"],
       ["capture_ready", "pass", "ready_with_warnings"],
     ]);
     const model = recording({ status: status({ capture_readiness: ready }) });
@@ -335,7 +342,7 @@ describe("recording card", () => {
   });
 
   test("a run that stopped by itself says why, until the next run starts", () => {
-    const notice = (overrides: Partial<LoggingStatusPayload>) =>
+    const notice = (overrides: Partial<RecordingStatusPayload>) =>
       driveAlerts({ status: status(overrides), keepAwake: "off" }, t, formatInt)
         .stopNotice;
     expect(notice({ last_stop_reason: "max_duration" })).toEqual({
@@ -451,8 +458,8 @@ describe("first-run setup", () => {
       {
         carSelection: ACTIVE,
         readiness: readiness(true, [
-          ["sensors_ready", "pass", "ready"],
-          ["reference_ready", "pass", "ready"],
+          ["sensors_ready", "pass", "sensors_ready"],
+          ["reference_ready", "pass", "reference_ready"],
         ]),
         connected: 4,
         speedDoneText: "GPS gives a live speed.",
@@ -507,7 +514,7 @@ describe("first-run setup", () => {
   test("a missing speed names the reason and the receiver hint", () => {
     const model = setup({
       readiness: readiness(false, [
-        ["sensors_ready", "pass", "ready"],
+        ["sensors_ready", "pass", "sensors_ready"],
         ["reference_ready", "fail", "speed_sample_missing"],
       ]),
       speedHint: "Plug in the receiver.",
@@ -538,7 +545,7 @@ describe("first-run setup", () => {
           "sensor_locations_missing",
           { unassigned_sensor_count: 3 },
         ],
-        ["reference_ready", "pass", "ready"],
+        ["reference_ready", "pass", "reference_ready"],
       ]),
     });
     expect(model?.next).toMatchObject({
@@ -554,8 +561,8 @@ describe("first-run setup", () => {
     const model = setup({
       readiness: readiness(false, [
         ["sensors_ready", "fail", "frame_loss_high"],
-        ["reference_ready", "pass", "ready"],
-        ["speed_stable", "warn", "speed_unstable"],
+        ["reference_ready", "pass", "reference_ready"],
+        ["speed_stable", "warn", "speed_variation_high"],
       ]),
     });
     expect(model?.next).toBeNull();
@@ -567,13 +574,13 @@ describe("first-run setup", () => {
 
 describe("action bar", () => {
   const READY = readiness(true, [
-    ["sensors_ready", "pass", "ready"],
-    ["reference_ready", "pass", "ready"],
-    ["capture_ready", "pass", "ready"],
+    ["sensors_ready", "pass", "sensors_ready"],
+    ["reference_ready", "pass", "reference_ready"],
+    ["capture_ready", "pass", "capture_ready"],
   ]);
   const bar = (
     input: {
-      status?: Partial<LoggingStatusPayload>;
+      status?: Partial<RecordingStatusPayload>;
       pending?: "starting" | "stopping" | null;
       setup?: ReturnType<typeof setupModel>;
       error?: { kind: "error" | "unavailable"; message: string } | null;
@@ -701,7 +708,7 @@ describe("run health", () => {
   const locationOf = (c: AdaptedClient) => c.location_code ?? "";
   const health = (
     clients: AdaptedClient[],
-    overrides: Partial<LoggingStatusPayload> = {},
+    overrides: Partial<RecordingStatusPayload> = {},
     carActive = true,
   ) =>
     liveHealth(
@@ -961,8 +968,13 @@ describe("readiness text", () => {
   test("fills in counts and unknown reasons read as ready", () => {
     const [stabilizing, unknown, other] = readiness(false, [
       ["speed_stable", "fail", "speed_stabilizing", { dwell_remaining_s: 2.2 }],
-      ["sensors_ready", "fail", "something_new", { live_sensor_count: 3 }],
-      ["new_check", "fail", "capture_blocked"],
+      [
+        "sensors_ready",
+        "fail",
+        "something_new" as ReadinessReason,
+        { live_sensor_count: 3 },
+      ],
+      ["new_check" as ReadinessCheck["check_key"], "fail", "capture_blocked"],
     ]).checks;
     expect(checkDetail(stabilizing, t, formatInt, "kmh")).toBe(
       'dashboard.capture_readiness.speed_stable.speed_stabilizing:{"seconds":"3"}',
@@ -1140,7 +1152,7 @@ describe("capability line", () => {
 });
 
 describe("guidedTestModel", () => {
-  const recordingRun: LoggingStatusPayload = {
+  const recordingRun: RecordingStatusPayload = {
     ...IDLE_STATUS,
     enabled: true,
     run_id: "run-1",
@@ -1421,7 +1433,7 @@ describe("guidedTestModel", () => {
   });
 
   test("asks before Stop only while a guided step is in progress", () => {
-    const model = (status: LoggingStatusPayload) =>
+    const model = (status: RecordingStatusPayload) =>
       guidedTestModel(status, "kmh", false, null, t);
 
     expect(stopConfirmation(model(recordingRun), t)).toBeNull();

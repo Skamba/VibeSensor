@@ -1,9 +1,8 @@
-"""History delivery services that apply projection at the boundary."""
+"""History delivery services: validate against the response models and package the export."""
 
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import shutil
 import tempfile
 import zipfile
@@ -12,7 +11,6 @@ from typing import TYPE_CHECKING, cast
 
 from pydantic import TypeAdapter
 
-from vibesensor.common.json_types import JsonObject, JsonValue, is_json_array, is_json_object
 from vibesensor.common.time_utils import now_in_time_zone
 from vibesensor.history.exports import (
     EXPORT_SPOOL_THRESHOLD,
@@ -22,23 +20,10 @@ from vibesensor.history.exports import (
 )
 from vibesensor.history.projection import (
     build_projected_run_details_json,
-    project_history_insights,
     project_history_run_record,
 )
 from vibesensor.history.runs import HistoryRunService
-from vibesensor.recording.run_metadata import run_metadata_from_mapping
-from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
-from vibesensor.report.run_quality import (
-    failing_suitability_warnings,
-    localize_warning_list,
-    warning_codes_stated_by_checks,
-)
-from vibesensor.report.view_model import build_history_checks, build_owner_page
-from vibesensor.summary.contracts import AnalysisSummary
-from vibesensor.summary.run_context_warning import (
-    RunContextWarningsInput,
-    add_current_context_warnings,
-)
+from vibesensor.report.history_insights import build_history_insights
 from vibesensor.web.models.history import (
     DeleteHistoryRunResponse,
     HistoryInsightsResponse,
@@ -55,7 +40,7 @@ __all__ = ["ProjectedHistoryExportService", "ProjectedHistoryRunService"]
 
 
 class ProjectedHistoryRunService:
-    """Adapter that projects persisted history analysis before HTTP delivery."""
+    """Adapter that turns the history service's results into the HTTP response models."""
 
     __slots__ = ("_current_car_reader", "_service", "_speed_unit")
 
@@ -87,52 +72,16 @@ class ProjectedHistoryRunService:
         run_id: str,
         requested_lang: str | None = None,
     ) -> HistoryInsightsResponse | None:
-        result = await self._service.get_insights(run_id)
-        if result is None:
+        analysis = await self._service.get_insights(run_id)
+        if analysis is None:
             return None
-        lang = str(requested_lang or result.get("lang") or "en")
-        # The PDF's page 1, built from the stored analysis by the same code.
-        owner = build_owner_page(
-            cast(AnalysisSummary, result), lang=lang, speed_unit=self._speed_unit()
+        insights = build_history_insights(
+            analysis,
+            lang=requested_lang,
+            speed_unit=self._speed_unit(),
+            current_car_reader=self._current_car_reader,
         )
-        projected = project_history_insights(result)
-        owner_payload = dataclasses.asdict(owner)
-        # History draws the PDF's car diagram, laid out for the app's label size.
-        owner_payload["diagram"] = dataclasses.asdict(
-            car_diagram_layout(owner.diagram, label_font_mm=APP_LABEL_FONT_MM)
-        )
-        projected["owner"] = cast(JsonValue, owner_payload)
-        projected["checks"] = cast(
-            JsonValue,
-            dataclasses.asdict(
-                build_history_checks(
-                    cast(AnalysisSummary, result), lang=lang, speed_unit=self._speed_unit()
-                )
-            ),
-        )
-        raw_warnings = projected.get("warnings")
-        warnings: RunContextWarningsInput = raw_warnings if is_json_array(raw_warnings) else None
-        if self._current_car_reader is not None:
-            raw_metadata = projected.get("metadata")
-            typed_metadata = (
-                run_metadata_from_mapping(raw_metadata) if is_json_object(raw_metadata) else None
-            )
-            warnings = add_current_context_warnings(
-                warnings,
-                metadata=typed_metadata,
-                current_active_car_snapshot=self._current_car_reader.active_car_snapshot(),
-            )
-        projected["warnings"] = cast(
-            JsonValue,
-            _with_suitability_warnings(
-                localize_warning_list(warnings, lang=lang),
-                projected.get("run_suitability"),
-                lang=lang,
-                electric=_is_electric_run(projected),
-                speed_unit=self._speed_unit(),
-            ),
-        )
-        validated = _HISTORY_INSIGHTS_ADAPTER.validate_python(projected)
+        validated = _HISTORY_INSIGHTS_ADAPTER.validate_python(insights)
         return cast(
             HistoryInsightsResponse,
             _HISTORY_INSIGHTS_ADAPTER.dump_python(validated, mode="json"),
@@ -140,37 +89,6 @@ class ProjectedHistoryRunService:
 
     async def delete_run(self, run_id: str) -> DeleteHistoryRunResponse:
         return DeleteHistoryRunResponse.model_validate(await self._service.delete_run(run_id))
-
-
-def _is_electric_run(insights: JsonObject) -> bool:
-    """Whether the run's diagnosis was for a battery-electric car (as the PDF decides)."""
-    diagnosis = insights.get("diagnosis")
-    conditions = diagnosis.get("conditions") if is_json_object(diagnosis) else None
-    return is_json_object(conditions) and conditions.get("fuel_type") == "EV"
-
-
-def _with_suitability_warnings(
-    warnings: list[JsonObject],
-    run_suitability: JsonValue,
-    *,
-    lang: str,
-    electric: bool,
-    speed_unit: str,
-) -> list[JsonObject]:
-    """Lead with the failing run-suitability checks, worded as on the PDF quality page.
-
-    A warning that a failing check already states in full is dropped, as on the PDF.
-    """
-    rows = run_suitability if is_json_array(run_suitability) else []
-    checks = [check for check in rows if is_json_object(check)]
-    stated = warning_codes_stated_by_checks(checks)
-    return [
-        *cast(
-            list[JsonObject],
-            failing_suitability_warnings(lang, checks, electric=electric, speed_unit=speed_unit),
-        ),
-        *(warning for warning in warnings if warning.get("code") not in stated),
-    ]
 
 
 class ProjectedHistoryExportService:

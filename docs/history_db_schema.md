@@ -1,7 +1,7 @@
 # History DB Schema (v15)
 
-The VibeSensor server stores run history, samples, analysis results,
-application settings and client names in a single SQLite file located at
+The VibeSensor server stores run history, samples, analysis results and
+application settings in a single SQLite file located at
 `~/.vibesensor/history.db` (or the path specified by `--data-dir`).
 
 ## Design goals
@@ -20,7 +20,9 @@ application settings and client names in a single SQLite file located at
   `query_only` reader connection (WAL lets reads proceed during writes), each guarded by a
   `threading.Lock`, then enforces the schema and runs `PRAGMA quick_check`. It owns run
   creation/finalization, sample appends and keyset-paginated reads, analysis writes, delete
-  and free-space pruning, stale-recording recovery, settings snapshots, and client names.
+  and free-space pruning, and stale-recording recovery. `HistoryDB.settings_store()` hands
+  the `settings_snapshot` table to `settings/settings_store.py` (`SettingsSnapshotStore`),
+  which reads and writes it through this database's connections and locks.
   Async callers (route handlers, history use cases) offload calls with `asyncio.to_thread`.
 - `db_schema.py`: schema DDL, `SCHEMA_VERSION`, open-time schema enforcement, quick check, and
   incompatible-schema backup/run-summary export.
@@ -143,12 +145,10 @@ same shape is served by `GET /api/settings/cars`, and it carries the car's
 
 ### `client_names`
 
-Legacy compatibility table for sensor client display names.
-
-Canonical user-managed sensor metadata now lives in the `settings_snapshot`
-payload (`sensorsByMac`). The runtime registry may still read `client_names`
-for older/offline compatibility paths, but it is no longer the authoritative
-home for persisted sensor name/location semantics.
+Unused. Older versions kept sensor display names here. A sensor's assigned
+name and location now live only in the `settings_snapshot` payload
+(`sensorsByMac`), and no code reads or writes this table. It stays in the
+schema so existing databases open without a migration.
 
 | Column | Type | Description |
 |--------|------|-------------|

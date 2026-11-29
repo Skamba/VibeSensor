@@ -22,7 +22,7 @@ async def test_idle_runtime_tick_does_not_create_phantom_run(
     history_db,
 ) -> None:
     logger = make_logger(history_db=history_db)
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 5
 
