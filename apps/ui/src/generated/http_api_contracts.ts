@@ -379,6 +379,7 @@ export interface components {
             guided_phases_undetected?: components["schemas"]["GuidedPhaseValue"][];
             location: string | null;
             location_amplitudes: components["schemas"]["LocationAmplitudeRow"][];
+            location_dominant: boolean;
             order_code: components["schemas"]["OrderCodeValue"] | null;
             order_findings: components["schemas"]["OrderFindingRow"][];
             presence_ratio: number | null;
@@ -389,6 +390,7 @@ export interface components {
             speed_dependence: components["schemas"]["SpeedDependenceValue"] | null;
             speed_max_kmh: number | null;
             speed_min_kmh: number | null;
+            speed_span: components["schemas"]["SpeedSpanValue"] | null;
             unexplained_vibration: components["schemas"]["UnexplainedVibration"] | null;
             verdict: components["schemas"]["DiagnosisVerdictValue"];
             weak_reasons: string[];
@@ -1380,6 +1382,7 @@ export interface components {
             speed_source: components["schemas"]["ResolvedSpeedSource"];
             stale_timeout_s: number;
         };
+        SpeedSpanValue: "range" | "narrow";
         /** Response body for one summarized speed-profile snapshot. */
         SpeedStatsResponse: {
             max_kmh: number | null;

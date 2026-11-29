@@ -101,6 +101,12 @@ the same scale so the peaks stand out of it as on the spectrum.
   and 40 dB for a healthy run's wheel rows, so rows of different runs and the
   live view could not be compared. Over the location's floor it reads 35 dB.
 - `location_amplitudes[].ratio_to_strongest`: amplitude / strongest amplitude.
+- `location_dominant`: the first row's amplitude is at least 1.5x the next
+  row's (which has the order over its floor too); the report then says the
+  vibration is stronger there, else about as strong as at the next location.
+- `speed_span`: `narrow` when the matched speeds span under 10 km/h (the
+  `narrow_speed_range` weak reason; the report says "present at"), `range`
+  otherwise, `null` without matched speeds.
 - Rows run strongest first, except that the diagnosis's `location` leads when
   the strongest is less than `NEAR_TIE_DOMINANCE_THRESHOLD` (1.15x) above it:
   location scoring calls that a tie and names its own winner, so the findings,

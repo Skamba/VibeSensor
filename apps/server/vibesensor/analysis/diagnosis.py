@@ -96,6 +96,7 @@ from vibesensor.summary.diagnosis_contracts import (
     SpectrumPeak,
     SpeedAmplitudePoint,
     SpeedDependenceValue,
+    SpeedSpanValue,
     TestConditions,
     UnexplainedVibration,
 )
@@ -120,6 +121,8 @@ _INTERMITTENT_PRESENCE = 0.5
 _PRESENCE_SLOT_S = 0.5
 _PRESENT_LEVEL_RATIO = 0.5
 _NARROW_SPEED_KMH = 10.0
+# The first location leads the next by this amplitude ratio: "stronger at", not "similar".
+_DOMINANT_RATIO = 1.5
 _MAX_WEAK_REASONS = 2
 # Never Strong with these: a vibration under the moderate strength band is no
 # "go fix it" (it may be a healthy car's residual), and a cause felt about as
@@ -349,6 +352,7 @@ def build_diagnosis(
         "reference_speed_kmh": reference_speed,
         "speed_min_kmh": speed_min,
         "speed_max_kmh": speed_max,
+        "speed_span": _speed_span(speed_min, speed_max),
         "dominant_phase": candidate.dominant_phase if candidate is not None else None,
         "presence_ratio": presence,
         "weak_reasons": weak_reasons,
@@ -373,6 +377,7 @@ def build_diagnosis(
         ),
         "amplitude_basis": basis,
         "location_amplitudes": rows,
+        "location_dominant": _location_dominant(rows),
         "unexplained_vibration": (
             _unexplained(located, drive_table, bin_hz)
             if verdict is DiagnosisVerdict.NO_FAULT and basis == "overall"
@@ -1020,6 +1025,18 @@ def _location_first_on_a_tie(
     return [rows[index], *rows[:index], *rows[index + 1 :]]
 
 
+def _location_dominant(rows: Sequence[LocationAmplitudeRow]) -> bool:
+    """Whether the first location's amplitude clearly leads the next one's.
+
+    Only when the next location has the order over its floor too (a ratio to
+    compare); the first may be a little weaker when it leads a near tie.
+    """
+    top = [row for row in rows if row["amplitude_mg"] is not None][:2]
+    if len(top) != 2 or not top[1]["ratio_to_strongest"]:
+        return False
+    return (top[0]["amplitude_mg"] or 0.0) / (top[1]["amplitude_mg"] or 1.0) >= _DOMINANT_RATIO
+
+
 def _strongest_row_location(rows: Sequence[LocationAmplitudeRow]) -> str | None:
     return rows[0]["location"] if rows and rows[0]["amplitude_mg"] is not None else None
 
@@ -1107,6 +1124,13 @@ def _reference_points(candidate: Finding) -> list[OrderMatchObservation]:
         if in_band:
             return in_band
     return points
+
+
+def _speed_span(speed_min: float | None, speed_max: float | None) -> SpeedSpanValue | None:
+    """Whether the matched speeds span a range or stay around one speed."""
+    if speed_min is None or speed_max is None:
+        return None
+    return "narrow" if speed_max - speed_min < _NARROW_SPEED_KMH else "range"
 
 
 def _matched_speed_range(candidate: Finding | None) -> tuple[float | None, float | None]:
@@ -1393,12 +1417,7 @@ def _weak_reasons(
             reasons.append("single_wheel_sensor")
         if _spread(candidate, zone, wheels):
             reasons.append("spread_across_locations")
-    speed_min, speed_max = _matched_speed_range(candidate)
-    if (
-        speed_min is not None
-        and speed_max is not None
-        and speed_max - speed_min < _NARROW_SPEED_KMH
-    ):
+    if _speed_span(*_matched_speed_range(candidate)) == "narrow":
         reasons.append("narrow_speed_range")
     if presence is not None and presence < _INTERMITTENT_PRESENCE:
         reasons.append("intermittent")

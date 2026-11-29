@@ -366,7 +366,7 @@ def test_a_near_tie_highlights_the_diagnosed_location_listed_first() -> None:
     rows = deepcopy(_wheel_summary()["diagnosis"]["location_amplitudes"])
     rows[0].update(amplitude_mg=171.0, ratio_to_strongest=171.0 / 172.0)
     rows[1].update(amplitude_mg=172.0, ratio_to_strongest=1.0)
-    view = report_view_for(_variant(location_amplitudes=rows))
+    view = report_view_for(_variant(location_amplitudes=rows, location_dominant=False))
 
     assert [row.strongest for row in view.mechanic.amplitudes[:2]] == [True, False]
     assert [marker.strongest for marker in view.owner.diagram.markers[:2]] == [True, False]
@@ -1506,7 +1506,7 @@ def test_quality_warning_states_each_check_once_and_keeps_measured_counts() -> N
 def test_a_steady_speed_reads_as_one_speed_not_a_range() -> None:
     summary = deepcopy(_wheel_summary())
     summary["speed_stats"].update(min_kmh=50.0, max_kmh=50.0)
-    summary["diagnosis"].update(speed_min_kmh=50.0, speed_max_kmh=50.0)
+    summary["diagnosis"].update(speed_min_kmh=50.0, speed_max_kmh=50.0, speed_span="narrow")
     summary["diagnosis"]["spectrum"].update(speed_min_kmh=50.0, speed_max_kmh=50.0)
     view = report_view_for(summary)
     text = _all_text(view)

@@ -221,6 +221,21 @@ def test_the_amplitude_rows_lead_with_the_diagnosed_location_on_a_near_tie(
     assert max(row["ratio_to_strongest"] for row in diagnosis["location_amplitudes"]) == 1.0
 
 
+def test_the_diagnosis_stores_whether_its_location_dominates() -> None:
+    """The report words "stronger at" or "about as strong as" from this flag."""
+    amps = {"Rear Right Wheel": 0.05, "Front Right Wheel": 0.2, "Driver Seat": 0.04}
+    clear = _order_finding("wheel_1x", VibrationSource.WHEEL_TIRE, confidence=0.6, amps=amps)
+    close = _order_finding(
+        "wheel_1x",
+        VibrationSource.WHEEL_TIRE,
+        confidence=0.6,
+        amps={**amps, "Rear Right Wheel": 0.18},
+    )
+
+    assert _diagnosis(clear)["location_dominant"] is True
+    assert _diagnosis(close)["location_dominant"] is False
+
+
 @pytest.mark.parametrize("source", [VibrationSource.WHEEL_TIRE, VibrationSource.BRAKES])
 @pytest.mark.parametrize("weak_spatial", [True, False])
 def test_one_sensor_is_always_said_and_caps_a_corner_fault_at_moderate(
@@ -249,6 +264,7 @@ def test_one_sensor_is_always_said_and_caps_a_corner_fault_at_moderate(
     assert diagnosis["zone"] is None
     assert diagnosis["confidence_level"] == "moderate"
     assert diagnosis["weak_reasons"] == ["single_sensor", "narrow_speed_range"]
+    assert diagnosis["speed_span"] == "narrow"
 
 
 def test_the_frequency_is_stated_in_the_gear_of_the_strongest_speed_band() -> None:

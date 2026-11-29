@@ -39,6 +39,7 @@ __all__ = [
     "SourceCheckReason",
     "SourceCheckStatus",
     "SpeedDependenceValue",
+    "SpeedSpanValue",
     "SpectrumPeak",
     "SpeedAmplitudePoint",
     "TestConditions",
@@ -116,6 +117,8 @@ type FeltFallbackValue = Literal["no_cabin_sensor", "no_order_levels"]
 type FeltSeverityValue = Literal["workshop", "below_workshop", "normal"]
 type GuidedPhaseValue = Literal["sweep", "hold", "coast_down", "brake"]
 type SpeedDependenceValue = Literal["vehicle_speed", "engine_speed"]
+# Whether the diagnosed order was matched over a range of speeds or around one.
+type SpeedSpanValue = Literal["range", "narrow"]
 type RpmSourceValue = Literal["measured", "estimated_top_gear", "none"]
 # Where a car reference came from: the user, a car-library confidence, or missing.
 type ReferenceProvenanceValue = Literal[
@@ -326,6 +329,9 @@ class DiagnosisPayload(TypedDict):
     reference_speed_kmh: float | None
     speed_min_kmh: float | None
     speed_max_kmh: float | None
+    # ``narrow`` when the matched speeds span less than 10 km/h (also a weak
+    # reason); ``None`` without matched speeds.
+    speed_span: SpeedSpanValue | None
     dominant_phase: str | None
     # Share of the moving drive in which the diagnosed order was there (any sensor).
     presence_ratio: float | None
@@ -338,6 +344,9 @@ class DiagnosisPayload(TypedDict):
     order_findings: list[OrderFindingRow]
     amplitude_basis: AmplitudeBasis
     location_amplitudes: list[LocationAmplitudeRow]
+    # The first location's amplitude is at least 1.5 times the next one's: it
+    # is said to be stronger there, not about as strong as at the next.
+    location_dominant: bool
     # No cause found, yet a sensor felt a vibration in the elevated strength band
     # (L3) or above: the run must not read as vibration-free. Where and how strong.
     unexplained_vibration: UnexplainedVibration | None
