@@ -114,6 +114,14 @@ cd firmware/esp
 pio test -e native
 ```
 
+The native tests include the firmware sources they exercise by path and run
+them on the host against the seams in `test/native_support/`. `test_adxl345`
+runs the real ADXL345 driver (`lib/adxl345/adxl345.cpp`) against the fake I2C
+bus in `native_support/Wire.h`: the init register writes, the FIFO entry count
+and the sample byte order. `test_runtime_sampling` replaces the driver with a
+stub to test the sampling task's logic. `src/main.cpp` is covered only by
+`pio run`.
+
 ## Firmware version
 
 Every firmware env stamps a build identity at compile time and sends it as the
