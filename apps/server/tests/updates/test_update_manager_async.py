@@ -505,9 +505,10 @@ class TestUpdateManagerAsync:
         assert refresh_log.update_phase == "cleanup"
         assert refresh_log.repo_path == str(tmp_path / "repo")
 
-    async def test_run_update_surfaces_programmer_bug_from_cancellation_cleanup(
+    async def test_run_update_reports_programmer_bug_from_cancellation_cleanup(
         self,
         tmp_path,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         manager, state_store = _build_manager_with_cancellation_cleanup(tmp_path)
 
@@ -520,17 +521,110 @@ class TestUpdateManagerAsync:
                 "vibesensor.updates.job.collect_runtime_details",
                 side_effect=TypeError("runtime bug"),
             ),
+            caplog.at_level("ERROR"),
         ):
             manager.start("TestNet", "pass123")
             assert manager.job_task is not None
-            with pytest.raises(TypeError, match="runtime bug"):
-                await manager.job_task
+            await manager.job_task
 
         assert manager.status.finished_at is not None
         assert manager.status.state == UpdateState.failed
+        assert manager.status.terminal_state == UpdateTerminalState.workflow_failed
+        assert any(
+            issue.message == "Update failed with an unexpected error"
+            and issue.detail == "TypeError: runtime bug"
+            for issue in manager.status.issues
+        )
+        log = next(rec for rec in caplog.records if rec.message == "update: unexpected error")
+        assert log.exc_info is not None
         persisted = state_store.load()
         assert persisted is not None
         assert persisted.state == UpdateState.failed
+
+    async def test_user_cancel_reports_an_unexpected_cleanup_error(self, tmp_path) -> None:
+        tracker = UpdateStatusTracker(state_store=UpdateStateStore(tmp_path / "state.json"))
+        preparing = asyncio.Event()
+        aborted: list[bool] = []
+
+        async def prepare(_request):
+            preparing.set()
+            await asyncio.Event().wait()
+
+        async def abort_preparation() -> None:
+            aborted.append(True)
+
+        lifecycle = SimpleNamespace(prepare=prepare, abort_preparation=abort_preparation)
+        job = UpdateJob(
+            status=tracker,
+            commands=MagicMock(),
+            transport=UpdateTransportCoordinator(
+                wifi=lifecycle,
+                usb_internet=lifecycle,
+                logger=logging.getLogger("vibesensor.tests.update_cleanup"),
+            ),
+            release_fetcher=MagicMock(),
+            stager=MagicMock(),
+            firmware_refresher=MagicMock(),
+            installer=MagicMock(),
+            slots=MagicMock(),
+            validation_config=UpdateValidationConfig(
+                venv_root=tmp_path / "venv",
+                min_free_disk_bytes=1,
+            ),
+            repo=tmp_path,
+        )
+        manager = UpdateManager(
+            status=tracker, job=job, usb_status_service=MagicMock(), timeout_s=10.0
+        )
+        with (
+            patch(
+                "vibesensor.updates.job.validate_prerequisites",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "vibesensor.updates.job.collect_runtime_details",
+                side_effect=TypeError("runtime bug"),
+            ),
+        ):
+            manager.start("TestNet", "pass123")
+            await preparing.wait()
+            assert manager.cancel() is True
+            assert manager.job_task is not None
+            with pytest.raises(asyncio.CancelledError):
+                await manager.job_task
+
+        assert aborted == [True]
+        assert manager.status.terminal_state == UpdateTerminalState.cancelled_cleanup_failed
+        assert any(
+            issue.message == "Cleanup failed after cancellation: TypeError: runtime bug"
+            for issue in manager.status.issues
+        )
+
+    async def test_unexpected_error_fails_with_an_issue_and_a_traceback(
+        self,
+        tmp_path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        with patch_release_fetcher(current_version="2025.6.14") as fetcher:
+            manager, _runner, _ = setup_update_env(tmp_path, server_release_fetcher=fetcher)
+            fetcher.find_latest_release.side_effect = RuntimeError("unexpected")
+            with caplog.at_level("ERROR"):
+                manager.start("TestNet", "pass")
+                assert manager.job_task is not None
+                await manager.job_task
+
+        assert manager.status.state == UpdateState.failed
+        assert manager.status.terminal_state == UpdateTerminalState.workflow_failed
+        issue = next(
+            issue
+            for issue in manager.status.issues
+            if issue.message == "Update failed with an unexpected error"
+        )
+        assert issue.detail == "RuntimeError: unexpected"
+        log = next(rec for rec in caplog.records if rec.message == "update: unexpected error")
+        assert log.exc_info is not None
+        assert log.event == "update_unexpected_error"
+        _assert_hotspot_restore_logged(manager)
 
     async def test_check_update_failure_fails_update(self, tmp_path) -> None:
         with patch_release_fetcher(current_version="2025.6.14") as fetcher:

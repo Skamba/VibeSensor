@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from vibesensor.common.exceptions import UpdateCleanupError, UpdateError, UpdateTransportError
+from vibesensor.common.exceptions import UpdateCleanupError, UpdateError
 from vibesensor.updates.models import UpdateJobStatus, UpdateRequest, UpdateTransport
 from vibesensor.updates.transport.lifecycles import (
     PreparedUpdateTransport,
@@ -36,7 +36,9 @@ class UpdateTransportCoordinator:
         lifecycle = self._lifecycles[request.transport]
         try:
             return await lifecycle.prepare(request)
-        except UpdateTransportError as exc:
+        except BaseException as exc:
+            # Any failure or a cancellation part-way through can leave the hotspot
+            # stopped; roll back whatever preparation did, then re-raise.
             await self._abort_preparation(
                 lifecycle,
                 prior_error=exc,

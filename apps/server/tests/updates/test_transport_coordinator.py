@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -30,6 +31,7 @@ def _request(transport: UpdateTransport) -> UpdateRequest:
 class _RecordingTransportLifecycle:
     transport: UpdateTransport
     fail_prepare: bool = False
+    prepare_error: BaseException | None = None
     prepared_requests: list[UpdateTransport] = field(default_factory=list)
     aborted: bool = False
     cleanup_count: int = 0
@@ -39,6 +41,8 @@ class _RecordingTransportLifecycle:
         self.prepared_requests.append(request.transport)
         if self.fail_prepare:
             raise UpdateTransportError(f"{request.transport.value} prepare failed")
+        if self.prepare_error is not None:
+            raise self.prepare_error
         return self
 
     async def abort_preparation(self) -> None:
@@ -94,6 +98,26 @@ async def test_prepare_aborts_selected_transport_on_failure(
     assert selected.aborted is True
     assert unselected.prepared_requests == []
     assert unselected.aborted is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [OSError("no /dev/shm"), RuntimeError("bug"), asyncio.CancelledError()],
+    ids=["os-error", "programming-error", "cancelled"],
+)
+async def test_prepare_rolls_back_after_any_error_or_cancellation(
+    tmp_path: Path,
+    error: BaseException,
+) -> None:
+    """The hotspot may already be down when prepare fails in an unexpected way."""
+    wifi = _RecordingTransportLifecycle(transport=UpdateTransport.wifi, prepare_error=error)
+    coordinator, _status = _coordinator(tmp_path, wifi=wifi)
+
+    with pytest.raises(type(error)):
+        await coordinator.prepare(_request(UpdateTransport.wifi))
+
+    assert wifi.aborted is True
 
 
 @pytest.mark.asyncio
