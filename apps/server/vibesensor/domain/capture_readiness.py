@@ -13,10 +13,46 @@ __all__ = [
     "CaptureReadinessPolicy",
     "DrivelineCapability",
     "EngineCapability",
+    "ReadinessCheckKey",
+    "ReadinessReason",
     "WheelCapability",
 ]
 
 type CaptureReadinessDetailValue = int | float | str
+type ReadinessCheckKey = Literal[
+    "sensors_ready", "reference_ready", "speed_stable", "capture_ready"
+]
+"""The three checks in the order they are evaluated, then the overall verdict."""
+type ReadinessReason = Literal[
+    # sensors_ready
+    "sensors_ready",
+    "no_live_sensors",
+    "sensor_locations_missing",
+    "frame_loss_high",
+    "sensor_timing_unreliable",
+    "recent_frame_loss",
+    "limited_sensor_coverage",
+    # reference_ready
+    "reference_ready",
+    "active_car_missing",
+    "speed_source_missing",
+    "speed_source_not_live",
+    "speed_source_fallback_active",
+    "speed_sample_missing",
+    "speed_sample_stale",
+    "obd_rpm_missing",
+    "obd_rpm_stale",
+    # speed_stable
+    "speed_stable",
+    "speed_too_low",
+    "speed_stabilizing",
+    "speed_variation_high",
+    # capture_ready
+    "capture_ready",
+    "capture_blocked",
+    "ready_with_warnings",
+]
+"""Why a check has its state; the UI words each one (``readiness.ts``)."""
 type WheelCapability = Literal["ok", "missing_tire", "manual_speed"]
 type DrivelineCapability = Literal[
     "ok", "estimated_final_drive", "missing_final_drive", "missing_tire", "manual_speed"
@@ -39,9 +75,9 @@ type EngineCapability = Literal[
 class CaptureReadinessCheck:
     """One checklist item inside the live capture-readiness evaluation."""
 
-    check_key: str
+    check_key: ReadinessCheckKey
     state: Literal["pass", "warn", "fail"]
-    reason_key: str | None = None
+    reason_key: ReadinessReason | None = None
     details: tuple[tuple[str, CaptureReadinessDetailValue], ...] = ()
 
     @property

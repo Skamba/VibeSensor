@@ -1226,6 +1226,8 @@ export interface components {
             undervoltage_now: boolean | null;
             undervoltage_seen: boolean;
         };
+        ReadinessCheckKey: "sensors_ready" | "reference_ready" | "speed_stable" | "capture_ready";
+        ReadinessReason: "sensors_ready" | "no_live_sensors" | "sensor_locations_missing" | "frame_loss_high" | "sensor_timing_unreliable" | "recent_frame_loss" | "limited_sensor_coverage" | "reference_ready" | "active_car_missing" | "speed_source_missing" | "speed_source_not_live" | "speed_source_fallback_active" | "speed_sample_missing" | "speed_sample_stale" | "obd_rpm_missing" | "obd_rpm_stale" | "speed_stable" | "speed_too_low" | "speed_stabilizing" | "speed_variation_high" | "capture_ready" | "capture_blocked" | "ready_with_warnings";
         /** Which order families the active car can test; informational, never blocks capture. */
         RecordingCaptureCapabilitiesResponse: {
             driveline: components["schemas"]["DrivelineCapability"];
@@ -1234,11 +1236,11 @@ export interface components {
         };
         /** One capture-readiness checklist item returned by the recording status route. */
         RecordingCaptureReadinessCheckResponse: {
-            check_key: string;
+            check_key: components["schemas"]["ReadinessCheckKey"];
             details?: {
                 [key: string]: number | string;
             };
-            reason_key?: string | null;
+            reason_key?: components["schemas"]["ReadinessReason"] | null;
             state: "pass" | "warn" | "fail";
         };
         /** Backend-owned live capture-readiness summary for idle/pre-record states. */

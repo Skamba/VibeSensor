@@ -29,6 +29,7 @@ import {
   detailCount,
   findCheck,
   type Readiness,
+  type ReadinessReason,
   readinessSummary,
 } from "./readiness";
 
@@ -248,7 +249,7 @@ export function classifyFreshness(
     : "stale";
 }
 
-const SPEED_REFERENCE_PROBLEMS = new Set([
+const SPEED_REFERENCE_PROBLEMS: ReadonlySet<ReadinessReason> = new Set([
   "speed_source_missing",
   "speed_source_not_live",
   "speed_source_fallback_active",
@@ -281,7 +282,8 @@ export function freshness(
   if (
     reference &&
     reference.state !== "pass" &&
-    SPEED_REFERENCE_PROBLEMS.has(reference.reason_key ?? "")
+    reference.reason_key != null &&
+    SPEED_REFERENCE_PROBLEMS.has(reference.reason_key)
   ) {
     return {
       value: t("dashboard.data_freshness_sensors_only"),
@@ -831,7 +833,7 @@ export interface SetupInputs {
 }
 
 /** Reasons the speed-source tab fixes (everything but a missing car). */
-const SPEED_SETUP_REASONS = new Set([
+const SPEED_SETUP_REASONS: ReadonlySet<ReadinessReason> = new Set([
   "speed_source_missing",
   "speed_source_not_live",
   "speed_source_fallback_active",
@@ -879,7 +881,8 @@ export function setupModel(
   const speedProblem =
     reference !== null &&
     reference.state === "fail" &&
-    SPEED_SETUP_REASONS.has(reference.reason_key ?? "");
+    reference.reason_key != null &&
+    SPEED_SETUP_REASONS.has(reference.reason_key);
   const speedUnknown = reference?.reason_key === "active_car_missing";
   const speedDetail = speedProblem
     ? [checkDetail(reference, t, formatInt, input.speedUnit), input.speedHint]

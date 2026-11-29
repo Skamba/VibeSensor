@@ -66,10 +66,17 @@ class WsClientSelectionPayload(TypedDict, total=False):
     client_id: str | None
 
 
+type RotationalSpeedMode = Literal["calculated", "measured"]
+type RotationalSpeedReason = Literal[
+    "missing_tire", "missing_final_drive", "missing_gear_ratio", "speed_unavailable"
+]
+"""Why a family has no speed: its first missing reference, else no speed reading."""
+
+
 class RotationalSpeedValuePayload(TypedDict):
     rpm: float | None
-    mode: str | None
-    reason: str | None
+    mode: RotationalSpeedMode | None
+    reason: RotationalSpeedReason | None
 
 
 class RotationalSpeedsPayload(TypedDict):

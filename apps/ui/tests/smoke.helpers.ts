@@ -237,11 +237,13 @@ function defaultSettingsPayload(path: string): CarsPayload | object {
   return {};
 }
 
-type CaptureReadinessState = "pass" | "warn" | "fail";
+type CaptureReadinessCheck = NonNullable<
+  LoggingStatusPayload["capture_readiness"]
+>["checks"][number];
 
 type CaptureReadinessCheckInput = {
-  state: CaptureReadinessState;
-  reasonKey: string;
+  state: CaptureReadinessCheck["state"];
+  reasonKey: NonNullable<CaptureReadinessCheck["reason_key"]>;
   details?: Record<string, string | number>;
 };
 
@@ -254,9 +256,9 @@ type CaptureReadinessInput = {
 };
 
 function readinessCheck(
-  checkKey: string,
+  checkKey: CaptureReadinessCheck["check_key"],
   input: CaptureReadinessCheckInput,
-): NonNullable<LoggingStatusPayload["capture_readiness"]>["checks"][number] {
+): CaptureReadinessCheck {
   return {
     check_key: checkKey,
     state: input.state,

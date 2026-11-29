@@ -18,9 +18,12 @@ type FormatInt = (value: number) => string;
 
 export type Readiness = NonNullable<LoggingStatusPayload["capture_readiness"]>;
 export type ReadinessCheck = Readiness["checks"][number];
+/** The server's reason codes (`ReadinessReason` in `domain/capture_readiness.py`). */
+export type ReadinessReason = NonNullable<ReadinessCheck["reason_key"]>;
+type ReadinessCheckKey = ReadinessCheck["check_key"];
 
 export interface ChecklistItem {
-  checkKey: string;
+  checkKey: ReadinessCheckKey;
   state: ReadinessCheck["state"];
   label: string;
   stateText: string;
@@ -31,10 +34,10 @@ const CHECK_ORDER = [
   "sensors_ready",
   "reference_ready",
   "speed_stable",
-] as const;
+] as const satisfies readonly ReadinessCheckKey[];
 
 /** Reason keys each check has its own message for; anything else reads as ready. */
-const KNOWN_REASONS: Record<string, readonly string[]> = {
+const KNOWN_REASONS: Record<ReadinessCheckKey, readonly ReadinessReason[]> = {
   sensors_ready: [
     "no_live_sensors",
     "sensor_locations_missing",
@@ -64,7 +67,7 @@ const KNOWN_REASONS: Record<string, readonly string[]> = {
 
 export function findCheck(
   readiness: Readiness | null,
-  checkKey: string,
+  checkKey: ReadinessCheckKey,
 ): ReadinessCheck | null {
   return (
     readiness?.checks.find((check) => check.check_key === checkKey) ?? null
@@ -98,9 +101,11 @@ export function checkDetail(
 ): string {
   const key = check.check_key;
   const group = key in KNOWN_REASONS ? key : "capture_ready";
-  const reason = KNOWN_REASONS[group].includes(check.reason_key ?? "")
-    ? (check.reason_key ?? "")
-    : "ready";
+  const reasonKey = check.reason_key ?? null;
+  const reason =
+    reasonKey !== null && KNOWN_REASONS[group].includes(reasonKey)
+      ? reasonKey
+      : "ready";
   let vars: Record<string, string | number> | undefined;
   if (key === "sensors_ready") {
     if (reason === "sensor_locations_missing") {

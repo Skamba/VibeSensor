@@ -30,6 +30,8 @@ import {
   checklist,
   checkDetail,
   type Readiness,
+  type ReadinessCheck,
+  type ReadinessReason,
 } from "../src/pages/dashboard/readiness";
 import { setLanguage, t as activeT } from "../src/i18n";
 import type {
@@ -69,7 +71,12 @@ function status(
 function readiness(
   isReady: boolean,
   checks: Array<
-    [string, "pass" | "warn" | "fail", string, Record<string, number>?]
+    [
+      ReadinessCheck["check_key"],
+      ReadinessCheck["state"],
+      ReadinessReason,
+      Record<string, number>?,
+    ]
   >,
 ): Readiness {
   return {
@@ -84,7 +91,7 @@ function readiness(
 }
 
 const NOT_READY = readiness(false, [
-  ["sensors_ready", "pass", "ready", { live_sensor_count: 4 }],
+  ["sensors_ready", "pass", "sensors_ready", { live_sensor_count: 4 }],
   ["reference_ready", "fail", "speed_source_missing"],
   ["speed_stable", "warn", "speed_sample_missing"],
   ["capture_ready", "fail", "capture_blocked"],
@@ -207,7 +214,7 @@ describe("recording card", () => {
       status: status({
         last_completed_run_id: "run-1",
         capture_readiness: readiness(true, [
-          ["sensors_ready", "pass", "ready"],
+          ["sensors_ready", "pass", "sensors_ready"],
         ]),
       }),
     });
@@ -217,8 +224,8 @@ describe("recording card", () => {
 
   test("a parked car can start: unsteady speed is only advice", () => {
     const parked = readiness(true, [
-      ["sensors_ready", "pass", "ready", { live_sensor_count: 4 }],
-      ["reference_ready", "pass", "ready"],
+      ["sensors_ready", "pass", "sensors_ready", { live_sensor_count: 4 }],
+      ["reference_ready", "pass", "reference_ready"],
       ["speed_stable", "warn", "speed_too_low", { minimum_speed_kmh: 30 }],
       ["capture_ready", "pass", "ready_with_warnings"],
     ]);
@@ -231,7 +238,7 @@ describe("recording card", () => {
     const model = recording({
       status: status({
         capture_readiness: readiness(false, [
-          ["sensors_ready", "pass", "ready"],
+          ["sensors_ready", "pass", "sensors_ready"],
           ["reference_ready", "fail", "active_car_missing"],
         ]),
       }),
@@ -247,8 +254,8 @@ describe("recording card", () => {
         "limited_sensor_coverage",
         { live_sensor_count: 1 },
       ],
-      ["reference_ready", "pass", "ready"],
-      ["speed_stable", "pass", "ready"],
+      ["reference_ready", "pass", "reference_ready"],
+      ["speed_stable", "pass", "speed_stable"],
       ["capture_ready", "pass", "ready_with_warnings"],
     ]);
     const model = recording({ status: status({ capture_readiness: ready }) });
@@ -451,8 +458,8 @@ describe("first-run setup", () => {
       {
         carSelection: ACTIVE,
         readiness: readiness(true, [
-          ["sensors_ready", "pass", "ready"],
-          ["reference_ready", "pass", "ready"],
+          ["sensors_ready", "pass", "sensors_ready"],
+          ["reference_ready", "pass", "reference_ready"],
         ]),
         connected: 4,
         speedDoneText: "GPS gives a live speed.",
@@ -507,7 +514,7 @@ describe("first-run setup", () => {
   test("a missing speed names the reason and the receiver hint", () => {
     const model = setup({
       readiness: readiness(false, [
-        ["sensors_ready", "pass", "ready"],
+        ["sensors_ready", "pass", "sensors_ready"],
         ["reference_ready", "fail", "speed_sample_missing"],
       ]),
       speedHint: "Plug in the receiver.",
@@ -538,7 +545,7 @@ describe("first-run setup", () => {
           "sensor_locations_missing",
           { unassigned_sensor_count: 3 },
         ],
-        ["reference_ready", "pass", "ready"],
+        ["reference_ready", "pass", "reference_ready"],
       ]),
     });
     expect(model?.next).toMatchObject({
@@ -554,8 +561,8 @@ describe("first-run setup", () => {
     const model = setup({
       readiness: readiness(false, [
         ["sensors_ready", "fail", "frame_loss_high"],
-        ["reference_ready", "pass", "ready"],
-        ["speed_stable", "warn", "speed_unstable"],
+        ["reference_ready", "pass", "reference_ready"],
+        ["speed_stable", "warn", "speed_variation_high"],
       ]),
     });
     expect(model?.next).toBeNull();
@@ -567,9 +574,9 @@ describe("first-run setup", () => {
 
 describe("action bar", () => {
   const READY = readiness(true, [
-    ["sensors_ready", "pass", "ready"],
-    ["reference_ready", "pass", "ready"],
-    ["capture_ready", "pass", "ready"],
+    ["sensors_ready", "pass", "sensors_ready"],
+    ["reference_ready", "pass", "reference_ready"],
+    ["capture_ready", "pass", "capture_ready"],
   ]);
   const bar = (
     input: {
@@ -961,8 +968,13 @@ describe("readiness text", () => {
   test("fills in counts and unknown reasons read as ready", () => {
     const [stabilizing, unknown, other] = readiness(false, [
       ["speed_stable", "fail", "speed_stabilizing", { dwell_remaining_s: 2.2 }],
-      ["sensors_ready", "fail", "something_new", { live_sensor_count: 3 }],
-      ["new_check", "fail", "capture_blocked"],
+      [
+        "sensors_ready",
+        "fail",
+        "something_new" as ReadinessReason,
+        { live_sensor_count: 3 },
+      ],
+      ["new_check" as ReadinessCheck["check_key"], "fail", "capture_blocked"],
     ]).checks;
     expect(checkDetail(stabilizing, t, formatInt, "kmh")).toBe(
       'dashboard.capture_readiness.speed_stable.speed_stabilizing:{"seconds":"3"}',
