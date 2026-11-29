@@ -73,17 +73,16 @@ def summarize_order_match_locations(
     if weighted_speed_window:
         best = replace(best, speed_range=weighted_speed_window)
 
-    best_out = replace(best, per_bin_results=tuple(per_bin_results))
     sentence = i18n_ref(
         "STRONGEST_AT_LOCATION_IN_SPEED_RANGE",
-        location=best_out.display_location,
-        speed_range=best_out.speed_range,
-        dominance=f"{best_out.dominance_ratio:.2f}",
+        location=best.display_location,
+        speed_range=best.speed_range,
+        dominance=f"{best.dominance_ratio:.2f}",
         weak_note=(
-            i18n_ref("WEAK_SPATIAL_SEPARATION_NOTE") if best_out.weak_spatial_separation else ""
+            i18n_ref("WEAK_SPATIAL_SEPARATION_NOTE") if best.weak_spatial_separation else ""
         ),
     )
-    return sentence, best_out
+    return sentence, best
 
 
 __all__ = ["summarize_order_match_locations"]

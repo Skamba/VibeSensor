@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Annotated, Literal
 
 import numpy as np
 import numpy.typing as npt
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from vibesensor.common.json_contract import JsonContract
 
 __all__ = [
+    "StoredSensorId",
     "RawCaptureChunk",
     "RawCaptureChunkIndex",
     "RawCaptureChunkTable",
@@ -44,16 +45,12 @@ type RawCaptureClockProofState = Literal[
     "missing_registry_record",
 ]
 
-_RAW_CAPTURE_SCHEMA_VERSION = 7
-_RAW_CAPTURE_STORAGE_TYPE = "run-directory-v1"
-_RAW_CAPTURE_MODE = "full_run"
-
 
 @dataclass(frozen=True, slots=True)
 class RawCaptureChunk:
     """One raw waveform chunk queued from UDP ingest into the raw-capture store."""
 
-    client_id: str
+    sensor_id: str
     sample_rate_hz: int
     t0_us: int
     sample_count: int
@@ -107,11 +104,16 @@ class RawCaptureLossStats(JsonContract):
         )
 
 
+# Manifest and checkpoint files keep the stored key "client_id", so raw captures
+# recorded by earlier versions still load.
+StoredSensorId = Annotated[str, Field(alias="client_id")]
+
+
 @dataclass(frozen=True, slots=True)
 class RawCaptureSensorLossStats(JsonContract):
     """Per-sensor raw chunk loss counts persisted alongside the manifest."""
 
-    client_id: str
+    sensor_id: StoredSensorId
     losses: RawCaptureLossStats = field(default_factory=RawCaptureLossStats)
 
     @property
@@ -149,7 +151,7 @@ class RawCaptureSensorClockSync(JsonContract):
 class RawCaptureSensorManifest(JsonContract):
     """One sensor stream persisted inside a raw run-artifact bundle."""
 
-    client_id: str
+    sensor_id: StoredSensorId
     sample_rate_hz: int
     data_file: str
     index_file: str
@@ -169,7 +171,7 @@ class RawCaptureSensorManifest(JsonContract):
     @model_validator(mode="before")
     @classmethod
     def _default_declared_sample_rate(cls, data: object) -> object:
-        # Manifests before schema v6 carry no declared rate; the stored rate was it.
+        # Older manifests carry no declared rate; the stored rate was it.
         if isinstance(data, dict) and not data.get("declared_sample_rate_hz"):
             return {**data, "declared_sample_rate_hz": data.get("sample_rate_hz") or None}
         return data
@@ -177,7 +179,12 @@ class RawCaptureSensorManifest(JsonContract):
 
 @dataclass(frozen=True, slots=True)
 class RawCaptureManifest(JsonContract):
-    """Compact manifest persisted on a run record for one raw artifact bundle."""
+    """Compact manifest persisted on a run record for one raw artifact bundle.
+
+    Manifests carry no version: a field added later has a default, and the
+    ``schema_version``, ``storage_type`` and ``capture_mode`` older manifests
+    stored are ignored.
+    """
 
     run_id: str
     relative_dir: str
@@ -188,19 +195,16 @@ class RawCaptureManifest(JsonContract):
     run_start_monotonic_us: int | None = None
     sensor_losses: tuple[RawCaptureSensorLossStats, ...] = ()
     losses: RawCaptureLossStats = field(default_factory=RawCaptureLossStats)
-    schema_version: int = _RAW_CAPTURE_SCHEMA_VERSION
-    storage_type: str = _RAW_CAPTURE_STORAGE_TYPE
-    capture_mode: str = _RAW_CAPTURE_MODE
 
-    def sensor_manifest(self, client_id: str) -> RawCaptureSensorManifest | None:
+    def sensor_manifest(self, sensor_id: str) -> RawCaptureSensorManifest | None:
         for sensor in self.sensors:
-            if sensor.client_id == client_id:
+            if sensor.sensor_id == sensor_id:
                 return sensor
         return None
 
-    def sensor_loss(self, client_id: str) -> RawCaptureSensorLossStats | None:
+    def sensor_loss(self, sensor_id: str) -> RawCaptureSensorLossStats | None:
         for sensor_loss in self.sensor_losses:
-            if sensor_loss.client_id == client_id:
+            if sensor_loss.sensor_id == sensor_id:
                 return sensor_loss
         return None
 
@@ -270,8 +274,8 @@ class RawRunCapture:
     manifest: RawCaptureManifest
     sensors: tuple[RawCaptureSensorData, ...]
 
-    def sensor_data(self, client_id: str) -> RawCaptureSensorData | None:
+    def sensor_data(self, sensor_id: str) -> RawCaptureSensorData | None:
         for sensor in self.sensors:
-            if sensor.manifest.client_id == client_id:
+            if sensor.manifest.sensor_id == sensor_id:
                 return sensor
         return None

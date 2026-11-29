@@ -11,11 +11,11 @@ from test_support.clock_sync import complete_clock_sync
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
 from vibesensor.ingest.protocol_wire import DATA_ACK_STRUCT
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.live.processor import SignalProcessor
 
-_CLIENT_ID = bytes.fromhex("aabbccddeeff")
+_SENSOR_ID = bytes.fromhex("aabbccddeeff")
 _ADDR = ("127.0.0.1", 12345)
 
 
@@ -41,10 +41,10 @@ async def test_late_packet_is_quarantined_to_raw_capture_only(
     fake_transport,
     drain_queue,
 ) -> None:
-    registry = ClientRegistry()
+    registry = SensorRegistry()
     registry.update_from_hello(
         HelloMessage(
-            client_id=_CLIENT_ID,
+            sensor_id=_SENSOR_ID,
             control_port=9010,
             sample_rate_hz=800,
             name="node-1",
@@ -64,9 +64,9 @@ async def test_late_packet_is_quarantined_to_raw_capture_only(
     )
     proto.connection_made(fake_transport)
 
-    first = pack_data(_CLIENT_ID, seq=0, t0_us=1_000_000, samples=_wave_chunk(50.0))
-    newest = pack_data(_CLIENT_ID, seq=2, t0_us=2_280_000, samples=_wave_chunk(120.0))
-    late = pack_data(_CLIENT_ID, seq=1, t0_us=1_640_000, samples=_wave_chunk(30.0))
+    first = pack_data(_SENSOR_ID, seq=0, t0_us=1_000_000, samples=_wave_chunk(50.0))
+    newest = pack_data(_SENSOR_ID, seq=2, t0_us=2_280_000, samples=_wave_chunk(120.0))
+    late = pack_data(_SENSOR_ID, seq=1, t0_us=1_640_000, samples=_wave_chunk(30.0))
 
     with patch.object(processor, "ingest", wraps=processor.ingest) as ingest_spy:
         proto.datagram_received(first, _ADDR)
@@ -88,7 +88,7 @@ async def test_late_packet_is_quarantined_to_raw_capture_only(
     assert latest_before == latest_after
     assert ingest_spy.call_count == 2
     assert raw_capture_sink.capture_raw_samples.call_count == 3
-    raw_capture_sink.note_late_packet_loss.assert_called_once_with(client_id="aabbccddeeff")
+    raw_capture_sink.note_late_packet_loss.assert_called_once_with(sensor_id="aabbccddeeff")
     assert [DATA_ACK_STRUCT.unpack(data)[-1] for data, _addr in fake_transport.sent] == [
         0,
         2,

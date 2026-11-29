@@ -84,15 +84,14 @@ def build_sensor_analysis(
     samples: SampleColumns,
     per_sample_phases: Sequence[DrivingPhase],
     metadata: RunMetadata | None = None,
-) -> tuple[list[str], set[str], list[LocationIntensitySummary]]:
+) -> tuple[list[str], list[LocationIntensitySummary]]:
     """Build sensor location lists and intensity rows from analysed samples."""
     sensor_locations = sorted(label for label in location_labels(samples, metadata)[1] if label)
-    connected_locations = locations_connected_throughout_run(samples, metadata=metadata)
     intensity_by_location = sensor_intensity_by_location(
         samples,
         include_locations=set(sensor_locations),
         metadata=metadata,
-        connected_locations=connected_locations,
+        connected_locations=locations_connected_throughout_run(samples, metadata=metadata),
         per_sample_phases=per_sample_phases,
     )
-    return sensor_locations, connected_locations, intensity_by_location
+    return sensor_locations, intensity_by_location

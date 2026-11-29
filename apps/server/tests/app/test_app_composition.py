@@ -16,7 +16,7 @@ def _write_config(tmp_path: Path) -> Path:
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "logging": {
+                "storage": {
                     "history_db_path": str(tmp_path / "history.db"),
                 },
             }

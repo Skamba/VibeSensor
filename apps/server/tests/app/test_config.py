@@ -34,15 +34,15 @@ def test_history_db_resolves_relative_to_config_and_app_log_follows_data_dir(
     cfg = _write_and_load(
         cfg_path,
         {
-            "logging": {
+            "storage": {
                 "history_db_path": "db/history.db",
                 "app_log_path": "logs/app.log",
             }
         },
     )
 
-    assert cfg.logging.history_db_path == cfg_path.parent / "db/history.db"
-    assert cfg.logging.app_log_path == cfg_path.parent / "db/logs/app.log"
+    assert cfg.storage.history_db_path == cfg_path.parent / "db/history.db"
+    assert cfg.storage.app_log_path == cfg_path.parent / "db/logs/app.log"
 
 
 def test_default_app_log_lives_in_data_dir_not_config_dir(tmp_path: Path) -> None:
@@ -52,22 +52,26 @@ def test_default_app_log_lives_in_data_dir_not_config_dir(tmp_path: Path) -> Non
     data_dir = tmp_path / "var-lib"
 
     cfg = _write_and_load(
-        etc_config, {"logging": {"history_db_path": str(data_dir / "history.db")}}
+        etc_config, {"storage": {"history_db_path": str(data_dir / "history.db")}}
     )
 
-    assert cfg.logging.app_log_path == data_dir / "app.log"
+    assert cfg.storage.app_log_path == data_dir / "app.log"
 
 
 def test_app_log_path_null_disables_file_logging(cfg_path: Path) -> None:
-    cfg = _write_and_load(cfg_path, {"logging": {"app_log_path": None}})
-    assert cfg.logging.app_log_path is None
+    cfg = _write_and_load(cfg_path, {"storage": {"app_log_path": None}})
+    assert cfg.storage.app_log_path is None
 
 
 def test_legacy_device_config_with_removed_keys_still_loads(
     cfg_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Device configs written by older releases keep loading; removed knobs are ignored."""
+    """Device configs written by older releases keep loading; removed knobs are ignored.
+
+    The operator has added the ``storage`` section next to the old ``logging`` one,
+    which this release ignores (see the renamed-section tests below).
+    """
     legacy = {
         "ap": {
             "ssid": "Workshop",
@@ -87,12 +91,13 @@ def test_legacy_device_config_with_removed_keys_still_loads(
         "processing": {
             "sample_rate_hz": 1600,
             "waveform_seconds": 4,
-            "client_live_ttl_seconds": 5,
-            "client_ttl_seconds": 60,
+            "sensor_live_ttl_seconds": 5,
+            "sensor_ttl_seconds": 60,
             "accel_scale_g_per_lsb": None,
         },
+        "storage": {"history_db_path": "db/history.db"},
         "logging": {
-            "history_db_path": "db/history.db",
+            "history_db_path": "db/old-history.db",
             "metrics_log_hz": 2,
             "no_data_timeout_s": 30,
             "persist_history_db": True,
@@ -110,7 +115,7 @@ def test_legacy_device_config_with_removed_keys_still_loads(
     assert cfg.ap.ssid == "Workshop"
     assert cfg.ap.psk == "secret-psk"
     assert cfg.udp.data_port == 9100
-    assert cfg.logging.history_db_path == cfg_path.parent / "db/history.db"
+    assert cfg.storage.history_db_path == cfg_path.parent / "db/history.db"
     assert cfg.gps.gps_enabled is False
     assert cfg.gps.gpsd_port == 2950
     warned = caplog.text
@@ -119,11 +124,37 @@ def test_legacy_device_config_with_removed_keys_still_loads(
         "ap.self_heal",
         "udp.data_queue_maxsize",
         "processing",
-        "logging.run_retention_days",
+        "logging",
         "gps.gpsd_host",
         "tracing",
     ):
         assert f"Ignoring unsupported config key {key}\n" in warned + "\n"
+
+
+def test_config_that_still_names_the_storage_section_logging_is_rejected(cfg_path: Path) -> None:
+    """Ignoring it would quietly open a new, empty history DB at the default path."""
+    _write_config(cfg_path, {"logging": {"history_db_path": "/var/lib/vibesensor/history.db"}})
+
+    with pytest.raises(ValueError, match="config section 'logging' is now called 'storage'"):
+        load_config(cfg_path)
+
+
+def test_config_with_both_section_names_reads_storage(
+    cfg_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One file can serve this release (``storage``) and an older one (``logging``)."""
+    with caplog.at_level("WARNING", logger="vibesensor.app.settings"):
+        cfg = _write_and_load(
+            cfg_path,
+            {
+                "logging": {"history_db_path": "/old/history.db"},
+                "storage": {"history_db_path": "/new/history.db"},
+            },
+        )
+
+    assert cfg.storage.history_db_path == Path("/new/history.db")
+    assert "Ignoring unsupported config key logging" in caplog.text
 
 
 def test_base_dev_and_docker_configs_capture_intended_runtime_invariants(tmp_path: Path) -> None:
@@ -139,7 +170,7 @@ def test_base_dev_and_docker_configs_capture_intended_runtime_invariants(tmp_pat
     assert base_cfg.gps.gps_enabled is True
     assert dev_cfg.gps.gps_enabled is False
     assert docker_cfg.gps.gps_enabled is False
-    assert pi_cfg.logging.history_db_path == Path("/var/lib/vibesensor/history.db")
+    assert pi_cfg.storage.history_db_path == Path("/var/lib/vibesensor/history.db")
     # Every deployment caps a recording at 30 minutes.
     assert (
         base_cfg.recording.max_duration_s

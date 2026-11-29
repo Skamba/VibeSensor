@@ -9,10 +9,10 @@ from fastapi import APIRouter
 
 from vibesensor.web.browser_clock import create_browser_clock_routes
 from vibesensor.web.car_library import create_car_library_routes
-from vibesensor.web.clients import create_client_routes
 from vibesensor.web.health import create_health_routes
 from vibesensor.web.history import create_history_routes
 from vibesensor.web.recording import create_recording_routes
+from vibesensor.web.sensors import create_sensor_routes
 from vibesensor.web.settings.analysis import create_analysis_settings_routes
 from vibesensor.web.settings.cars import create_car_settings_routes
 from vibesensor.web.settings.obd import create_obd_admin_routes
@@ -23,8 +23,9 @@ from vibesensor.web.websocket import create_websocket_routes
 
 if TYPE_CHECKING:
     from vibesensor.clock.browser_clock import BrowserClockCorrector
+    from vibesensor.health.state import RuntimeHealthState
     from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.ingest.udp_control_tx import UDPControlPlane
     from vibesensor.live.broadcaster import LiveBroadcaster
     from vibesensor.live.processing_loop import ProcessingLoopState
@@ -40,7 +41,6 @@ if TYPE_CHECKING:
     from vibesensor.speed.source_coordinator import SpeedSourceService
     from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
     from vibesensor.updates.manager import UpdateManager
-    from vibesensor.web.health_state import RuntimeHealthState
     from vibesensor.web.history_services import (
         ProjectedHistoryExportService,
         ProjectedHistoryRunService,
@@ -56,17 +56,17 @@ class WebServices:
     health_state: RuntimeHealthState
     processing_loop_state: ProcessingLoopState
     ingest_diagnostics: IngestDiagnosticsCollector
-    registry: ClientRegistry
+    registry: SensorRegistry
     control_plane: UDPControlPlane
     processor: SignalProcessor
     run_recorder: RunRecorder
     ws_broadcaster: LiveBroadcaster
-    sensor_metadata_store: SensorSettingsService
+    sensor_settings: SensorSettingsService
     car_settings: CarSettingsService
     ui_preferences: UiPreferencesService
-    speed_source_service: SpeedSourceSettingsService
-    speed_status_service: SpeedSourceService
-    obd_admin_service: ObdService
+    speed_source_settings: SpeedSourceSettingsService
+    speed_source: SpeedSourceService
+    obd: ObdService
     run_service: ProjectedHistoryRunService
     report_service: HistoryReportService
     export_service: ProjectedHistoryExportService
@@ -94,13 +94,13 @@ def create_router(services: WebServices) -> APIRouter:
     )
     router.include_router(create_car_settings_routes(s.car_settings))
     router.include_router(
-        create_speed_source_routes(s.speed_source_service, s.speed_status_service),
+        create_speed_source_routes(s.speed_source_settings, s.speed_source),
     )
     router.include_router(
         create_obd_admin_routes(
-            s.speed_source_service,
-            s.speed_status_service,
-            s.obd_admin_service,
+            s.speed_source_settings,
+            s.speed_source,
+            s.obd,
             s.registry,
             s.run_recorder,
         ),
@@ -110,10 +110,10 @@ def create_router(services: WebServices) -> APIRouter:
     router.include_router(create_analysis_settings_routes(s.car_settings))
     router.include_router(create_car_library_routes())
     router.include_router(
-        create_client_routes(
+        create_sensor_routes(
             s.registry,
             s.control_plane,
-            s.sensor_metadata_store,
+            s.sensor_settings,
             s.esp_flash_manager,
         ),
     )

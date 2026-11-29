@@ -68,7 +68,7 @@ def _wheel_hz(
         circumference_m = np.array(
             [
                 spec.tire_setup.axle_tire_circumference_m(wheel_axle(location))
-                for location, _name, _client in table.sensors
+                for location, _name, _sensor_id in table.sensors
             ],
             dtype=np.float64,
         )

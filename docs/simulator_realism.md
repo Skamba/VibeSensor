@@ -13,7 +13,7 @@ direct measurement behind them yet; real-drive recordings should calibrate them.
 
 ## Road and sensor front end
 
-`SimClient.road` (a `RoadSurface`) switches a simulated sensor from the
+`SimSensor.road` (a `RoadSurface`) switches a simulated sensor from the
 idealised one (white Gaussian noise, random bumps, an int16-wide output) to
 this model. The road's vibration replaces the profile's white noise, floor
 noise and random bumps; the profile's tones and a scenario's explicit pulses
@@ -231,8 +231,8 @@ braking).
 ## Confounders
 
 `simulator/confounders.py` adds what a real first drive brings that can fool
-the diagnosis or hide a fault. A `SimClient` gets them through
-`SimClient.confounders` (`SensorConfounders`); the accuracy bench sets them
+the diagnosis or hide a fault. A `SimSensor` gets them through
+`SimSensor.confounders` (`SensorConfounders`); the accuracy bench sets them
 per sensor location (`Case.fixings`, `Case.slips`, `Case.flat_spots`, `Case.accessories`).
 They act on the sensor's motion before its own noise (idealised path) or
 before the ADXL345 front end (road path). Their tones skip the front end's

@@ -10,14 +10,14 @@ from fastapi import WebSocket
 from pydantic import TypeAdapter, ValidationError
 
 from vibesensor.domain.sensor import normalize_sensor_id
-from vibesensor.live.payload_types import WsClientSelectionPayload
+from vibesensor.live.payload_types import WsSensorSelectionPayload
 
 if TYPE_CHECKING:
     from vibesensor.live.broadcaster import LiveBroadcaster
 
 LOGGER = logging.getLogger(__name__)
 
-_WS_CLIENT_SELECTION_ADAPTER = TypeAdapter(WsClientSelectionPayload)
+_WS_SENSOR_SELECTION_ADAPTER = TypeAdapter(WsSensorSelectionPayload)
 
 
 def route_ws_message(
@@ -39,17 +39,17 @@ def route_ws_message(
         )
         return
     try:
-        typed_payload = _WS_CLIENT_SELECTION_ADAPTER.validate_python(payload)
+        typed_payload = _WS_SENSOR_SELECTION_ADAPTER.validate_python(payload)
     except ValidationError:
         LOGGER.debug("Ignoring invalid WS message payload: %r", payload)
         return
-    if "client_id" not in typed_payload:
+    if "sensor_id" not in typed_payload:
         LOGGER.debug(
             "Ignoring WS message dict with no recognized keys: %s",
             list(payload.keys()),
         )
         return
-    value = typed_payload["client_id"]
+    value = typed_payload["sensor_id"]
     if value is None:
         broadcaster.select(ws, None)
         return
@@ -57,7 +57,7 @@ def route_ws_message(
         normalized = normalize_sensor_id(value)
     except ValueError:
         LOGGER.debug(
-            "Ignoring invalid client_id value in WS message: %r",
+            "Ignoring invalid sensor_id value in WS message: %r",
             value,
         )
         return

@@ -13,8 +13,7 @@ from vibesensor.common.units import SECONDS_PER_MINUTE
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.engine_profile import UNKNOWN_ENGINE_ORDERS, EngineOrder
 from vibesensor.domain.finding import workshop_order_code
-from vibesensor.domain.order_reference import OrderFrequencies
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
+from vibesensor.domain.order_reference import OrderFrequencies, order_reference_spec_from_snapshot
 
 HARMONIC_2X: Final[float] = 2.0
 """Multiplier for the second harmonic of a fundamental frequency."""
@@ -59,7 +58,7 @@ class OrderBandPayload(TypedDict):
     # The engine's firing order (E3 for a six); absent on every other band.
     firing: NotRequired[bool]
     heard_at: NotRequired[list[str]]
-    """The client ids whose last few seconds of spectra hear the order at its
+    """The sensor ids whose last few seconds of spectra hear the order at its
     line, strongest first, by the report's significance rule; absent where
     none does (``live/order_hearing.py``)."""
 

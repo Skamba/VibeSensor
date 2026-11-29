@@ -80,7 +80,6 @@ def _stored_run(run: dict[str, Any]) -> StoredHistoryRun:
         metadata=run_metadata_from_mapping(metadata_payload),
         created_at=str(run.get("created_at") or "2026-01-01T00:00:00Z"),
         sample_count=int(run.get("sample_count") or 0),
-        case_id=cast(str | None, run.get("case_id")),
         analysis=(
             make_persisted_analysis(cast(dict[str, object], run["analysis"]))
             if run.get("analysis") is not None
@@ -401,7 +400,7 @@ async def test_export_service_build_export_context_shapes_windows_csv_and_safe_n
                     "run_id": "run/1 sample",
                     "timestamp_utc": "2026-01-01T00:00:01Z",
                     "t_s": 1.0,
-                    "client_id": "sensor-1",
+                    "sensor_id": "sensor-1",
                     "top_peaks": [{"hz": 30.0, "amp": 0.1}],
                     "vibration_strength_db": 21.5,
                     "custom": "drop-me",
@@ -410,7 +409,7 @@ async def test_export_service_build_export_context_shapes_windows_csv_and_safe_n
                     "run_id": "run/1 sample",
                     "timestamp_utc": "2026-01-01T00:00:02Z",
                     "t_s": 2.0,
-                    "client_id": "sensor-1",
+                    "sensor_id": "sensor-1",
                     "speed_kmh": 50.0,
                     "vibration_strength_db": 18.0,
                 },

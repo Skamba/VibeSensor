@@ -180,6 +180,9 @@ def test_build_wheelhouse_downloads_pi_binaries_and_proves_an_offline_install(
         assert command[command.index("--python-version") + 1] == "3.13"
         assert "linux_armv7l" in command
         assert command[-1] == f"{wheel_path.resolve()}[esp]"
+        assert command[command.index("--constraint") + 1] == str(
+            REPO_ROOT / "apps" / "server" / "constraints.txt"
+        )
     assert "https://www.piwheels.org/simple" in download
     assert {"--dry-run", "--no-index"} <= set(dry_run)
     with tarfile.open(output) as tar:

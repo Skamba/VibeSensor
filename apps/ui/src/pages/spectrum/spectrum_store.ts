@@ -3,7 +3,7 @@ import { batch, computed, effect, signal, untracked } from "@preact/signals";
 import { activeView } from "../../app_store";
 import { t } from "../../i18n";
 import {
-  clients,
+  sensors,
   hasReceivedPayload,
   locationOf,
   payloadError,
@@ -61,18 +61,18 @@ export const inspector = signal("");
 
 const levels: SensorLevels = {
   strengthDb: (id) =>
-    spectra.value.clients[id]?.strength_metrics?.vibration_strength_db ?? null,
-  peakMg: (id) => spectra.value.clients[id]?.peak_mg ?? null,
+    spectra.value.sensors[id]?.strength_metrics?.vibration_strength_db ?? null,
+  peakMg: (id) => spectra.value.sensors[id]?.peak_mg ?? null,
   topPeakHz: (id) =>
-    spectra.value.clients[id]?.strength_metrics?.top_peaks?.[0]?.hz ?? null,
+    spectra.value.sensors[id]?.strength_metrics?.top_peaks?.[0]?.hz ?? null,
 };
 
-/** A sensor's name on Live, by client id; null for one the page does not know. */
+/** A sensor's name on Live, by sensor id; null for one the page does not know. */
 const sensorName = computed(() => {
-  const byId = new Map(clients.value.map((client) => [client.id, client]));
-  return (clientId: string): string | null => {
-    const client = byId.get(clientId);
-    return client ? sensorLabel(client, locationOf(client), t) : null;
+  const byId = new Map(sensors.value.map((sensor) => [sensor.id, sensor]));
+  return (sensorId: string): string | null => {
+    const sensor = byId.get(sensorId);
+    return sensor ? sensorLabel(sensor, locationOf(sensor), t) : null;
   };
 });
 
@@ -204,12 +204,12 @@ export function mountSpectrum(dom: {
     let next: SpectrumPreparedFrameData;
     try {
       next = preparer.prepare({
-        clients: clients.peek().map((client) => ({
-          id: client.id,
-          label: sensorLabel(client, locationOf(client), t),
-          connected: Boolean(client.connected),
+        sensors: sensors.peek().map((sensor) => ({
+          id: sensor.id,
+          label: sensorLabel(sensor, locationOf(sensor), t),
+          connected: Boolean(sensor.connected),
         })),
-        spectraByClient: spectra.peek().clients,
+        spectraBySensor: spectra.peek().sensors,
       });
     } catch (error) {
       prepareError.value = errorDetail(error);

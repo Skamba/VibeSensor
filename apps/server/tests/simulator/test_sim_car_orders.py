@@ -19,7 +19,7 @@ from vibesensor.settings.analysis_settings_codec import (
 from vibesensor.simulator import sim_runtime
 from vibesensor.simulator.profiles import DEFAULT_SPEED_KMH, SIMULATOR_CAR
 from vibesensor.simulator.server_http import fetch_active_car
-from vibesensor.simulator.sim_client import SimClient, make_client_id
+from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 from vibesensor.simulator.wheel_kinematics import DriveState, SimTire
 
 _BMW_F30_320I = {
@@ -73,9 +73,9 @@ async def test_active_car_order_loop_moves_wheel_tone_onto_active_car_wheel_orde
         top_gear_ratio=0.64,
     )
     monkeypatch.setattr(sim_runtime, "fetch_active_car", lambda _host, _port, _timeout: bmw)
-    client = SimClient(
+    sensor = SimSensor(
         name="rear-left",
-        client_id=make_client_id(3),
+        sensor_id=make_sensor_id(3),
         control_port=9103,
         sample_rate_hz=800,
         frame_samples=200,
@@ -85,13 +85,13 @@ async def test_active_car_order_loop_moves_wheel_tone_onto_active_car_wheel_orde
         profile_name="wheel_imbalance",
         noise_floor_std=0.0,
     )
-    client.noise_scale = 0.0
-    client.current_speed_kmh = 90.0
+    sensor.noise_scale = 0.0
+    sensor.current_speed_kmh = 90.0
     stop_event = asyncio.Event()
 
     task = asyncio.create_task(
         sim_runtime.active_car_order_loop(
-            [client],
+            [sensor],
             stop_event,
             server_host="127.0.0.1",
             server_http_port=8000,
@@ -103,9 +103,9 @@ async def test_active_car_order_loop_moves_wheel_tone_onto_active_car_wheel_orde
     stop_event.set()
     await task
 
-    assert client.car == bmw
-    signal = np.concatenate([client.make_frame()[:, 0] for _ in range(40)]).astype(np.float64)
-    freqs = np.fft.rfftfreq(signal.size, d=1.0 / client.sample_rate_hz)
+    assert sensor.car == bmw
+    signal = np.concatenate([sensor.make_frame()[:, 0] for _ in range(40)]).astype(np.float64)
+    freqs = np.fft.rfftfreq(signal.size, d=1.0 / sensor.sample_rate_hz)
     spectrum = np.abs(np.fft.rfft(signal))
     peak_hz = float(freqs[int(np.argmax(spectrum[1:])) + 1])
     expected_wheel_hz = _bmw_orders_hz(90.0)["wheel_hz"]

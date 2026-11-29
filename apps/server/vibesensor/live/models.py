@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from vibesensor.dsp.fft_analysis import FloatArray, SpectrumByAxis
 from vibesensor.dsp.vibration_strength import VibrationStrengthMetrics
 from vibesensor.live.analysis_time_range import AnalysisTimeRange
-from vibesensor.live.payload_types import ClientMetrics
+from vibesensor.live.payload_types import SensorMetrics
 
 __all__ = ["MetricsComputationResult", "MetricsSnapshot", "ProcessorConfig", "ProcessorStats"]
 
@@ -43,7 +43,7 @@ class ProcessorStats:
 class MetricsSnapshot:
     """Immutable compute input copied from shared buffer state."""
 
-    client_id: str
+    sensor_id: str
     sample_rate_hz: int
     ingest_generation: int
     fft_block: FloatArray | None
@@ -56,10 +56,10 @@ class MetricsSnapshot:
 class MetricsComputationResult:
     """Computed metrics/spectrum ready to commit back into shared state."""
 
-    client_id: str
+    sensor_id: str
     sample_rate_hz: int
     ingest_generation: int
-    metrics: ClientMetrics
+    metrics: SensorMetrics
     spectrum_by_axis: SpectrumByAxis
     strength_metrics: VibrationStrengthMetrics
     has_fft_data: bool

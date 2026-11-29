@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, test } from "vitest";
 
-import {
-  getHealthStatus,
-  getUpdateInternetStatus,
-  getUpdateStatus,
-} from "../src/api/settings";
+import { getHealthStatus } from "../src/api/system";
+import { getUpdateInternetStatus, getUpdateStatus } from "../src/api/update";
 import { installWindowGlobal } from "./async_test_helpers";
 import { json, route, stubFetch } from "./fetch_stub";
 
@@ -62,6 +59,7 @@ function makeHealthPayload() {
     startup_warnings: [],
     background_task_failures: {},
     db_corruption_detected: false,
+    history_db_quarantined: [],
     processing_state: "idle",
     processing_failures: 0,
     processing_failure_categories: {},
@@ -70,8 +68,8 @@ function makeHealthPayload() {
     frame_size_mismatch_count: 0,
     degradation_reasons: [],
     data_loss: {
-      tracked_clients: 0,
-      affected_clients: 0,
+      tracked_sensors: 0,
+      affected_sensors: 0,
       frames_dropped: 0,
       buffer_overflow_drops: 0,
       queue_overflow_drops: 0,
@@ -80,7 +78,7 @@ function makeHealthPayload() {
     },
     recent_data_loss: {
       window_s: 60,
-      frame_loss_clients: 0,
+      frame_loss_sensors: 0,
       frames_dropped: 0,
       expected_frames_dropped: 0,
       buffer_overflow_drops: 0,

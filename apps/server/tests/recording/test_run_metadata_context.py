@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from vibesensor.analysis._run_input import normalize_run_metadata
-from vibesensor.domain.diagnostic_case import Symptom
 from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
 )
@@ -28,11 +27,6 @@ def _context_metadata() -> dict[str, object]:
             "type": "sedan",
             "variant": "sport",
         },
-        "symptom": {
-            "description": "driveline hum",
-            "onset": "after 60 km/h",
-            "context": "during acceleration",
-        },
     }
 
 
@@ -58,11 +52,6 @@ def test_run_metadata_is_the_diagnostics_context() -> None:
     assert metadata.order_reference_spec is not None
     assert metadata.tire_circumference_m is not None
     assert metadata.reference_complete is True
-    assert isinstance(metadata.symptom, Symptom)
-    assert metadata.symptom is not None
-    assert metadata.symptom.description == "driveline hum"
-    assert metadata.symptom.onset == "after 60 km/h"
-    assert metadata.symptom.context == "during acceleration"
     spec = metadata.order_reference_spec
 
     assert spec is not None

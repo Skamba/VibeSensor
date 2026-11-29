@@ -10,8 +10,9 @@ import pytest
 from test_support.power import unknown_power
 
 from vibesensor.common.root_side import ROOT_SIDE_DIGEST, RootSideStatus
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
 from vibesensor.live.payload_types import IntakeStatsPayload
 from vibesensor.live.processing_loop import ProcessingHealth, ProcessingLoopState
@@ -19,13 +20,12 @@ from vibesensor.live.processor import SignalProcessor
 from vibesensor.recording.recorder import RunRecorder
 from vibesensor.updates.boot_check import not_working_reason
 from vibesensor.web.health_snapshot import build_system_health_snapshot
-from vibesensor.web.health_state import RuntimeHealthState
 
 
 def _clean_data_loss() -> dict:
     return {
-        "tracked_clients": 0,
-        "affected_clients": 0,
+        "tracked_sensors": 0,
+        "affected_sensors": 0,
         "frames_dropped": 0,
         "queue_overflow_drops": 0,
         "server_queue_drops": 0,
@@ -36,7 +36,7 @@ def _clean_data_loss() -> dict:
 def _clean_recent_data_loss() -> dict:
     return {
         "window_s": 60,
-        "frame_loss_clients": 0,
+        "frame_loss_sensors": 0,
         "frames_dropped": 0,
         "expected_frames_dropped": 0,
         "queue_overflow_drops": 0,
@@ -71,10 +71,10 @@ def _make_deps(
     persistence: dict | None = None,
 ) -> tuple[MagicMock, MagicMock]:
     """Return (registry, run_recorder) mocks with configurable snapshots."""
-    registry = create_autospec(ClientRegistry, instance=True)
+    registry = create_autospec(SensorRegistry, instance=True)
     registry.data_loss_snapshot.return_value = data_loss or _clean_data_loss()
     registry.recent_data_loss_snapshot.return_value = recent_data_loss or _clean_recent_data_loss()
-    registry.active_client_ids.return_value = []
+    registry.active_sensor_ids.return_value = []
     registry.get.return_value = None
     run_recorder = create_autospec(RunRecorder, instance=True)
     run_recorder.health_snapshot.return_value = persistence or _clean_persistence()
@@ -152,11 +152,11 @@ class TestBuildSystemHealthSnapshotOk:
         ):
             assert key in result
 
-    def test_ingest_snapshot_merges_runtime_and_registry_client_diagnostics(self) -> None:
+    def test_ingest_snapshot_merges_runtime_and_registry_sensor_diagnostics(self) -> None:
         loop_state = ProcessingLoopState()
         health_state = _ready_health_state()
         registry, run_recorder = _make_deps()
-        registry.active_client_ids.return_value = ["sensor-a"]
+        registry.active_sensor_ids.return_value = ["sensor-a"]
         registry.get.return_value = SimpleNamespace(
             firmware_version="fw-20261005.1200+0123456789ab",
             sample_rate_hz=800,
@@ -174,7 +174,7 @@ class TestBuildSystemHealthSnapshotOk:
         )
         ingest_diagnostics = IngestDiagnosticsCollector()
         ingest_diagnostics.note_udp_processed(
-            client_id="sensor-a",
+            sensor_id="sensor-a",
             sample_count=400,
             queue_age_s=0.015,
             ack_latency_s=0.025,
@@ -182,14 +182,14 @@ class TestBuildSystemHealthSnapshotOk:
             count_for_ingest=True,
         )
         ingest_diagnostics.note_udp_processed(
-            client_id="sensor-a",
+            sensor_id="sensor-a",
             sample_count=400,
             queue_age_s=0.020,
             ack_latency_s=0.030,
             processed_at_mono_s=11.0,
             count_for_ingest=True,
         )
-        ingest_diagnostics.note_late_packet(client_id="sensor-a")
+        ingest_diagnostics.note_late_packet(sensor_id="sensor-a")
         ingest_diagnostics.note_raw_capture_queue_depth(3)
         ingest_diagnostics.note_ws_publish(connection_count=1, duration_s=0.012)
 
@@ -207,31 +207,31 @@ class TestBuildSystemHealthSnapshotOk:
         assert result["ingest"]["raw_capture"]["pressure_state"] == "warn"
         assert result["ingest"]["ws_publish"]["active_connections"] == 1
         assert result["ingest"]["ws_publish"]["max_publish_duration_ms"] == 12.0
-        [client] = result["ingest"]["clients"]
-        assert client["client_id"] == "sensor-a"
-        assert client["firmware_version"] == "fw-20261005.1200+0123456789ab"
-        assert client["firmware_status"] == "current"
-        assert client["advertised_sample_rate_hz"] == 800
-        assert client["estimated_ingest_hz"] == 400.0
-        assert client["processed_packets"] == 2
-        assert client["processed_samples"] == 800
-        assert client["late_packets"] == 1
-        assert client["last_packet_queue_age_ms"] == 20.0
-        assert client["last_ack_latency_ms"] == 30.0
-        assert client["frames_dropped"] == 5
-        assert client["expected_frames_dropped"] == 3
-        assert client["last_expected_loss_reason"] == "bluetooth_scan"
-        assert client["queue_overflow_drops"] == 1
-        assert client["duplicates_received"] == 3
-        assert client["timing_state"] == "timestamp_lag"
-        assert client["timing_min_lag_ms"] == 14_500.0
-        assert client["effective_sample_rate_hz"] == 742.0
+        [sensor] = result["ingest"]["sensors"]
+        assert sensor["sensor_id"] == "sensor-a"
+        assert sensor["firmware_version"] == "fw-20261005.1200+0123456789ab"
+        assert sensor["firmware_status"] == "current"
+        assert sensor["advertised_sample_rate_hz"] == 800
+        assert sensor["estimated_ingest_hz"] == 400.0
+        assert sensor["processed_packets"] == 2
+        assert sensor["processed_samples"] == 800
+        assert sensor["late_packets"] == 1
+        assert sensor["last_packet_queue_age_ms"] == 20.0
+        assert sensor["last_ack_latency_ms"] == 30.0
+        assert sensor["frames_dropped"] == 5
+        assert sensor["expected_frames_dropped"] == 3
+        assert sensor["last_expected_loss_reason"] == "bluetooth_scan"
+        assert sensor["queue_overflow_drops"] == 1
+        assert sensor["duplicates_received"] == 3
+        assert sensor["timing_state"] == "timestamp_lag"
+        assert sensor["timing_min_lag_ms"] == 14_500.0
+        assert sensor["effective_sample_rate_hz"] == 742.0
         assert "sensor_timestamp_lag" in result["degradation_reasons"]
         assert result["status"] == "warn"
 
     def test_outdated_sensor_firmware_degrades_only_the_firmware_subsystem(self) -> None:
         registry, run_recorder = _make_deps()
-        registry.active_client_ids.return_value = ["sensor-a"]
+        registry.active_sensor_ids.return_value = ["sensor-a"]
         registry.get.return_value = SimpleNamespace(
             firmware_version="esp32-atom-0.1",
             sample_rate_hz=800,
@@ -253,8 +253,8 @@ class TestBuildSystemHealthSnapshotOk:
             bundled_firmware_version="fw-20261005.1200+0123456789ab",
         )
 
-        [client] = result["ingest"]["clients"]
-        assert client["firmware_status"] == "outdated"
+        [sensor] = result["ingest"]["sensors"]
+        assert sensor["firmware_status"] == "outdated"
         assert result["subsystems"]["firmware"] == {
             "status": "degraded",
             "reason_codes": ["sensor_firmware_outdated"],
@@ -263,6 +263,23 @@ class TestBuildSystemHealthSnapshotOk:
         # be flashed must not roll back a server update.
         assert result["status"] == "ok"
         assert result["degradation_reasons"] == []
+
+
+def test_quarantined_history_db_is_listed_without_changing_the_status() -> None:
+    """The boot check must not revert an update for a history the old version cannot use either."""
+    registry, run_recorder = _make_deps()
+    health_state = _ready_health_state()
+    health_state.history_db_quarantined = ["history.newer-schema-v16-20261129T120000Z"]
+
+    result = _snapshot(ProcessingLoopState(), health_state, registry, run_recorder)
+
+    assert result["history_db_quarantined"] == ["history.newer-schema-v16-20261129T120000Z"]
+    assert result["subsystems"]["database"] == {
+        "status": "degraded",
+        "reason_codes": ["history_db_quarantined"],
+    }
+    assert result["status"] == "ok"
+    assert not_working_reason(result) is None
 
 
 _HEALTH_MUTATIONS: dict[str, Callable[[RuntimeHealthState], None]] = {
@@ -321,7 +338,7 @@ _SINGLE_CONDITION_CASES = [
     ),
     pytest.param(
         {
-            "recent_data_loss": {"frame_loss_clients": 1, "frames_dropped": 5},
+            "recent_data_loss": {"frame_loss_sensors": 1, "frames_dropped": 5},
             "fields": {"ingest": ["degraded", "frames_dropped"]},
         },
         "warn",
@@ -329,13 +346,13 @@ _SINGLE_CONDITION_CASES = [
         id="frames-dropped",
     ),
     pytest.param(
-        {"loop": {"sample_rate_mismatch_logged": {"client_a"}}},
+        {"loop": {"sample_rate_mismatch_logged": {"sensor_a"}}},
         "warn",
         "sample_rate_mismatch",
         id="sample-rate-mismatch",
     ),
     pytest.param(
-        {"loop": {"frame_size_mismatch_logged": {"client_b"}}},
+        {"loop": {"frame_size_mismatch_logged": {"sensor_b"}}},
         "warn",
         "frame_size_mismatch",
         id="frame-size-mismatch",

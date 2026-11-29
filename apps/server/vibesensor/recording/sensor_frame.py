@@ -28,8 +28,8 @@ class SensorFrame:
     run_id: str
     timestamp_utc: str
     t_s: float | None
-    client_id: str
-    client_name: str
+    sensor_id: str
+    sensor_name: str
     location: str
     sample_rate_hz: int | None
     speed_kmh: float | None

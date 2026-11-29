@@ -59,11 +59,7 @@ function FirmwareUpdateNotice() {
   return (
     <div id="sensorFirmwareNotice">
       <Note>
-        <strong>
-          {count === 1
-            ? t("settings.sensors.firmware.notice_one")
-            : t("settings.sensors.firmware.notice_many", { count })}
-        </strong>{" "}
+        <strong>{t("settings.sensors.firmware.notice", { count })}</strong>{" "}
         {t("settings.sensors.firmware.usb_required")}
         <div class="maintenance-action-row">
           <button
@@ -111,7 +107,7 @@ function UnplacedSensors(props: { model: Placement; onPick: () => void }) {
                 <button
                   type="button"
                   class="sensor-chip"
-                  data-client-id={sensor.id}
+                  data-sensor-id={sensor.id}
                   aria-pressed={selected?.id === sensor.id}
                   aria-label={`${sensorTitle(sensor)}, ${status}`}
                   onClick={() => {
@@ -146,7 +142,7 @@ function SelectedSensor(props: { model: Placement }) {
     <section
       id="sensorSelection"
       class="sensor-selection"
-      data-client-id={sensor.id}
+      data-sensor-id={sensor.id}
       aria-labelledby="sensorSelectionTitle"
     >
       <div class="sensor-selection__head">
@@ -257,7 +253,7 @@ function SpotButton(props: { spot: Spot; model: Placement }) {
       class="car-spot"
       data-code={spot.code}
       data-kind={spot.wheel ? "wheel" : "zone"}
-      data-client-id={occupant?.id}
+      data-sensor-id={occupant?.id}
       data-target={places ? "true" : undefined}
       aria-pressed={occupant ? occupant.id === model.selected?.id : undefined}
       aria-label={spotName(spot, occupant, model)}

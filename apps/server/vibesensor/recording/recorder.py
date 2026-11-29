@@ -15,7 +15,10 @@ from vibesensor.analysis.post_analysis_summary import build_post_analysis_summar
 from vibesensor.common.structured_logging import log_extra
 from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.common.type_checks import NUMERIC_TYPES
-from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
+from vibesensor.domain.analysis_settings import (
+    ANALYSIS_SETTINGS_DEFAULTS,
+    AnalysisSettingsSnapshot,
+)
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.recording.capture_readiness_evaluator import CaptureReadinessTracker
 from vibesensor.recording.capture_readiness_observation import observe_capture_readiness
@@ -42,7 +45,7 @@ from vibesensor.settings.analysis_settings_codec import analysis_settings_snapsh
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.power.monitor import PowerIssue
     from vibesensor.recording.status_reporting import RunRecorderHealthSnapshot
@@ -95,7 +98,7 @@ class RunRecorder:
     def __init__(
         self,
         config: RunRecorderConfig,
-        registry: ClientRegistry,
+        registry: SensorRegistry,
         gps_monitor: SpeedSourceService,
         processor: SignalProcessor,
         history_db: HistoryDB | None = None,
@@ -152,9 +155,9 @@ class RunRecorder:
             history_db=history_db if config.persist_history_db else None,
             logger=LOGGER,
             ingest_diagnostics=ingest_diagnostics,
-            sensor_sync_snapshotter=lambda client_ids: _snapshot_raw_capture_sensor_sync(
+            sensor_sync_snapshotter=lambda sensor_ids: _snapshot_raw_capture_sensor_sync(
                 self.registry,
-                client_ids,
+                sensor_ids,
             ),
             late_finalize_callback=self._handle_late_raw_capture_finalize_result,
         )
@@ -218,7 +221,7 @@ class RunRecorder:
     def _analysis_settings_snapshot(self) -> AnalysisSettingsSnapshot:
         if self._settings_reader is not None:
             return self._settings_reader.analysis_settings_snapshot()
-        return analysis_settings_snapshot_from_mapping(AnalysisSettingsSnapshot.DEFAULTS)
+        return analysis_settings_snapshot_from_mapping(ANALYSIS_SETTINGS_DEFAULTS)
 
     def _run_metadata(self, run_id: str, start_time_utc: str) -> RunMetadata:
         session = self._recording_session
@@ -612,15 +615,15 @@ class RunRecorder:
 
 
 def _snapshot_raw_capture_sensor_sync(
-    registry: ClientRegistry,
-    client_ids: tuple[str, ...],
+    registry: SensorRegistry,
+    sensor_ids: tuple[str, ...],
 ) -> dict[str, RawCaptureSensorClockSync]:
     observed_monotonic_us = int(round(time.monotonic() * 1_000_000.0))
     snapshot: dict[str, RawCaptureSensorClockSync] = {}
-    for client_id in client_ids:
-        record = registry.get(client_id)
+    for sensor_id in sensor_ids:
+        record = registry.get(sensor_id)
         if record is None:
-            snapshot[client_id] = RawCaptureSensorClockSync(
+            snapshot[sensor_id] = RawCaptureSensorClockSync(
                 clock_domain="unverified",
                 proof_state="missing_registry_record",
                 observed_monotonic_us=observed_monotonic_us,
@@ -638,7 +641,7 @@ def _snapshot_raw_capture_sensor_sync(
             sync_rtt_us=sync_rtt_us,
             timing_degraded=record.timing_guard.degraded,
         )
-        snapshot[client_id] = RawCaptureSensorClockSync(
+        snapshot[sensor_id] = RawCaptureSensorClockSync(
             clock_domain="server_monotonic" if proof_state == "verified" else "unverified",
             proof_state=proof_state,
             observed_monotonic_us=observed_monotonic_us,
@@ -679,13 +682,13 @@ def _int_attr(value: object, name: str) -> int | None:
     return int(raw_value) if isinstance(raw_value, int) else None
 
 
-def _active_frames_total(registry: ClientRegistry) -> int:
-    """The total frame count across the connected clients."""
+def _active_frames_total(registry: SensorRegistry) -> int:
+    """The total frame count across the connected sensors."""
     _get = registry.get
     return sum(
         int(record.frames_total)
-        for client_id in registry.active_client_ids()
-        if (record := _get(client_id)) is not None
+        for sensor_id in registry.active_sensor_ids()
+        if (record := _get(sensor_id)) is not None
     )
 
 

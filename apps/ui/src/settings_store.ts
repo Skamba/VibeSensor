@@ -1,11 +1,11 @@
 import { batch, computed, signal } from "@preact/signals";
 
+import { getSettingsCars } from "./api/settings";
 import {
-  getSettingsCars,
   getSettingsObdStatus,
   getSettingsSpeedSource,
   getSpeedSourceStatus,
-} from "./api/settings";
+} from "./api/speed_source";
 import type {
   CarRecord,
   CarsPayload,

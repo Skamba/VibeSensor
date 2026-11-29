@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -583,4 +584,179 @@ def test_image_is_headless_with_the_minimum_gpu_split(
     result = _run_image_validation_script(f'assert_headless_boot_config "{boot}"', check=False)
 
     assert result.returncode == (0 if breakage is None else 1), result.stdout
+    assert message in result.stdout
+
+
+_WATCHDOG_DROPIN = "etc/systemd/system.conf.d/90-vibesensor-watchdog.conf"
+
+
+def _watchdog_dropin_missing(rootfs: Path, boot: Path) -> None:
+    (rootfs / _WATCHDOG_DROPIN).unlink()
+
+
+def _set_watchdog_timeout(rootfs: Path, value: str) -> None:
+    dropin = rootfs / _WATCHDOG_DROPIN
+    dropin.write_text(dropin.read_text().replace("RuntimeWatchdogSec=15s", value))
+
+
+def _watchdog_timeout_beyond_the_hardware(rootfs: Path, boot: Path) -> None:
+    _set_watchdog_timeout(rootfs, "RuntimeWatchdogSec=60s")
+
+
+def _watchdog_switched_off(rootfs: Path, boot: Path) -> None:
+    _set_watchdog_timeout(rootfs, "RuntimeWatchdogSec=off")
+
+
+def _watchdog_not_exposed_by_the_firmware(rootfs: Path, boot: Path) -> None:
+    config = boot / "config.txt"
+    config.write_text(config.read_text().replace("dtparam=watchdog=on\n", ""))
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize(
+    ("breakage", "message"),
+    [
+        (None, ""),
+        (_watchdog_dropin_missing, "RuntimeWatchdogSec to 1..15 s, got ''"),
+        (_watchdog_timeout_beyond_the_hardware, "RuntimeWatchdogSec to 1..15 s, got '60s'"),
+        (_watchdog_switched_off, "RuntimeWatchdogSec to 1..15 s, got 'off'"),
+        (_watchdog_not_exposed_by_the_firmware, "dtparam=watchdog=on for all boards"),
+    ],
+)
+def test_image_resets_a_hung_pi_through_the_hardware_watchdog(
+    tmp_path: Path, breakage: Callable[[Path, Path], None] | None, message: str
+) -> None:
+    """The stage step and the shipped drop-in pass validation; each half is required."""
+
+    boot = _headless_boot_partition(tmp_path, arm_64bit=True)
+    rootfs = tmp_path / "rootfs"
+    dropin = rootfs / _WATCHDOG_DROPIN
+    dropin.parent.mkdir(parents=True)
+    shutil.copy2(_SYSTEMD_DIR / "vibesensor-watchdog.conf", dropin)
+    if breakage is not None:
+        breakage(rootfs, boot)
+
+    result = _run_image_validation_script(
+        f'assert_hardware_watchdog "{rootfs}" "{boot}"', check=False
+    )
+
+    assert result.returncode == (0 if breakage is None else 1), result.stdout
+    assert message in result.stdout
+
+
+_VIBESENSOR_STAGE_STEP = (
+    REPO_ROOT / "infra/pi-image/pi-gen/templates/stage-vibesensor/00-vibesensor/00-run.sh.template"
+)
+_STAGE_ASSEMBLY = REPO_ROOT / "infra/pi-image/pi-gen/lib/stage_assembly.sh"
+_FW_REFRESH_DOWNLOADS = """#!/bin/sh
+mkdir -p "$2/current"
+echo '{"environments": []}' >"$2/current/flash.json"
+echo '{"source": "release"}' >"$2/current/_meta.json"
+"""
+_FW_REFRESH_OFFLINE = "#!/bin/sh\necho 'no network' >&2\nexit 1\n"
+
+
+def _run_baseline_firmware_step(
+    tmp_path: Path, *, refresh_script: str, allow_missing: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the stage step's baseline-firmware script as the image build renders it."""
+
+    template = _VIBESENSOR_STAGE_STEP.read_text(encoding="utf-8")
+    script = template.split("<<'FW_BASELINE_EOF'\n", 1)[1].split("\nFW_BASELINE_EOF\n", 1)[0]
+    # The build passes the opt-out into the template (lib/stage_assembly.sh).
+    assert (
+        '"__ALLOW_MISSING_BASELINE_FIRMWARE__" "${ALLOW_MISSING_BASELINE_FIRMWARE}"'
+        in _STAGE_ASSEMBLY.read_text(encoding="utf-8")
+    )
+    venv_bin = tmp_path / "venv/bin"
+    venv_bin.mkdir(parents=True)
+    (venv_bin / "vibesensor-fw-refresh").write_text(refresh_script, encoding="utf-8")
+    (venv_bin / "vibesensor-fw-refresh").chmod(0o755)
+    (venv_bin / "python").symlink_to(sys.executable)
+    for real, sandboxed in (
+        ("/opt/VibeSensor/apps/server/.venv/bin", str(venv_bin)),
+        ("/var/lib/vibesensor/firmware", str(tmp_path / "firmware")),
+        ("__ALLOW_MISSING_BASELINE_FIRMWARE__", allow_missing),
+    ):
+        assert real in script, f"the baseline firmware step no longer uses {real}"
+        script = script.replace(real, sandboxed)
+    return subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=60, check=False
+    )
+
+
+@pytest.mark.smoke
+def test_image_build_embeds_the_downloaded_firmware_as_the_baseline(tmp_path: Path) -> None:
+    result = _run_baseline_firmware_step(
+        tmp_path, refresh_script=_FW_REFRESH_DOWNLOADS, allow_missing="0"
+    )
+
+    assert result.returncode == 0, result.stderr
+    baseline = tmp_path / "firmware/baseline"
+    assert (baseline / "flash.json").is_file()
+    assert json.loads((baseline / "_meta.json").read_text())["source"] == "baseline"
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize(
+    ("allow_missing", "returncode", "message"),
+    [
+        pytest.param("0", 1, "ERROR: Could not embed baseline firmware", id="fails-the-build"),
+        pytest.param("1", 0, "ALLOW_MISSING_BASELINE_FIRMWARE=1", id="offline-opt-out"),
+    ],
+)
+def test_image_build_without_baseline_firmware_fails_unless_opted_out(
+    tmp_path: Path, allow_missing: str, returncode: int, message: str
+) -> None:
+    result = _run_baseline_firmware_step(
+        tmp_path, refresh_script=_FW_REFRESH_OFFLINE, allow_missing=allow_missing
+    )
+
+    assert result.returncode == returncode, result.stdout + result.stderr
+    assert message in result.stdout + result.stderr
+    assert not (tmp_path / "firmware/baseline").exists()
+
+
+def _baseline_bundle(rootfs: Path) -> Path:
+    baseline = rootfs / "var/lib/vibesensor/firmware/baseline"
+    baseline.mkdir(parents=True)
+    (baseline / "flash.json").write_text("{}\n", encoding="utf-8")
+    return baseline
+
+
+def _baseline_missing(rootfs: Path) -> None:
+    shutil.rmtree(rootfs / "var/lib/vibesensor/firmware/baseline")
+
+
+def _baseline_without_manifest(rootfs: Path) -> None:
+    (rootfs / "var/lib/vibesensor/firmware/baseline/flash.json").unlink()
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize(
+    ("breakage", "allow_missing", "returncode", "message"),
+    [
+        (None, "0", 0, "Firmware baseline bundle validated OK"),
+        (_baseline_missing, "0", 1, "Validation failed: no embedded baseline firmware bundle"),
+        (_baseline_without_manifest, "0", 1, "Validation failed: baseline firmware bundle has no"),
+        (_baseline_missing, "1", 0, "WARNING: no embedded baseline firmware bundle"),
+    ],
+)
+def test_image_validation_requires_the_baseline_firmware_unless_opted_out(
+    tmp_path: Path,
+    breakage: Callable[[Path], None] | None,
+    allow_missing: str,
+    returncode: int,
+    message: str,
+) -> None:
+    _baseline_bundle(tmp_path)
+    if breakage is not None:
+        breakage(tmp_path)
+
+    result = _run_image_validation_script(
+        f'ALLOW_MISSING_BASELINE_FIRMWARE={allow_missing} assert_baseline_firmware "{tmp_path}"',
+        check=False,
+    )
+
+    assert result.returncode == returncode, result.stdout
     assert message in result.stdout

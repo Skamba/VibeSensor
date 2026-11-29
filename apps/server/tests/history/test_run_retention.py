@@ -86,7 +86,7 @@ def test_space_a_deleted_run_leaves_in_the_database_counts_as_free(tmp_path: Pat
     create_recording_run(db, "long-drive")
     db.append_samples(
         "long-drive",
-        [sensor_frame_from_mapping({"t_s": 0.25 * i, "client_id": "a"}) for i in range(4000)],
+        [sensor_frame_from_mapping({"t_s": 0.25 * i, "sensor_id": "a"}) for i in range(4000)],
     )
     db.finalize_run("long-drive", "2026-01-01T00:20:00Z")
     db.store_analysis_error("long-drive", "failed")
@@ -126,7 +126,7 @@ def _start(db_path: Path, monkeypatch: pytest.MonkeyPatch, *, free_bytes: int) -
         "disk_usage",
         lambda _path: usage._replace(free=free_bytes),
     )
-    config = SimpleNamespace(logging=SimpleNamespace(history_db_path=db_path))
+    config = SimpleNamespace(storage=SimpleNamespace(history_db_path=db_path))
     return composition.create_history_db(config, corruption_reporter=lambda _details: None)
 
 

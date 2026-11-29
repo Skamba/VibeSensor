@@ -47,6 +47,7 @@ def build_update_manager(
     ap_con_name: str = "VibeSensor-AP",
     wifi_ifname: str = "wlan0",
     server_port: int = 80,
+    history_db_path: Path | None = None,
     state_store: UpdateStateStore | None = None,
     usb_internet_service: UsbInternetStatusService | None = None,
     server_release_fetcher: ServerReleaseFetcher | None = None,
@@ -115,6 +116,7 @@ def build_update_manager(
             slots=slots,
             smoke_config=smoke_config_path,
             health_url=f"http://127.0.0.1:{server_port}/api/health",
+            history_db_path=history_db_path,
         ),
         slots=slots,
         validation_config=UpdateValidationConfig(

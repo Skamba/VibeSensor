@@ -25,8 +25,13 @@ from vibesensor.recording.sample_columns import (
 )
 from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.summary.contracts import AnalysisSummary
+
+
+def sensor_frames_from_mappings(rows: Sequence[Mapping[str, object]]) -> list[SensorFrame]:
+    """Decode raw sample mappings into typed sample objects."""
+    return [sensor_frame_from_mapping(row) for row in rows]
 
 
 def sample_columns_of(samples: Sequence[SensorFrame]) -> SampleColumns:
@@ -42,9 +47,9 @@ def sample_column_values(columns: SampleColumns) -> dict[str, list[object]]:
     """*columns*' samples field by field, as ``SensorFrame`` has them (None where none)."""
     sensors = [columns.sensors[code] for code in columns.sensor_of.tolist()]
     values: dict[str, list[object]] = {
-        "location": [location for location, _name, _client_id in sensors],
-        "client_name": [name for _location, name, _client_id in sensors],
-        "client_id": [client_id for _location, _name, client_id in sensors],
+        "location": [location for location, _name, _sensor_id in sensors],
+        "sensor_name": [name for _location, name, _sensor_id in sensors],
+        "sensor_id": [sensor_id for _location, _name, sensor_id in sensors],
         "speed_source": [columns.speed_sources[code] for code in columns.speed_source_of.tolist()],
         "engine_rpm_source": [
             columns.engine_rpm_sources[code] for code in columns.engine_rpm_source_of.tolist()

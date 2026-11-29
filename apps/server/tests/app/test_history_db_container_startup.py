@@ -7,8 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from vibesensor.app import composition as history_composition
+from vibesensor.app.config_loader import load_config
 
 
 class _RecordingHistoryDB:
@@ -46,9 +48,9 @@ def _create_history_db(
         assert corruption_reporter is not None
         return fake_history
 
-    monkeypatch.setattr(history_composition, "HistoryDB", _fake_history_db)
+    monkeypatch.setattr(history_composition, "open_history_db", _fake_history_db)
     config = SimpleNamespace(
-        logging=SimpleNamespace(history_db_path=tmp_path / "history.db"),
+        storage=SimpleNamespace(history_db_path=tmp_path / "history.db"),
     )
     result = history_composition.create_history_db(
         config,
@@ -94,3 +96,28 @@ def test_create_history_db_continues_when_retention_prune_fails(
 
     assert result is fake_history
     assert "Failed to free disk space for the run history at startup" in caplog.text
+
+
+def test_build_runtime_starts_on_an_unreadable_history_db_and_reports_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A damaged DB file means a fresh history and a health flag, not a restart loop."""
+    db_path = tmp_path / "history.db"
+    db_path.write_bytes(b"not a sqlite file " * 512)
+    monkeypatch.setenv("VIBESENSOR_SERVE_STATIC", "0")
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump({"storage": {"history_db_path": str(db_path)}}), encoding="utf-8"
+    )
+
+    runtime = history_composition.build_runtime(load_config(config_path))
+    try:
+        health_state = runtime.lifecycle.health_state
+        assert len(health_state.history_db_quarantined) == 1
+        assert health_state.history_db_quarantined[0].startswith("history.unreadable-")
+        assert health_state.db_corruption_detected is False
+        assert runtime.lifecycle.history_db.list_runs() == []
+    finally:
+        runtime.lifecycle.run_recorder.shutdown_report(1.0)
+        runtime.lifecycle.history_db.close()

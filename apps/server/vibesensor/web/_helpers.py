@@ -12,7 +12,7 @@ from vibesensor.domain.sensor import normalize_sensor_id
 __all__ = [
     "OpenAPIResponses",
     "normalize_car_id_or_400",
-    "normalize_client_id_or_400",
+    "normalize_sensor_id_or_400",
     "normalize_mac_or_400",
     "normalize_run_id_or_400",
 ]
@@ -22,10 +22,10 @@ _CAR_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
-def normalize_client_id_or_400(client_id: str) -> str:
-    """Normalize a client_id or raise HTTP 400."""
+def normalize_sensor_id_or_400(sensor_id: str) -> str:
+    """Normalize a sensor_id or raise HTTP 400."""
     try:
-        return normalize_sensor_id(client_id)
+        return normalize_sensor_id(sensor_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid sensor identifier") from exc
 

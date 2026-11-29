@@ -1,4 +1,4 @@
-import type { GuidedPhase, LoggingStatusPayload } from "../../api/types";
+import type { GuidedPhase, RecordingStatusPayload } from "../../api/types";
 import type { FuelType } from "../../capabilities";
 import type { CarSelectionState } from "../../car_selection";
 import type { Feedback } from "../../components/feedback";
@@ -18,7 +18,7 @@ import type { KeepAwakeMode } from "../../keep_awake";
 import { nearTieDominanceThreshold } from "../../constants";
 import { heardAtText } from "../../sensor_locations";
 import type {
-  AdaptedClient,
+  AdaptedSensor,
   RotationalSpeeds,
   SpectrumFrameData,
 } from "../../transport/live_models";
@@ -29,6 +29,7 @@ import {
   detailCount,
   findCheck,
   type Readiness,
+  type ReadinessReason,
   readinessSummary,
 } from "./readiness";
 
@@ -83,7 +84,7 @@ export interface RecordingModel {
   setupMode: boolean;
 }
 
-export const IDLE_STATUS: LoggingStatusPayload = {
+export const IDLE_STATUS: RecordingStatusPayload = {
   enabled: false,
   run_id: null,
   write_error: null,
@@ -126,8 +127,8 @@ export function formatElapsed(
 
 /** Changes in these fields add or finish a run, so History must reload. */
 export function runsAffected(
-  previous: LoggingStatusPayload,
-  next: LoggingStatusPayload,
+  previous: RecordingStatusPayload,
+  next: RecordingStatusPayload,
 ): boolean {
   return (
     previous.enabled !== next.enabled ||
@@ -139,7 +140,7 @@ export function runsAffected(
 }
 
 /** No run going and nothing just recorded: readiness is what matters. */
-export function isIdle(status: LoggingStatusPayload): boolean {
+export function isIdle(status: RecordingStatusPayload): boolean {
   return (
     !status.enabled &&
     !status.analysis_in_progress &&
@@ -150,16 +151,16 @@ export function isIdle(status: LoggingStatusPayload): boolean {
 /** The one-line run health shown on the overview and the shell status pill. */
 export function liveHealth(
   input: {
-    clients: readonly AdaptedClient[];
-    locationOf: (client: AdaptedClient) => string;
-    status: LoggingStatusPayload;
+    sensors: readonly AdaptedSensor[];
+    locationOf: (sensor: AdaptedSensor) => string;
+    status: RecordingStatusPayload;
     carActive: boolean;
     speedUnit: SpeedUnit;
   },
   t: Translate,
   formatInt: FormatInt,
 ): LiveHealth {
-  const { clients, locationOf, status } = input;
+  const { sensors, locationOf, status } = input;
   const attention = (summary: string): LiveHealth => ({
     variant: "warn",
     text: t("dashboard.health.attention"),
@@ -172,7 +173,7 @@ export function liveHealth(
       summary: status.write_error,
     };
   }
-  const connected = clients.filter((client) => client.connected);
+  const connected = sensors.filter((sensor) => sensor.connected);
   if (!connected.length) {
     return {
       variant: "muted",
@@ -186,16 +187,16 @@ export function liveHealth(
   // Only recent loss: the cumulative `dropped_frames` never resets, so a single
   // lost frame used to keep this chip on "Needs attention" until a restart.
   const dropping = connected.filter(
-    (client) => client.frame_loss_recent,
+    (sensor) => sensor.frame_loss_recent,
   ).length;
   if (dropping > 0) {
     return attention(t("dashboard.logging.frame_loss", { count: dropping }));
   }
-  const unassigned = connected.filter((client) => !locationOf(client)).length;
+  const unassigned = connected.filter((sensor) => !locationOf(sensor)).length;
   if (unassigned > 0) {
     return attention(t("dashboard.logging.unassigned", { count: unassigned }));
   }
-  const offline = clients.length - connected.length;
+  const offline = sensors.length - connected.length;
   if (offline > 0) {
     return attention(t("dashboard.logging.offline", { count: offline }));
   }
@@ -206,7 +207,7 @@ export function liveHealth(
       summary: t("dashboard.logging.running", {
         connected: formatInt(connected.length),
         assigned: formatInt(
-          clients.filter((client) => locationOf(client)).length,
+          sensors.filter((sensor) => locationOf(sensor)).length,
         ),
       }),
     };
@@ -230,14 +231,14 @@ const DELAYED_MULTIPLIER = 2.5;
 /** Fresh/delayed/stale relative to the slowest sensor's frame cadence. */
 export function classifyFreshness(
   ageMs: number,
-  clients: ReadonlyArray<
-    Pick<AdaptedClient, "frame_samples" | "sample_rate_hz">
+  sensors: ReadonlyArray<
+    Pick<AdaptedSensor, "frame_samples" | "sample_rate_hz">
   >,
 ): "fresh" | "delayed" | "stale" {
   const cadenceMs = Math.max(
     0,
-    ...clients.map(
-      (client) => (client.frame_samples * 1000) / client.sample_rate_hz,
+    ...sensors.map(
+      (sensor) => (sensor.frame_samples * 1000) / sensor.sample_rate_hz,
     ),
   );
   if (ageMs <= Math.ceil(cadenceMs * FRESH_MULTIPLIER)) {
@@ -248,7 +249,7 @@ export function classifyFreshness(
     : "stale";
 }
 
-const SPEED_REFERENCE_PROBLEMS = new Set([
+const SPEED_REFERENCE_PROBLEMS: ReadonlySet<ReadinessReason> = new Set([
   "speed_source_missing",
   "speed_source_not_live",
   "speed_source_fallback_active",
@@ -263,14 +264,14 @@ export interface StatText {
 }
 
 export function freshness(
-  clients: readonly AdaptedClient[],
+  sensors: readonly AdaptedSensor[],
   readiness: Readiness | null,
   t: Translate,
   formatInt: FormatInt,
 ): StatText {
-  const connected = clients.filter((client) => client.connected);
+  const connected = sensors.filter((sensor) => sensor.connected);
   const ages = connected
-    .map((client) => client.last_seen_age_ms)
+    .map((sensor) => sensor.last_seen_age_ms)
     .filter(
       (age): age is number => typeof age === "number" && Number.isFinite(age),
     );
@@ -281,7 +282,8 @@ export function freshness(
   if (
     reference &&
     reference.state !== "pass" &&
-    SPEED_REFERENCE_PROBLEMS.has(reference.reason_key ?? "")
+    reference.reason_key != null &&
+    SPEED_REFERENCE_PROBLEMS.has(reference.reason_key)
   ) {
     return {
       value: t("dashboard.data_freshness_sensors_only"),
@@ -311,7 +313,7 @@ export function withLevelFrame(
   nowMs: number,
 ): LevelFrame[] {
   const levels: Record<string, { mg: number; db: number }> = {};
-  for (const [id, data] of Object.entries(spectra.clients)) {
+  for (const [id, data] of Object.entries(spectra.sensors)) {
     const db = data.strength_metrics?.vibration_strength_db;
     if (
       Number.isFinite(data.peak_mg) &&
@@ -329,7 +331,7 @@ export function withLevelFrame(
 
 export interface StrongestSignal {
   /** The sensor that stands out; null when others are about as strong. */
-  client: AdaptedClient | null;
+  sensor: AdaptedSensor | null;
   /** The sensors about as strong as the strongest, itself included. */
   tied: number;
   mg: number;
@@ -346,15 +348,15 @@ export interface StrongestSignal {
  * above floor as a mean.
  */
 export function strongestSensor(
-  clients: readonly AdaptedClient[],
+  sensors: readonly AdaptedSensor[],
   history: readonly LevelFrame[],
 ): StrongestSignal | null {
-  const rows: Array<{ client: AdaptedClient; mg: number; db: number }> = [];
-  for (const client of clients) {
-    if (!client.connected) {
+  const rows: Array<{ sensor: AdaptedSensor; mg: number; db: number }> = [];
+  for (const sensor of sensors) {
+    if (!sensor.connected) {
       continue;
     }
-    const levels = history.flatMap((frame) => frame.levels[client.id] ?? []);
+    const levels = history.flatMap((frame) => frame.levels[sensor.id] ?? []);
     if (levels.length === 0) {
       continue;
     }
@@ -362,7 +364,7 @@ export function strongestSensor(
       levels.reduce((sum, level) => sum + level.mg * level.mg, 0) /
       levels.length;
     const db = levels.reduce((sum, level) => sum + level.db, 0) / levels.length;
-    rows.push({ client, mg: Math.sqrt(power), db });
+    rows.push({ sensor, mg: Math.sqrt(power), db });
   }
   rows.sort((left, right) => right.mg - left.mg);
   const top = rows[0];
@@ -373,7 +375,7 @@ export function strongestSensor(
     (row) => row.mg * nearTieDominanceThreshold > top.mg,
   ).length;
   return {
-    client: tied > 1 ? null : top.client,
+    sensor: tied > 1 ? null : top.sensor,
     tied,
     mg: top.mg,
     db: top.db,
@@ -388,7 +390,7 @@ export function strongestSensor(
  */
 export function ordersHeard(
   speeds: RotationalSpeeds | null,
-  sensorName: (clientId: string) => string | null,
+  sensorName: (sensorId: string) => string | null,
   t: Translate,
 ): { value: string; detail: string } {
   const detail = t("dashboard.orders_heard_detail");
@@ -449,7 +451,7 @@ export function speedText(
   };
 }
 
-function runIdText(status: LoggingStatusPayload, t: Translate): string {
+function runIdText(status: RecordingStatusPayload, t: Translate): string {
   if (status.enabled && status.run_id) {
     return t("dashboard.logging.run_id", { runId: status.run_id });
   }
@@ -545,7 +547,7 @@ function panel(
 }
 
 export interface RecordingInputs {
-  status: LoggingStatusPayload;
+  status: RecordingStatusPayload;
   pending: PendingAction;
   /** Set while no car is active (including while cars are loading). */
   carBlock: "no_cars" | "no_active" | null;
@@ -716,7 +718,7 @@ export interface DriveAlerts {
 const SENSOR_SILENT_NOTICE_S = 5;
 
 export function driveAlerts(
-  input: { status: LoggingStatusPayload; keepAwake: KeepAwakeMode },
+  input: { status: RecordingStatusPayload; keepAwake: KeepAwakeMode },
   t: Translate,
   formatInt: FormatInt,
 ): DriveAlerts {
@@ -831,7 +833,7 @@ export interface SetupInputs {
 }
 
 /** Reasons the speed-source tab fixes (everything but a missing car). */
-const SPEED_SETUP_REASONS = new Set([
+const SPEED_SETUP_REASONS: ReadonlySet<ReadinessReason> = new Set([
   "speed_source_missing",
   "speed_source_not_live",
   "speed_source_fallback_active",
@@ -879,7 +881,8 @@ export function setupModel(
   const speedProblem =
     reference !== null &&
     reference.state === "fail" &&
-    SPEED_SETUP_REASONS.has(reference.reason_key ?? "");
+    reference.reason_key != null &&
+    SPEED_SETUP_REASONS.has(reference.reason_key);
   const speedUnknown = reference?.reason_key === "active_car_missing";
   const speedDetail = speedProblem
     ? [checkDetail(reference, t, formatInt, input.speedUnit), input.speedHint]
@@ -966,7 +969,7 @@ export interface ActionBarModel {
  */
 export function actionBarModel(
   input: {
-    status: LoggingStatusPayload;
+    status: RecordingStatusPayload;
     pending: PendingAction;
     recording: RecordingModel;
     setup: SetupModel | null;
@@ -1179,7 +1182,7 @@ function brakeProgress(stops: number, t: Translate): string {
  * (docs/user_journeys.md §5.3).
  */
 export function guidedTestModel(
-  status: LoggingStatusPayload,
+  status: RecordingStatusPayload,
   unit: SpeedUnit,
   busy: boolean,
   fuelType: FuelType,

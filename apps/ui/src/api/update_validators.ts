@@ -83,18 +83,18 @@ const usbInternetStatusPayloadSchema = v.looseObject({
 });
 
 const healthDataLossSchema = v.looseObject({
-  affected_clients: integerSchema,
+  affected_sensors: integerSchema,
   buffer_overflow_drops: integerSchema,
   frames_dropped: integerSchema,
   parse_errors: integerSchema,
   queue_overflow_drops: integerSchema,
   server_queue_drops: integerSchema,
-  tracked_clients: integerSchema,
+  tracked_sensors: integerSchema,
 });
 
 const healthRecentDataLossSchema = v.looseObject({
   window_s: integerSchema,
-  frame_loss_clients: integerSchema,
+  frame_loss_sensors: integerSchema,
   frames_dropped: integerSchema,
   expected_frames_dropped: integerSchema,
   buffer_overflow_drops: integerSchema,
@@ -155,9 +155,9 @@ const healthWsPublishSchema = v.looseObject({
   total_publish_ticks: integerSchema,
 });
 
-const healthIngestClientSchema = v.looseObject({
+const healthIngestSensorSchema = v.looseObject({
   advertised_sample_rate_hz: integerSchema,
-  client_id: v.string(),
+  sensor_id: v.string(),
   duplicates_received: integerSchema,
   effective_sample_rate_hz: nullableFiniteNumberSchema,
   estimated_ingest_hz: finiteNumberSchema,
@@ -179,7 +179,7 @@ const healthIngestClientSchema = v.looseObject({
 });
 
 const healthIngestSchema = v.looseObject({
-  clients: v.array(healthIngestClientSchema),
+  sensors: v.array(healthIngestSensorSchema),
   raw_capture: healthRawCaptureSchema,
   udp: healthUdpIngestSchema,
   ws_publish: healthWsPublishSchema,
@@ -214,6 +214,7 @@ const healthStatusPayloadSchema = v.looseObject({
   db_max_write_duration_s: finiteNumberSchema,
   degradation_reasons: v.array(v.string()),
   frame_size_mismatch_count: integerSchema,
+  history_db_quarantined: v.array(v.string()),
   ingest: healthIngestSchema,
   intake_stats: healthIntakeStatsSchema,
   max_tick_duration_s: finiteNumberSchema,

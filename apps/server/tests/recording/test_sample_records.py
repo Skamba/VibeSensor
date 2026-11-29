@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, create_autospec
 from test_support.synthetic_samples import axis_spectrum
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
-from vibesensor.ingest.registry import ClientRecord, ClientRegistry
+from vibesensor.ingest.registry import SensorRecord, SensorRegistry
 from vibesensor.live.analysis_time_range import AnalysisTimeRange
 from vibesensor.live.processor import SignalProcessor
 from vibesensor.recording.sample_builder import build_sample_records
@@ -17,10 +17,10 @@ from vibesensor.recording.sensor_frame_fields import sensor_frame_to_json_object
 
 
 class TestBuildSampleRecords:
-    def test_no_active_clients(self) -> None:
-        reg = create_autospec(ClientRegistry, instance=True)
+    def test_no_active_sensors(self) -> None:
+        reg = create_autospec(SensorRegistry, instance=True)
         proc = create_autospec(SignalProcessor, instance=True)
-        proc.clients_with_recent_data.return_value = []
+        proc.sensors_with_recent_data.return_value = []
         records = build_sample_records(
             run_id="r1",
             t_s=0.0,
@@ -34,20 +34,19 @@ class TestBuildSampleRecords:
         assert records == []
 
     def test_serializes_typed_strength_metrics_only_at_sensor_frame_boundary(self) -> None:
-        record = MagicMock(spec=ClientRecord)
-        record.client_id = "client-1"
+        record = MagicMock(spec=SensorRecord)
+        record.sensor_id = "sensor-1"
         record.name = "Front Left"
-        record.location_code = "fl"
         record.sample_rate_hz = 400
         record.frames_dropped = 1
         record.queue_overflow_drops = 2
 
-        reg = create_autospec(ClientRegistry, instance=True)
-        reg.active_client_ids.return_value = ["client-1"]
+        reg = create_autospec(SensorRegistry, instance=True)
+        reg.active_sensor_ids.return_value = ["sensor-1"]
         reg.get.return_value = record
 
         proc = create_autospec(SignalProcessor, instance=True)
-        proc.clients_with_recent_data.return_value = ["client-1"]
+        proc.sensors_with_recent_data.return_value = ["sensor-1"]
         proc.latest_metrics.return_value = {
             "combined": {
                 "strength_metrics": {
@@ -115,20 +114,19 @@ class TestBuildSampleRecords:
         ]
 
     def test_derives_dominant_axis_from_real_axis_peak_evidence(self) -> None:
-        record = MagicMock(spec=ClientRecord)
-        record.client_id = "client-1"
+        record = MagicMock(spec=SensorRecord)
+        record.sensor_id = "sensor-1"
         record.name = "Front Left"
-        record.location_code = "fl"
         record.sample_rate_hz = 400
         record.frames_dropped = 0
         record.queue_overflow_drops = 0
 
-        reg = create_autospec(ClientRegistry, instance=True)
-        reg.active_client_ids.return_value = ["client-1"]
+        reg = create_autospec(SensorRegistry, instance=True)
+        reg.active_sensor_ids.return_value = ["sensor-1"]
         reg.get.return_value = record
 
         proc = create_autospec(SignalProcessor, instance=True)
-        proc.clients_with_recent_data.return_value = ["client-1"]
+        proc.sensors_with_recent_data.return_value = ["sensor-1"]
         proc.latest_metrics.return_value = {
             "x": axis_spectrum((15.0, 0.12)),
             "y": axis_spectrum((15.0, 0.05)),
@@ -169,20 +167,19 @@ class TestBuildSampleRecords:
         assert records[0].dominant_axis == "x"
 
     def test_marks_dominant_axis_combined_when_axis_evidence_is_ambiguous(self) -> None:
-        record = MagicMock(spec=ClientRecord)
-        record.client_id = "client-1"
+        record = MagicMock(spec=SensorRecord)
+        record.sensor_id = "sensor-1"
         record.name = "Front Left"
-        record.location_code = "fl"
         record.sample_rate_hz = 400
         record.frames_dropped = 0
         record.queue_overflow_drops = 0
 
-        reg = create_autospec(ClientRegistry, instance=True)
-        reg.active_client_ids.return_value = ["client-1"]
+        reg = create_autospec(SensorRegistry, instance=True)
+        reg.active_sensor_ids.return_value = ["sensor-1"]
         reg.get.return_value = record
 
         proc = create_autospec(SignalProcessor, instance=True)
-        proc.clients_with_recent_data.return_value = ["client-1"]
+        proc.sensors_with_recent_data.return_value = ["sensor-1"]
         proc.latest_metrics.return_value = {
             "x": axis_spectrum((15.0, 0.12)),
             "y": axis_spectrum((15.0, 0.12)),

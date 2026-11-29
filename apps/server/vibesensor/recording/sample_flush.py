@@ -20,7 +20,7 @@ from vibesensor.recording.sample_speed_context import resolve_speed_context
 from vibesensor.recording.sensor_frame import SensorFrame
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.settings.sensor_settings import SensorSettingsService
     from vibesensor.speed.source_coordinator import SpeedSourceService
@@ -40,7 +40,7 @@ class SampleFlushOrchestrator:
     def __init__(
         self,
         *,
-        registry: ClientRegistry,
+        registry: SensorRegistry,
         gps_monitor: SpeedSourceService,
         processor: SignalProcessor,
         analysis_settings_snapshot: AnalysisSettingsProvider,
@@ -68,35 +68,35 @@ class SampleFlushOrchestrator:
         self._monotonic = monotonic
         self._timestamp_utc = timestamp_utc
 
-    def _refresh_recent_client_metrics(
+    def _refresh_recent_sensor_metrics(
         self,
         *,
         max_age_s: float | None = LIVE_SAMPLE_WINDOW_S,
     ) -> None:
-        """Refresh metrics only for clients that still have recent live samples."""
-        active_client_ids = self._registry.active_client_ids()
+        """Refresh metrics only for sensors that still have recent live samples."""
+        active_sensor_ids = self._registry.active_sensor_ids()
         if max_age_s is None:
-            recent_client_ids = sorted(set(active_client_ids))
+            recent_sensor_ids = sorted(set(active_sensor_ids))
         else:
-            recent_client_ids = sorted(
+            recent_sensor_ids = sorted(
                 set(
-                    self._processor.clients_with_recent_data(
-                        active_client_ids,
+                    self._processor.sensors_with_recent_data(
+                        active_sensor_ids,
                         max_age_s=max_age_s,
                     ),
                 ),
             )
-        for client_id in recent_client_ids:
-            record = self._registry.get(client_id)
+        for sensor_id in recent_sensor_ids:
+            record = self._registry.get(sensor_id)
             record_rate_hz = int(record.sample_rate_hz or 0) if record is not None else 0
             sample_rate_hz = (
-                self._processor.latest_sample_rate_hz(client_id)
+                self._processor.latest_sample_rate_hz(sensor_id)
                 or record_rate_hz
                 or self._default_sample_rate_hz
                 or None
             )
             self._processor.compute_metrics(
-                client_id,
+                sensor_id,
                 sample_rate_hz=int(sample_rate_hz) if sample_rate_hz else None,
             )
 
@@ -158,7 +158,7 @@ class SampleFlushOrchestrator:
             # Capture one final up-to-date metrics snapshot before stop/rollover
             # finalizes the run; short runs can otherwise miss their first
             # FFT-complete batch depending on processing-loop timing.
-            self._refresh_recent_client_metrics()
+            self._refresh_recent_sensor_metrics()
 
         current_total = self._active_frames_total()
         self._lifecycle.refresh_data_progress(
@@ -183,7 +183,7 @@ class SampleFlushOrchestrator:
             ):
                 # CI-short runs can land just beyond the normal recent-data window
                 # after the simulator stops; salvage one final FFT-complete batch.
-                self._refresh_recent_client_metrics(max_age_s=None)
+                self._refresh_recent_sensor_metrics(max_age_s=None)
                 rows = self.build_sample_records(
                     run_id=run_id,
                     t_s=t_s,

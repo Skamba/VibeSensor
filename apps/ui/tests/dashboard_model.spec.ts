@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import type { CarRecord, LoggingStatusPayload } from "../src/api/types";
+import type { CarRecord, RecordingStatusPayload } from "../src/api/types";
 import {
   classifyFreshness,
   driveAlerts,
@@ -30,10 +30,12 @@ import {
   checklist,
   checkDetail,
   type Readiness,
+  type ReadinessCheck,
+  type ReadinessReason,
 } from "../src/pages/dashboard/readiness";
 import { setLanguage, t as activeT } from "../src/i18n";
 import type {
-  AdaptedClient,
+  AdaptedSensor,
   RotationalSpeeds,
 } from "../src/transport/live_models";
 
@@ -41,7 +43,7 @@ const t = (key: string, vars?: Record<string, unknown>) =>
   vars && Object.keys(vars).length ? `${key}:${JSON.stringify(vars)}` : key;
 const formatInt = (value: number) => String(value);
 
-function client(overrides: Partial<AdaptedClient> = {}): AdaptedClient {
+function sensor(overrides: Partial<AdaptedSensor> = {}): AdaptedSensor {
   return {
     id: "a",
     name: "Front Left",
@@ -57,19 +59,24 @@ function client(overrides: Partial<AdaptedClient> = {}): AdaptedClient {
     firmware_version: null,
     firmware_status: "unknown",
     ...overrides,
-  } as AdaptedClient;
+  } as AdaptedSensor;
 }
 
 function status(
-  overrides: Partial<LoggingStatusPayload> = {},
-): LoggingStatusPayload {
+  overrides: Partial<RecordingStatusPayload> = {},
+): RecordingStatusPayload {
   return { ...IDLE_STATUS, ...overrides };
 }
 
 function readiness(
   isReady: boolean,
   checks: Array<
-    [string, "pass" | "warn" | "fail", string, Record<string, number>?]
+    [
+      ReadinessCheck["check_key"],
+      ReadinessCheck["state"],
+      ReadinessReason,
+      Record<string, number>?,
+    ]
   >,
 ): Readiness {
   return {
@@ -84,7 +91,7 @@ function readiness(
 }
 
 const NOT_READY = readiness(false, [
-  ["sensors_ready", "pass", "ready", { live_sensor_count: 4 }],
+  ["sensors_ready", "pass", "sensors_ready", { live_sensor_count: 4 }],
   ["reference_ready", "fail", "speed_source_missing"],
   ["speed_stable", "warn", "speed_sample_missing"],
   ["capture_ready", "fail", "capture_blocked"],
@@ -207,7 +214,7 @@ describe("recording card", () => {
       status: status({
         last_completed_run_id: "run-1",
         capture_readiness: readiness(true, [
-          ["sensors_ready", "pass", "ready"],
+          ["sensors_ready", "pass", "sensors_ready"],
         ]),
       }),
     });
@@ -217,8 +224,8 @@ describe("recording card", () => {
 
   test("a parked car can start: unsteady speed is only advice", () => {
     const parked = readiness(true, [
-      ["sensors_ready", "pass", "ready", { live_sensor_count: 4 }],
-      ["reference_ready", "pass", "ready"],
+      ["sensors_ready", "pass", "sensors_ready", { live_sensor_count: 4 }],
+      ["reference_ready", "pass", "reference_ready"],
       ["speed_stable", "warn", "speed_too_low", { minimum_speed_kmh: 30 }],
       ["capture_ready", "pass", "ready_with_warnings"],
     ]);
@@ -231,7 +238,7 @@ describe("recording card", () => {
     const model = recording({
       status: status({
         capture_readiness: readiness(false, [
-          ["sensors_ready", "pass", "ready"],
+          ["sensors_ready", "pass", "sensors_ready"],
           ["reference_ready", "fail", "active_car_missing"],
         ]),
       }),
@@ -247,8 +254,8 @@ describe("recording card", () => {
         "limited_sensor_coverage",
         { live_sensor_count: 1 },
       ],
-      ["reference_ready", "pass", "ready"],
-      ["speed_stable", "pass", "ready"],
+      ["reference_ready", "pass", "reference_ready"],
+      ["speed_stable", "pass", "speed_stable"],
       ["capture_ready", "pass", "ready_with_warnings"],
     ]);
     const model = recording({ status: status({ capture_readiness: ready }) });
@@ -335,7 +342,7 @@ describe("recording card", () => {
   });
 
   test("a run that stopped by itself says why, until the next run starts", () => {
-    const notice = (overrides: Partial<LoggingStatusPayload>) =>
+    const notice = (overrides: Partial<RecordingStatusPayload>) =>
       driveAlerts({ status: status(overrides), keepAwake: "off" }, t, formatInt)
         .stopNotice;
     expect(notice({ last_stop_reason: "max_duration" })).toEqual({
@@ -451,8 +458,8 @@ describe("first-run setup", () => {
       {
         carSelection: ACTIVE,
         readiness: readiness(true, [
-          ["sensors_ready", "pass", "ready"],
-          ["reference_ready", "pass", "ready"],
+          ["sensors_ready", "pass", "sensors_ready"],
+          ["reference_ready", "pass", "reference_ready"],
         ]),
         connected: 4,
         speedDoneText: "GPS gives a live speed.",
@@ -507,7 +514,7 @@ describe("first-run setup", () => {
   test("a missing speed names the reason and the receiver hint", () => {
     const model = setup({
       readiness: readiness(false, [
-        ["sensors_ready", "pass", "ready"],
+        ["sensors_ready", "pass", "sensors_ready"],
         ["reference_ready", "fail", "speed_sample_missing"],
       ]),
       speedHint: "Plug in the receiver.",
@@ -538,7 +545,7 @@ describe("first-run setup", () => {
           "sensor_locations_missing",
           { unassigned_sensor_count: 3 },
         ],
-        ["reference_ready", "pass", "ready"],
+        ["reference_ready", "pass", "reference_ready"],
       ]),
     });
     expect(model?.next).toMatchObject({
@@ -554,8 +561,8 @@ describe("first-run setup", () => {
     const model = setup({
       readiness: readiness(false, [
         ["sensors_ready", "fail", "frame_loss_high"],
-        ["reference_ready", "pass", "ready"],
-        ["speed_stable", "warn", "speed_unstable"],
+        ["reference_ready", "pass", "reference_ready"],
+        ["speed_stable", "warn", "speed_variation_high"],
       ]),
     });
     expect(model?.next).toBeNull();
@@ -567,13 +574,13 @@ describe("first-run setup", () => {
 
 describe("action bar", () => {
   const READY = readiness(true, [
-    ["sensors_ready", "pass", "ready"],
-    ["reference_ready", "pass", "ready"],
-    ["capture_ready", "pass", "ready"],
+    ["sensors_ready", "pass", "sensors_ready"],
+    ["reference_ready", "pass", "reference_ready"],
+    ["capture_ready", "pass", "capture_ready"],
   ]);
   const bar = (
     input: {
-      status?: Partial<LoggingStatusPayload>;
+      status?: Partial<RecordingStatusPayload>;
       pending?: "starting" | "stopping" | null;
       setup?: ReturnType<typeof setupModel>;
       error?: { kind: "error" | "unavailable"; message: string } | null;
@@ -698,15 +705,15 @@ describe("action bar", () => {
 });
 
 describe("run health", () => {
-  const locationOf = (c: AdaptedClient) => c.location_code ?? "";
+  const locationOf = (c: AdaptedSensor) => c.location_code ?? "";
   const health = (
-    clients: AdaptedClient[],
-    overrides: Partial<LoggingStatusPayload> = {},
+    sensors: AdaptedSensor[],
+    overrides: Partial<RecordingStatusPayload> = {},
     carActive = true,
   ) =>
     liveHealth(
       {
-        clients,
+        sensors,
         locationOf,
         status: status(overrides),
         carActive,
@@ -717,36 +724,36 @@ describe("run health", () => {
     );
 
   test("reports the most important problem first", () => {
-    expect(health([client()], { write_error: "disk" }).variant).toBe("bad");
+    expect(health([sensor()], { write_error: "disk" }).variant).toBe("bad");
     expect(health([]).text).toBe("dashboard.health.no_signal");
-    expect(health([client()], {}, false).summary).toBe(
+    expect(health([sensor()], {}, false).summary).toBe(
       "dashboard.logging.active_car_required",
     );
-    expect(health([client({ frame_loss_recent: true })]).summary).toBe(
+    expect(health([sensor({ frame_loss_recent: true })]).summary).toBe(
       'dashboard.logging.frame_loss:{"count":1}',
     );
     // Old loss (the never-resetting total) alone no longer needs attention.
-    expect(health([client({ dropped_frames: 2 })]).summary).not.toContain(
+    expect(health([sensor({ dropped_frames: 2 })]).summary).not.toContain(
       "frame_loss",
     );
-    expect(health([client({ location_code: "" })]).summary).toBe(
+    expect(health([sensor({ location_code: "" })]).summary).toBe(
       'dashboard.logging.unassigned:{"count":1}',
     );
     expect(
-      health([client(), client({ id: "b", connected: false })]).summary,
+      health([sensor(), sensor({ id: "b", connected: false })]).summary,
     ).toBe('dashboard.logging.offline:{"count":1}');
   });
 
   test("is ok while recording or ready", () => {
-    expect(health([client()], { enabled: true })).toMatchObject({
+    expect(health([sensor()], { enabled: true })).toMatchObject({
       variant: "ok",
       text: "dashboard.health.recording",
     });
-    expect(health([client()])).toMatchObject({
+    expect(health([sensor()])).toMatchObject({
       variant: "ok",
       text: "dashboard.health.ready",
     });
-    expect(health([client()], { capture_readiness: NOT_READY }).summary).toBe(
+    expect(health([sensor()], { capture_readiness: NOT_READY }).summary).toBe(
       "dashboard.capture_readiness.reference_ready.speed_source_missing",
     );
   });
@@ -812,11 +819,11 @@ describe("live overview helpers", () => {
   });
 
   test("freshness is relative to the slowest sensor's frame cadence", () => {
-    const clients = [{ sample_rate_hz: 400, frame_samples: 200 }];
-    expect(classifyFreshness(503, clients)).toBe("fresh");
-    expect(classifyFreshness(625, clients)).toBe("fresh");
-    expect(classifyFreshness(900, clients)).toBe("delayed");
-    expect(classifyFreshness(1300, clients)).toBe("stale");
+    const sensors = [{ sample_rate_hz: 400, frame_samples: 200 }];
+    expect(classifyFreshness(503, sensors)).toBe("fresh");
+    expect(classifyFreshness(625, sensors)).toBe("fresh");
+    expect(classifyFreshness(900, sensors)).toBe("delayed");
+    expect(classifyFreshness(1300, sensors)).toBe("stale");
   });
 
   test("freshness says when only sensors stream without a speed reference", () => {
@@ -824,13 +831,13 @@ describe("live overview helpers", () => {
       value: "dashboard.data_freshness_none",
       detail: null,
     });
-    expect(freshness([client()], NOT_READY, t, formatInt)).toEqual({
+    expect(freshness([sensor()], NOT_READY, t, formatInt)).toEqual({
       value: "dashboard.data_freshness_sensors_only",
       detail: "dashboard.data_freshness_sensors_only_detail",
     });
     // The state word is the value; its age goes on the smaller line under it.
     expect(
-      freshness([client({ last_seen_age_ms: 20 })], null, t, formatInt),
+      freshness([sensor({ last_seen_age_ms: 20 })], null, t, formatInt),
     ).toEqual({
       value: "dashboard.data_freshness_fresh",
       detail: 'status.age_ms_ago:{"value":"20"}',
@@ -840,17 +847,17 @@ describe("live overview helpers", () => {
   test("the strongest sensor is the connected one with the most mg, averaged over a few seconds", () => {
     const frame = (levels: Record<string, [number, number]>) =>
       ({
-        clients: Object.fromEntries(
+        sensors: Object.fromEntries(
           Object.entries(levels).map(([id, [mg, db]]) => [
             id,
             { peak_mg: mg, strength_metrics: { vibration_strength_db: db } },
           ]),
         ),
       }) as never;
-    const clients = [
-      client(),
-      client({ id: "b" }),
-      client({ id: "c", connected: false }),
+    const sensors = [
+      sensor(),
+      sensor({ id: "b" }),
+      sensor({ id: "c", connected: false }),
     ];
     // Ranked by mg, as the report ranks locations, not by dB above each
     // sensor's own floor; a disconnected sensor never counts.
@@ -859,8 +866,8 @@ describe("live overview helpers", () => {
       frame({ a: [400, 30], b: [100, 34], c: [900, 40] }),
       0,
     );
-    expect(strongestSensor(clients, history)).toEqual({
-      client: clients[0],
+    expect(strongestSensor(sensors, history)).toEqual({
+      sensor: sensors[0],
       tied: 1,
       mg: 400,
       db: 30,
@@ -872,8 +879,8 @@ describe("live overview helpers", () => {
       frame({ a: [400, 32], b: [450, 35] }),
       1_000,
     );
-    const averaged = strongestSensor(clients, history);
-    expect(averaged?.client?.id).toBe("a");
+    const averaged = strongestSensor(sensors, history);
+    expect(averaged?.sensor?.id).toBe("a");
     expect(averaged?.mg).toBeCloseTo(400);
     expect(averaged?.db).toBeCloseTo(31);
     // Frames older than the average drop out.
@@ -886,14 +893,14 @@ describe("live overview helpers", () => {
       1_000,
       STRONGEST_AVERAGE_MS + 500,
     ]);
-    expect(strongestSensor([client()], [])).toBeNull();
+    expect(strongestSensor([sensor()], [])).toBeNull();
   });
 
   test("no sensor stands out while another is within the report's tie ratio", () => {
     const history = withLevelFrame(
       [],
       {
-        clients: {
+        sensors: {
           a: { peak_mg: 110, strength_metrics: { vibration_strength_db: 30 } },
           b: { peak_mg: 100, strength_metrics: { vibration_strength_db: 29 } },
           c: { peak_mg: 50, strength_metrics: { vibration_strength_db: 25 } },
@@ -901,17 +908,17 @@ describe("live overview helpers", () => {
       } as never,
       0,
     );
-    const clients = [client(), client({ id: "b" }), client({ id: "c" })];
+    const sensors = [sensor(), sensor({ id: "b" }), sensor({ id: "c" })];
     // The road rings every wheel alike: 110 mg is under 1.15x 100 mg.
-    expect(strongestSensor(clients, history)).toEqual({
-      client: null,
+    expect(strongestSensor(sensors, history)).toEqual({
+      sensor: null,
       tied: 2,
       mg: 110,
       db: 30,
     });
     // Past the ratio one sensor stands out.
     expect(
-      strongestSensor([client(), client({ id: "c" })], history)?.client?.id,
+      strongestSensor([sensor(), sensor({ id: "c" })], history)?.sensor?.id,
     ).toBe("a");
   });
 
@@ -961,8 +968,13 @@ describe("readiness text", () => {
   test("fills in counts and unknown reasons read as ready", () => {
     const [stabilizing, unknown, other] = readiness(false, [
       ["speed_stable", "fail", "speed_stabilizing", { dwell_remaining_s: 2.2 }],
-      ["sensors_ready", "fail", "something_new", { live_sensor_count: 3 }],
-      ["new_check", "fail", "capture_blocked"],
+      [
+        "sensors_ready",
+        "fail",
+        "something_new" as ReadinessReason,
+        { live_sensor_count: 3 },
+      ],
+      ["new_check" as ReadinessCheck["check_key"], "fail", "capture_blocked"],
     ]).checks;
     expect(checkDetail(stabilizing, t, formatInt, "kmh")).toBe(
       'dashboard.capture_readiness.speed_stable.speed_stabilizing:{"seconds":"3"}',
@@ -1140,7 +1152,7 @@ describe("capability line", () => {
 });
 
 describe("guidedTestModel", () => {
-  const recordingRun: LoggingStatusPayload = {
+  const recordingRun: RecordingStatusPayload = {
     ...IDLE_STATUS,
     enabled: true,
     run_id: "run-1",
@@ -1421,7 +1433,7 @@ describe("guidedTestModel", () => {
   });
 
   test("asks before Stop only while a guided step is in progress", () => {
-    const model = (status: LoggingStatusPayload) =>
+    const model = (status: RecordingStatusPayload) =>
       guidedTestModel(status, "kmh", false, null, t);
 
     expect(stopConfirmation(model(recordingRun), t)).toBeNull();

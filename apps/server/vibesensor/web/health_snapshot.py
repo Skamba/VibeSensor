@@ -3,30 +3,29 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from vibesensor.common.root_side import inspect_root_side
 from vibesensor.domain.sensor_firmware import firmware_status
+from vibesensor.health.state import RuntimeHealthState
+from vibesensor.health.verdict import evaluate_health
 from vibesensor.ingest.diagnostics import (
-    ClientIngestRuntimeSnapshot,
     IngestDiagnosticsCollector,
-    RawCaptureRuntimeSnapshot,
+    SensorIngestRuntimeSnapshot,
 )
-from vibesensor.ingest.registry import ClientRecord
-from vibesensor.live.processing_loop import ProcessingHealth, ProcessingLoopState
+from vibesensor.ingest.registry import SensorRecord
+from vibesensor.live.processing_loop import ProcessingLoopState
 from vibesensor.power.monitor import PowerSnapshot
-from vibesensor.recording.status_reporting import RunRecorderHealthSnapshot
-from vibesensor.web.health_state import RuntimeHealthState
 from vibesensor.web.models.health import (
     HealthDataLossResponse,
-    HealthIngestClientResponse,
+    HealthIngestSensorResponse,
     HealthRecentDataLossResponse,
     HealthResponse,
     HealthSubsystemResponse,
 )
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.recording.recorder import RunRecorder
 
@@ -37,157 +36,93 @@ def build_system_health_snapshot(
     loop_state: ProcessingLoopState,
     health_state: RuntimeHealthState,
     processor: SignalProcessor,
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     run_recorder: RunRecorder,
     ingest_diagnostics: IngestDiagnosticsCollector,
     bundled_firmware_version: str,
     power: PowerSnapshot,
 ) -> HealthResponse:
-    """Build the app-level health snapshot from runtime collaborators.
+    """Assemble the ``/api/health`` response from the runtime collaborators.
 
-    ``bundled_firmware_version`` is the sensor firmware this Pi flashes ("" when
-    unknown). An outdated sensor degrades only the ``firmware`` subsystem: the
-    overall status stays out of it, because the updater's boot check reads it
-    and a server update must not be rolled back for a sensor still to be flashed.
-    An outdated root side (``root_side``) likewise degrades only its subsystem:
-    every device runs the root side of an older release until an operator
-    reinstalls it, and boot checks of earlier releases revert an update whose
-    status is ``warn``. Undervoltage or overheating seen this boot (*power*)
-    likewise degrades only the ``power`` subsystem: the supply is not the
-    server's fault.
+    The verdict (``status``, ``degradation_reasons``, ``subsystems``) comes from
+    ``health.verdict.evaluate_health``; this function gathers its inputs and
+    serialises them. ``bundled_firmware_version`` is the sensor firmware this Pi
+    flashes ("" when unknown).
     """
 
     def _coerce_duration(value: float | None) -> float:
         return value if value is not None else 0.0
 
-    failures = loop_state.processing_failure_count
     loss = registry.data_loss_snapshot()
     data_loss: HealthDataLossResponse = {
-        "tracked_clients": loss["tracked_clients"],
-        "affected_clients": loss["affected_clients"],
+        "tracked_sensors": loss["tracked_sensors"],
+        "affected_sensors": loss["affected_sensors"],
         "frames_dropped": loss["frames_dropped"],
         "buffer_overflow_drops": int(processor.buffer_overflow_drops()),
         "queue_overflow_drops": loss["queue_overflow_drops"],
         "server_queue_drops": loss["server_queue_drops"],
         "parse_errors": loss["parse_errors"],
     }
-    recent = registry.recent_data_loss_snapshot()
+    recent = {
+        **registry.recent_data_loss_snapshot(),
+        "buffer_overflow_drops": int(processor.recent_buffer_overflow_drops()),
+    }
     recent_data_loss: HealthRecentDataLossResponse = {
         "window_s": recent["window_s"],
-        "frame_loss_clients": recent["frame_loss_clients"],
+        "frame_loss_sensors": recent["frame_loss_sensors"],
         "frames_dropped": recent["frames_dropped"],
         "expected_frames_dropped": recent["expected_frames_dropped"],
-        "buffer_overflow_drops": int(processor.recent_buffer_overflow_drops()),
+        "buffer_overflow_drops": recent["buffer_overflow_drops"],
         "queue_overflow_drops": recent["queue_overflow_drops"],
         "server_queue_drops": recent["server_queue_drops"],
         "parse_errors": recent["parse_errors"],
     }
-    data_loss_reasons = _recent_data_loss_reasons(recent_data_loss)
     persistence = run_recorder.health_snapshot()
-    failure_categories = dict(loop_state.processing_failure_categories)
-    sample_rate_mismatch_count = len(loop_state.sample_rate_mismatch_logged)
-    frame_size_mismatch_count = len(loop_state.frame_size_mismatch_logged)
-    degradation_reasons: list[str] = []
-    has_error = False
-    if health_state.startup_state != "ready":
-        degradation_reasons.append(f"startup_state:{health_state.startup_state}")
-        has_error = True
-    if health_state.startup_error:
-        degradation_reasons.append("startup_error")
-        has_error = True
-    if health_state.background_task_failures:
-        degradation_reasons.append("background_task_failures")
-        has_error = True
-    if health_state.startup_warnings:
-        degradation_reasons.append("startup_warnings")
-    if health_state.db_corruption_detected:
-        degradation_reasons.append("db_corruption_detected")
-        has_error = True
-    if loop_state.processing_state != ProcessingHealth.OK:
-        degradation_reasons.append(f"processing_state:{loop_state.processing_state}")
-        has_error = True
-    if failures > 0:
-        degradation_reasons.append("processing_failures")
-    if loop_state.last_failure_category:
-        degradation_reasons.append(f"processing_failure:{loop_state.last_failure_category}")
-    if sample_rate_mismatch_count > 0:
-        degradation_reasons.append("sample_rate_mismatch")
-    if frame_size_mismatch_count > 0:
-        degradation_reasons.append("frame_size_mismatch")
-    degradation_reasons.extend(data_loss_reasons)
-    if persistence["write_error"]:
-        degradation_reasons.append("persistence_write_error")
-        has_error = True
-    if persistence["samples_dropped"] > 0:
-        degradation_reasons.append("persistence_samples_dropped")
-    if persistence["analyzing_run_count"] > 0:
-        degradation_reasons.append("analyzing_runs_present")
-    if persistence["last_completed_run_error"]:
-        degradation_reasons.append("last_analysis_failed")
-    timing_states = {
-        record.timing_guard.state
-        for client_id in registry.active_client_ids()
-        if (record := registry.get(client_id)) is not None
-    }
-    # A sensor whose stamps fall behind real time, or that delivers samples at
-    # another rate than it declares, records data analysis cannot use.
-    for timing_state in ("timestamp_lag", "rate_mismatch"):
-        if timing_state in timing_states:
-            degradation_reasons.append(f"sensor_{timing_state}")
-    runtime_clients = ingest_diagnostics.client_snapshots()
+    runtime_sensors = ingest_diagnostics.sensor_snapshots()
     udp_snapshot = ingest_diagnostics.udp_snapshot()
     raw_capture_snapshot = ingest_diagnostics.raw_capture_snapshot()
-    if raw_capture_snapshot.dropped_chunks > 0:
-        degradation_reasons.append("raw_capture_dropped_chunks")
-    if raw_capture_snapshot.write_error_chunks > 0:
-        degradation_reasons.append("raw_capture_write_errors")
-        has_error = True
-    if raw_capture_snapshot.pressure_state != "ok":
-        degradation_reasons.append(f"raw_capture_pressure:{raw_capture_snapshot.pressure_state}")
     ws_publish_snapshot = ingest_diagnostics.ws_publish_snapshot()
     # Root-side helpers older (or newer) than this release: hotspot repair and
-    # Bluetooth OBD pairing may fail until an operator reinstalls them. Kept out
-    # of degradation_reasons and status (see the docstring).
+    # Bluetooth OBD pairing may fail until an operator reinstalls them.
     root_side = inspect_root_side()
-    subsystems = _build_subsystem_health(
+    ingest_sensors = _ingest_sensors(registry, runtime_sensors, bundled_firmware_version)
+    verdict = evaluate_health(
         health_state=health_state,
         loop_state=loop_state,
-        data_loss_reasons=data_loss_reasons,
+        recent_loss=recent,
         persistence=persistence,
-        raw_capture_snapshot=raw_capture_snapshot,
+        sensor_timing_states={
+            record.timing_guard.state
+            for sensor_id in registry.active_sensor_ids()
+            if (record := registry.get(sensor_id)) is not None
+        },
+        raw_capture=raw_capture_snapshot,
         root_side_outdated=root_side.state == "outdated",
+        sensor_firmware_outdated=any(
+            row["firmware_status"] == "outdated" for row in ingest_sensors
+        ),
+        power=power,
     )
-    status: Literal["ok", "warn", "degraded"] = "ok"
-    if degradation_reasons:
-        status = "degraded" if has_error else "warn"
-    ingest_clients = _ingest_clients(registry, runtime_clients, bundled_firmware_version)
-    if any(row["firmware_status"] == "outdated" for row in ingest_clients):
-        subsystems["firmware"] = _subsystem(degraded=["sensor_firmware_outdated"])
-    subsystems["power"] = _subsystem(
-        degraded=[
-            reason
-            for reason, seen in (
-                ("undervoltage_seen", power["undervoltage_seen"]),
-                ("overheated_seen", power["hottest_state_seen"] == "hot"),
-            )
-            if seen
-        ]
-    )
+    subsystems: dict[str, HealthSubsystemResponse] = {
+        name: {"status": subsystem.status, "reason_codes": list(subsystem.reason_codes)}
+        for name, subsystem in verdict.subsystems.items()
+    }
     return {
-        "status": status,
+        "status": verdict.status,
         "startup_state": health_state.startup_state,
         "startup_phase": health_state.startup_phase,
         "startup_error": health_state.startup_error,
         "startup_warnings": list(health_state.startup_warnings),
         "background_task_failures": dict(health_state.background_task_failures),
         "db_corruption_detected": health_state.db_corruption_detected,
+        "history_db_quarantined": list(health_state.history_db_quarantined),
         "processing_state": loop_state.processing_state,
-        "processing_failures": failures,
-        "processing_failure_categories": failure_categories,
+        "processing_failures": loop_state.processing_failure_count,
+        "processing_failure_categories": dict(loop_state.processing_failure_categories),
         "processing_last_failure": loop_state.last_failure_message,
-        "sample_rate_mismatch_count": sample_rate_mismatch_count,
-        "frame_size_mismatch_count": frame_size_mismatch_count,
-        "degradation_reasons": degradation_reasons,
+        "sample_rate_mismatch_count": len(loop_state.sample_rate_mismatch_logged),
+        "frame_size_mismatch_count": len(loop_state.frame_size_mismatch_logged),
+        "degradation_reasons": verdict.degradation_reasons,
         "subsystems": subsystems,
         "data_loss": data_loss,
         "recent_data_loss": recent_data_loss,
@@ -218,7 +153,7 @@ def build_system_health_snapshot(
                 "last_publish_duration_ms": ws_publish_snapshot.last_publish_duration_ms,
                 "max_publish_duration_ms": ws_publish_snapshot.max_publish_duration_ms,
             },
-            "clients": ingest_clients,
+            "sensors": ingest_sensors,
         },
         "root_side": {
             "state": root_side.state,
@@ -234,153 +169,44 @@ def build_system_health_snapshot(
     }
 
 
-def _recent_data_loss_reasons(recent_data_loss: HealthRecentDataLossResponse) -> list[str]:
-    """Data-loss reasons from the recent window only.
-
-    The cumulative totals in ``data_loss`` never reset, so warning on them kept
-    health at "warn" forever after a single dropped frame.
-    """
-    reasons = ["frames_dropped"] if recent_data_loss["frame_loss_clients"] > 0 else []
-    reasons += [
-        key
-        for key in (
-            "buffer_overflow_drops",
-            "queue_overflow_drops",
-            "server_queue_drops",
-            "parse_errors",
-        )
-        if recent_data_loss[key] > 0
-    ]
-    return reasons
-
-
-def _subsystem(
-    *,
-    unhealthy: list[str] | None = None,
-    degraded: list[str] | None = None,
-) -> HealthSubsystemResponse:
-    unhealthy_reasons = unhealthy or []
-    degraded_reasons = degraded or []
-    if unhealthy_reasons:
-        return {
-            "status": "unhealthy",
-            "reason_codes": [*unhealthy_reasons, *degraded_reasons],
-        }
-    if degraded_reasons:
-        return {"status": "degraded", "reason_codes": degraded_reasons}
-    return {"status": "ready", "reason_codes": []}
-
-
-def _build_subsystem_health(
-    *,
-    health_state: RuntimeHealthState,
-    loop_state: ProcessingLoopState,
-    data_loss_reasons: list[str],
-    persistence: RunRecorderHealthSnapshot,
-    raw_capture_snapshot: RawCaptureRuntimeSnapshot,
-    root_side_outdated: bool,
-) -> dict[str, HealthSubsystemResponse]:
-    raw_capture_degraded: list[str] = []
-    if raw_capture_snapshot.dropped_chunks > 0:
-        raw_capture_degraded.append("raw_capture_dropped_chunks")
-    if raw_capture_snapshot.pressure_state != "ok":
-        raw_capture_degraded.append("raw_capture_pressure")
-    return {
-        "runtime": _subsystem(
-            unhealthy=[
-                reason
-                for reason, active in (
-                    ("startup_not_ready", health_state.startup_state != "ready"),
-                    ("startup_error", bool(health_state.startup_error)),
-                    ("background_task_failures", bool(health_state.background_task_failures)),
-                )
-                if active
-            ],
-            degraded=["startup_warnings"] if health_state.startup_warnings else [],
-        ),
-        "database": _subsystem(
-            unhealthy=["db_corruption_detected"] if health_state.db_corruption_detected else [],
-        ),
-        "processing": _subsystem(
-            unhealthy=(
-                ["processing_state_not_ok"]
-                if loop_state.processing_state != ProcessingHealth.OK
-                else []
-            ),
-            degraded=[
-                reason
-                for reason, active in (
-                    ("processing_failures", loop_state.processing_failure_count > 0),
-                    ("processing_failure_category", bool(loop_state.last_failure_category)),
-                    ("sample_rate_mismatch", bool(loop_state.sample_rate_mismatch_logged)),
-                    ("frame_size_mismatch", bool(loop_state.frame_size_mismatch_logged)),
-                )
-                if active
-            ],
-        ),
-        "ingest": _subsystem(degraded=data_loss_reasons),
-        "raw_capture": _subsystem(
-            unhealthy=(
-                ["raw_capture_write_errors"] if raw_capture_snapshot.write_error_chunks > 0 else []
-            ),
-            degraded=raw_capture_degraded,
-        ),
-        "recorder": _subsystem(
-            unhealthy=["persistence_write_error"] if persistence["write_error"] else [],
-            degraded=(
-                ["persistence_samples_dropped"] if persistence["samples_dropped"] > 0 else []
-            ),
-        ),
-        "post_analysis": _subsystem(
-            unhealthy=["last_analysis_failed"] if persistence["last_completed_run_error"] else [],
-            degraded=(["analyzing_runs_present"] if persistence["analyzing_run_count"] > 0 else []),
-        ),
-        "websocket": _subsystem(),
-        "updates": _subsystem(),
-        "firmware": _subsystem(),
-        "hotspot_network": _subsystem(),
-        "root_side": _subsystem(degraded=["root_side_outdated"] if root_side_outdated else []),
-    }
-
-
-def _ingest_clients(
-    registry: ClientRegistry,
-    runtime_clients: Mapping[str, ClientIngestRuntimeSnapshot],
+def _ingest_sensors(
+    registry: SensorRegistry,
+    runtime_sensors: Mapping[str, SensorIngestRuntimeSnapshot],
     bundled_firmware_version: str,
-) -> list[HealthIngestClientResponse]:
+) -> list[HealthIngestSensorResponse]:
     """One row per active sensor and per sensor only the ingest path has seen, by id."""
     records = {
-        client_id: record
-        for client_id in registry.active_client_ids()
-        if (record := registry.get(client_id)) is not None
+        sensor_id: record
+        for sensor_id in registry.active_sensor_ids()
+        if (record := registry.get(sensor_id)) is not None
     }
     rows = [
-        _ingest_client_row(
-            client_id,
-            records.get(client_id),
-            runtime_clients.get(client_id),
+        _ingest_sensor_row(
+            sensor_id,
+            records.get(sensor_id),
+            runtime_sensors.get(sensor_id),
             bundled_firmware_version,
         )
-        for client_id in [*records, *(cid for cid in runtime_clients if cid not in records)]
+        for sensor_id in [*records, *(cid for cid in runtime_sensors if cid not in records)]
     ]
-    rows.sort(key=lambda row: row["client_id"])
+    rows.sort(key=lambda row: row["sensor_id"])
     return rows
 
 
-def _ingest_client_row(
-    client_id: str,
-    record: ClientRecord | None,
-    runtime: ClientIngestRuntimeSnapshot | None,
+def _ingest_sensor_row(
+    sensor_id: str,
+    record: SensorRecord | None,
+    runtime: SensorIngestRuntimeSnapshot | None,
     bundled_firmware_version: str,
-) -> HealthIngestClientResponse:
+) -> HealthIngestSensorResponse:
     """A sensor's ingest health; a fresh record's zeros and unknowns for what is not known."""
     if record is None:
-        record = ClientRecord(client_id=client_id, name="")
+        record = SensorRecord(sensor_id=sensor_id, name="")
     if runtime is None:
-        runtime = ClientIngestRuntimeSnapshot()
+        runtime = SensorIngestRuntimeSnapshot()
     timing = record.timing_guard
     return {
-        "client_id": client_id,
+        "sensor_id": sensor_id,
         "firmware_version": record.firmware_version,
         "firmware_status": firmware_status(record.firmware_version, bundled_firmware_version),
         "advertised_sample_rate_hz": record.sample_rate_hz,

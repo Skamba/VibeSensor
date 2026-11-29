@@ -25,14 +25,14 @@ from vibesensor.common.failure_utils import bounded_failure_message
 from vibesensor.live.runtime_failures import ProcessingLoopFailure
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.ingest.udp_control_tx import UDPControlPlane
     from vibesensor.live.processor import SignalProcessor
 
 LOGGER = logging.getLogger(__name__)
 
 STALE_DATA_AGE_S = 2.0
-"""Clients without fresh UDP data within this window are excluded from spectrum output."""
+"""Sensors without fresh UDP data within this window are excluded from spectrum output."""
 
 MAX_CONSECUTIVE_FAILURES = 25
 """After this many consecutive processing failures, enter fatal backoff."""
@@ -48,7 +48,7 @@ _MAX_RETRY_DELAY_S = 5.0
 _MAX_BACKOFF_EXPONENT = 6
 
 _OPERATIONAL_PROCESSING_EXCEPTIONS = (OSError, ProcessingError)
-_LOW_LOAD_FAST_PATH_CLIENT_LIMIT = 8
+_LOW_LOAD_FAST_PATH_SENSOR_LIMIT = 8
 _LOW_LOAD_FAST_PATH_UPDATE_HZ = 10
 _LOW_LOAD_MAX_DUTY_CYCLE = 0.5
 
@@ -94,7 +94,7 @@ class ProcessingFailureCategory(StrEnum):
 
     SYNC_CLOCK = "sync_clock"
     COMPUTE_ALL = "compute_all"
-    EVICT_CLIENTS = "evict_clients"
+    EVICT_SENSORS = "evict_sensors"
 
 
 class ProcessingTickFailure(ProcessingError):
@@ -281,7 +281,7 @@ class ProcessingTickRunner:
         state: ProcessingLoopState,
         sample_rate_hz: int,
         fft_n: int,
-        registry: ClientRegistry,
+        registry: SensorRegistry,
         processor: SignalProcessor,
         control_plane: UDPControlPlane | None = None,
     ) -> None:
@@ -295,12 +295,12 @@ class ProcessingTickRunner:
     async def run(self, *, sync_clock: bool) -> int:
         if sync_clock:
             await self._sync_clock()
-        compute_client_ids, sample_rates = self._collect_compute_clients()
-        await self._compute_and_evict_clients(
-            compute_client_ids=compute_client_ids,
+        compute_sensor_ids, sample_rates = self._collect_compute_sensors()
+        await self._compute_and_evict_sensors(
+            compute_sensor_ids=compute_sensor_ids,
             sample_rates=sample_rates,
         )
-        return len(compute_client_ids)
+        return len(compute_sensor_ids)
 
     async def _sync_clock(self) -> None:
         if self._control_plane is None:
@@ -310,60 +310,60 @@ class ProcessingTickRunner:
         except OSError as exc:
             raise ProcessingTickFailure(ProcessingFailureCategory.SYNC_CLOCK, exc) from exc
 
-    def _collect_compute_clients(self) -> tuple[list[str], dict[str, int]]:
+    def _collect_compute_sensors(self) -> tuple[list[str], dict[str, int]]:
         self._registry.evict_stale()
-        active_ids = self._registry.active_client_ids()
-        fresh_ids = self._processor.clients_with_recent_data(
+        active_ids = self._registry.active_sensor_ids()
+        fresh_ids = self._processor.sensors_with_recent_data(
             active_ids,
             max_age_s=STALE_DATA_AGE_S,
         )
 
         sample_rates: dict[str, int] = {}
-        compute_client_ids: list[str] = []
-        for client_id in fresh_ids:
-            record = self._registry.get(client_id)
+        compute_sensor_ids: list[str] = []
+        for sensor_id in fresh_ids:
+            record = self._registry.get(sensor_id)
             if record is None:
                 continue
-            compute_client_ids.append(client_id)
-            sample_rates[client_id] = record.sample_rate_hz
-            self._log_sample_rate_mismatch(client_id, int(record.sample_rate_hz or 0))
-            self._log_frame_size_mismatch(client_id, int(record.frame_samples or 0))
-        return compute_client_ids, sample_rates
+            compute_sensor_ids.append(sensor_id)
+            sample_rates[sensor_id] = record.sample_rate_hz
+            self._log_sample_rate_mismatch(sensor_id, int(record.sample_rate_hz or 0))
+            self._log_frame_size_mismatch(sensor_id, int(record.frame_samples or 0))
+        return compute_sensor_ids, sample_rates
 
-    def _log_sample_rate_mismatch(self, client_id: str, client_rate: int) -> None:
+    def _log_sample_rate_mismatch(self, sensor_id: str, sensor_rate: int) -> None:
         if (
-            client_rate <= 0
-            or client_rate == self._sample_rate_hz
-            or client_id in self._state.sample_rate_mismatch_logged
+            sensor_rate <= 0
+            or sensor_rate == self._sample_rate_hz
+            or sensor_id in self._state.sample_rate_mismatch_logged
         ):
             return
-        self._state.sample_rate_mismatch_logged.add(client_id)
+        self._state.sample_rate_mismatch_logged.add(sensor_id)
         LOGGER.warning(
-            "Client %s uses sample_rate_hz=%d; default config is %d.",
-            client_id,
-            client_rate,
+            "Sensor %s uses sample_rate_hz=%d; default config is %d.",
+            sensor_id,
+            sensor_rate,
             self._sample_rate_hz,
         )
 
-    def _log_frame_size_mismatch(self, client_id: str, frame_samples: int) -> None:
+    def _log_frame_size_mismatch(self, sensor_id: str, frame_samples: int) -> None:
         if (
             frame_samples <= 0
             or frame_samples <= self._fft_n
-            or client_id in self._state.frame_size_mismatch_logged
+            or sensor_id in self._state.frame_size_mismatch_logged
         ):
             return
-        self._state.frame_size_mismatch_logged.add(client_id)
+        self._state.frame_size_mismatch_logged.add(sensor_id)
         LOGGER.error(
-            "Client %s reported frame_samples=%d larger than fft_n=%d; ingest may be degraded.",
-            client_id,
+            "Sensor %s reported frame_samples=%d larger than fft_n=%d; ingest may be degraded.",
+            sensor_id,
             frame_samples,
             self._fft_n,
         )
 
-    async def _compute_and_evict_clients(
+    async def _compute_and_evict_sensors(
         self,
         *,
-        compute_client_ids: list[str],
+        compute_sensor_ids: list[str],
         sample_rates: dict[str, int],
     ) -> None:
         compute_failure: ProcessingTickFailure | None = None
@@ -371,7 +371,7 @@ class ProcessingTickRunner:
             await anyio.to_thread.run_sync(
                 partial(
                     self._processor.compute_all,
-                    compute_client_ids,
+                    compute_sensor_ids,
                     sample_rates_hz=sample_rates,
                 )
             )
@@ -382,7 +382,7 @@ class ProcessingTickRunner:
             )
 
         try:
-            self._processor.evict_clients(set(self._registry.active_client_ids()))
+            self._processor.evict_sensors(set(self._registry.active_sensor_ids()))
         except _OPERATIONAL_PROCESSING_EXCEPTIONS as exc:
             if compute_failure is not None:
                 LOGGER.warning(
@@ -391,14 +391,14 @@ class ProcessingTickRunner:
                     exc_info=True,
                 )
                 raise compute_failure from compute_failure.cause
-            raise ProcessingTickFailure(ProcessingFailureCategory.EVICT_CLIENTS, exc) from exc
+            raise ProcessingTickFailure(ProcessingFailureCategory.EVICT_SENSORS, exc) from exc
 
         if compute_failure is not None:
             raise compute_failure from compute_failure.cause
 
 
 class ProcessingLoop:
-    """Async processing tick loop: evict stale clients, compute metrics, handle failures."""
+    """Async processing tick loop: evict stale sensors, compute metrics, handle failures."""
 
     __slots__ = (
         "_failure_policy",
@@ -414,7 +414,7 @@ class ProcessingLoop:
         fft_update_hz: int,
         sample_rate_hz: int,
         fft_n: int,
-        registry: ClientRegistry,
+        registry: SensorRegistry,
         processor: SignalProcessor,
         control_plane: UDPControlPlane | None = None,
     ) -> None:
@@ -438,11 +438,11 @@ class ProcessingLoop:
         *,
         interval_s: float,
         tick_duration_s: float,
-        active_client_count: int,
+        active_sensor_count: int,
     ) -> float:
-        if active_client_count <= 0:
+        if active_sensor_count <= 0:
             return interval_s
-        if active_client_count > _LOW_LOAD_FAST_PATH_CLIENT_LIMIT:
+        if active_sensor_count > _LOW_LOAD_FAST_PATH_SENSOR_LIMIT:
             return interval_s
 
         fast_path_period_s = 1.0 / _LOW_LOAD_FAST_PATH_UPDATE_HZ
@@ -465,12 +465,12 @@ class ProcessingLoop:
                     next_sync_clock_s += CLOCK_SYNC_INTERVAL_S
                     if next_sync_clock_s <= tick_start:  # after a stall: no burst
                         next_sync_clock_s = tick_start + CLOCK_SYNC_INTERVAL_S
-                active_client_count = await self._run_tick(sync_clock=sync_clock)
+                active_sensor_count = await self._run_tick(sync_clock=sync_clock)
                 tick_dur = time.monotonic() - tick_start
                 delay = self._success_delay_s(
                     interval_s=interval,
                     tick_duration_s=tick_dur,
-                    active_client_count=active_client_count,
+                    active_sensor_count=active_sensor_count,
                 )
                 self._apply_success(
                     self._failure_policy.plan_success(tick_duration_s=tick_dur),

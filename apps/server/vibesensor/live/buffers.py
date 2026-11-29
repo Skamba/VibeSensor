@@ -1,6 +1,6 @@
-"""Per-client ring buffer for live accelerometer data.
+"""Per-sensor ring buffer for live accelerometer data.
 
-``ClientBuffer`` holds one sensor's circular sample buffer (a sample lost on the
+``SensorBuffer`` holds one sensor's circular sample buffer (a sample lost on the
 way is NaN, so every sample keeps its place in time), its latest computed
 metrics/spectrum, and the generation counters used to discard stale compute
 results and reuse cached payloads. All methods assume the caller holds the
@@ -21,18 +21,18 @@ from vibesensor.dsp.vibration_strength import (
 )
 from vibesensor.live.analysis_time_range import AnalysisTimeRange
 from vibesensor.live.models import MetricsComputationResult
-from vibesensor.live.payload_types import ClientMetrics, SpectrumSeriesPayload
+from vibesensor.live.payload_types import SensorMetrics, SpectrumSeriesPayload
 from vibesensor.live.time_align import analysis_time_range
 
 LOGGER = logging.getLogger(__name__)
 
-MAX_CLIENT_SAMPLE_RATE_HZ = 4096
+MAX_SENSOR_SAMPLE_RATE_HZ = 4096
 _MAX_SAMPLES_SINCE_T0 = 2**28
 
 
 @dataclass(slots=True, eq=False, repr=False)
-class ClientBuffer:
-    """Ring-buffer accumulator for a single ESP32 client's raw accelerometer data."""
+class SensorBuffer:
+    """Ring-buffer accumulator for a single ESP32 sensor's raw accelerometer data."""
 
     data: np.ndarray
     capacity: int
@@ -41,7 +41,7 @@ class ClientBuffer:
     write_idx: int = 0
     count: int = 0
     sample_rate_hz: int = 0
-    latest_metrics: ClientMetrics = field(default_factory=ClientMetrics)
+    latest_metrics: SensorMetrics = field(default_factory=SensorMetrics)
     latest_analysis_time_range: AnalysisTimeRange | None = None
     latest_spectrum: SpectrumByAxis = field(default_factory=dict)
     latest_strength_metrics: VibrationStrengthMetrics = field(
@@ -68,7 +68,7 @@ class ClientBuffer:
     def __repr__(self) -> str:
         """Compact repr that omits large numpy array data."""
         return (
-            f"ClientBuffer(capacity={self.capacity}, count={self.count}, "
+            f"SensorBuffer(capacity={self.capacity}, count={self.count}, "
             f"write_idx={self.write_idx}, sr={self.sample_rate_hz}Hz, "
             f"igen={self.ingest_generation}, cgen={self.compute_generation})"
         )
@@ -121,16 +121,16 @@ class ClientBuffer:
         self.count = min(latest.shape[1], new_capacity)
 
     def set_sample_rate(self, sample_rate_hz: int, *, resize_to_seconds: int | None) -> None:
-        """Apply a client-reported sample rate clamped to ``[1, MAX_CLIENT_SAMPLE_RATE_HZ]``.
+        """Apply a sensor-reported sample rate clamped to ``[1, MAX_SENSOR_SAMPLE_RATE_HZ]``.
 
         When *resize_to_seconds* is given, a rate change also resizes the buffer to
         hold that many seconds of samples.
         """
         requested = int(sample_rate_hz)
-        rate = max(1, min(MAX_CLIENT_SAMPLE_RATE_HZ, requested))
+        rate = max(1, min(MAX_SENSOR_SAMPLE_RATE_HZ, requested))
         if rate != requested:
             LOGGER.warning(
-                "Clamped client sample_rate_hz from %d to %d to bound buffer growth",
+                "Clamped sensor sample_rate_hz from %d to %d to bound buffer growth",
                 requested,
                 rate,
             )

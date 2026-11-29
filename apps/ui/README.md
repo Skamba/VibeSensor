@@ -75,7 +75,9 @@ UI typecheck, tests, and builds use the committed files and need only Node.
 ## Code Quality
 
 - `npm run lint` checks the hand-written TypeScript/TSX, config, and support
-  scripts with Biome (recommended rules, including the a11y set for TSX).
+  scripts with Biome (recommended rules, including the a11y set for TSX). A
+  focused test (`test.only`, `describe.only`) is an error
+  (`noFocusedTests`), and the smoke config sets `forbidOnly` when `CI` is set.
 - `npm run lint:unused` runs knip's dead-file, dependency, and cleaned-up unused
   export checks. Exported-type checks still stay out until their remaining
   signal is worth the extra noise.
@@ -218,8 +220,8 @@ Top-level `LiveWsPayload` fields:
 - `schema_version` — current live-payload contract version.
 - `server_time` — server UTC timestamp for the tick.
 - `speed_mps` — resolved vehicle speed, or `null` when unavailable.
-- `clients` — current lightweight client snapshots (connectivity, identity, latest metrics metadata).
-- `selected_client_id` — the client whose heavier per-sensor detail the UI is currently focused on, or `null`.
+- `sensors` — current lightweight sensor snapshots (connectivity, identity, latest metrics metadata).
+- `selected_sensor_id` — the sensor whose heavier per-sensor detail the UI is currently focused on, or `null`.
 - `rotational_speeds` — derived wheel/driveshaft/engine speed estimates and current order-band context, or `null`.
 - `spectra` — heavier FFT payload data; omitted on light ticks and present on heavy ticks.
 

@@ -16,28 +16,28 @@ from vibesensor.simulator.server_http import (
 
 
 def test_check_server_running_returns_true_on_200(httpx_mock: HTTPXMock) -> None:
-    url = "http://127.0.0.1:8000/api/clients"
+    url = "http://127.0.0.1:8000/api/sensors"
     add_text_response(httpx_mock, url=url, text="{}", headers={"Content-Type": "application/json"})
 
     assert check_server_running("127.0.0.1", 8000, timeout_s=0.5) is True
 
 
 def test_check_server_running_returns_false_on_non_200(httpx_mock: HTTPXMock) -> None:
-    url = "http://127.0.0.1:8000/api/clients"
+    url = "http://127.0.0.1:8000/api/sensors"
     add_text_response(httpx_mock, url=url, text="booting", status_code=503)
 
     assert check_server_running("127.0.0.1", 8000, timeout_s=0.5) is False
 
 
 def test_check_server_running_returns_false_on_timeout(httpx_mock: HTTPXMock) -> None:
-    url = "http://127.0.0.1:8000/api/clients"
+    url = "http://127.0.0.1:8000/api/sensors"
     add_httpx_exception(httpx_mock, url=url, exception=httpx.ReadTimeout("timed out"))
 
     assert check_server_running("127.0.0.1", 8000, timeout_s=0.5) is False
 
 
 def test_check_server_running_returns_false_on_connection_failure(httpx_mock: HTTPXMock) -> None:
-    url = "http://127.0.0.1:8000/api/clients"
+    url = "http://127.0.0.1:8000/api/sensors"
     add_httpx_exception(httpx_mock, url=url, exception=httpx.ConnectError("connection refused"))
 
     assert check_server_running("127.0.0.1", 8000, timeout_s=0.5) is False

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
+from vibesensor.domain.order_reference import order_reference_spec_from_snapshot
 from vibesensor.dsp.strength_bands import bucket_for_strength
 from vibesensor.live.analysis_time_range import AnalysisTimeRange
 from vibesensor.recording.sample_speed_context import (
@@ -18,11 +19,10 @@ from vibesensor.recording.sample_strength_metrics import (
     extract_strength_data,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.settings.order_reference_settings import order_reference_spec_from_snapshot
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.settings.sensor_settings import SensorSettingsService
     from vibesensor.speed.source_coordinator import SpeedSourceService
@@ -38,7 +38,7 @@ def build_sample_records(
     run_id: str,
     t_s: float,
     timestamp_utc: str,
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     processor: SignalProcessor,
     speed_context: SpeedContext,
     speed_provider: SpeedSourceService | None = None,
@@ -49,7 +49,7 @@ def build_sample_records(
     live_sample_window_s: float | None = LIVE_SAMPLE_WINDOW_S,
     run_start_mono_s: float | None = None,
 ) -> list[SensorFrame]:
-    """Build one batch of typed sample records from all active clients."""
+    """Build one batch of typed sample records from all active sensors."""
 
     order_reference_spec = order_reference_spec_from_snapshot(analysis_settings_snapshot)
     # Unknown ratios are 0.0 in the snapshot; samples record them as missing.
@@ -66,23 +66,23 @@ def build_sample_records(
     sensors_by_mac = sensor_metadata_reader.get_sensors() if sensor_metadata_reader else {}
 
     records: list[SensorFrame] = []
-    registry_client_ids = registry.active_client_ids()
+    registry_sensor_ids = registry.active_sensor_ids()
     if live_sample_window_s is None:
-        active_client_ids = sorted(set(registry_client_ids))
+        active_sensor_ids = sorted(set(registry_sensor_ids))
     else:
-        active_client_ids = sorted(
+        active_sensor_ids = sorted(
             set(
-                processor.clients_with_recent_data(
-                    registry_client_ids,
+                processor.sensors_with_recent_data(
+                    registry_sensor_ids,
                     max_age_s=live_sample_window_s,
                 ),
             ),
         )
-    for client_id in active_client_ids:
-        record = registry.get(client_id)
+    for sensor_id in active_sensor_ids:
+        record = registry.get(sensor_id)
         if record is None:
             continue
-        metrics = processor.latest_metrics(client_id)
+        metrics = processor.latest_metrics(sensor_id)
         if not metrics:
             continue
         (
@@ -92,7 +92,7 @@ def build_sample_records(
             analysis_time_range,
         ) = _analysis_window_fields(
             processor=processor,
-            client_id=record.client_id,
+            sensor_id=record.sensor_id,
             run_start_mono_s=run_start_mono_s,
         )
         if analysis_window_synced and (analysis_window_start_us or 0) < 0:
@@ -101,7 +101,7 @@ def build_sample_records(
             # Only a clock-synced window has an exact start to tell.
             continue
 
-        latest_xyz = processor.latest_sample_xyz(record.client_id)
+        latest_xyz = processor.latest_sample_xyz(record.sensor_id)
         accel_x_g = latest_xyz[0] if latest_xyz else None
         accel_y_g = latest_xyz[1] if latest_xyz else None
         accel_z_g = latest_xyz[2] if latest_xyz else None
@@ -119,25 +119,22 @@ def build_sample_records(
         )
 
         sample_rate_hz = (
-            processor.latest_sample_rate_hz(record.client_id)
+            processor.latest_sample_rate_hz(record.sensor_id)
             or int(record.sample_rate_hz or 0)
             or default_sample_rate_hz
             or None
         )
         fallback_name = str(record.name or "")
-        fallback_location_code = record.location_code
         if run_sensor_presentation_resolver is None:
             resolved_name, resolved_location = resolve_sensor_presentation(
-                sensor_id=record.client_id,
+                sensor_id=record.sensor_id,
                 sensors_by_mac=sensors_by_mac,
                 fallback_name=fallback_name,
-                fallback_location_code=fallback_location_code,
             )
         else:
             resolved_name, resolved_location = run_sensor_presentation_resolver(
-                client_id=record.client_id,
+                sensor_id=record.sensor_id,
                 fallback_name=fallback_name,
-                fallback_location_code=fallback_location_code,
                 sample_rate_hz=int(sample_rate_hz) if sample_rate_hz else None,
                 firmware_version=record.firmware_version or None,
                 sensors_by_mac=sensors_by_mac,
@@ -160,8 +157,8 @@ def build_sample_records(
                 run_id=run_id,
                 timestamp_utc=timestamp_utc,
                 t_s=t_s,
-                client_id=client_id,
-                client_name=resolved_name,
+                sensor_id=sensor_id,
+                sensor_name=resolved_name,
                 location=resolved_location,
                 sample_rate_hz=int(sample_rate_hz) if sample_rate_hz else None,
                 speed_kmh=speed_kmh,
@@ -199,12 +196,12 @@ def build_sample_records(
 def _analysis_window_fields(
     *,
     processor: SignalProcessor,
-    client_id: str,
+    sensor_id: str,
     run_start_mono_s: float | None,
 ) -> tuple[int | None, int | None, bool | None, AnalysisTimeRange | None]:
     if run_start_mono_s is None:
         return None, None, None, None
-    time_range = processor.latest_analysis_time_range(client_id)
+    time_range = processor.latest_analysis_time_range(sensor_id)
     if time_range is None:
         return None, None, None, None
     return (

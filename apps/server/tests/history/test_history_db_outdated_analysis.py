@@ -39,7 +39,7 @@ def _write_db_with_outdated_run(tmp_path: Path) -> Path:
     db.close()
     conn = sqlite3.connect(db_path)
     try:
-        # Older versions also left whole-run columns and sidecars behind.
+        # Older versions also left a whole-run column behind.
         conn.execute("ALTER TABLE runs ADD COLUMN whole_run_artifact_manifest_json TEXT")
         (analysis_json,) = conn.execute(
             "SELECT analysis_json FROM runs WHERE run_id = ?", (_OLD_RUN,)
@@ -54,17 +54,12 @@ def _write_db_with_outdated_run(tmp_path: Path) -> Path:
         conn.commit()
     finally:
         conn.close()
-    sidecar = tmp_path / "whole-run-artifacts" / _OLD_RUN
-    sidecar.mkdir(parents=True)
-    (sidecar / "manifest.json").write_text("{}", encoding="utf-8")
     return db_path
 
 
 def test_outdated_analyses_are_cleared_and_requeued(tmp_path: Path) -> None:
     db = HistoryDB(_write_db_with_outdated_run(tmp_path))
     try:
-        assert not (tmp_path / "whole-run-artifacts").exists()
-
         assert db.requeue_outdated_analyses() == [_OLD_RUN]
         assert db.requeue_outdated_analyses() == []
         assert db.stale_analyzing_run_ids() == [_OLD_RUN]

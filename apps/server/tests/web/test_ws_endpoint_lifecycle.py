@@ -27,7 +27,7 @@ class _DroppingBroadcaster:
     def remove(self, websocket: WebSocket) -> None:
         self.removed += 1
 
-    def select(self, websocket: WebSocket, client_id: str | None) -> None:
+    def select(self, websocket: WebSocket, sensor_id: str | None) -> None:
         raise AssertionError("not reached")
 
 

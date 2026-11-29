@@ -71,7 +71,6 @@ __all__ = [
 
 _NBSP = "\u00a0"
 _SPEED_SWEEP_MIN_KMH = 30.0
-_DOMINANT_RATIO = 1.5
 _MAX_SPEED_SERIES = 4
 _MAX_AMPLITUDE_ROWS = 8  # strongest first; keeps the workshop page on one sheet
 _SOURCE_KEYS = {
@@ -1159,8 +1158,8 @@ def _description(ctx: _Ctx, diagnosis: DiagnosisPayload) -> str:
             parts.append(ctx.t("DESC_ONLY_MEASURED_AT", location=location))
         elif len(top) == 2 and top[1]["ratio_to_strongest"]:
             # The diagnosis's location leads a near tie, so it may be a little weaker.
-            ratio = (top[0]["amplitude_mg"] or 0.0) / (top[1]["amplitude_mg"] or 1.0)
-            if ratio >= _DOMINANT_RATIO:
+            if diagnosis["location_dominant"]:
+                ratio = (top[0]["amplitude_mg"] or 0.0) / (top[1]["amplitude_mg"] or 1.0)
                 parts.append(ctx.t("DESC_STRONGER", ratio=ctx.ratio(ratio), location=location))
             else:
                 other = ctx.location(top[1]["location"])
@@ -1172,7 +1171,7 @@ def _description(ctx: _Ctx, diagnosis: DiagnosisPayload) -> str:
             parts.append(ctx.t("DESC_STRONGEST_AT", location=location))
     low, high = diagnosis["speed_min_kmh"], diagnosis["speed_max_kmh"]
     if low is not None and high is not None:
-        if high - low >= 10.0:
+        if diagnosis["speed_span"] == "range":
             parts.append(
                 ctx.t("DESC_PRESENT_RANGE", low=ctx.speed_number(low), high=ctx.speed(high))
             )

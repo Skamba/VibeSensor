@@ -4,15 +4,38 @@
 export interface components {
     schemas: {
         LiveWsPayload: {
-            clients: components["schemas"]["ClientApiRow"][];
             rotational_speeds: components["schemas"]["RotationalSpeedsPayload"] | null;
             schema_version: string;
-            selected_client_id: string | null;
+            selected_sensor_id: string | null;
+            sensors: components["schemas"]["SensorApiRow"][];
             server_time: string;
             spectra?: components["schemas"]["SpectraPayload"];
             speed_mps: number | null;
         };
-        ClientApiRow: {
+        FirmwareStatus: "current" | "outdated" | "unknown";
+        OrderBandPayload: {
+            center_hz: number;
+            code: string;
+            firing?: boolean;
+            heard_at?: string[];
+            key: string;
+            tolerance: number;
+        };
+        RotationalSpeedMode: "calculated" | "measured";
+        RotationalSpeedReason: "missing_tire" | "missing_final_drive" | "missing_gear_ratio" | "speed_unavailable";
+        RotationalSpeedValuePayload: {
+            mode: components["schemas"]["RotationalSpeedMode"] | null;
+            reason: components["schemas"]["RotationalSpeedReason"] | null;
+            rpm: number | null;
+        };
+        RotationalSpeedsPayload: {
+            basis_speed_source: string | null;
+            driveshaft: components["schemas"]["RotationalSpeedValuePayload"];
+            engine: components["schemas"]["RotationalSpeedValuePayload"];
+            order_bands: components["schemas"]["OrderBandPayload"][] | null;
+            wheel: components["schemas"]["RotationalSpeedValuePayload"];
+        };
+        SensorApiRow: {
             connected: boolean;
             dropped_frames: number;
             firmware_status: components["schemas"]["FirmwareStatus"];
@@ -27,33 +50,12 @@ export interface components {
             name: string;
             sample_rate_hz: number;
         };
-        FirmwareStatus: "current" | "outdated" | "unknown";
-        OrderBandPayload: {
-            center_hz: number;
-            code: string;
-            firing?: boolean;
-            heard_at?: string[];
-            key: string;
-            tolerance: number;
-        };
-        RotationalSpeedValuePayload: {
-            mode: string | null;
-            reason: string | null;
-            rpm: number | null;
-        };
-        RotationalSpeedsPayload: {
-            basis_speed_source: string | null;
-            driveshaft: components["schemas"]["RotationalSpeedValuePayload"];
-            engine: components["schemas"]["RotationalSpeedValuePayload"];
-            order_bands: components["schemas"]["OrderBandPayload"][] | null;
-            wheel: components["schemas"]["RotationalSpeedValuePayload"];
-        };
         SpectraPayload: {
-            clients?: {
-                [key: string]: components["schemas"]["SpectrumSeriesPayload"];
-            };
             frame_fingerprint?: string;
             freq?: number[];
+            sensors?: {
+                [key: string]: components["schemas"]["SpectrumSeriesPayload"];
+            };
         };
         SpectrumSeriesPayload: {
             combined_spectrum_amp_g?: number[];
@@ -88,5 +90,5 @@ export type WsSpectrumSeries = WsSchema<"SpectrumSeriesPayload">;
 export type WsSpectraPayload = WsSchema<"SpectraPayload">;
 export type WsRotationalSpeedValue = WsSchema<"RotationalSpeedValuePayload">;
 export type WsRotationalSpeeds = WsSchema<"RotationalSpeedsPayload">;
-export type WsClientInfo = WsSchema<"ClientApiRow">;
+export type WsSensorInfo = WsSchema<"SensorApiRow">;
 export type LiveWsPayload = WsSchema<"LiveWsPayload">;

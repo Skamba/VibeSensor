@@ -8,37 +8,35 @@ from pathlib import Path
 
 import pytest
 
-from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_ack, pack_ack_sync_clock, pack_hello
 from vibesensor.ingest.protocol_parsing import parse_cmd
 from vibesensor.ingest.protocol_wire import HELLO_CAP_EXPLICIT_ACK, MSG_HELLO_ACK
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.udp_control_tx import ControlDatagramProtocol, UDPControlPlane
 
 
-def _make_registry(tmp_path: Path) -> ClientRegistry:
-    adapters = HistoryDB(tmp_path / "history.db")
-    return ClientRegistry(db=adapters)
+def _make_registry() -> SensorRegistry:
+    return SensorRegistry()
 
 
 @pytest.mark.parametrize(
-    "client_id_input",
+    "sensor_id_input",
     [
         "aabbccddeeff",
         "aa:bb:cc:dd:ee:ff",
     ],
 )
-def test_send_identify_accepts_hex_and_mac_client_ids(
+def test_send_identify_accepts_hex_and_mac_sensor_ids(
     tmp_path: Path,
-    client_id_input: str,
+    sensor_id_input: str,
     fake_transport,
 ) -> None:
-    client_hex = "aabbccddeeff"
-    registry = _make_registry(tmp_path)
+    sensor_hex = "aabbccddeeff"
+    registry = _make_registry()
     registry.update_from_hello(
         HelloMessage(
-            client_id=bytes.fromhex(client_hex),
+            sensor_id=bytes.fromhex(sensor_hex),
             control_port=9010,
             sample_rate_hz=800,
             name="node",
@@ -51,7 +49,7 @@ def test_send_identify_accepts_hex_and_mac_client_ids(
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = fake_transport
 
-    ok, cmd_seq = plane.send_identify(client_id_input, 1500)
+    ok, cmd_seq = plane.send_identify(sensor_id_input, 1500)
 
     assert ok is True
     assert isinstance(cmd_seq, int)
@@ -60,7 +58,7 @@ def test_send_identify_accepts_hex_and_mac_client_ids(
     assert addr == ("127.0.0.1", 9010)
 
     cmd = parse_cmd(payload)
-    assert cmd.client_id.hex() == client_hex
+    assert cmd.sensor_id.hex() == sensor_hex
     assert cmd.cmd_seq == cmd_seq
 
 
@@ -68,10 +66,10 @@ def test_control_datagram_programming_bug_propagates(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client_hex = "aabbccddeeff"
-    registry = _make_registry(tmp_path)
-    protocol = ControlDatagramProtocol(registry, lambda _client_id: None)
-    packet = pack_ack(bytes.fromhex(client_hex), cmd_seq=7, status=0)
+    sensor_hex = "aabbccddeeff"
+    registry = _make_registry()
+    protocol = ControlDatagramProtocol(registry, lambda _sensor_id: None)
+    packet = pack_ack(bytes.fromhex(sensor_hex), cmd_seq=7, status=0)
 
     def boom(_: bytes) -> object:
         raise RuntimeError("boom")
@@ -81,7 +79,7 @@ def test_control_datagram_programming_bug_propagates(
     with pytest.raises(RuntimeError, match="boom"):
         protocol.datagram_received(packet, ("127.0.0.1", 9001))
 
-    assert registry.get(client_hex) is None
+    assert registry.get(sensor_hex) is None
 
 
 def test_control_datagram_operational_error_is_logged_and_counted(
@@ -89,11 +87,11 @@ def test_control_datagram_operational_error_is_logged_and_counted(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    client_hex = "aabbccddeeff"
-    registry = _make_registry(tmp_path)
+    sensor_hex = "aabbccddeeff"
+    registry = _make_registry()
     registry.update_from_hello(
         HelloMessage(
-            client_id=bytes.fromhex(client_hex),
+            sensor_id=bytes.fromhex(sensor_hex),
             control_port=9010,
             sample_rate_hz=800,
             name="node",
@@ -102,8 +100,8 @@ def test_control_datagram_operational_error_is_logged_and_counted(
         ("127.0.0.1", 54000),
         now=1.0,
     )
-    protocol = ControlDatagramProtocol(registry, lambda _client_id: None)
-    packet = pack_ack(bytes.fromhex(client_hex), cmd_seq=7, status=0)
+    protocol = ControlDatagramProtocol(registry, lambda _sensor_id: None)
+    packet = pack_ack(bytes.fromhex(sensor_hex), cmd_seq=7, status=0)
 
     def raise_oserror(_ack: object, _now_ts: float, *, now_mono: float | None = None) -> None:
         raise OSError("socket boom")
@@ -113,7 +111,7 @@ def test_control_datagram_operational_error_is_logged_and_counted(
     with caplog.at_level(logging.WARNING):
         protocol.datagram_received(packet, ("127.0.0.1", 9001))
 
-    record = registry.get(client_hex)
+    record = registry.get(sensor_hex)
     assert record is not None
     assert record.parse_errors == 1
     assert "Unexpected error processing control datagram" in caplog.text
@@ -123,13 +121,13 @@ def test_control_datagram_sends_hello_ack_for_capable_firmware(
     tmp_path: Path,
     fake_transport,
 ) -> None:
-    registry = _make_registry(tmp_path)
+    registry = _make_registry()
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = fake_transport
     protocol = plane.protocol
     protocol.transport = fake_transport
     packet = pack_hello(
-        client_id=bytes.fromhex("aabbccddeeff"),
+        sensor_id=bytes.fromhex("aabbccddeeff"),
         control_port=9010,
         sample_rate_hz=800,
         name="node",
@@ -146,7 +144,7 @@ def test_control_datagram_sends_hello_ack_for_capable_firmware(
 
 
 def test_close_closes_transport_once_and_clears_reference(tmp_path: Path, fake_transport) -> None:
-    registry = _make_registry(tmp_path)
+    registry = _make_registry()
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = fake_transport
 
@@ -161,11 +159,11 @@ def test_broadcast_sync_clock_rolls_ack_timestamps_into_next_sync_payload(
     fake_transport,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client_hex = "aabbccddeeff"
-    registry = _make_registry(tmp_path)
+    sensor_hex = "aabbccddeeff"
+    registry = _make_registry()
     registry.update_from_hello(
         HelloMessage(
-            client_id=bytes.fromhex(client_hex),
+            sensor_id=bytes.fromhex(sensor_hex),
             control_port=9010,
             sample_rate_hz=800,
             name="node",
@@ -194,14 +192,14 @@ def test_broadcast_sync_clock_rolls_ack_timestamps_into_next_sync_payload(
 
     current_mono[0] = 1.0045
     ack_packet = pack_ack_sync_clock(
-        bytes.fromhex(client_hex),
+        bytes.fromhex(sensor_hex),
         cmd_seq=first_cmd.cmd_seq,
         device_receive_us=997_000,
         device_send_us=997_500,
     )
     plane.protocol.datagram_received(ack_packet, ("127.0.0.1", 9010))
 
-    record = registry.get(client_hex)
+    record = registry.get(sensor_hex)
     assert record is not None
     assert record.sync_offset_us == 5_000
     assert record.sync_rtt_us == 4_000

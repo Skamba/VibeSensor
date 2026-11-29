@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -81,29 +83,46 @@ def _write_executable(path: Path, text: str) -> None:
     path.chmod(0o755)
 
 
-@pytest.mark.parametrize(
-    ("skip_service_start", "first_boot_done"),
-    [
-        pytest.param("1", False, id="image-build"),
-        pytest.param("0", True, id="device-past-first-boot"),
-        pytest.param("0", False, id="device-cloud-init-unfinished"),
-    ],
-)
-def test_installer_stamps_the_manifest_the_server_checks(
-    tmp_path: Path, skip_service_start: str, first_boot_done: bool
-) -> None:
-    """Run install_systemd_units.sh against a sandbox and check what it installs and stamps.
+@dataclass(frozen=True)
+class _SandboxInstall:
+    result: subprocess.CompletedProcess[str]
+    server: Path
+    helper_dir: Path
+    unit_dir: Path
+    journald_dropin: Path
+    watchdog_dropin: Path
+    systemctl_log: Path
+    helper_dir_gaps: Path
+    """Lists each mv after which the helper directory did not exist."""
+
+
+def _install_in_sandbox(
+    tmp_path: Path,
+    *,
+    skip_service_start: str,
+    first_boot_done: bool = False,
+    installed_helpers: dict[str, str] | None = None,
+) -> _SandboxInstall:
+    """Run install_systemd_units.sh against a sandbox.
 
     The copy only points /usr/local/lib/vibesensor, /etc/systemd/system, the
-    journald drop-in, the sudoers entry, and cloud-init's boot-finished marker
-    at the sandbox; id, systemctl (which logs its calls), journalctl, udevadm,
-    and install's root ownership are stubbed.
+    journald and watchdog drop-ins, the sudoers entry, cloud-init's
+    boot-finished marker and the system python3 at the sandbox; id, systemctl
+    (which logs its calls), journalctl, udevadm, sync, and install's root
+    ownership are stubbed, and mv records whether the helper directory exists
+    after each move. *installed_helpers* is the helper directory an earlier
+    install left (file name to content).
     """
 
     helper_dir = tmp_path / "usr-local-lib-vibesensor"
+    if installed_helpers is not None:
+        helper_dir.mkdir()
+        for name, content in installed_helpers.items():
+            (helper_dir / name).write_text(content)
     unit_dir = tmp_path / "etc-systemd-system"
     unit_dir.mkdir()
     journald_dropin = tmp_path / "etc-systemd-journald.conf.d/90-vibesensor.conf"
+    watchdog_dropin = tmp_path / "etc-systemd-system.conf.d/90-vibesensor-watchdog.conf"
     server = tmp_path / "apps/server"
     for dirname in ("root-helpers", "systemd"):
         (server / dirname).mkdir(parents=True)
@@ -119,9 +138,11 @@ def test_installer_stamps_the_manifest_the_server_checks(
         ("/usr/local/lib/vibesensor", str(helper_dir)),
         ("UNIT_DIR=/etc/systemd/system", f"UNIT_DIR={unit_dir}"),
         ("/etc/systemd/journald.conf.d/90-vibesensor.conf", str(journald_dropin)),
+        ("/etc/systemd/system.conf.d/90-vibesensor-watchdog.conf", str(watchdog_dropin)),
         ("UDEV_RULES_DIR=/etc/udev/rules.d", f"UDEV_RULES_DIR={tmp_path / 'udev'}"),
         ("/etc/sudoers.d/vibesensor-update", str(tmp_path / "sudoers-vibesensor-update")),
         ("/var/lib/cloud/instance/boot-finished", str(tmp_path / "cloud-boot-finished")),
+        ("/usr/bin/python3 -I", f"{sys.executable} -I"),
     ):
         assert real in installer, f"install_systemd_units.sh no longer uses {real}"
         installer = installer.replace(real, sandboxed)
@@ -135,8 +156,14 @@ def test_installer_stamps_the_manifest_the_server_checks(
     _write_executable(stubs / "id", "#!/bin/sh\necho 0\n")
     systemctl_log = tmp_path / "systemctl.log"
     _write_executable(stubs / "systemctl", f'#!/bin/sh\necho "$*" >>"{systemctl_log}"\n')
-    for tool in ("journalctl", "udevadm"):
+    for tool in ("journalctl", "udevadm", "sync"):
         _write_executable(stubs / tool, "#!/bin/sh\nexit 0\n")
+    helper_dir_gaps = tmp_path / "helper-dir-gaps.log"
+    _write_executable(
+        stubs / "mv",
+        f'#!/bin/sh\n/usr/bin/mv "$@" || exit $?\n'
+        f'[ -d "{helper_dir}" ] || echo "mv $*" >>"{helper_dir_gaps}"\n',
+    )
     if first_boot_done:
         (tmp_path / "cloud-boot-finished").touch()
     _write_executable(
@@ -157,6 +184,45 @@ def test_installer_stamps_the_manifest_the_server_checks(
         timeout=60,
         check=False,
     )
+    return _SandboxInstall(
+        result=result,
+        server=server,
+        helper_dir=helper_dir,
+        unit_dir=unit_dir,
+        journald_dropin=journald_dropin,
+        watchdog_dropin=watchdog_dropin,
+        systemctl_log=systemctl_log,
+        helper_dir_gaps=helper_dir_gaps,
+    )
+
+
+@pytest.mark.parametrize(
+    ("skip_service_start", "first_boot_done"),
+    [
+        pytest.param("1", False, id="image-build"),
+        pytest.param("0", True, id="device-past-first-boot"),
+        pytest.param("0", False, id="device-cloud-init-unfinished"),
+    ],
+)
+def test_installer_stamps_the_manifest_the_server_checks(
+    tmp_path: Path, skip_service_start: str, first_boot_done: bool
+) -> None:
+    """Check what install_systemd_units.sh installs and stamps on a fresh system."""
+
+    install = _install_in_sandbox(
+        tmp_path, skip_service_start=skip_service_start, first_boot_done=first_boot_done
+    )
+    result, server, helper_dir, unit_dir = (
+        install.result,
+        install.server,
+        install.helper_dir,
+        install.unit_dir,
+    )
+    journald_dropin, watchdog_dropin, systemctl_log = (
+        install.journald_dropin,
+        install.watchdog_dropin,
+        install.systemctl_log,
+    )
 
     assert result.returncode == 0, result.stderr
     assert not (server / "scripts" / "vibesensor_update_sudo.sh").exists()
@@ -167,6 +233,8 @@ def test_installer_stamps_the_manifest_the_server_checks(
     assert "__SERVICE_USER__" not in (unit_dir / "vibesensor.service").read_text()
     # The journal outlives a power cut.
     assert "\nStorage=persistent\n" in journald_dropin.read_text()
+    # A hung Pi resets itself: systemd pings the hardware watchdog.
+    assert "\n[Manager]\nRuntimeWatchdogSec=15s\n" in watchdog_dropin.read_text()
     assert (tmp_path / "udev/61-vibesensor-gps.rules").read_bytes() == (
         SERVER_ROOT / "systemd/61-vibesensor-gps.rules"
     ).read_bytes()
@@ -181,6 +249,42 @@ def test_installer_stamps_the_manifest_the_server_checks(
     calls = systemctl_log.read_text().splitlines()
     assert "enable vibesensor-cloud-init-off.service" in calls
     assert ("start vibesensor-cloud-init-off.service" in calls) == first_boot_done
+
+
+def test_reinstall_replaces_the_helpers_without_ever_removing_their_directory(
+    tmp_path: Path,
+) -> None:
+    """A power cut during a reinstall must not leave the Pi without root helpers.
+
+    Root units run /usr/local/lib/vibesensor/hotspot_nmcli.sh and the privileged
+    helper at boot, so the directory has to exist, complete, at every instant.
+    """
+
+    install = _install_in_sandbox(
+        tmp_path,
+        skip_service_start="1",
+        installed_helpers={
+            "hotspot_nmcli.sh": "#!/bin/sh\n# previous release\n",
+            "removed_in_this_release.py": "old\n",
+            "root-side.sha256": "old manifest\n",
+        },
+    )
+
+    assert install.result.returncode == 0, install.result.stderr
+    assert not install.helper_dir_gaps.exists(), install.helper_dir_gaps.read_text()
+    # The new helpers replaced the old directory as a whole.
+    assert sorted(p.name for p in install.helper_dir.iterdir()) == sorted(
+        [p.name for p in (SERVER_ROOT / "root-helpers").iterdir() if p.is_file()]
+        + ["root-side.sha256"]
+    )
+    assert (install.helper_dir / "hotspot_nmcli.sh").read_bytes() == (
+        SERVER_ROOT / "root-helpers/hotspot_nmcli.sh"
+    ).read_bytes()
+    assert (install.helper_dir / "root-side.sha256").read_text() == root_side_manifest(
+        install.server
+    )
+    leftovers = [p.name for p in tmp_path.iterdir() if p.name.startswith(install.helper_dir.name)]
+    assert leftovers == [install.helper_dir.name]
 
 
 @pytest.mark.parametrize(

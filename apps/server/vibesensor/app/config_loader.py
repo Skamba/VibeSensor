@@ -13,9 +13,9 @@ from vibesensor.app.config_schema import (
     APConfig,
     AppConfig,
     GPSConfig,
-    LoggingConfig,
     RecordingConfig,
     ServerConfig,
+    StorageConfig,
     UDPConfig,
 )
 from vibesensor.common.json_types import JsonObject, is_json_object
@@ -73,6 +73,25 @@ def _read_config_file(path: Path) -> JsonObject:
     return data
 
 
+_RENAMED_SECTIONS: dict[str, str] = {"logging": "storage"}
+"""Sections an older release read under another name: old name -> new name."""
+
+
+def _reject_renamed_sections(override: JsonObject, path: Path) -> None:
+    """Fail on a config that still uses only a section's old name.
+
+    Ignoring it like other retired keys would silently move the history DB to the
+    default path. A config that has both names is accepted (the old section is
+    ignored with a warning), so one file can serve this and an older release.
+    """
+    for old, new in _RENAMED_SECTIONS.items():
+        if old in override and new not in override:
+            raise ValueError(
+                f"{path}: config section {old!r} is now called {new!r}; "
+                f"rename it (or add a {new!r} section with the same keys)"
+            )
+
+
 def _warn_unsupported_keys(override: JsonObject, defaults: JsonObject, prefix: str = "") -> None:
     """Log keys that are not (or no longer) configurable; they are ignored."""
     for key, value in override.items():
@@ -99,19 +118,20 @@ def load_config(config_path: Path | None = None) -> AppConfig:
     if config_path is not None and not path.exists():
         raise FileNotFoundError(f"Explicitly specified config file does not exist: {path}")
     override = _read_config_file(path)
+    _reject_renamed_sections(override, path)
     _warn_unsupported_keys(override, DEFAULT_CONFIG)
     merged = deep_merge(DEFAULT_CONFIG, override)
     ap_cfg = _require_config_section(merged.get("ap", {}), "ap")
     server_cfg = _require_config_section(merged.get("server", {}), "server")
     udp_cfg = _require_config_section(merged.get("udp", {}), "udp")
-    logging_cfg = _require_config_section(merged.get("logging", {}), "logging")
+    storage_cfg = _require_config_section(merged.get("storage", {}), "storage")
     gps_cfg = _require_config_section(merged.get("gps", {}), "gps")
     recording_cfg = _require_config_section(merged.get("recording", {}), "recording")
 
     # The history DB path defines the data directory; a relative app log path
     # follows it, so a read-only config directory (/etc on the Pi) never hosts logs.
-    history_db_path = _resolve_path(str(logging_cfg["history_db_path"]), path.parent)
-    app_log_path_raw = logging_cfg.get("app_log_path")
+    history_db_path = _resolve_path(str(storage_cfg["history_db_path"]), path.parent)
+    app_log_path_raw = storage_cfg.get("app_log_path")
     app_config = AppConfig(
         ap=APConfig(ssid=str(ap_cfg["ssid"]), psk=str(ap_cfg["psk"])),
         server=ServerConfig(
@@ -124,7 +144,7 @@ def load_config(config_path: Path | None = None) -> AppConfig:
             control_host=str(udp_cfg["control_host"]),
             control_port=_coerce_port(udp_cfg["control_port"], "udp.control_port"),
         ),
-        logging=LoggingConfig(
+        storage=StorageConfig(
             history_db_path=history_db_path,
             app_log_path=(
                 None
@@ -146,6 +166,6 @@ def load_config(config_path: Path | None = None) -> AppConfig:
     LOGGER.info(
         "Loaded config=%s history_db_path=%s",
         app_config.config_path,
-        app_config.logging.history_db_path,
+        app_config.storage.history_db_path,
     )
     return app_config

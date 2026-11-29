@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
-from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 _MIN_UTC_OFFSET_SECONDS = -(12 * 60 * 60)
@@ -145,11 +144,3 @@ def format_run_timestamp(
         value,
         zone_offset if zone_offset is not None else recorded_utc_offset_seconds,
     )
-
-
-def format_duration_mm_ss(seconds: float) -> str:
-    """Format a duration as ``MM:SS.s`` while clamping invalid inputs to zero."""
-    total = max(0.0, round(float(seconds), 1)) if isfinite(seconds) else 0.0
-    minutes = int(total // 60)
-    remainder = total - (minutes * 60)
-    return f"{minutes:02d}:{remainder:04.1f}"

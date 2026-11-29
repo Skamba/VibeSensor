@@ -120,3 +120,28 @@ def test_check_shellcheck_reports_installed_version(monkeypatch) -> None:
         "version: 0.10.0",
     )
     assert "ShellCheck -" not in result.message
+
+
+def test_check_python_reports_host_mismatch_before_setup(monkeypatch, tmp_path) -> None:
+    """Before `make setup` there is no `.venv`; the host mismatch is the message."""
+    module = _load_module()
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        module,
+        "_which",
+        lambda command: "/usr/bin/python3.13" if command == "python3.13" else None,
+    )
+
+    def _fake_run(command: list[str]) -> tuple[bool, str]:
+        assert command[0] == "/usr/bin/python3.13", f"unexpected command: {command}"
+        return True, "3.13.18\n"
+
+    monkeypatch.setattr(module, "_run", _fake_run)
+
+    result = module._check_python("3.13.5")
+
+    assert (result.name, result.status, result.message) == (
+        "python3.13",
+        "FAIL",
+        "found 3.13.18; expected 3.13.5 (see .python-version)",
+    )

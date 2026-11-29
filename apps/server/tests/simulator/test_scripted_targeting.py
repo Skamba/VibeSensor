@@ -10,11 +10,11 @@ from vibesensor.simulator.scripted_targeting import (
     matches_scripted_target,
     target_specificity,
 )
-from vibesensor.simulator.sim_client import SimClient
+from vibesensor.simulator.sim_sensor import SimSensor
 
 
 @pytest.mark.parametrize(
-    ("client_name", "target", "expected"),
+    ("sensor_name", "target", "expected"),
     [
         ("front-left", "all", True),
         ("front-left", "front-axle", True),
@@ -26,14 +26,14 @@ from vibesensor.simulator.sim_client import SimClient
     ],
 )
 def test_matches_scripted_target_supports_aliases_and_named_slots(
-    client_name: str,
+    sensor_name: str,
     target: str,
     expected: bool,
 ) -> None:
-    assert matches_scripted_target(client_name, target) is expected
+    assert matches_scripted_target(sensor_name, target) is expected
 
 
-class _TargetClient:
+class _TargetSensor:
     def __init__(self, name: str) -> None:
         self.name = name
         self.profile_name = "rough_road"
@@ -47,13 +47,13 @@ class _TargetClient:
 _CORNERS = ("front-left", "front-right", "rear-left", "rear-right")
 
 
-def _apply(scenario_name: str, phase_name: str) -> dict[str, _TargetClient]:
-    clients = [_TargetClient(name) for name in (*_CORNERS, "trunk")]
+def _apply(scenario_name: str, phase_name: str) -> dict[str, _TargetSensor]:
+    sensors = [_TargetSensor(name) for name in (*_CORNERS, "trunk")]
     phase = next(
         phase for phase in SCRIPTED_SCENARIOS[scenario_name].phases if phase.name == phase_name
     )
-    apply_phase(cast("list[SimClient]", clients), scenario_name, phase)
-    return {client.name: client for client in clients}
+    apply_phase(cast("list[SimSensor]", sensors), scenario_name, phase)
+    return {sensor.name: sensor for sensor in sensors}
 
 
 @pytest.mark.parametrize(
@@ -70,12 +70,12 @@ def test_named_fault_corner_is_not_overridden_by_its_side_group(
     phase_name: str,
     fault_corner: str,
 ) -> None:
-    clients = _apply(scenario_name, phase_name)
+    sensors = _apply(scenario_name, phase_name)
 
     def excitation(name: str) -> float:
-        return clients[name].scene_gain * clients[name].amp_scale
+        return sensors[name].scene_gain * sensors[name].amp_scale
 
-    assert clients[fault_corner].profile_name == "wheel_imbalance"
+    assert sensors[fault_corner].profile_name == "wheel_imbalance"
     assert max(_CORNERS, key=excitation) == fault_corner
 
 
@@ -84,16 +84,16 @@ def test_single_corner_overrides_win_over_group_overrides_in_every_phase(
     scenario_name: str,
 ) -> None:
     for phase in SCRIPTED_SCENARIOS[scenario_name].phases:
-        clients = _apply(scenario_name, phase.name)
+        sensors = _apply(scenario_name, phase.name)
         for override in phase.overrides:
             if target_specificity(override.target) < 2:
                 continue
-            for name, client in clients.items():
+            for name, sensor in sensors.items():
                 if not matches_scripted_target(name, override.target):
                     continue
-                assert client.profile_name == override.profile_name
-                assert client.scene_gain == override.scene_gain
-                assert client.amp_scale == override.amp_scale
+                assert sensor.profile_name == override.profile_name
+                assert sensor.scene_gain == override.scene_gain
+                assert sensor.amp_scale == override.amp_scale
 
 
 def test_target_specificity_orders_all_then_groups_then_single_targets() -> None:

@@ -11,7 +11,7 @@ from test_support.core import engine_hz, standard_metadata, wheel_hz
 from test_support.findings import make_finding
 from test_support.synthetic_samples import make_engine_order_samples, make_sample
 
-from vibesensor.analysis.diagnosis import build_diagnosis
+from vibesensor.analysis.diagnosis.build import build_diagnosis
 from vibesensor.analysis.drive_table import build_drive_table
 from vibesensor.analysis.orders.tracking import window_duration_s
 from vibesensor.domain.finding import Finding
@@ -174,7 +174,7 @@ def test_an_order_rows_db_is_over_its_locations_floor_as_every_other_db() -> Non
             make_sample(
                 t_s=float(index),
                 speed_kmh=80.0,
-                client_name="front-left",
+                sensor_name="front-left",
                 strength_floor_amp_g=floor_g,
             )
         )
@@ -221,6 +221,21 @@ def test_the_amplitude_rows_lead_with_the_diagnosed_location_on_a_near_tie(
     assert max(row["ratio_to_strongest"] for row in diagnosis["location_amplitudes"]) == 1.0
 
 
+def test_the_diagnosis_stores_whether_its_location_dominates() -> None:
+    """The report words "stronger at" or "about as strong as" from this flag."""
+    amps = {"Rear Right Wheel": 0.05, "Front Right Wheel": 0.2, "Driver Seat": 0.04}
+    clear = _order_finding("wheel_1x", VibrationSource.WHEEL_TIRE, confidence=0.6, amps=amps)
+    close = _order_finding(
+        "wheel_1x",
+        VibrationSource.WHEEL_TIRE,
+        confidence=0.6,
+        amps={**amps, "Rear Right Wheel": 0.18},
+    )
+
+    assert _diagnosis(clear)["location_dominant"] is True
+    assert _diagnosis(close)["location_dominant"] is False
+
+
 @pytest.mark.parametrize("source", [VibrationSource.WHEEL_TIRE, VibrationSource.BRAKES])
 @pytest.mark.parametrize("weak_spatial", [True, False])
 def test_one_sensor_is_always_said_and_caps_a_corner_fault_at_moderate(
@@ -249,6 +264,7 @@ def test_one_sensor_is_always_said_and_caps_a_corner_fault_at_moderate(
     assert diagnosis["zone"] is None
     assert diagnosis["confidence_level"] == "moderate"
     assert diagnosis["weak_reasons"] == ["single_sensor", "narrow_speed_range"]
+    assert diagnosis["speed_span"] == "narrow"
 
 
 def test_the_frequency_is_stated_in_the_gear_of_the_strongest_speed_band() -> None:
@@ -368,12 +384,12 @@ def test_the_coast_down_is_judged_where_the_order_is_heard() -> None:
     samples = []
     engine = make_engine_order_samples(sensors=SENSORS, n_samples=40, engine_amp=0.08)
     for engine_sample in engine:
-        if engine_sample["client_name"] == SENSORS[0]:
+        if engine_sample["sensor_name"] == SENSORS[0]:
             samples.append(
                 make_sample(
                     t_s=engine_sample["t_s"],
                     speed_kmh=80.0,
-                    client_name="trunk",
+                    sensor_name="trunk",
                     top_peaks=[{"hz": engine_hz(80.0), "amp": 0.004}, {"hz": 200.0, "amp": 0.004}],
                     strength_floor_amp_g=0.004,
                     engine_rpm=engine_hz(80.0) * 60.0,
@@ -398,7 +414,7 @@ def test_an_unexplained_vibration_is_named_where_it_stood_out_not_by_the_stronge
         make_sample(
             t_s=float(t),
             speed_kmh=80.0,
-            client_name=name,
+            sensor_name=name,
             location=location,
             top_peaks=[{"hz": hz, "amp": amp, "local_floor_amp_g": floor}],
             strength_peak_amp_g=amp,

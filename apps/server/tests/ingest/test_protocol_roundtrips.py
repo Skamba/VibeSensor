@@ -7,7 +7,7 @@ import struct
 import numpy as np
 import pytest
 
-from vibesensor.ingest.protocol_messages import client_id_mac, parse_client_id
+from vibesensor.ingest.protocol_messages import parse_sensor_id, sensor_id_mac
 from vibesensor.ingest.protocol_packing import (
     pack_ack,
     pack_ack_sync_clock,
@@ -39,9 +39,9 @@ from vibesensor.ingest.protocol_wire import (
 
 
 def test_hello_roundtrip() -> None:
-    client_id = bytes.fromhex("a1b2c3d4e5f6")
+    sensor_id = bytes.fromhex("a1b2c3d4e5f6")
     pkt = pack_hello(
-        client_id=client_id,
+        sensor_id=sensor_id,
         control_port=9123,
         sample_rate_hz=800,
         name="front-left",
@@ -53,7 +53,7 @@ def test_hello_roundtrip() -> None:
 
     assert pkt[0] == MSG_HELLO
     decoded = parse_hello(pkt)
-    assert decoded.client_id == client_id
+    assert decoded.sensor_id == sensor_id
     assert decoded.control_port == 9123
     assert decoded.sample_rate_hz == 800
     assert decoded.frame_samples == 200
@@ -64,23 +64,23 @@ def test_hello_roundtrip() -> None:
 
 
 def test_data_roundtrip() -> None:
-    client_id = bytes.fromhex("010203040506")
+    sensor_id = bytes.fromhex("010203040506")
     samples = np.array([[1, 2, 3], [4, 5, 6], [-2, -1, 0]], dtype=np.int16)
 
-    pkt = pack_data(client_id=client_id, seq=17, t0_us=123_456_789, samples=samples)
+    pkt = pack_data(sensor_id=sensor_id, seq=17, t0_us=123_456_789, samples=samples)
 
     assert pkt[0] == MSG_DATA
     decoded = parse_data(pkt)
-    assert decoded.client_id == client_id
+    assert decoded.sensor_id == sensor_id
     assert decoded.seq == 17
     assert decoded.t0_us == 123_456_789
     np.testing.assert_array_equal(decoded.samples, samples)
 
 
 def test_parse_data_returns_read_only_view_over_datagram_payload() -> None:
-    client_id = bytes.fromhex("010203040506")
+    sensor_id = bytes.fromhex("010203040506")
     samples = np.array([[1, 2, 3], [4, 5, 6], [-2, -1, 0]], dtype=np.int16)
-    pkt = pack_data(client_id=client_id, seq=17, t0_us=123_456_789, samples=samples)
+    pkt = pack_data(sensor_id=sensor_id, seq=17, t0_us=123_456_789, samples=samples)
 
     decoded = parse_data(pkt)
 
@@ -92,32 +92,32 @@ def test_parse_data_returns_read_only_view_over_datagram_payload() -> None:
 
 
 def test_parse_identify_cmd() -> None:
-    client_id = bytes.fromhex("112233445566")
-    cmd = pack_cmd_identify(client_id, cmd_seq=42, duration_ms=1500)
+    sensor_id = bytes.fromhex("112233445566")
+    cmd = pack_cmd_identify(sensor_id, cmd_seq=42, duration_ms=1500)
 
     parsed = parse_cmd(cmd)
 
-    assert parsed.client_id == client_id
+    assert parsed.sensor_id == sensor_id
     assert parsed.cmd_id == CMD_IDENTIFY
     assert parsed.cmd_seq == 42
     assert int.from_bytes(parsed.params[:2], "little") == 1500
 
 
 def test_pack_cmd_identify_clamps_duration_bounds() -> None:
-    client_id = bytes.fromhex("112233445566")
+    sensor_id = bytes.fromhex("112233445566")
 
-    low = parse_cmd(pack_cmd_identify(client_id, cmd_seq=1, duration_ms=0))
-    high = parse_cmd(pack_cmd_identify(client_id, cmd_seq=2, duration_ms=999999))
+    low = parse_cmd(pack_cmd_identify(sensor_id, cmd_seq=1, duration_ms=0))
+    high = parse_cmd(pack_cmd_identify(sensor_id, cmd_seq=2, duration_ms=999999))
 
     assert int.from_bytes(low.params[:2], "little") == 1
     assert int.from_bytes(high.params[:2], "little") == 60_000
 
 
 def test_pack_cmd_sync_clock_clamps_negative_server_time() -> None:
-    client_id = bytes.fromhex("112233445566")
+    sensor_id = bytes.fromhex("112233445566")
     parsed = parse_cmd(
         pack_cmd_sync_clock(
-            client_id,
+            sensor_id,
             cmd_seq=7,
             server_time_us=-123,
             applied_offset_us=-456,
@@ -134,11 +134,11 @@ def test_pack_cmd_sync_clock_clamps_negative_server_time() -> None:
 
 
 def test_pack_cmd_sync_clock_roundtrip_includes_offset_and_rtt() -> None:
-    client_id = bytes.fromhex("112233445566")
+    sensor_id = bytes.fromhex("112233445566")
 
     parsed = parse_cmd(
         pack_cmd_sync_clock(
-            client_id,
+            sensor_id,
             cmd_seq=9,
             server_time_us=123_456_789,
             applied_offset_us=-3_210,
@@ -152,21 +152,21 @@ def test_pack_cmd_sync_clock_roundtrip_includes_offset_and_rtt() -> None:
 
 
 def test_pack_hello_truncates_name_and_firmware_to_32_bytes() -> None:
-    client_id = bytes.fromhex("010203040506")
+    sensor_id = bytes.fromhex("010203040506")
 
-    decoded = parse_hello(pack_hello(client_id, 9000, 800, "n" * 64, firmware_version="f" * 64))
+    decoded = parse_hello(pack_hello(sensor_id, 9000, 800, "n" * 64, firmware_version="f" * 64))
 
     assert decoded.name == "n" * 32
     assert decoded.firmware_version == "f" * 32
 
 
 def test_ack_roundtrip() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
-    pkt = pack_ack(client_id, cmd_seq=99, status=0)
+    sensor_id = bytes.fromhex("aabbccddeeff")
+    pkt = pack_ack(sensor_id, cmd_seq=99, status=0)
 
     decoded = parse_ack(pkt)
 
-    assert decoded.client_id == client_id
+    assert decoded.sensor_id == sensor_id
     assert decoded.cmd_seq == 99
     assert decoded.status == 0
     assert decoded.device_receive_us is None
@@ -174,9 +174,9 @@ def test_ack_roundtrip() -> None:
 
 
 def test_sync_clock_ack_roundtrip() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
+    sensor_id = bytes.fromhex("aabbccddeeff")
     pkt = pack_ack_sync_clock(
-        client_id,
+        sensor_id,
         cmd_seq=101,
         device_receive_us=987_000,
         device_send_us=987_500,
@@ -185,7 +185,7 @@ def test_sync_clock_ack_roundtrip() -> None:
 
     decoded = parse_ack(pkt)
 
-    assert decoded.client_id == client_id
+    assert decoded.sensor_id == sensor_id
     assert decoded.cmd_seq == 101
     assert decoded.status == 0
     assert decoded.device_receive_us == 987_000
@@ -193,29 +193,29 @@ def test_sync_clock_ack_roundtrip() -> None:
 
 
 def test_hello_ack_roundtrip() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
-    pkt = pack_hello_ack(client_id)
+    sensor_id = bytes.fromhex("aabbccddeeff")
+    pkt = pack_hello_ack(sensor_id)
 
     assert pkt[0] == MSG_HELLO_ACK
     decoded = parse_hello_ack(pkt)
-    assert decoded.client_id == client_id
+    assert decoded.sensor_id == sensor_id
 
 
 def test_data_ack_roundtrip() -> None:
-    client_id = bytes.fromhex("aabbccddeeff")
-    pkt = pack_data_ack(client_id, last_seq_received=1234)
+    sensor_id = bytes.fromhex("aabbccddeeff")
+    pkt = pack_data_ack(sensor_id, last_seq_received=1234)
 
     assert pkt[0] == MSG_DATA_ACK
-    assert DATA_ACK_STRUCT.unpack(pkt) == (MSG_DATA_ACK, VERSION, client_id, 1234)
+    assert DATA_ACK_STRUCT.unpack(pkt) == (MSG_DATA_ACK, VERSION, sensor_id, 1234)
 
 
-def test_client_id_mac_roundtrip() -> None:
-    client_id = bytes.fromhex("d05a01020304")
+def test_sensor_id_mac_roundtrip() -> None:
+    sensor_id = bytes.fromhex("d05a01020304")
 
-    mac = client_id_mac(client_id)
+    mac = sensor_id_mac(sensor_id)
 
     assert mac == "d0:5a:01:02:03:04"
-    assert parse_client_id(mac) == client_id
+    assert parse_sensor_id(mac) == sensor_id
 
 
 def test_parse_data_reads_the_little_endian_wire_header() -> None:

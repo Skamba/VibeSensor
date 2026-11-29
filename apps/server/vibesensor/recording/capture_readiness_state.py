@@ -92,7 +92,7 @@ class CaptureReadinessState:
     def __init__(self, policy: CaptureReadinessPolicy) -> None:
         self._policy = policy
         self._speed_history: deque[SpeedObservation] = deque()
-        self._last_client_counters: dict[str, CaptureReadinessSensorObservation] = {}
+        self._last_sensor_counters: dict[str, CaptureReadinessSensorObservation] = {}
         self._integrity_events: deque[tuple[float, IntegrityState]] = deque()
 
     def observe(self, observation: CaptureReadinessObservation) -> CaptureReadinessStateSnapshot:
@@ -113,14 +113,14 @@ class CaptureReadinessState:
         now_mono: float,
     ) -> IntegrityState:
         """Sum the live sensors' counter increments over the last integrity window."""
-        active_ids = {sensor.client_id for sensor in active_sensors}
-        for client_id in tuple(self._last_client_counters):
-            if client_id not in active_ids:
-                self._last_client_counters.pop(client_id, None)
+        active_ids = {sensor.sensor_id for sensor in active_sensors}
+        for sensor_id in tuple(self._last_sensor_counters):
+            if sensor_id not in active_ids:
+                self._last_sensor_counters.pop(sensor_id, None)
 
         delta = IntegrityState()
         for sensor in active_sensors:
-            previous = self._last_client_counters.get(sensor.client_id)
+            previous = self._last_sensor_counters.get(sensor.sensor_id)
             if previous is not None:
                 delta = IntegrityState(
                     frames_received=delta.frames_received
@@ -134,7 +134,7 @@ class CaptureReadinessState:
                     parse_errors=delta.parse_errors
                     + max(0, sensor.parse_errors - previous.parse_errors),
                 )
-            self._last_client_counters[sensor.client_id] = sensor
+            self._last_sensor_counters[sensor.sensor_id] = sensor
 
         events = self._integrity_events
         events.append((now_mono, delta))

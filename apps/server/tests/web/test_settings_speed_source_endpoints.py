@@ -39,8 +39,8 @@ def _speed_source_client(fake_state):
     app = FastAPI()
     app.include_router(
         create_speed_source_routes(
-            speed_source_service=fake_state.speed_source_service,
-            speed_status_service=fake_state.gps_monitor,
+            speed_source_settings=fake_state.speed_source_settings,
+            speed_source=fake_state.gps_monitor,
         )
     )
     with TestClient(app) as client:

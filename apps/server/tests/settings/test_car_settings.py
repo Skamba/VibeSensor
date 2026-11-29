@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
+from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
 from vibesensor.settings.car_config import car_from_persistence_dict, car_to_persistence_dict
 from vibesensor.settings.services import build_settings_services
 
-DEFAULT_CAR_ASPECTS = AnalysisSettingsSnapshot.DEFAULTS
+DEFAULT_CAR_ASPECTS = ANALYSIS_SETTINGS_DEFAULTS
 
 
 def test_validate_car_fills_only_tuning_defaults() -> None:

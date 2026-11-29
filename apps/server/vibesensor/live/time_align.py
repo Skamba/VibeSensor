@@ -1,6 +1,6 @@
 """Per-buffer analysis time ranges.
 
-:class:`~vibesensor.live.buffers.ClientBuffer` uses this to report the time
+:class:`~vibesensor.live.buffers.SensorBuffer` uses this to report the time
 window its latest spectrum describes, which recording uses to place each live
 sample on the run timeline.
 """

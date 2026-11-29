@@ -6,9 +6,11 @@ High-traffic validation router. Keep this concise; use Makefile targets and scri
 
 - Backend iteration: `make test` or targeted `pytest -q apps/server/tests/<module>/`.
 - Before pushing: `make ci` runs lint, backend/UI type checks, backend tests, and UI unit tests.
+- Everything the CI `integration` job adds, in one go: `make ci-full` (`make ci`, then `make contract-drift`, `make test-e2e`, `make test-e2e-browser`, `make release-smoke`). It needs Node and Playwright's Chromium (`cd apps/ui && npx playwright install chromium`). It leaves out the UI smoke journeys, the seed matrix and firmware; run those by their own commands below.
 - Docs/instruction-only changes need no local gate.
 - Diagnosis accuracy across more sensor-id seeds: `make test-diagnostic-matrix` (CI runs it when diagnosis paths change).
 - Simulator, UDP ingest, recording, post-analysis, or persistence changes: also run the process-backed e2e suite (`make test-e2e`); `make ci` does not run it.
+- A change to what a page reads from the server (HTTP or WebSocket payloads, Live, Sensors, History): also run `make test-e2e-browser`.
 - UI validation: `make ui-typecheck`; add UI test/build commands below when the changed seam requires them.
 - Firmware and Pi image validation: use the narrow commands below; avoid hardware/full image builds unless required.
 - Local `shell-lint` needs host `shellcheck`; `make doctor` reports prerequisites.
@@ -20,9 +22,12 @@ make test
 make lint
 make typecheck
 make ci
+make ci-full
 make test-diagnostic-matrix
 make test-e2e
-make test-full-suite
+make test-e2e-browser
+make contract-drift
+make release-smoke
 
 pytest -q apps/server/tests/report/
 pytest -q apps/server/tests/history/
@@ -33,16 +38,17 @@ pytest -q apps/server/tests/integration/
 ## Process-backed e2e
 
 ```bash
-.venv/bin/python -m pytest -q -m "e2e and not long_sim" -n 6 apps/server/tests_e2e   # = make test-e2e (CI)
-.venv/bin/python -m pytest -q -m e2e -n 6 apps/server/tests_e2e                      # = make test-full-suite
+.venv/bin/python -m pytest -q -m "e2e and not browser" -n 6 apps/server/tests_e2e   # = make test-e2e (CI)
+.venv/bin/python tools/build_ui_static.py && .venv/bin/python -m pytest -q -m browser -n 0 apps/server/tests_e2e   # = make test-e2e-browser (CI)
 ```
 
 - `apps/server/tests_e2e/conftest.py` starts one real server subprocess per pytest-xdist worker (session-scoped `e2e_server` fixture): a runtime dir under pytest's tmp dir with `config.docker.yaml` cloned and paths rewritten, seed data copied, and free loopback HTTP/UDP ports. The worker holds its HTTP and GPS ports for the whole session with a bound, never-listening `SO_REUSEPORT` socket: the server (Granian) and the simulator's GPS feed listen with `SO_REUSEPORT`, so a listener on a port another worker already holds would silently share it instead of failing. The server binds its UDP ports itself, so a start that loses one to another process is retried on fresh ports. The server is terminated at session end and also dies with its worker. Tests that need their own server use a function-scoped one: `capped_e2e_server` (recordings auto-stop early) or `power_cut`, whose `cut_and_restore()` SIGKILLs the server mid-run and starts it again on the same data, as a power cut and the next boot do.
-- Tests drive it over HTTP and run `vibesensor.simulator.sim_sender` against it via the `e2e_env` fixture. Tests on one worker share that server sequentially, so each test restores the settings, clients, and runs it touches. Simulator sensor ids are deterministic per index (`sim_client_ids`), and sensor location assignments persist by sensor id, so tests that assign locations call `remove_all_clients` in their cleanup (removing a sensor releases its location).
+- Tests drive it over HTTP and run `vibesensor.simulator.sim_sender` against it via the `e2e_env` fixture. Tests on one worker share that server sequentially, so each test restores the settings, sensors, and runs it touches. Simulator sensor ids are deterministic per index (`sim_sensor_ids`), and sensor location assignments persist by sensor id, so tests that assign locations call `remove_all_sensors` in their cleanup (removing a sensor releases its location).
 - The simulator reports its speed as a GPS receiver (gpsd protocol) on the worker server's `gps.gpsd_port` (`run_simulator(gps_port=...)`, `vibesensor-sim --gps-port`), so recorded runs carry a measured speed; `gps_port=None` types the speed in as a manual speed instead. Each simulated sensor binds its own free control port and announces it in its HELLO; a sensor that cannot stream fails the simulator run.
 - Failing e2e tests append the server and app log tails to the pytest report.
 - Simulated captures that must finish post-analysis need at least `ANALYZABLE_SIM_DURATION_S` (two FFT analysis windows); `_simulate()` defaults to it.
-- `long_sim` marks longer simulated runs; the fast selection excludes them. Override the worker count with `make test-e2e E2E_WORKERS=<n>`.
+- Override the worker count with `make test-e2e E2E_WORKERS=<n>`.
+- `make test-e2e-browser` is the one place a browser meets the real server. It builds the UI into the server package, starts a dedicated server that serves it (`ui_e2e_server`) and a simulator, and runs `apps/ui/tests/real_server.record_history.ts` (`playwright.real.config.ts`) in Chromium with nothing mocked: place the four sensors, record, stop, and read the run's diagnosis and car diagram in History. A page error or `console.error` fails it. The test carries the `browser` marker, which `make test-e2e` excludes. Add to this journey when a page starts reading a new server field; keep per-page detail in the mocked smoke journeys.
 
 Benchmarks are opt-in evidence, not default validation:
 
@@ -52,7 +58,7 @@ make benchmark-post-analysis-30min BENCHMARK_OPTS="--benchmark-save=post-analysi
 make benchmark-compare-backend
 ```
 
-Direct pytest benchmark runs need `-o addopts=''` so default xdist addopts do not disable benchmark mode. The 30-minute benchmark records its drive and traces post-analysis memory, about 3 minutes on x86, so it carries its own `@pytest.mark.timeout(600)` instead of the suite's 120 s.
+Direct pytest benchmark runs need `-o addopts=''` so default xdist addopts do not disable benchmark mode. The 30-minute benchmark records its drive and traces post-analysis memory, about 3 minutes on x86, so it carries its own `@pytest.mark.timeout(600)` instead of the suite's 120 s. It also asserts ceilings on post-analysis time and traced peak memory, about twice one x86 measurement; `weekly-benchmark.yml` runs it every week, so a regression at realistic recording length fails there before it shows on a Pi.
 
 ## Diagnosis accuracy benchmark
 
@@ -78,7 +84,7 @@ The road shakes the car with broadband noise, and the car's structural modes
 ring in it: a narrowband hump of noise about each mode's frequency, the same
 at every speed, not a line. `simulator/profiles.py` gives every profile
 `road_resonances` (`RoadResonance`: frequency, Q, RMS mg per axis at 100 km/h)
-and a `road_roughness` scale; `SimClient` filters its own noise stream through
+and a `road_roughness` scale; `SimSensor` filters its own noise stream through
 a band-pass biquad per mode and adds it in counts, whatever the scene's gains,
 so every sensor feels it.
 
@@ -101,7 +107,7 @@ so every sensor feels it.
 - Real-drive recordings are needed to calibrate the levels and Q per car; the
   numbers above are literature ranges, not measurements.
 
-`run_sim_pipeline(road=...)` gives the sensors a road (`SimClient.road`): the
+`run_sim_pipeline(road=...)` gives the sensors a road (`SimSensor.road`): the
 road's vibration through a quarter car at each sensor's mount and the ADXL345
 front end, instead of white noise; its physics and sources are in
 `docs/simulator_realism.md`. Every benchmark case drives on
@@ -131,7 +137,7 @@ idealised floor (see "Benchmark on the realistic road" in
 - Use `pytest-httpx` for backend outbound HTTP boundary tests.
 - Import-direction rules are import-linter contracts in `apps/server/pyproject.toml`; `make lint` runs them. Tests must not parse or inspect production source (Ruff `TID251` bans `ast.parse` / `inspect.getsource` in tests).
 - Temporary migration/absence tests must name the stable boundary they protect and be removed once positive current-behavior coverage exists.
-- Use the `smoke`, `long_sim`, and `e2e` markers sparingly.
+- Use the `smoke` and `e2e` markers sparingly; `browser` marks the e2e journeys that need a built UI and Chromium.
 - `diagnostic_matrix` marks the accuracy benchmark's extra-seed repetitions; run them with `make test-diagnostic-matrix`. `make test` excludes them; the `diagnosis-matrix` CI jobs run them.
 - `--shard=INDEX/COUNT` (defined in `apps/server/tests/conftest.py`) keeps every COUNT-th selected test in node-id order; CI passes it through `PYTEST_ADDOPTS` to split `make test` and `make test-diagnostic-matrix` across parallel jobs, e.g. `PYTEST_ADDOPTS=--shard=2/8 make test-diagnostic-matrix`.
 - For cached helpers, clear caches in tests that monkeypatch underlying files, paths, or cached state.
@@ -148,9 +154,10 @@ cd apps/ui && npm run test:smoke
 | Layer | Runner | Use for |
 |---|---|---|
 | Unit | `npm run test:unit` | pure page models, payload decoders, poll/ws/live helpers, the spectrum renderer, `api/*` wrappers |
-| Smoke | `npm run test:smoke` | per-page user journeys (`tests/smoke.<page>.spec.ts`) against a real Vite dev server |
+| Smoke | `npm run test:smoke` | per-page user journeys (`tests/smoke.<page>.spec.ts`) against a real Vite dev server, with the server mocked |
+| Real server | `make test-e2e-browser` | one journey (`tests/real_server.*.ts`) through the built UI against the real server and a simulator; see "Process-backed e2e" |
 
-- `make ui-typecheck` runs format/lint/type gates. UI commands need only Node; the generated contract TypeScript is committed (regenerate with `make sync-contracts`). Its output depends on the installed Pydantic version, so when a Pydantic release changes it, regenerate and raise the `pydantic` floor in `apps/server/pyproject.toml` to that release; the floor bump also refreshes CI's cached venv at once. That cache is keyed on that file plus the ISO week, so CI also rebuilds it weekly and picks up new dependency releases (pip resolves the floors at install time; the UI's npm caches follow `package-lock.json` and need no such refresh). If `make sync-contracts` rewrites files on a clean checkout, rerun `make setup`.
+- `make ui-typecheck` runs format/lint/type gates. UI commands need only Node; the generated contract TypeScript is committed (regenerate with `make sync-contracts`). Its output depends on the installed Pydantic version, and `apps/server/constraints.txt` pins that version for `make setup`, CI, Docker and the Pi wheelhouse alike. A new Pydantic arrives with `make update-constraints`; regenerate the contracts in the same change. CI's cached venv is keyed on `pyproject.toml`, the constraints file and the ISO week, so it rebuilds weekly to pick up new releases of the unpinned dev tools (the UI's npm caches follow `package-lock.json` and need no such refresh). If `make sync-contracts` rewrites files on a clean checkout, rerun `make setup`.
 - UI unit tests cover pure logic (each page's model, poll/ws/live helpers, the spectrum renderer) and the `api/*` wrappers; the latter use `apps/ui/tests/fetch_stub.ts`, which fails unrouted requests loudly.
 - Rendered behaviour belongs in the per-page Playwright journeys, which mock HTTP with `page.route` and the WebSocket with the fake socket in `tests/smoke.helpers.ts`.
 
@@ -192,24 +199,35 @@ Blocking jobs live in `.github/workflows/ci.yml`; each reuses the local make tar
 |---|---|---|
 | `secret-scan` | always | gitleaks |
 | `backend` | backend paths | `pip check`, `make lint` (Ruff, ShellCheck, deptry, import layers, config preflight), `make typecheck-backend` |
-| `backend-tests` (2 shards) | backend paths | `make test` |
+| `backend-tests` (2 shards) | backend paths | `make test` (each shard records coverage) |
+| `coverage` | after `backend-tests` | `coverage combine` of the two shards' data; fails below the `make coverage` floor |
 | `frontend` | frontend paths | `make ui-typecheck`, `make ui-test` |
 | `ui-smoke` | frontend paths | `cd apps/ui && npm run test:smoke` |
-| `diagnosis-matrix` (8 shards) | analysis, dsp, domain, ingest, recording, report, simulator, summary or benchmark paths | `make test-diagnostic-matrix` |
-| `integration` | backend or frontend paths | `make sync-contracts && git diff --exit-code`, `make test-e2e`, `python tools/tests/run_release_smoke.py` |
+| `diagnosis-matrix` (8 shards) | any package the benchmark runs through (analysis, app, clock, common, data, domain, dsp, history, ingest, live, recording, report, settings, simulator, speed, summary), the dependency pins, or `tests/test_support/` | `make test-diagnostic-matrix` |
+| `integration` | backend or frontend paths | `make contract-drift`, `make test-e2e`, `make test-e2e-browser`, `make release-smoke` |
 | `firmware` | firmware paths | `python tools/firmware/generate_protocol_contract_fixtures.py --check`, `cd firmware/esp && pio test -e native`, `pio run -e m5stack_atom -e esp32-c3-devkitm-1` |
 
-The `changes` job uses `dorny/paths-filter`: backend paths are `apps/server/`, `tools/`, `infra/pi-image/`, shell scripts/hooks, `docs/protocol.md`, and `.github/actions/`; frontend paths are `apps/ui/`, `tools/ui/`, `tools/config/`; firmware paths are `firmware/`, `tools/firmware/`, and the UDP protocol modules. Docs-only changes run only the secret scan; editing `ci.yml` runs everything.
+The `changes` job uses `dorny/paths-filter`: backend paths are `apps/server/`, `tools/`, `infra/pi-image/`, shell scripts/hooks, `docs/protocol.md`, and `.github/actions/`; frontend paths are `apps/ui/`, `tools/ui/`, `tools/config/`; firmware paths are `firmware/`, `tools/firmware/`, and the UDP protocol modules. On a pull request, docs-only changes run only the secret scan; editing `ci.yml` runs everything. A push to `main` always runs every job, whatever it changed: the path filter compares a push only with the commit before it, so a filtered green run would not cover code an earlier push brought in.
 
-Other workflows: `codeql.yml` (Python + JS/TS analysis), `main-release.yml` (wheel, Pi dependency wheelhouse, and firmware release after green CI on `main`), and `weekly-pi-image.yml` (scheduled Pi image release; manual runs build an artifact and publish only when the `publish` input is set).
+Other workflows: `codeql.yml` (Python + JS/TS analysis), `main-release.yml` (wheel, Pi dependency wheelhouse, and firmware release), `weekly-benchmark.yml` (the 30-minute post-analysis benchmark with its time and memory ceilings), and `weekly-pi-image.yml` (scheduled Pi image release; manual runs build an artifact and publish only when the `publish` input is set).
+
+`main-release.yml` releases only a commit whose CI push run on `main` was green, and that run is the whole suite. It starts from such a run; a manual run checks the same thing through the GitHub API before it builds and stops if the commit has no green push run.
+
+The release's Pi wheelhouse is downloaded with `apps/server/constraints.txt`, the file CI installs with, so devices get the dependency versions the tests ran against (as armv7l builds; no CI job runs the suite on ARM).
 
 ## Coverage and characterization
 
 ```bash
 make coverage
-COV_OPTS="--cov-report=html --cov-report=term-missing:skip-covered" make coverage
-cd apps/server && python -m pytest -q --cov=vibesensor --cov-report=term-missing:skip-covered tests
+COV_OPTS="--cov-report=html" make coverage
 .venv/bin/python tools/dev/characterize_aliasing.py
 ```
 
-Treat coverage as a risk-finding tool, not the only quality signal. High-risk backend areas (`analysis`, `live` processing, the `history` DB, `updates`) should stay above the repo baseline when practical.
+`make coverage` runs the `make test` selection under coverage.py (line and
+branch, in-process only: code a test runs in a child process, such as the
+boot-check launcher, reads as missed) and fails below
+`fail_under` in `[tool.coverage.report]` of `apps/server/pyproject.toml`. CI
+checks the same floor in the `coverage` job from the two test shards' combined
+data and writes the figure to the job summary. The floor sits a little under
+the measured figure; raise it when coverage rises, and do not lower it to land
+a change. Treat coverage as a risk-finding tool, not the only quality signal.

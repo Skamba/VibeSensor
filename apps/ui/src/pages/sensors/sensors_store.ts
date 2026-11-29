@@ -1,10 +1,10 @@
 import { batch, computed, signal } from "@preact/signals";
 
 import {
-  identifyClient,
-  removeClient,
-  setClientLocation,
-} from "../../api/clients";
+  identifySensor,
+  removeSensor,
+  setSensorLocation,
+} from "../../api/sensors";
 import {
   errorMessage,
   navigate,
@@ -12,13 +12,13 @@ import {
   showError,
 } from "../../app_store";
 import { t } from "../../i18n";
-import { clients, locationOf, syncSelection } from "../../live_store";
+import { sensors, locationOf, syncSelection } from "../../live_store";
 import { type Choice, placementModel, placesOnTap } from "./placement_model";
 
 /** Sensors whose firmware is older than the build this Pi flashes. */
 export const outdatedFirmwareCount = computed(
   () =>
-    clients.value.filter((client) => client.firmware_status === "outdated")
+    sensors.value.filter((sensor) => sensor.firmware_status === "outdated")
       .length,
 );
 
@@ -33,27 +33,27 @@ const choice = signal<Choice>(undefined);
 export const placing = signal(false);
 
 export const placement = computed(() =>
-  placementModel(clients.value, locationOf, choice.value),
+  placementModel(sensors.value, locationOf, choice.value),
 );
 
-export function select(clientId: string | null): void {
-  choice.value = clientId;
+export function select(sensorId: string | null): void {
+  choice.value = sensorId;
 }
 
 async function setLocation(
-  clientId: string,
+  sensorId: string,
   locationCode: string,
 ): Promise<boolean> {
   try {
-    await setClientLocation(clientId, locationCode);
+    await setSensorLocation(sensorId, locationCode);
   } catch (error) {
     showError(errorMessage(error, t("actions.set_location_failed")));
     return false;
   }
-  clients.value = clients.value.map((client) =>
-    client.id === clientId
-      ? { ...client, location_code: locationCode }
-      : client,
+  sensors.value = sensors.value.map((sensor) =>
+    sensor.id === sensorId
+      ? { ...sensor, location_code: locationCode }
+      : sensor,
   );
   return true;
 }
@@ -89,44 +89,44 @@ export async function tapSpot(code: string): Promise<void> {
 }
 
 /** Clears the sensor's location; it stays selected so it can go elsewhere. */
-export async function unplace(clientId: string): Promise<void> {
+export async function unplace(sensorId: string): Promise<void> {
   if (placing.value) {
     return;
   }
   placing.value = true;
   try {
-    if (await setLocation(clientId, "")) {
-      choice.value = clientId;
+    if (await setLocation(sensorId, "")) {
+      choice.value = sensorId;
     }
   } finally {
     placing.value = false;
   }
 }
 
-export async function identify(clientId: string): Promise<void> {
+export async function identify(sensorId: string): Promise<void> {
   try {
-    await identifyClient(clientId);
+    await identifySensor(sensorId);
   } catch (error) {
     showError(errorMessage(error, t("actions.identify_failed")));
   }
 }
 
-export async function remove(clientId: string): Promise<void> {
+export async function remove(sensorId: string): Promise<void> {
   if (
     !(await requestConfirmation(
-      t("actions.remove_client_confirm", { id: clientId }),
+      t("actions.remove_sensor_confirm", { id: sensorId }),
     ))
   ) {
     return;
   }
   try {
-    await removeClient(clientId);
+    await removeSensor(sensorId);
   } catch (error) {
-    showError(errorMessage(error, t("actions.remove_client_failed")));
+    showError(errorMessage(error, t("actions.remove_sensor_failed")));
     return;
   }
   batch(() => {
-    clients.value = clients.value.filter((client) => client.id !== clientId);
+    sensors.value = sensors.value.filter((sensor) => sensor.id !== sensorId);
     syncSelection();
   });
 }

@@ -94,7 +94,7 @@ SSH_FIRST_BOOT_DEBUG=1 ./infra/pi-image/pi-gen/build.sh
 
 Default access endpoints and SSH credentials in generated images:
 - hotspot address: `10.4.0.1`
-- HTTP UI and API: `http://10.4.0.1` (port `80` default); if the primary listener is unavailable, try `http://10.4.0.1:8000`
+- HTTP UI and API: `http://10.4.0.1` (port `80`, `server.port`); the server has no fallback port, so a port it cannot bind stops it with the bind error in `journalctl -u vibesensor`
 - captive portal: the hotspot's shared-mode dnsmasq (AP interface only) resolves the OS connectivity-probe hosts (Android `generate_204`, Apple `hotspot-detect.html`, Windows `connecttest.txt`, ...) to `10.4.0.1`, and the server redirects them to the UI, so phones open it after joining. `hotspot_nmcli.sh` writes `/etc/NetworkManager/dnsmasq-shared.d/vibesensor-captive-portal.conf` from `vibesensor_hotspot.py config`; `validate-image.sh` checks both. The Pi's own DNS is untouched, so Wi-Fi/USB uplink updates still reach the real hosts. Phones may still report "no internet"; users stay connected.
 - user: `pi`
 - password: `vibesensor`
@@ -169,6 +169,8 @@ The image contains:
   - root units run only the root-owned helper copies in `/usr/local/lib/vibesensor` (installed from `apps/server/root-helpers/` by `install_systemd_units.sh`) under `/usr/bin/python3 -I`, never code from the service user's venv; image validation fails otherwise
   - `/usr/local/lib/vibesensor/root-side.sha256`, the root-side manifest `install_systemd_units.sh` writes last; image validation fails unless its digest equals the installed app's `ROOT_SIDE_DIGEST`
 - A persistent system journal: `install_systemd_units.sh` installs `apps/server/systemd/vibesensor-journald.conf` as `/etc/systemd/journald.conf.d/90-vibesensor.conf` (`Storage=persistent`, at most 32 MB), overriding Raspberry Pi OS's RAM-only journal so logs survive a power cut; image validation checks it
+- The hardware watchdog: `install_systemd_units.sh` installs `apps/server/systemd/vibesensor-watchdog.conf` as `/etc/systemd/system.conf.d/90-vibesensor-watchdog.conf` (`RuntimeWatchdogSec=15s`) and the image's `config.txt` sets `dtparam=watchdog=on`, so a Pi whose kernel or PID 1 hangs resets itself within 15 s instead of staying powered and unreachable; image validation checks both
+- The baseline sensor firmware bundle (`/var/lib/vibesensor/firmware/baseline`, from the latest GitHub Release), so the Pi can flash a sensor before it has ever been online. A build that cannot download it fails, and image validation fails on an image without it; `ALLOW_MISSING_BASELINE_FIRMWARE=1` (for `build.sh` and `validate-image.sh`) accepts an image without it for offline builds
 - Bluetooth OBD support prerequisites:
   - `bluez` / `pi-bluetooth` userspace packages in the image
   - root-side helper `/usr/local/lib/vibesensor/vibesensor_obd_admin.py` (stdlib only), reached through `vibesensor-privileged.socket` so the local UI can scan/pair adapters without SSH

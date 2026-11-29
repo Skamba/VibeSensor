@@ -40,7 +40,7 @@ def summarize(cfg: AppConfig) -> dict[str, object]:
             "ui_heavy_push_hz": UI_HEAVY_PUSH_HZ,
         },
         "paths": {
-            "history_db_path": str(cfg.logging.history_db_path),
+            "history_db_path": str(cfg.storage.history_db_path),
         },
         "process_settings": summarize_process_settings(),
     }
@@ -49,10 +49,10 @@ def summarize(cfg: AppConfig) -> dict[str, object]:
 def _writable_path_checks(cfg: AppConfig) -> tuple[_WritablePathCheck, ...]:
     update = load_update_env_settings()
     checks: list[_WritablePathCheck] = [
-        _WritablePathCheck("logging.history_db_path", cfg.logging.history_db_path),
+        _WritablePathCheck("storage.history_db_path", cfg.storage.history_db_path),
     ]
-    if cfg.logging.app_log_path is not None:
-        checks.append(_WritablePathCheck("logging.app_log_path", cfg.logging.app_log_path))
+    if cfg.storage.app_log_path is not None:
+        checks.append(_WritablePathCheck("storage.app_log_path", cfg.storage.app_log_path))
     checks.extend(
         (
             _WritablePathCheck("process_settings.update_state_path", update.update_state_path),

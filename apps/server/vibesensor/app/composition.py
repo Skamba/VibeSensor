@@ -28,12 +28,14 @@ from vibesensor.dsp.constants import (
     WAVEFORM_BUFFER_SECONDS,
     WAVEFORM_DISPLAY_HZ,
 )
+from vibesensor.health.state import RuntimeHealthState
+from vibesensor.history.db_quarantine import list_quarantined_databases, open_history_db
 from vibesensor.history.exports import HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.hotspot.constants import HOTSPOT_CON_NAME, HOTSPOT_IFNAME
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB, SENSOR_MODEL
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
 from vibesensor.live.broadcaster import LiveBroadcaster
@@ -51,7 +53,6 @@ from vibesensor.speed.obd.service import ObdService
 from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.runtime import build_update_manager
-from vibesensor.web.health_state import RuntimeHealthState
 from vibesensor.web.history_services import (
     ProjectedHistoryExportService,
     ProjectedHistoryRunService,
@@ -88,9 +89,13 @@ def create_history_db(
     *,
     corruption_reporter: Callable[[str], None] | None = None,
 ) -> HistoryDB:
-    """Open the history DB, recover cut-off runs and free disk space if it runs low."""
-    history = HistoryDB(
-        config.logging.history_db_path,
+    """Open the history DB, recover cut-off runs and free disk space if it runs low.
+
+    A database file this version cannot open is moved aside and replaced by an
+    empty one (``history/db_quarantine.py``) instead of failing every start.
+    """
+    history = open_history_db(
+        config.storage.history_db_path,
         corruption_reporter=corruption_reporter,
     )
     if history.corruption_detected:
@@ -113,7 +118,7 @@ def create_history_db(
             len(recovered_runs),
             ", ".join(recovered_runs),
         )
-    data_dir = Path(config.logging.history_db_path).parent
+    data_dir = Path(config.storage.history_db_path).parent
     try:
         pruned_runs = history.prune_oldest_runs_for_free_space(
             RUN_HISTORY_MIN_FREE_BYTES,
@@ -134,10 +139,16 @@ def create_history_db(
 
 def _boot_state_path(config: AppConfig, name: str) -> Path | None:
     """Per-boot state lives next to the history DB (none for an in-memory DB)."""
-    db_path = config.logging.history_db_path
+    db_path = config.storage.history_db_path
     if str(db_path) == ":memory:":
         return None
     return Path(db_path).parent / name
+
+
+def _history_db_file(config: AppConfig) -> Path | None:
+    """The history DB's file (none for an in-memory DB)."""
+    db_path = config.storage.history_db_path
+    return None if str(db_path) == ":memory:" else Path(db_path)
 
 
 def build_runtime(config: AppConfig) -> AppRuntime:
@@ -147,6 +158,9 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         config,
         corruption_reporter=health_state.mark_db_corrupted,
     )
+    health_state.history_db_quarantined = list_quarantined_databases(
+        Path(config.storage.history_db_path)
+    )
 
     # Speed sources (GPS, OBD) and the selected-source coordination.
     gps_monitor = GPSSpeedMonitor(gps_enabled=config.gps.gps_enabled)
@@ -154,10 +168,10 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     obd = ObdService(monotonic=lambda: time.monotonic())
     speed_source = SpeedSourceService(gps_monitor=gps_monitor, obd=obd)
 
-    settings = build_settings_services(history, speed_control=speed_source)
+    settings = build_settings_services(history.settings_store(), speed_control=speed_source)
 
     # Live ingest, processing, broadcast, and recording.
-    registry = ClientRegistry(db=history)
+    registry = SensorRegistry()
     processor = SignalProcessor(
         sample_rate_hz=SAMPLE_RATE_HZ,
         waveform_seconds=WAVEFORM_BUFFER_SECONDS,
@@ -245,10 +259,11 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         ap_con_name=HOTSPOT_CON_NAME,
         wifi_ifname=HOTSPOT_IFNAME,
         server_port=config.server.port,
+        history_db_path=_history_db_file(config),
     )
     lifecycle = LifecycleRuntime(
         health_state=health_state,
-        history_db_path=config.logging.history_db_path,
+        history_db_path=config.storage.history_db_path,
         udp_data_host=config.udp.data_host,
         udp_data_port=config.udp.data_port,
         registry=registry,
@@ -276,12 +291,12 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         processor=processor,
         run_recorder=run_recorder,
         ws_broadcaster=ws_broadcaster,
-        sensor_metadata_store=settings.sensor_settings,
+        sensor_settings=settings.sensor_settings,
         car_settings=settings.car_settings,
         ui_preferences=settings.ui_preferences,
-        speed_source_service=settings.speed_source_settings,
-        speed_status_service=speed_source,
-        obd_admin_service=obd,
+        speed_source_settings=settings.speed_source_settings,
+        speed_source=speed_source,
+        obd=obd,
         run_service=ProjectedHistoryRunService(
             HistoryRunService(history),
             current_car_reader=settings.car_settings,

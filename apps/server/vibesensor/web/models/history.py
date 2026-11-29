@@ -12,6 +12,15 @@ from typing import Annotated, Literal, Required, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, with_config
 
+from vibesensor.history.records import ArtifactAvailabilityState
+from vibesensor.history.run_lifecycle import (
+    ArtifactLifecycleState,
+    PostAnalysisLifecycleState,
+    ReportLifecycleState,
+    RunLifecycleStage,
+)
+from vibesensor.recording.raw_capture_quality import RawCaptureLossPolicySeverity
+from vibesensor.recording.run_schema import RawCaptureFinalizeStatus, RunFinalizationStageStatus
 from vibesensor.summary.contracts import (
     AnalysisSummary,
     AnalysisSummaryCoreResponse,
@@ -22,28 +31,22 @@ from vibesensor.web.models.base import ApiPayloadObject, StrictBase
 class HistoryArtifactAvailabilityResponse(BaseModel):
     """Response body describing persisted artifact availability for a history run."""
 
-    raw_capture: Literal["not_recorded", "pending", "available", "missing", "degraded"]
+    raw_capture: ArtifactAvailabilityState
 
 
 class HistoryRunLifecycleResponse(BaseModel):
     """Response body describing the canonical derived lifecycle for a history run."""
 
-    stage: Literal[
-        "recording",
-        "post_analysis_pending",
-        "post_analysis_running",
-        "post_analysis_ready",
-        "post_analysis_degraded",
-    ]
-    raw_capture: Literal["not_recorded", "pending", "ready", "degraded", "missing"]
-    post_analysis: Literal["pending", "running", "ready", "degraded"]
-    report: Literal["pending", "ready", "degraded"]
+    stage: RunLifecycleStage
+    raw_capture: ArtifactLifecycleState
+    post_analysis: PostAnalysisLifecycleState
+    report: ReportLifecycleState
 
 
 class HistoryRawCaptureFinalizeResponse(BaseModel):
     """Response body describing the persisted raw-capture finalization outcome."""
 
-    status: Literal["completed", "not_configured", "enqueue_timeout", "timeout", "failed"]
+    status: RawCaptureFinalizeStatus
     queue_depth: int | None = None
     error_summary: str | None = None
 
@@ -52,7 +55,7 @@ class HistoryFinalizationStageResponse(BaseModel):
     """Response body describing one persisted run-finalization stage outcome."""
 
     stage_name: str
-    status: Literal["ok", "skipped", "degraded", "failed"]
+    status: RunFinalizationStageStatus
     duration_ms: int
     artifacts_created: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
@@ -62,7 +65,7 @@ class HistoryFinalizationStageResponse(BaseModel):
 class HistoryRawCaptureQualityResponse(BaseModel):
     """Response body describing raw-capture loss policy for one run."""
 
-    severity: Literal["ok", "warn", "degraded", "fatal"]
+    severity: RawCaptureLossPolicySeverity
     reason: str
     affected_sensor_count: int = 0
     queue_overflow_sensor_count: int = 0

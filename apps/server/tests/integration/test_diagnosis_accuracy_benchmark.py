@@ -65,7 +65,7 @@ from vibesensor.simulator.road_surface import generated_road
 from vibesensor.simulator.scripted_scenario_catalog import SCRIPTED_SCENARIOS
 from vibesensor.simulator.scripted_scenario_models import PhaseOverride, PhasePulse, ScenarioPhase
 from vibesensor.simulator.scripted_targeting import apply_phase
-from vibesensor.simulator.sim_client import SimClient, make_client_id
+from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 
 DEFAULT_CAR = BenchCar("Default car", 285.0, 30.0, 21.0, 3.08, 0.64)
 # 3.4 x 0.8: engine orders fall between the wheel orders instead of on T2.
@@ -132,7 +132,7 @@ CARS = {
 # Every case runs on these two cars unless it names its own.
 BOTH_CARS = ("default", "other")
 
-# Distinct advertised names, MAC client ids and location codes, registered in
+# Distinct advertised names, MAC sensor ids and location codes, registered in
 # an order unrelated to the location order so id/name/location joins matter.
 SENSORS = (
     BenchSensor("VS-41 rear right", "rear_right_wheel"),
@@ -2947,10 +2947,10 @@ def injected_order_mg(
     engine-driven accessory turning at the order's rhythm, and its fixing's
     resonance amplifies what it reads near it.
     """
-    clients = [
-        SimClient(
+    devices = [
+        SimSensor(
             name=sensor.advertised_name,
-            client_id=make_client_id(index + 1),
+            sensor_id=make_sensor_id(index + 1),
             control_port=0,
             sample_rate_hz=800,
             frame_samples=200,
@@ -2965,25 +2965,25 @@ def injected_order_mg(
     injected = {sensor.location_code: 0.0 for sensor in layout}
     for phase in phases:
         tones = _phase_tones(phase, order_code, car)
-        apply_phase(clients, "ground-truth", phase)
+        apply_phase(devices, "ground-truth", phase)
         speeds = _phase_speeds_kmh(phase)
-        for sensor, client in zip(layout, clients, strict=True):
-            profile = PROFILE_LIBRARY[client.profile_name]
+        for sensor, device in zip(layout, devices, strict=True):
+            profile = PROFILE_LIBRARY[device.profile_name]
             counts = sum(
                 math.hypot(*amps)
                 for key, multiple, amps in profile.order_tones
                 if _is_tone(key, multiple, tones)
             )
             counts *= max(profile.order_amplitude_gain(speed) for speed in speeds)
-            mg = counts * client.scene_gain * client.amp_scale * _SIM_MG_PER_COUNT
+            mg = counts * device.scene_gain * device.amp_scale * _SIM_MG_PER_COUNT
             forces = [
                 force
                 for force in profile.order_forces
                 if _is_tone(force.order_key, force.multiple, tones)
             ]
             if forces:
-                forces_mg = max(_order_forces_mg(client, forces, speed) for speed in speeds)
-                mg += forces_mg * client.scene_gain * client.amp_scale
+                forces_mg = max(_order_forces_mg(device, forces, speed) for speed in speeds)
+                mg += forces_mg * device.scene_gain * device.amp_scale
             mg += _flat_spot_mg(sensor.flat_spot, car, order_code, phase.gear_ratio)
             mg += _accessory_mg(sensor.accessories, car, order_code, phase.gear_ratio)
             mg *= max(_fixing_gain(sensor.fixing, car, order_code, speed) for speed in speeds)
@@ -2991,10 +2991,10 @@ def injected_order_mg(
     return injected
 
 
-def _order_forces_mg(client: SimClient, forces: list[OrderForce], speed_kmh: float) -> float:
-    """Level (mg, 3-axis vector) at which *client* reads *forces* at *speed_kmh*."""
-    client.current_speed_kmh = speed_kmh
-    return sum(math.hypot(*client.order_force_tone(force)[1]) for force in forces)
+def _order_forces_mg(device: SimSensor, forces: list[OrderForce], speed_kmh: float) -> float:
+    """Level (mg, 3-axis vector) at which *device* reads *forces* at *speed_kmh*."""
+    device.current_speed_kmh = speed_kmh
+    return sum(math.hypot(*device.order_force_tone(force)[1]) for force in forces)
 
 
 def _flat_spot_mg(
@@ -3088,7 +3088,7 @@ def _run_case(case: Case, car_key: str, seed: int, tmp_path: Path) -> None:
         sensors=case.sensors(),
         scenario_name=case.case_id,
         phases=case.phases,
-        client_seed=seed,
+        sensor_seed=seed,
         car_start=case.car_start,
         speed_source=case.speed_source,
         obd_rpm=case.obd_rpm,
@@ -3601,15 +3601,15 @@ def _assert_loose_mount_warnings(result: SimPipelineResult, case: Case) -> None:
 
 def _assert_sensor_identity(result: SimPipelineResult) -> None:
     """Persisted rows join each MAC to the location it was given, never to its name."""
-    by_client: dict[str, set[tuple[str, str]]] = {}
+    by_sensor: dict[str, set[tuple[str, str]]] = {}
     for batch in result.history_db.iter_run_samples(result.run_id, batch_size=2048):
         for row in batch:
-            by_client.setdefault(row.client_id, set()).add((row.client_name, row.location))
-    expected = {client_id: code for code, client_id in result.client_ids.items()}
-    assert set(by_client) == set(expected)
-    for client_id, seen in by_client.items():
-        assert {location for _name, location in seen} == {expected[client_id]}
-        assert all(name and name != client_id for name, _location in seen)
+            by_sensor.setdefault(row.sensor_id, set()).add((row.sensor_name, row.location))
+    expected = {sensor_id: code for code, sensor_id in result.sensor_ids.items()}
+    assert set(by_sensor) == set(expected)
+    for sensor_id, seen in by_sensor.items():
+        assert {location for _name, location in seen} == {expected[sensor_id]}
+        assert all(name and name != sensor_id for name, _location in seen)
 
 
 def _assert_speed_breakdown(result: SimPipelineResult, case: Case) -> None:
@@ -3661,7 +3661,7 @@ def _assert_raw_capture_on_one_clock(result: SimPipelineResult) -> None:
             frames = (current - previous) / frame_us
             off_us = abs(frames - round(frames)) * frame_us
             assert round(frames) >= 1 and off_us < _MAX_SYNC_STEP_US, (
-                sensor.manifest.client_id,
+                sensor.manifest.sensor_id,
                 previous,
                 current,
             )
@@ -3957,7 +3957,7 @@ def test_clean_drive_report_passes_every_data_check(tmp_path: Path) -> None:
         sensors=SENSORS,
         scenario_name=case.case_id,
         phases=case.phases,
-        client_seed=CI_SEED,
+        sensor_seed=CI_SEED,
     )
     try:
         quality = result.report.quality
@@ -3989,7 +3989,7 @@ def test_gentle_firm_stops_count_on_a_late_one_hz_gps(tmp_path: Path) -> None:
         sensors=SENSORS,
         scenario_name="gentle-firm-stops",
         phases=tuple(phases),
-        client_seed=CI_SEED,
+        sensor_seed=CI_SEED,
         speed_lag_s=0.8,
         speed_report_period_s=1.0,
         flush_period_s=0.268,
@@ -4022,7 +4022,7 @@ def test_a_drive_cut_off_before_stop_is_recovered_and_diagnosed(tmp_path: Path) 
         sensors=SENSORS,
         scenario_name="power-cut-drive",
         phases=phases,
-        client_seed=CI_SEED,
+        sensor_seed=CI_SEED,
         cut_power=True,
     )
     try:
@@ -4055,7 +4055,7 @@ def test_recording_stops_at_the_configured_cap_and_is_still_analysed(tmp_path: P
         sensors=SENSORS,
         scenario_name="capped-drive",
         phases=phases,
-        client_seed=CI_SEED,
+        sensor_seed=CI_SEED,
         max_recording_duration_s=20.0,
     )
     try:
@@ -4091,7 +4091,7 @@ def test_a_live_speed_dropout_is_recorded_as_unknown_not_as_the_fallback_speed(
         sensors=SENSORS,
         scenario_name="speed-dropout",
         phases=phases,
-        client_seed=CI_SEED,
+        sensor_seed=CI_SEED,
         speed_source=speed_source,
         fallback_speed_kmh=_FALLBACK_KMH,
         speed_dropout_s=(24.0, 31.0),
@@ -4131,7 +4131,7 @@ def test_a_drive_started_before_the_gps_has_a_fix_records_no_speed_until_it_has(
         sensors=SENSORS,
         scenario_name="gps-cold-start",
         phases=phases,
-        client_seed=CI_SEED,
+        sensor_seed=CI_SEED,
         fallback_speed_kmh=_FALLBACK_KMH,
         speed_dropout_s=(0.0, 8.0),
     )
@@ -4160,7 +4160,7 @@ def test_a_stop_is_recorded_at_zero_speed(tmp_path: Path) -> None:
         sensors=SENSORS,
         scenario_name="stop",
         phases=phases,
-        client_seed=CI_SEED,
+        sensor_seed=CI_SEED,
         fallback_speed_kmh=_FALLBACK_KMH,
         speed_report_period_s=1.0,
     )
@@ -4200,7 +4200,7 @@ def test_a_run_without_live_speed_for_most_of_it_could_check_nothing(
         sensors=SENSORS,
         scenario_name="mostly-no-speed",
         phases=phases,
-        client_seed=CI_SEED,
+        sensor_seed=CI_SEED,
         fallback_speed_kmh=_FALLBACK_KMH,
         speed_dropout_s=dropout_s,
     )
@@ -4248,7 +4248,7 @@ def test_a_long_speed_dropout_is_listed_as_not_covered(tmp_path: Path) -> None:
         sensors=SENSORS,
         scenario_name="long-speed-dropout",
         phases=phases,
-        client_seed=CI_SEED,
+        sensor_seed=CI_SEED,
         fallback_speed_kmh=_FALLBACK_KMH,
         speed_dropout_s=(14.0, 28.0),
     )

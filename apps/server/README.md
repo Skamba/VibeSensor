@@ -7,7 +7,7 @@ FastAPI backend for VibeSensor. It ingests UDP telemetry from ESP32 sensor nodes
 - Backend package: `apps/server/vibesensor/`
 - Protocol and wire-level details: `docs/protocol.md`
 - Test layout: `docs/testing.md`
-- AI repo maps and runbooks: `docs/ai/`
+- Repo map: `docs/ai/repo-map.md`; runbooks: `docs/operational-runbooks.md`
 
 ## Current architecture
 
@@ -34,7 +34,7 @@ concrete classes, and wire services with plain constructor calls in
 
 `apps/server/pyproject.toml` (`[tool.importlinter]`) enforces one layer order,
 top to bottom: `cli`/`simulator` > `app` > `web` > `analysis` > `report` >
-`history` > `summary` > `recording` > `live` > `ingest`/`dsp` > `power`/
+`history` > `summary` > `health` > `recording` > `live` > `ingest`/`dsp` > `power`/
 `settings`/`updates`/`hotspot` > `clock`/`speed` > `domain`/`common`. A
 package imports only packages below it, so no package import cycle can return;
 the contract's `ignore_imports` names the one known exception (recording
@@ -48,8 +48,8 @@ Several issue reports have described the backend as one pool of global mutable
 state. Current `main` is intentionally split more narrowly:
 
 - `AppConfig` in `vibesensor.app.config_schema` owns YAML-backed deployment
-  configuration loaded at startup, such as network bindings,
-  processing budgets, and update paths.
+  configuration loaded at startup: hotspot identity, network bindings, GPS,
+  data paths, and the recording cap.
 - `BootstrapEnvSettings` and `UpdateEnvSettings` in
   `vibesensor.common.process_settings` own process-level env overrides and
   feature flags such as config-path selection, static-asset mounting, and
@@ -62,10 +62,10 @@ state. Current `main` is intentionally split more narrowly:
   (`SensorSettingsService`). A shared settings snapshot coordinator owns only
   the single stored snapshot's load/save/rollback mechanics.
   `build_settings_services()` in `vibesensor.settings.services` builds those
-  focused services around one coordinator. Client-facing sensor location
+  focused services around one coordinator. Sensor location
   assignment also delegates through `SensorSettingsService`.
   Routes and runtime collaborators take the focused settings service they
-  need rather than reaching into persistence internals; `web/clients.py`
+  need rather than reaching into persistence internals; `web/sensors.py`
   remains the only HTTP surface allowed to delegate location writes through
   `assign_sensor_location()`.
 - `vibesensor.app.composition.build_runtime()` is the composition root. It
@@ -74,10 +74,11 @@ state. Current `main` is intentionally split more narrowly:
   plus the `WebServices` that `web.router.create_router()` turns into routes.
 - Run lifecycle helpers (`RunLifecycleState`, `RunRecorder`,
   `PostAnalysisWorker`) own live per-process coordination and per-run state.
-- History persistence now uses a shared SQLite lifecycle engine plus narrow
-  run, settings-snapshot, and client-name repositories. The live recording path
-  and post-analysis/report path still remain separate phases with different
-  owners even though they share one SQLite file.
+- History persistence is one synchronous repository, `HistoryDB`
+  (`vibesensor/history/history_db.py`), over stdlib `sqlite3`; see
+  [docs/history_db_schema.md](../../docs/history_db_schema.md). The live
+  recording path and the post-analysis/report path remain separate phases with
+  different owners even though they share one SQLite file.
 
 That separation is deliberate: deployment config, mutable user settings, and
 run-attached snapshots are related, but they are not interchangeable sources of
@@ -108,13 +109,16 @@ contract.
 ```text
 apps/server/
 ├── pyproject.toml
-├── config.yaml
+├── Dockerfile
 ├── config.dev.yaml
 ├── config.docker.yaml
-├── data/
+├── config.pi.yaml
+├── data/            (created at runtime; gitignored)
+├── root-helpers/
 ├── scripts/
 ├── systemd/
 ├── tests/
+├── tests_e2e/
 └── vibesensor/
 ```
 
@@ -122,7 +126,9 @@ apps/server/
 - `vibesensor/data/`: packaged static data such as report i18n JSON, canonical vehicle configurations, source-document metadata, and scripted scenarios.
 - `vibesensor/static/`: built UI assets served by FastAPI.
 - `scripts/` and `systemd/`: Pi deployment and hotspot support.
+- `root-helpers/`: the stdlib-only scripts that run as root on the Pi.
 - `tests/`: pytest suite, organized by backend ownership boundary.
+- `tests_e2e/`: process-backed end-to-end suite (`make test-e2e`).
 
 ## Local development
 
@@ -142,12 +148,22 @@ Granian on the default asyncio loop.
 ## Dependency management
 
 Backend Python dependencies are declared in `apps/server/pyproject.toml` with
-bounded version ranges and installed through the editable package flow (`python
--m pip install -e "./apps/server[dev]"`). The repo validates that model with
-`deptry . tests --config pyproject.toml` for declared-import hygiene, CI
-`pip check` for installed-package consistency, and automated Dependabot update
-PRs rather than maintaining a second checked-in Python lockfile workflow
-alongside the editable install path.
+bounded version ranges. `apps/server/constraints.txt` pins the runtime
+dependencies (and the `esp` extra) to exact versions that exist as Pi wheels
+(CPython 3.13, armv7l, PyPI + piwheels). `make setup`, CI, the Docker image,
+release smoke and the release's Pi wheelhouse all install with
+`-c apps/server/constraints.txt`, so a release ships the versions the tests ran
+against. Dev-only tools are not pinned.
+
+- Refresh the pins with `make update-constraints` (needs network), then
+  `make setup` and the usual gates. Do this after changing a runtime
+  dependency range in `pyproject.toml`; a hygiene test fails when a pin falls
+  outside its declared range.
+- When a dev tool caps a runtime dependency (pytest-httpx supports one httpx
+  series), give the runtime dependency the same cap so the Pi gets the tested
+  version.
+- `deptry . tests --config pyproject.toml` checks declared-import hygiene and
+  CI runs `pip check`.
 
 ## Payload boundary pattern
 
@@ -188,8 +204,7 @@ includes the updater-status codec benchmark. Saved runs land in
 Configuration is YAML-based. Runtime defaults live in `vibesensor/app/config_defaults.py`, and `load_config()` applies precedence `DEFAULT_CONFIG -> selected YAML override file -> typed validation/clamping`. Run `vibesensor-config-preflight --dump-defaults` to see all available keys with defaults, or run `vibesensor-config-preflight apps/server/config.dev.yaml` / `apps/server/config.docker.yaml` to inspect a resolved override file.
 
 Use [docs/configuration_reference.md](../../docs/configuration_reference.md) for
-the key-by-key operator reference across the `ap`, `server`, `udp`,
-`processing`, `logging`, `gps`, and `update` sections.
+the key-by-key operator reference.
 
 Those YAML files cover deployment/process settings. User-facing runtime
 preferences are stored separately through the focused persisted settings
@@ -197,11 +212,11 @@ services over one settings snapshot in `history.db`; runtime consumers read the
 derived current-context view rather than mutating persisted settings directly,
 and completed runs persist immutable per-run snapshots for later
 analysis/reporting. Persisted sensor display metadata also lives in that shared
-settings snapshot, while `ClientRegistry` remains the owner of live
+settings snapshot, while `SensorRegistry` remains the owner of live
 transport/connection state only.
 
-For live sensor presence, `ClientRegistry` keeps reporting `connected: true` on
-`/api/clients` and `/ws` for 10 s after the last packet, and keeps stale clients
+For live sensor presence, `SensorRegistry` keeps reporting `connected: true` on
+`/api/sensors` and `/ws` for 10 s after the last packet, and keeps stale sensors
 and their metadata for 120 s before evicting them (see
 `vibesensor/ingest/registry.py`).
 
@@ -249,11 +264,19 @@ Updater and release tooling also expose focused overrides:
 Those update-related variables are intended for controlled packaging, staging,
 or recovery scenarios rather than day-to-day dashboard use.
 
-Common runtime files under `apps/server/data/` include:
+The server writes its runtime files next to the history database
+(the history DB path setting in
+[docs/configuration_reference.md](../../docs/configuration_reference.md);
+`apps/server/data/` with the dev and Docker configs, `/var/lib/vibesensor/` on
+the Pi):
 
-- `history.db`: persisted run history and settings.
-- `metrics.jsonl`: optional metrics log output.
-- `clients.json`: persisted client metadata.
+- `history.db` (plus `-wal`/`-shm`): run history and settings.
+- `raw-runs/<run_id>/`: each run's raw accelerometer capture.
+- `app.log`: the application log.
+- `clock_state.json`, `power_state.json`: per-boot clock and power state.
+- `history-db-backups/`: backup of a database the server could not open at start-up.
+
+`apps/server/data/` is gitignored.
 
 Bundled static data ships under `apps/server/vibesensor/data/`, including
 `report_i18n.json`, `vehicle_configurations/**/*.json`, and the scripted scenario
@@ -308,14 +331,16 @@ is on the device, this README owns the backend-side service and config path.
 - Hotspot diagnostics are written under `/var/log/wifi/`, including
   `hotspot.log` plus the latest `summary.txt`/dump files emitted by
   `/usr/local/lib/vibesensor/hotspot_nmcli.sh` (source:
-  `apps/server/root-helpers/hotspot_nmcli.sh`).
+  `apps/server/root-helpers/hotspot_nmcli.sh`). The script also logs to the
+  journal, keeps an AP profile that already matches the config, and backs off
+  to one retry every 2 min while it keeps failing.
 - Backend runtime data lives under `/var/lib/vibesensor/` and `/var/log/vibesensor/`
   on Pi installs.
 - First verification after install/flash:
 
   ```bash
   curl -sf http://10.4.0.1/api/health || curl -sf http://10.4.0.1:8000/api/health
-  curl -sf http://10.4.0.1/api/clients || curl -sf http://10.4.0.1:8000/api/clients
+  curl -sf http://10.4.0.1/api/sensors || curl -sf http://10.4.0.1:8000/api/sensors
   ```
 
 Use [docs/configuration_reference.md](../../docs/configuration_reference.md) for
@@ -326,7 +351,7 @@ image-build path and artifact validation.
 
 ## Observability
 
-When `logging.app_log_path` is configured, the backend writes structured JSON
+When `storage.app_log_path` is configured, the backend writes structured JSON
 application logs instead of plain text. Each HTTP response now echoes an
 `X-Request-ID` header, and matching request-scoped log entries carry the same
 `request_id` field so operators can correlate a client-visible failure with the
@@ -358,11 +383,11 @@ Start here for the human-facing API overview, then use the generated contracts f
 Current route groups:
 
 - `health.py` — `/api/health` runtime, startup, and degradation snapshots.
-- `clients.py` — sensor inventory, location assignment, and identify/blink actions.
+- `sensors.py` — sensor inventory, location assignment, and identify/blink actions.
 - `settings/` — aggregated settings routes split across cars, speed source, OBD admin, UI preferences, and analysis micro-routers.
 - `recording.py` — recording lifecycle control and status.
 - `history.py` — saved runs, insights, reports, and exports.
-- `websocket.py` — `/ws` live update stream and selected-client updates.
+- `websocket.py` — `/ws` live update stream and selected-sensor updates.
 - `updates.py` — software updater and ESP flash workflows.
 - `car_library.py` — bundled car library: brands and their models (each with its body type and variants).
 
@@ -453,10 +478,8 @@ code lives under `apps/server/vibesensor/updates/wifi/` and
 
 ## Testing
 
-Use [.github/copilot-instructions.md](../../.github/copilot-instructions.md)
-§ "Commands" for backend validation commands, and
-[docs/testing.md](../../docs/testing.md) for the full test map and command
-selection guidance.
+Use [docs/testing.md](../../docs/testing.md) for backend validation commands,
+the full test map, and command selection guidance.
 
 `make typecheck-backend` is the enforced backend static-typing gate for the `vibesensor` package. It checks backend files by default without an internal module denylist. Use `docs/testing.md` for the full test map. Start with the matching mirrored feature directory under `apps/server/tests/`, then add `integration/` coverage when the behavior crosses package boundaries.
 

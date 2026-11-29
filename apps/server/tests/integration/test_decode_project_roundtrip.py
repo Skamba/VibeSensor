@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_support.analysis import sample_columns_of, sample_peaks_of
+from test_support.analysis import sample_columns_of, sample_peaks_of, sensor_frames_from_mappings
 from test_support.core import ALL_WHEEL_SENSORS, standard_metadata
 from test_support.persisted_analysis import make_persisted_analysis
 from test_support.synthetic_samples import make_fault_samples, make_noise_samples
@@ -22,7 +22,6 @@ from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.projection import project_analysis_summary
 from vibesensor.history.records import StoredHistoryRun
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 
 # -- helpers ---------------------------------------------------------------
 

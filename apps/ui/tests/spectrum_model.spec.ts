@@ -268,7 +268,7 @@ describe("band status", () => {
         speeds: speeds({
           wheel: { rpm: 600, mode: null, reason: null },
           driveshaft: { rpm: null, mode: null, reason: "missing_final_drive" },
-          engine: { rpm: 2000, mode: "estimated", reason: null },
+          engine: { rpm: 2000, mode: "calculated", reason: null },
         }),
         speedMps: 20,
         gpsReceiverMissing: false,

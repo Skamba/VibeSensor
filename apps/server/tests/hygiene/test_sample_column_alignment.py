@@ -17,7 +17,7 @@ import dataclasses
 
 from vibesensor.history.db_schema import SCHEMA_SQL
 from vibesensor.history.exports import EXPORT_CSV_COLUMNS
-from vibesensor.history.sample_store import _V2_COLUMNS
+from vibesensor.history.sample_store import _V2_COLUMNS, _stored_columns
 from vibesensor.recording.sensor_frame import SensorFrame
 
 # Known source-specific columns that are intentionally absent from other sources.
@@ -59,12 +59,15 @@ def _core_ddl_columns() -> set[str]:
     return set(_ddl_columns()) - _DDL_ONLY
 
 
+# SensorFrame fields and export columns are compared under their stored
+# column names, which keep their "client" names in the DDL.
 def _domain_fields() -> list[str]:
-    return [f.name for f in dataclasses.fields(SensorFrame) if f.name not in _IN_MEMORY_ONLY]
+    names = tuple(f.name for f in dataclasses.fields(SensorFrame) if f.name not in _IN_MEMORY_ONLY)
+    return list(_stored_columns(names))
 
 
 def _export_columns() -> list[str]:
-    return list(EXPORT_CSV_COLUMNS)
+    return list(_stored_columns(EXPORT_CSV_COLUMNS))
 
 
 def _core_export_columns() -> set[str]:

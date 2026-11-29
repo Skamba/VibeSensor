@@ -34,7 +34,7 @@ def _started_snapshot_with_sample(logger) -> ActiveRunSnapshot:
     return snapshot
 
 
-def test_build_sample_records_uses_only_active_clients(make_logger) -> None:
+def test_build_sample_records_uses_only_active_sensors(make_logger) -> None:
     logger = make_logger()
 
     rows = logger._sample_flush.build_sample_records(
@@ -44,8 +44,8 @@ def test_build_sample_records_uses_only_active_clients(make_logger) -> None:
     )
 
     assert len(rows) == 1
-    assert rows[0].client_id == "active"
-    assert rows[0].client_name == "front-left wheel"
+    assert rows[0].sensor_id == "aabbccddee01"
+    assert rows[0].sensor_name == "front-left wheel"
     assert rows[0].location == "front_left_wheel"
     peaks = rows[0].top_peaks
     assert peaks
@@ -58,7 +58,7 @@ def test_build_sample_records_uses_only_active_clients(make_logger) -> None:
 
 
 def test_build_sample_records_caps_combined_top_peak_list(make_logger, fake_registry) -> None:
-    active = fake_registry.get("active")
+    active = fake_registry.get("aabbccddee01")
     assert active is not None
     active.latest_metrics["combined"]["strength_metrics"]["top_peaks"] = [
         {"hz": float(i + 1), "amp": 0.2, "vibration_strength_db": 22.0, "strength_bucket": "l2"}
@@ -187,7 +187,7 @@ def test_stop_recording_flushes_first_pending_sample_batch(
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
 
     run_id = logger.start_recording().run_id
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 
@@ -206,38 +206,38 @@ def test_stop_recording_salvages_final_batch_when_recent_window_is_too_strict(
         def __init__(self) -> None:
             self._refreshed = False
 
-        def flush_client_buffer(self, client_id: str, *, reason: str = "sensor reset") -> None:
+        def flush_sensor_buffer(self, sensor_id: str, *, reason: str = "sensor reset") -> None:
             return None
 
-        def latest_sample_xyz(self, client_id: str):
+        def latest_sample_xyz(self, sensor_id: str):
             return (0.01, 0.02, 0.03)
 
-        def latest_sample_rate_hz(self, client_id: str):
+        def latest_sample_rate_hz(self, sensor_id: str):
             return 800
 
-        def latest_analysis_time_range(self, client_id: str):
+        def latest_analysis_time_range(self, sensor_id: str):
             return None
 
-        def compute_metrics(self, client_id: str, sample_rate_hz: int | None = None):
+        def compute_metrics(self, sensor_id: str, sample_rate_hz: int | None = None):
             self._refreshed = True
-            return self.latest_metrics(client_id)
+            return self.latest_metrics(sensor_id)
 
-        def latest_metrics(self, client_id: str):
-            record = fake_registry.get(client_id)
+        def latest_metrics(self, sensor_id: str):
+            record = fake_registry.get(sensor_id)
             if record is None:
                 return {}
             if not self._refreshed:
                 return {"combined": {"peaks": []}}
             return record.latest_metrics
 
-        def clients_with_recent_data(
+        def sensors_with_recent_data(
             self,
-            client_ids: list[str],
+            sensor_ids: list[str],
             max_age_s: float = 3.0,
         ) -> list[str]:
             if max_age_s <= 2.0:
                 return []
-            return list(client_ids)
+            return list(sensor_ids)
 
     logger = make_logger(
         history_db=history_db,
@@ -247,7 +247,7 @@ def test_stop_recording_salvages_final_batch_when_recent_window_is_too_strict(
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
 
     run_id = logger.start_recording().run_id
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 
@@ -267,7 +267,7 @@ def test_start_recording_rollover_flushes_first_pending_sample_batch(
 
     initial_status = logger.start_recording()
     initial_run_id = str(initial_status.run_id)
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 

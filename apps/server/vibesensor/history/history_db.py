@@ -1,4 +1,7 @@
-"""Synchronous SQLite history repository: runs, samples, settings, and client names.
+"""Synchronous SQLite history repository: runs, samples, and raw capture.
+
+The settings snapshot shares this file; ``HistoryDB.settings_store`` hands its
+table to ``vibesensor.settings``.
 
 One process, a few threads. A writer connection and a ``query_only`` reader
 connection (WAL lets reads proceed during a write) are each guarded by a
@@ -8,7 +11,6 @@ connection (WAL lets reads proceed during a write) are each guarded by a
 from __future__ import annotations
 
 import logging
-import shutil
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -65,11 +67,7 @@ from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SAMPLE_COLUMN_FIELDS, SampleColumns
 from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
-from vibesensor.settings.snapshot_codec import (
-    settings_snapshot_from_json,
-    settings_snapshot_to_json,
-)
+from vibesensor.settings.settings_store import SettingsSnapshotStore
 from vibesensor.summary.persisted_analysis import (
     PERSISTED_ANALYSIS_SCHEMA_VERSION,
     STORAGE_SCHEMA_VERSION_KEY,
@@ -99,7 +97,7 @@ _RUN_LIST_COLUMNS = (
     "r.metadata_json, r.analysis_json, r.raw_capture_manifest_json"
 )
 _STORED_RUN_COLUMNS = (
-    "run_id, case_id, status, start_time_utc, end_time_utc, "
+    "run_id, status, start_time_utc, end_time_utc, "
     "metadata_json, raw_capture_manifest_json, "
     "analysis_json, error_message, created_at, "
     "sample_count, analysis_started_at, analysis_completed_at"
@@ -109,9 +107,12 @@ _STORED_RUN_COLUMNS = (
 class HistoryDB:
     """Own the history SQLite file plus the raw-capture sidecar files.
 
-    Constructing it opens the database, enforces the current schema (backing up and
-    rejecting incompatible files), and runs ``PRAGMA quick_check``. If corruption is
-    found, reads stay available and every write raises ``sqlite3.DatabaseError``.
+    Constructing it opens the database, enforces the current schema (any other
+    version raises ``IncompatibleHistoryDatabaseError``), and runs ``PRAGMA
+    quick_check``. If corruption is found, reads stay available and every write
+    raises ``sqlite3.DatabaseError``. The server opens it through
+    ``db_quarantine.open_history_db``, which sets a file that cannot be opened
+    at all aside and starts a fresh one.
     """
 
     __slots__ = (
@@ -137,8 +138,6 @@ class HistoryDB:
         self._write_lock = threading.Lock()
         self._read_lock = threading.Lock()
         self._raw_capture_store = HistoryRawCaptureStore(data_dir=db_path.parent)
-        # Whole-run sidecars are no longer produced; drop any left by older versions.
-        shutil.rmtree(db_path.parent / "whole-run-artifacts", ignore_errors=True)
         self._conn: sqlite3.Connection | None = None
         self._read_conn: sqlite3.Connection | None = None
         self._open()
@@ -147,16 +146,21 @@ class HistoryDB:
 
     def _connect(self, *, read_only: bool) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        conn.execute("PRAGMA journal_mode=WAL")
-        if not read_only:
-            conn.execute("PRAGMA wal_autocheckpoint=500")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA busy_timeout=5000")
-        if read_only:
-            conn.execute("PRAGMA query_only=ON")
-            # Memory-mapped reads skip SQLite's copy of every page into its own cache;
-            # the post-analysis sample loads fetch 10-20% faster on the Pi.
-            conn.execute(f"PRAGMA mmap_size={_READ_MMAP_BYTES}")
+        try:
+            # The first statement to read the file: not a database raises here.
+            conn.execute("PRAGMA journal_mode=WAL")
+            if not read_only:
+                conn.execute("PRAGMA wal_autocheckpoint=500")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA busy_timeout=5000")
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+                # Memory-mapped reads skip SQLite's copy of every page into its own cache;
+                # the post-analysis sample loads fetch 10-20% faster on the Pi.
+                conn.execute(f"PRAGMA mmap_size={_READ_MMAP_BYTES}")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _open(self) -> None:
@@ -198,6 +202,7 @@ class HistoryDB:
             )
 
     def close(self) -> None:
+        self._raw_capture_store.close()
         with self._write_lock:
             if self._conn is not None:
                 self._conn.close()
@@ -268,7 +273,6 @@ class HistoryDB:
         run_id: str,
         start_time_utc: str,
         metadata: RunMetadata,
-        case_id: str | None = None,
     ) -> None:
         metadata_payload = run_metadata_to_json_object(metadata)
         missing = {
@@ -284,11 +288,10 @@ class HistoryDB:
             )
         with self._write() as cur:
             cur.execute(
-                "INSERT INTO runs (run_id, case_id, status, start_time_utc, metadata_json, "
-                "car_name, created_at) VALUES (?, ?, 'recording', ?, ?, ?, ?)",
+                "INSERT INTO runs (run_id, status, start_time_utc, metadata_json, "
+                "car_name, created_at) VALUES (?, 'recording', ?, ?, ?, ?)",
                 (
                     run_id,
-                    case_id,
                     start_time_utc,
                     safe_json_dumps(metadata_payload),
                     metadata.car_name,
@@ -373,7 +376,6 @@ class HistoryDB:
         run_id: str,
         end_time_utc: str,
         metadata: RunMetadata | None = None,
-        case_id: str | None = None,
     ) -> bool:
         now = utc_now_iso()
         with self._write() as cur:
@@ -395,9 +397,6 @@ class HistoryDB:
                     safe_json_dumps(run_metadata_to_json_object(metadata)),
                     metadata.car_name,
                 ]
-            if case_id is not None:
-                assignments.insert(0, "case_id = ?")
-                params.insert(0, case_id)
             params.append(run_id)
             cur.execute(f"UPDATE runs SET {', '.join(assignments)} WHERE run_id = ?", params)
             return int(cur.rowcount) > 0
@@ -981,41 +980,9 @@ class HistoryDB:
 
     # -- settings snapshot ----------------------------------------------------
 
-    def get_settings_snapshot(self) -> SettingsSnapshotPayload | None:
-        with self._read() as cur:
-            cur.execute("SELECT value_json FROM settings_snapshot WHERE id = 1")
-            row = cur.fetchone()
-        return None if row is None else settings_snapshot_from_json(row[0])
-
-    def set_settings_snapshot(self, snapshot: SettingsSnapshotPayload) -> None:
-        with self._write() as cur:
-            cur.execute(
-                "INSERT INTO settings_snapshot (id, value_json, updated_at) VALUES (1, ?, ?) "
-                "ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, "
-                "updated_at = excluded.updated_at",
-                (settings_snapshot_to_json(snapshot), utc_now_iso()),
-            )
-
-    # -- client names ---------------------------------------------------------
-
-    def list_client_names(self) -> dict[str, str]:
-        with self._read() as cur:
-            cur.execute("SELECT client_id, name FROM client_names")
-            return {row[0]: row[1] for row in cur.fetchall()}
-
-    def upsert_client_name(self, client_id: str, name: str) -> None:
-        with self._write() as cur:
-            cur.execute(
-                "INSERT INTO client_names (client_id, name, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(client_id) DO UPDATE SET name = excluded.name, "
-                "updated_at = excluded.updated_at",
-                (client_id, name, utc_now_iso()),
-            )
-
-    def delete_client_name(self, client_id: str) -> bool:
-        with self._write() as cur:
-            cur.execute("DELETE FROM client_names WHERE client_id = ?", (client_id,))
-            return int(cur.rowcount) > 0
+    def settings_store(self) -> SettingsSnapshotStore:
+        """The settings snapshot's store, on this database's connections."""
+        return SettingsSnapshotStore(read=self._read, write=self._write)
 
 
 def _str_or_none(value: object) -> str | None:

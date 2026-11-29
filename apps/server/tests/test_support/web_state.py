@@ -11,11 +11,12 @@ from unittest.mock import AsyncMock, create_autospec
 
 from test_support.power import sensorless_power_monitor
 from vibesensor.clock.browser_clock import BrowserClockCorrector
+from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.exports import HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
 from vibesensor.live.broadcaster import LiveBroadcaster
 from vibesensor.live.processing_loop import ProcessingLoopState
@@ -31,7 +32,6 @@ from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.firmware.esp_flash_types import EspFlashStatus
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import UpdateJobStatus, UsbInternetStatus
-from vibesensor.web.health_state import RuntimeHealthState
 from vibesensor.web.history_services import (
     ProjectedHistoryExportService,
     ProjectedHistoryRunService,
@@ -96,14 +96,14 @@ def _processor_mock() -> SignalProcessor:
     return processor
 
 
-def _registry_mock() -> ClientRegistry:
-    registry = create_autospec(ClientRegistry, instance=True, spec_set=True)
-    registry.active_client_ids.return_value = []
+def _registry_mock() -> SensorRegistry:
+    registry = create_autospec(SensorRegistry, instance=True, spec_set=True)
+    registry.active_sensor_ids.return_value = []
     registry.get.return_value = None
-    registry.remove_client.return_value = False
+    registry.remove_sensor.return_value = False
     registry.data_loss_snapshot.return_value = {
-        "tracked_clients": 0,
-        "affected_clients": 0,
+        "tracked_sensors": 0,
+        "affected_sensors": 0,
         "frames_dropped": 0,
         "queue_overflow_drops": 0,
         "server_queue_drops": 0,
@@ -111,7 +111,7 @@ def _registry_mock() -> ClientRegistry:
     }
     registry.recent_data_loss_snapshot.return_value = {
         "window_s": 60,
-        "frame_loss_clients": 0,
+        "frame_loss_sensors": 0,
         "frames_dropped": 0,
         "expected_frames_dropped": 0,
         "queue_overflow_drops": 0,
@@ -166,7 +166,7 @@ class FakeState:
     them with the test, or override a single service by keyword.
     """
 
-    registry: ClientRegistry = field(default_factory=_registry_mock)
+    registry: SensorRegistry = field(default_factory=_registry_mock)
     processor: SignalProcessor = field(default_factory=_processor_mock)
     control_plane: UDPControlPlane = field(default_factory=_control_plane_mock)
     ws_broadcaster: LiveBroadcaster = field(default_factory=_ws_broadcaster_mock)
@@ -174,9 +174,9 @@ class FakeState:
     run_recorder: RunRecorder = field(default_factory=_run_recorder_mock)
     settings: SettingsServices = field(default_factory=build_settings_services)
     car_settings: object | None = None
-    sensor_metadata_store: object | None = None
+    sensor_settings: object | None = None
     ui_preferences: object | None = None
-    speed_source_service: object | None = None
+    speed_source_settings: object | None = None
     history_db: object = field(default_factory=lambda: create_autospec(HistoryDB, instance=True))
     update_manager: UpdateManager = field(default_factory=_update_manager_mock)
     esp_flash_manager: EspFlashManager = field(default_factory=_esp_flash_manager_mock)
@@ -200,12 +200,12 @@ class FakeState:
         self.health_state.mark_ready()
         if self.car_settings is None:
             self.car_settings = self.settings.car_settings
-        if self.sensor_metadata_store is None:
-            self.sensor_metadata_store = self.settings.sensor_settings
+        if self.sensor_settings is None:
+            self.sensor_settings = self.settings.sensor_settings
         if self.ui_preferences is None:
             self.ui_preferences = self.settings.ui_preferences
-        if self.speed_source_service is None:
-            self.speed_source_service = self.settings.speed_source_settings
+        if self.speed_source_settings is None:
+            self.speed_source_settings = self.settings.speed_source_settings
         # Keep router assembly tests focused on dependency wiring rather than
         # bespoke history/export service setup in each caller.
         if self.run_service is None:
@@ -228,9 +228,9 @@ class FakeState:
             )
 
     @property
-    def speed_status_service(self) -> GPSSpeedMonitor:
+    def speed_source(self) -> GPSSpeedMonitor:
         return self.gps_monitor
 
     @property
-    def obd_admin_service(self) -> GPSSpeedMonitor:
+    def obd(self) -> GPSSpeedMonitor:
         return self.gps_monitor

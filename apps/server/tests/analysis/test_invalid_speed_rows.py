@@ -39,7 +39,7 @@ def _make_speed_scenario_samples(
                     make_sample(
                         t_s=t,
                         speed_kmh=speed,
-                        client_name=sensor,
+                        sensor_name=sensor,
                         top_peaks=peaks,
                         vibration_strength_db=fault_vib_db,
                         strength_floor_amp_g=noise_amp,
@@ -50,7 +50,7 @@ def _make_speed_scenario_samples(
                     make_sample(
                         t_s=t,
                         speed_kmh=speed,
-                        client_name=sensor,
+                        sensor_name=sensor,
                         top_peaks=[
                             {"hz": 142.5, "amp": noise_amp},
                             {"hz": 87.3, "amp": noise_amp * 0.8},

@@ -36,7 +36,6 @@ __all__ = [
     "sensor_frame_peaks_from_row_value",
     "sensor_frame_top_peak_amp_from_row_value",
     "sensor_frame_from_mapping",
-    "sensor_frames_from_mappings",
     "sensor_frame_from_row",
     "sensor_frames_from_canonical_rows",
     "storage_float_column",
@@ -69,8 +68,8 @@ class SensorFrameScalarValues:
     analysis_window_start_us: int | None
     analysis_window_end_us: int | None
     analysis_window_synced: bool | None
-    client_id: str
-    client_name: str
+    sensor_id: str
+    sensor_name: str
     location: str
     sample_rate_hz: int | None
     speed_kmh: float | None
@@ -289,8 +288,8 @@ _SENSOR_FRAME_SCALAR_FIELDS: tuple[_SensorFrameScalarFieldSpec, ...] = (
     _int_field("analysis_window_start_us"),
     _int_field("analysis_window_end_us"),
     _bool_field("analysis_window_synced"),
-    _text_field("client_id"),
-    _text_field("client_name"),
+    _text_field("sensor_id"),
+    _text_field("sensor_name"),
     _text_field("location"),
     _int_field("sample_rate_hz"),
     _float_field("speed_kmh"),
@@ -589,8 +588,8 @@ def _build_sensor_frame(
         analysis_window_start_us=values.analysis_window_start_us,
         analysis_window_end_us=values.analysis_window_end_us,
         analysis_window_synced=values.analysis_window_synced,
-        client_id=values.client_id,
-        client_name=values.client_name,
+        sensor_id=values.sensor_id,
+        sensor_name=values.sensor_name,
         location=values.location,
         sample_rate_hz=values.sample_rate_hz,
         speed_kmh=values.speed_kmh,
@@ -711,8 +710,3 @@ def _finite_or_none(value: float | None) -> float | None:
     if value is None:
         return None
     return value if _ISFINITE(value) else None
-
-
-def sensor_frames_from_mappings(rows: Sequence[Mapping[str, object]]) -> list[SensorFrame]:
-    """Decode raw object payloads into canonical typed sample objects."""
-    return [sensor_frame_from_mapping(row) for row in rows]

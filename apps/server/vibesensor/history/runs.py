@@ -36,8 +36,8 @@ class HistoryRunService:
     async def get_insights(self, run_id: str) -> JsonObject | None:
         """Return a run's stored analysis for the insights response, or ``None`` if still analyzing.
 
-        Its warnings stay unlocalized: the HTTP projection words them in the
-        requested language, after building the report's owner page from them.
+        Its warnings stay unlocalized: ``report.history_insights`` words them in
+        the requested language, after building the report's owner page from them.
         """
         run = await async_require_run(self._history_db, run_id)
         if (

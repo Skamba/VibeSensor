@@ -7,20 +7,20 @@ import pytest
 from test_support.clock_sync import complete_clock_sync
 
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
-from vibesensor.ingest.registry import ClientRegistry
+from vibesensor.ingest.registry import SensorRegistry
 
-_CLIENT_ID = "aabbccddeeff"
+_SENSOR_ID = "aabbccddeeff"
 _FRAME_SAMPLES = 80
 _START_S = 1_000.0
 _BACKLOG_S = 0.7
 _DRAIN_S = 1.0
 
 
-def _registry() -> ClientRegistry:
-    registry = ClientRegistry()
+def _registry() -> SensorRegistry:
+    registry = SensorRegistry()
     registry.update_from_hello(
         HelloMessage(
-            client_id=bytes.fromhex(_CLIENT_ID),
+            sensor_id=bytes.fromhex(_SENSOR_ID),
             control_port=9010,
             sample_rate_hz=800,
             frame_samples=_FRAME_SAMPLES,
@@ -30,12 +30,12 @@ def _registry() -> ClientRegistry:
         ("10.4.0.2", 50000),
         now=1.0,
     )
-    complete_clock_sync(registry, _CLIENT_ID, now_mono_s=_START_S - 1.0)
+    complete_clock_sync(registry, _SENSOR_ID, now_mono_s=_START_S - 1.0)
     return registry
 
 
 def _stream(
-    registry: ClientRegistry,
+    registry: SensorRegistry,
     *,
     delivered_hz: float,
     stamped_hz: float,
@@ -79,7 +79,7 @@ def _stream(
         if not aged_out and not (lost_every and frame % lost_every == lost_every - 1):
             registry.update_from_data(
                 DataMessage(
-                    client_id=bytes.fromhex(_CLIENT_ID),
+                    sensor_id=bytes.fromhex(_SENSOR_ID),
                     seq=frame + 1,
                     t0_us=t0_us,
                     sample_count=_FRAME_SAMPLES,
@@ -121,7 +121,7 @@ def test_timing_guard_flags_sensors_whose_samples_cannot_be_placed_in_time(
         lost_every=lost_every,
     )
 
-    record = registry.get(_CLIENT_ID)
+    record = registry.get(_SENSOR_ID)
     assert record is not None
     guard = record.timing_guard
     assert guard.state == expected_state
@@ -138,7 +138,7 @@ def test_timing_guard_reports_nothing_before_a_full_window() -> None:
 
     _stream(registry, delivered_hz=742.0, stamped_hz=800.0, duration_s=15.0)
 
-    record = registry.get(_CLIENT_ID)
+    record = registry.get(_SENSOR_ID)
     assert record is not None
     assert record.timing_guard.state == "unknown"
 
@@ -173,7 +173,7 @@ def test_timing_guard_waits_for_a_drained_queue_before_judging_the_rate(
         backlog_s=backlog_s,
     )
 
-    record = registry.get(_CLIENT_ID)
+    record = registry.get(_SENSOR_ID)
     assert record is not None
     assert record.timing_guard.state == "ok"
     assert record.timing_guard.effective_rate_hz == pytest.approx(800.0, rel=0.005)
@@ -185,7 +185,7 @@ def test_a_link_that_keeps_a_sensor_seconds_behind_is_not_a_timestamp_error() ->
 
     _stream(registry, delivered_hz=800.0, stamped_hz=800.0, duration_s=50.0, link_delay_s=2.5)
 
-    record = registry.get(_CLIENT_ID)
+    record = registry.get(_SENSOR_ID)
     assert record is not None
     assert record.timing_guard.state == "ok"
     assert record.timing_guard.min_lag_us is not None
@@ -203,7 +203,7 @@ def test_timing_guard_still_flags_an_off_rate_sensor_with_a_backlog_at_stream_st
         outages=((0.0, 0.8),),
     )
 
-    record = registry.get(_CLIENT_ID)
+    record = registry.get(_SENSOR_ID)
     assert record is not None
     assert record.timing_guard.state == "rate_mismatch"
 
@@ -214,7 +214,7 @@ def test_sensor_reboot_resets_its_timing_verdict() -> None:
 
     rebooted = registry.update_from_data(
         DataMessage(
-            client_id=bytes.fromhex(_CLIENT_ID),
+            sensor_id=bytes.fromhex(_SENSOR_ID),
             seq=1,
             t0_us=2_000_000,
             sample_count=_FRAME_SAMPLES,
@@ -224,7 +224,7 @@ def test_sensor_reboot_resets_its_timing_verdict() -> None:
         now_mono=_START_S + 46.0,
     )
 
-    record = registry.get(_CLIENT_ID)
+    record = registry.get(_SENSOR_ID)
     assert rebooted.reset_detected is True
     assert record is not None
     assert record.timing_guard.state == "unknown"

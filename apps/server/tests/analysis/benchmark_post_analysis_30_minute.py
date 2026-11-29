@@ -41,6 +41,11 @@ _PHASES = tuple(
     for index in range(int((MAX_RECORDING_DURATION_S - 30.0) // _LEG_S))
 )
 
+# Tripwires, not targets: about twice what one x86 run measured (24 s traced,
+# 71 MB traced peak, 2026-11-29). weekly-benchmark.yml runs this on a schedule.
+_MAX_POST_ANALYSIS_S = 60.0
+_MAX_POST_ANALYSIS_PEAK_BYTES = 160 * 1024 * 1024
+
 
 # Recording the drive plus traced post-analysis takes ~3 minutes on x86, past the
 # suite-wide 120 s timeout; this opt-in benchmark gets its own budget.
@@ -55,7 +60,7 @@ def test_post_analysis_30_minute_benchmark(benchmark: Any, tmp_path: Path) -> No
             "sensors": _SENSORS,
             "scenario_name": "benchmark-30-minute",
             "phases": _PHASES,
-            "client_seed": 1,
+            "sensor_seed": 1,
             "trace_post_analysis_memory": True,
         },
         iterations=1,
@@ -69,5 +74,8 @@ def test_post_analysis_30_minute_benchmark(benchmark: Any, tmp_path: Path) -> No
         benchmark.extra_info["post_analysis_peak_bytes"] = result.post_analysis_peak_bytes
         assert result.diagnosis["source"] == "wheel/tire"
         assert result.diagnosis["zone"] == "front_left_wheel"
+        assert result.post_analysis_s < _MAX_POST_ANALYSIS_S
+        assert result.post_analysis_peak_bytes is not None
+        assert result.post_analysis_peak_bytes < _MAX_POST_ANALYSIS_PEAK_BYTES
     finally:
         result.history_db.close()

@@ -78,7 +78,7 @@ tools/         Utilities (config checks, tests, support scripts)
 artifacts/     Build/runtime artifacts (non-source)
 ```
 
-Each component has its own README with setup instructions and details.
+`apps/server/`, `apps/ui/`, `firmware/esp/`, `hardware/` and `infra/pi-image/pi-gen/` each have a README with setup instructions and details.
 
 ## Docs Index
 
@@ -125,7 +125,7 @@ docker compose up --build
 In another terminal, start the simulator:
 
 ```bash
-pip install -e "./apps/server[dev]"
+pip install -c apps/server/constraints.txt -e "./apps/server[dev]"
 vibesensor-sim --count 5 --server-host 127.0.0.1
 ```
 
@@ -133,7 +133,7 @@ Open http://localhost:8000.
 
 Backend logs use stdlib `logging` formatters (`vibesensor/common/structured_logging.py`):
 `docker compose logs` shows human-readable lines with `key=value` fields, and the
-optional `logging.app_log_path` file captures the same events as JSON for
+optional `storage.app_log_path` file captures the same events as JSON for
 request/run correlation.
 
 If you want source-mounted hot-reload instead of a production-style container
@@ -166,7 +166,7 @@ the virtualenv:
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -e "./apps/server[dev]"
+python -m pip install -c apps/server/constraints.txt -e "./apps/server[dev]"
 (cd apps/ui && node ../../tools/ui/ensure_ui_bootstrap.mjs)
 vibesensor-server --reload --config apps/server/config.dev.yaml
 ```
@@ -298,11 +298,12 @@ UDP datagrams between ESP32 nodes and the Pi:
 
 | Type | ID | Purpose |
 |------|----|---------|
-| HELLO | 1 | Client identity, name, firmware version, control port |
+| HELLO | 1 | Sensor identity, name, firmware version, control port, sample rate, frame size, dropped-frame count, capabilities |
 | DATA | 2 | Accelerometer sample frames with sequence numbers |
-| CMD | 3 | Server → client command (e.g., identify blink) |
+| CMD | 3 | Server → sensor command (identify blink, clock sync) |
 | ACK | 4 | Command acknowledgment |
 | DATA_ACK | 5 | Data receipt acknowledgment |
+| HELLO_ACK | 6 | Server → sensor reply to HELLO; the sensor sends no DATA before it |
 
 All multi-byte fields are little-endian. Loss detection uses sequence gaps.
 Full field layout: [docs/protocol.md](docs/protocol.md).
@@ -339,13 +340,13 @@ scenarios live in `apps/server/tests/test_support/`.
 
 - **Phone says "No internet"** — expected for offline AP; stay connected (choose
   "keep connection" / "use without internet") and open http://10.4.0.1
-- **No clients visible** — verify ESP joined SSID, Pi UDP ports 9000/9001 open,
+- **No sensors visible** — verify ESP joined SSID, Pi UDP ports 9000/9001 open,
   server bound on 0.0.0.0:80 (or 8000 in dev)
 - **High dropped frames** — reduce Wi-Fi contention, keep ESP close to Pi,
   check AP channel
 - **Need backend log correlation** — use `docker compose logs` for live
   structured console output, or match the `X-Request-ID` response header
-  against the JSON file log configured by `logging.app_log_path`
+  against the JSON file log configured by `storage.app_log_path`
 - **Hotspot has no DHCP leases** — `sudo systemctl restart vibesensor-hotspot.service`
 - **Need config details** — check [apps/server/README.md](apps/server/README.md)
   and [firmware/esp/README.md](firmware/esp/README.md) for AP/firmware settings
@@ -362,10 +363,9 @@ git config core.hooksPath .githooks
 Current behavior:
 
 - Hooks are safe to enable in normal development.
-- The privacy guard scans staged and pushed additions for high-confidence secret
-  material and sensitive local-only files.
-- Hooks prefer `.venv/bin/python` after `make setup`, then fall back to `python3`
-  or `python` for bootstrap-only checkouts.
+- The pre-commit and pre-push hooks run [gitleaks](https://github.com/gitleaks/gitleaks)
+  when it is installed and otherwise print a warning and skip the scan; see
+  [CONTRIBUTING.md](CONTRIBUTING.md#hooks-and-local-safeguards).
 - Use [CONTRIBUTING.md](CONTRIBUTING.md) for the supported local validation and CI reproduction workflow.
 
 ## License

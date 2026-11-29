@@ -103,7 +103,6 @@ def _stored_run(run: dict[str, Any]) -> StoredHistoryRun:
         metadata=run_metadata_from_mapping(metadata_payload),
         created_at=str(run.get("created_at") or "2026-01-01T00:00:00Z"),
         sample_count=int(run.get("sample_count") or 0),
-        case_id=cast(str | None, run.get("case_id")),
         analysis=(
             make_persisted_analysis(cast(dict[str, object], run["analysis"]))
             if run.get("analysis") is not None

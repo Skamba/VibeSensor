@@ -82,8 +82,8 @@ def speed_rates_kmh_per_s(table: DriveTable) -> npt.NDArray[np.float64]:
     rated = table.timed & table.has_speed
     # A speed of 0 is 0, whatever its sign.
     speed_kmh = np.where(table.speed_kmh != 0, table.speed_kmh, 0.0)
-    for client in range(len(table.clients)):
-        indices = np.flatnonzero(rated & (table.client_of == client))
+    for sensor_index in range(len(table.sensor_ids)):
+        indices = np.flatnonzero(rated & (table.sensor_id_of == sensor_index))
         if not indices.size:
             continue
         indices = indices[np.argsort(table.t_s[indices], kind="stable")]

@@ -10,6 +10,7 @@ from vibesensor.common.exceptions import PersistenceError
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.settings.sensor_settings import SensorSettingsService
 from vibesensor.settings.services import build_settings_services
+from vibesensor.settings.settings_store import SettingsSnapshotStore
 
 
 def _sensor_settings_service() -> SensorSettingsService:
@@ -57,12 +58,12 @@ def test_assign_sensor_location_rolls_back_new_sensor_on_persist_error(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    settings = build_settings_services(db=db).sensor_settings
+    settings = build_settings_services(store=db.settings_store()).sensor_settings
 
-    def disk_full(_db: HistoryDB, _payload: object) -> None:
+    def disk_full(_store: SettingsSnapshotStore, _payload: object) -> None:
         raise sqlite3.OperationalError("disk full")
 
-    monkeypatch.setattr(HistoryDB, "set_settings_snapshot", disk_full)
+    monkeypatch.setattr(SettingsSnapshotStore, "save", disk_full)
     with pytest.raises(PersistenceError, match="Failed to persist settings"):
         settings.assign_sensor_location("aa:bb:cc:dd:ee:ff", "front_left_wheel")
 
@@ -72,11 +73,11 @@ def test_assign_sensor_location_rolls_back_new_sensor_on_persist_error(
 
 def test_sensor_settings_round_trip_through_shared_snapshot(tmp_path) -> None:
     db = HistoryDB(tmp_path / "history.db")
-    services = build_settings_services(db=db)
+    services = build_settings_services(store=db.settings_store())
 
     services.sensor_settings.assign_sensor_location("aa:bb:cc:dd:ee:ff", "front_left_wheel")
 
-    reloaded = build_settings_services(db=db)
+    reloaded = build_settings_services(store=db.settings_store())
     sensors = reloaded.sensor_settings.get_sensors()
     assert "aabbccddeeff" in sensors
     assert sensors["aabbccddeeff"] == {

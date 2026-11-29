@@ -8,16 +8,16 @@ import numpy as np
 import pytest
 
 from vibesensor.dsp.vibration_strength import empty_vibration_strength_metrics
-from vibesensor.live.buffers import ClientBuffer
+from vibesensor.live.buffers import SensorBuffer
 from vibesensor.live.processor import SignalProcessor
 
 
 class TestMultiSpectrumFreqDedup:
-    """Verify that per-client freq is omitted when all clients share the same axis."""
+    """Verify that per-sensor freq is omitted when all sensors share the same axis."""
 
     @staticmethod
-    def _make_processor_with_clients(
-        client_data: dict[str, dict[str, list[float]]],
+    def _make_processor_with_sensors(
+        sensor_data: dict[str, dict[str, list[float]]],
     ) -> SignalProcessor:
         """Create a SignalProcessor and inject fake spectrum data."""
         proc = SignalProcessor(
@@ -29,10 +29,10 @@ class TestMultiSpectrumFreqDedup:
             spectrum_max_hz=200.0,
             accel_scale_g_per_lsb=0.004,
         )
-        for cid, data in client_data.items():
+        for cid, data in sensor_data.items():
             freq = np.array(data["freq"], dtype=np.float32)
             amp = np.array(data["amp"], dtype=np.float32)
-            buf = ClientBuffer(
+            buf = SensorBuffer(
                 data=np.zeros((2048, 3), dtype=np.float32),
                 capacity=2048,
                 count=100,
@@ -51,11 +51,11 @@ class TestMultiSpectrumFreqDedup:
             proc._buffers[cid] = buf
         return proc
 
-    def test_shared_freq_no_per_client_freq(self) -> None:
-        """When all clients share the same freq axis, per-client freq is absent."""
+    def test_shared_freq_no_per_sensor_freq(self) -> None:
+        """When all sensors share the same freq axis, per-sensor freq is absent."""
         freq = [10.0, 20.0, 30.0]
         amp = [0.01, 0.02, 0.03]
-        proc = self._make_processor_with_clients(
+        proc = self._make_processor_with_sensors(
             {
                 "aaa": {"freq": freq, "amp": amp},
                 "bbb": {"freq": freq, "amp": amp},
@@ -63,15 +63,15 @@ class TestMultiSpectrumFreqDedup:
         )
         result = proc.multi_spectrum_payload(["aaa", "bbb"])
         assert result["freq"] == pytest.approx(freq, abs=1e-4)
-        # Per-client entries should NOT have "freq" key
+        # Per-sensor entries should NOT have "freq" key
         for cid in ("aaa", "bbb"):
-            assert "freq" not in result["clients"][cid], (
-                f"Client {cid} should not have per-client freq when axes match"
+            assert "freq" not in result["sensors"][cid], (
+                f"Sensor {cid} should not have per-sensor freq when axes match"
             )
 
-    def test_mismatch_freq_includes_per_client(self) -> None:
-        """When clients have different freq axes, per-client freq IS included."""
-        proc = self._make_processor_with_clients(
+    def test_mismatch_freq_includes_per_sensor(self) -> None:
+        """When sensors have different freq axes, per-sensor freq IS included."""
+        proc = self._make_processor_with_sensors(
             {
                 "aaa": {"freq": [10.0, 20.0, 30.0], "amp": [0.01, 0.02, 0.03]},
                 "bbb": {"freq": [15.0, 25.0, 35.0], "amp": [0.01, 0.02, 0.03]},
@@ -80,34 +80,34 @@ class TestMultiSpectrumFreqDedup:
         result = proc.multi_spectrum_payload(["aaa", "bbb"])
         # Shared freq should be empty on mismatch
         assert result["freq"] == []
-        # Per-client freq should be present
-        assert "freq" in result["clients"]["aaa"]
-        assert "freq" in result["clients"]["bbb"]
-        assert result["clients"]["aaa"]["freq"] == pytest.approx([10.0, 20.0, 30.0], abs=1e-4)
+        # Per-sensor freq should be present
+        assert "freq" in result["sensors"]["aaa"]
+        assert "freq" in result["sensors"]["bbb"]
+        assert result["sensors"]["aaa"]["freq"] == pytest.approx([10.0, 20.0, 30.0], abs=1e-4)
 
-    def test_single_client_shared_freq(self) -> None:
-        """Single-client payloads use shared freq (no per-client key)."""
-        proc = self._make_processor_with_clients(
+    def test_single_sensor_shared_freq(self) -> None:
+        """Single-sensor payloads use shared freq (no per-sensor key)."""
+        proc = self._make_processor_with_sensors(
             {
                 "aaa": {"freq": [10.0, 20.0], "amp": [0.01, 0.02]},
             },
         )
         result = proc.multi_spectrum_payload(["aaa"])
         assert result["freq"] == pytest.approx([10.0, 20.0], abs=1e-4)
-        assert "freq" not in result["clients"]["aaa"]
+        assert "freq" not in result["sensors"]["aaa"]
 
-    def test_empty_clients(self) -> None:
-        """No clients → empty payload."""
-        proc = self._make_processor_with_clients({})
+    def test_empty_sensors(self) -> None:
+        """No sensors → empty payload."""
+        proc = self._make_processor_with_sensors({})
         result = proc.multi_spectrum_payload([])
         assert result["freq"] == []
-        assert result["clients"] == {}
+        assert result["sensors"] == {}
 
     def test_payload_size_reduction(self) -> None:
         """Verify the optimized payload is smaller than old-style duplicated."""
         freq = list(np.linspace(5, 200, 512))
         amp = list(np.random.default_rng(42).random(512) * 0.1)
-        proc = self._make_processor_with_clients(
+        proc = self._make_processor_with_sensors(
             {
                 "aaa": {"freq": freq, "amp": amp},
                 "bbb": {"freq": freq, "amp": amp},
@@ -116,18 +116,18 @@ class TestMultiSpectrumFreqDedup:
         )
         result = proc.multi_spectrum_payload(["aaa", "bbb", "ccc"])
         serialized = json.dumps(result)
-        # With 3 clients × 512 freq values, old approach would have ~3×512 extra
+        # With 3 sensors × 512 freq values, old approach would have ~3×512 extra
         # floats. New approach has only 1×512. Verify shared freq is non-empty.
         assert len(result["freq"]) == 512
         for cid in ("aaa", "bbb", "ccc"):
-            assert "freq" not in result["clients"][cid]
+            assert "freq" not in result["sensors"][cid]
         # The serialized size should be noticeably smaller than having freq
-        # duplicated per-client. Build a "duplicated" version for comparison.
+        # duplicated per-sensor. Build a "duplicated" version for comparison.
         dup_result = json.loads(serialized)
         for cid in ("aaa", "bbb", "ccc"):
-            dup_result["clients"][cid]["freq"] = freq
+            dup_result["sensors"][cid]["freq"] = freq
         dup_serialized = json.dumps(dup_result)
         assert len(serialized) < len(dup_serialized)
-        # Should save at least 2 clients worth of freq data
+        # Should save at least 2 sensors worth of freq data
         saved_bytes = len(dup_serialized) - len(serialized)
         assert saved_bytes > 1000, f"Expected significant savings, got {saved_bytes} bytes"

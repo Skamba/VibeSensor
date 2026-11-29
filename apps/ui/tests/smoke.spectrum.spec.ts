@@ -5,10 +5,10 @@ import {
   buildCaptureReadiness,
   fulfillJson,
   installCommonRoutes,
-  type LiveClientFixture,
+  type LiveSensorFixture,
   requestPath,
 } from "./smoke.helpers";
-import type { CarsPayload, LoggingStatusPayload } from "../src/api/types";
+import type { CarsPayload, RecordingStatusPayload } from "../src/api/types";
 import {
   EXPECTED_SCHEMA_VERSION,
   type WsSpectrumSeries,
@@ -46,11 +46,11 @@ function spectrumSeries(
   };
 }
 
-function client(
+function sensor(
   id: string,
   name: string,
   locationCode: string,
-): LiveClientFixture {
+): LiveSensorFixture {
   return {
     id,
     name,
@@ -83,7 +83,7 @@ async function installReadyDashboardRoutes(page: Page): Promise<void> {
     },
   });
   await page.route("**/api/recording/status", async (route) => {
-    await fulfillJson<LoggingStatusPayload>(route, {
+    await fulfillJson<RecordingStatusPayload>(route, {
       enabled: false,
       run_id: null,
       write_error: null,
@@ -139,12 +139,12 @@ test("journey: live spectrum renders sensor traces, legend focus, and order band
     fakeWebSocket: {
       payload: {
         speed_mps: 25,
-        clients: [
-          client("001122334455", "Front Left", "front_left_wheel"),
-          client("001122334466", "Rear Right", "rear_right_wheel"),
+        sensors: [
+          sensor("001122334455", "Front Left", "front_left_wheel"),
+          sensor("001122334466", "Rear Right", "rear_right_wheel"),
         ],
         spectra: {
-          clients: {
+          sensors: {
             "001122334455": spectrumSeries(12, 0.08, 31),
             "001122334466": spectrumSeries(30, 0.03, 22),
           },
@@ -225,9 +225,9 @@ test("journey: without a car the spectrum still draws and says why there are no 
     fakeWebSocket: {
       payload: {
         speed_mps: 0,
-        clients: [client("001122334455", "Front Left", "front_left_wheel")],
+        sensors: [sensor("001122334455", "Front Left", "front_left_wheel")],
         spectra: {
-          clients: { "001122334455": spectrumSeries(12, 0.08, 31) },
+          sensors: { "001122334455": spectrumSeries(12, 0.08, 31) },
         },
       },
     },
@@ -251,8 +251,8 @@ test("journey: spectrum explains when connected sensors have no frames yet", asy
     installRoutes: false,
     fakeWebSocket: {
       payload: {
-        clients: [client("001122334455", "Front Left", "front_left_wheel")],
-        spectra: { clients: {} },
+        sensors: [sensor("001122334455", "Front Left", "front_left_wheel")],
+        spectra: { sensors: {} },
       },
     },
   });
@@ -289,7 +289,7 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
   page,
 }) => {
   await installReadyDashboardRoutes(page);
-  await page.route("**/api/clients/**", (route) => fulfillJson(route, {}));
+  await page.route("**/api/sensors/**", (route) => fulfillJson(route, {}));
   await page.addInitScript(() => {
     const live = window as unknown as {
       emitLive(payload: unknown): void;
@@ -330,27 +330,27 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
     page.evaluate(
       () => (window as unknown as { sentLive: unknown[] }).sentLive,
     );
-  const valid = (clients: unknown[]) => ({
+  const valid = (sensors: unknown[]) => ({
     schema_version: EXPECTED_SCHEMA_VERSION,
     server_time: new Date().toISOString(),
     speed_mps: null,
-    selected_client_id: null,
+    selected_sensor_id: null,
     rotational_speeds: null,
-    clients,
-    spectra: { clients: {} },
+    sensors,
+    spectra: { sensors: {} },
   });
   const sensorA = {
-    ...client("aa0000000001", "Front Left", "front_left_wheel"),
+    ...sensor("aa0000000001", "Front Left", "front_left_wheel"),
     frame_samples: 200,
     frame_loss_recent: false,
   };
   const sensorB = {
-    ...client("bb0000000002", "Rear Right", "rear_right_wheel"),
+    ...sensor("bb0000000002", "Rear Right", "rear_right_wheel"),
     frame_samples: 200,
     frame_loss_recent: false,
   };
 
-  await emit({ ...valid([sensorA]), clients: "not a list" });
+  await emit({ ...valid([sensorA]), sensors: "not a list" });
   await expect(page.locator("#spectrumOverlay")).toContainText(
     "Invalid websocket payload",
   );
@@ -370,7 +370,7 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
   // On connect the (still empty) selection is sent, then the first live sensor.
   await expect
     .poll(sent)
-    .toEqual([{ client_id: null }, { client_id: sensorA.id }]);
+    .toEqual([{ sensor_id: null }, { sensor_id: sensorA.id }]);
 
   // Removing the selected sensor moves the selection, and the server hears about it.
   await page.locator("#tab-settings").click();
@@ -385,8 +385,8 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
   await expect
     .poll(sent)
     .toEqual([
-      { client_id: null },
-      { client_id: sensorA.id },
-      { client_id: sensorB.id },
+      { sensor_id: null },
+      { sensor_id: sensorA.id },
+      { sensor_id: sensorB.id },
     ]);
 });

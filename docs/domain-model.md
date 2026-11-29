@@ -2,28 +2,36 @@
 
 ## Purpose of this document
 
-This document defines the VibeSensor domain model.
+This document describes the VibeSensor domain model as the code has it. Every
+name below is a class in `apps/server/vibesensor/` (the module is given in the
+"Where the concepts live" table), so `rg "class <Name>"` finds it.
 
-It is a model reference, not a progress log, migration journal, implementation
-inventory, or roadmap.
+It is a model reference, not a progress log, migration journal or roadmap.
 
 ## Core domain model overview
 
-VibeSensor is centered on one diagnostic aggregate hierarchy:
+The model is centred on one analysed run:
 
-- `DiagnosticCase` is the top-level diagnostic aggregate root.
-- `TestRun` is the analyzed run aggregate within a case.
-- `Finding` is the surfaced run-level conclusion object within a test run.
-- `Run` is the recording-time lifecycle object.
-- `RunCapture` is the immutable captured-evidence object produced by one
-  completed run.
-- `RunSetup` is the setup context used to interpret that capture.
+- `TestRun` is the analysed run aggregate: the run's findings, its top causes,
+  driving segments, speed profile and suitability.
+- `Finding` is a surfaced run-level conclusion within a `TestRun`.
+- `Run` is the recording-time lifecycle object (start/stop guards while
+  recording).
+- `RunCapture` is the immutable captured evidence one completed run produced.
+- `RunSetup` is the setup context used to interpret that capture (sensors,
+  speed source, `ConfigurationSnapshot`).
 
-`Car` provides case-scoped vehicle interpretive context across the entire
-investigation. `OrderReferenceSpec` is a supporting typed value object within
-that `Car` context for tire geometry and driveline/reference-order
-interpretation. It is important interpretive context, but it is not a peer
-aggregate or top-level headline domain concept.
+There is no aggregate above `TestRun`: each recorded run is analysed on its
+own, and History lists runs, not cases.
+
+`Car` is the vehicle under test. A run carries a frozen copy of it:
+`CarSnapshot` (in `RunContextSnapshot`) while recording, and `RunCarMetadata`
+in the persisted `RunMetadata`. `OrderReferenceSpec` is a supporting value
+object of the car context for tire geometry and driveline/reference-order
+interpretation; `CarOrderReferenceStatus` says where each reference came from.
+What those references let a run test (the per-family capabilities) is one rule,
+`capture_capabilities` in `domain/capture_readiness.py`, used by the live
+readiness, the post-run source checks and the car pages.
 
 See `docs/order_tracking.md` for the shared order-band math and
 matching/scoring flow built on top of `OrderReferenceSpec`.
@@ -31,62 +39,89 @@ matching/scoring flow built on top of `OrderReferenceSpec`.
 The diagnostics / reconstruction / interpretation layer uses these supporting
 typed internal concepts:
 
-- `RunMetadataSnapshot`
-- `OrderMatchObservation`
-- `DrivingPhaseSummary`
-- `DrivingPhaseInterval`
-- `DrivingPhaseSegment`
-- `SpeedProfileSummary`
-- `LocationIntensitySummary`
+- `RunMetadata` (`recording/run_schema.py`): the typed persisted run metadata
+  the analysis reads, distinct from the raw metadata JSON in storage.
+- `OrderMatchObservation`: one observed match between measured behaviour and
+  an order/reference hypothesis.
+- `DrivingPhaseSummary`: a summary of driving-phase behaviour.
+- `DrivingPhaseInterval`: one interval on the driving-phase timeline.
+- `SpeedProfileSummary`: speed-profile statistics used by the summary codecs,
+  distinct from `SpeedProfile`.
+- `LocationIntensitySummary`: intensity by vehicle location or observation
+  point.
 
-These seven concepts are supporting typed internal diagnostics concepts. They
-are not aggregate roots, not API-first models, not persistence-first models,
-not report/view payloads by default, and not replacements for
-`DiagnosticCase`, `TestRun`, `Finding`, `Run`, `RunCapture`, or `RunSetup`.
+These are not aggregate roots, not API-first models and not report/view
+payloads, and they do not replace `TestRun`, `Finding`, `Run`, `RunCapture` or
+`RunSetup`.
 
 The model also draws an explicit internal performance boundary. Raw capture,
-DSP, and other high-volume sample-processing representations may remain simple
-arrays, compact records, or dict-like sample payloads inside that
-performance-sensitive subsystem. No per-sample typed object is
-introduced here, and `RunSample` is not part of this model. Stable diagnostics
-meaning sits above that boundary in typed concepts with owned meaning.
+DSP, and other high-volume sample-processing representations stay arrays and
+columns (`SampleColumns`, the drive table, `SamplePeaks`) inside that
+performance-sensitive subsystem. There is no per-sample domain object. Stable
+diagnostics meaning sits above that boundary in typed concepts.
 
-`Report` and `HistoryRecord` are boundary-facing derived representations, not
-core diagnostic truth.
+The report's `ReportView` (`report/view_model.py`) and History's records
+(`HistoryRunListEntry`, `StoredHistoryRun` in `history/records.py`) are
+boundary-facing derived representations, not core diagnostic truth.
 
 See `docs/run_lifecycle.md` for the recording/persistence/post-analysis
 orchestration built around `Run`.
 
+## Where the concepts live
+
+| Concept | Module |
+|---|---|
+| `TestRun` | `domain/test_run.py` |
+| `Finding` | `domain/finding.py` |
+| `FindingEvidence`, `Signature` | `domain/finding_evidence.py` |
+| `VibrationSource`, `FindingKind`, `ConfidenceLevel`, `DiagnosisVerdict` | `domain/finding_types.py` |
+| `VibrationOrigin` | `domain/vibration_origin.py` |
+| `LocationHotspot`, `LocationIntensitySummary` | `domain/location_hotspot.py` |
+| `Run` | `domain/run.py` |
+| `RunStatus` | `domain/run_status.py` |
+| `RunCapture`, `RunSetup`, `ConfigurationSnapshot` | `domain/run_capture.py` |
+| `RunContextSnapshot` | `domain/run_context.py` |
+| `Sensor`, `SensorPlacement` | `domain/sensor.py` |
+| `SpeedSource`, `SpeedSourceKind` | `domain/speed_source.py` |
+| `SpeedProfile` | `domain/speed_profile.py` |
+| `SpeedProfileSummary` | `domain/speed_profile_summary.py` |
+| `RunSuitability`, `SuitabilityCheck` | `domain/run_suitability.py` |
+| `CaptureReadiness`, `CaptureReadinessCheck`, `CaptureCapabilities` | `domain/capture_readiness.py` |
+| `DrivingSegment`, `DrivingPhase`, `DrivingPhaseInterval` | `domain/driving_segment.py` |
+| `DrivingPhaseSummary` | `domain/driving_phase_summary.py` |
+| `OrderMatchObservation` | `domain/order_match.py` |
+| `Car`, `CarSnapshot`, `CarOrderReferenceStatus` | `domain/car.py` |
+| `OrderReferenceSpec` | `domain/order_reference.py` |
+| `TireSpec`, `AxleTireSetup` | `domain/tire_spec.py` |
+| `EngineProfile` | `domain/engine_profile.py` |
+| `RunMetadata`, `RunCarMetadata` | `recording/run_schema.py` |
+| `PhaseSegment` (analysis machinery) | `analysis/phase_segmentation.py` |
+| `ReportView` (boundary) | `report/view_model.py` |
+| `HistoryRunListEntry`, `StoredHistoryRun` (boundary) | `history/records.py` |
+
 ## Scope and context boundaries
 
-The model uses explicit scope boundaries:
-
-- case scope: `DiagnosticCase`, `Car`, `Symptom`
-- car-scoped interpretive context: `OrderReferenceSpec`
+- car context: `Car`, `CarSnapshot`, `CarOrderReferenceStatus`,
+  `OrderReferenceSpec`, `TireSpec`, `EngineProfile`
 - run diagnostic scope: `TestRun`, `Finding`, `DrivingSegment`,
-  `RunSuitability`, `SuitabilityCheck`, `SpeedProfile`,
-  `CaptureReadiness`, `CaptureReadinessCheck`
+  `RunSuitability`, `SuitabilityCheck`, `SpeedProfile`, `CaptureReadiness`,
+  `CaptureReadinessCheck`, `CaptureCapabilities`
 - finding scope: `ConfidenceLevel`, `FindingEvidence`, `LocationHotspot`,
   `VibrationOrigin`
 - capture lifecycle scope: `Run`, `RunStatus`
 - captured evidence/setup scope: `RunCapture`, `RunSetup`,
   `ConfigurationSnapshot`, `Sensor`, `SensorPlacement`, `SpeedSource`
 - internal diagnostics / reconstruction / interpretation support:
-  `RunMetadataSnapshot`, `OrderMatchObservation`, `DrivingPhaseSummary`,
-  `DrivingPhaseInterval`, `DrivingPhaseSegment`, `SpeedProfileSummary`,
-  `LocationIntensitySummary`
-- performance-sensitive raw capture / DSP / high-volume sample-processing
-  subsystem: arrays, compact records, and dict-like sample payloads retained as
-  simple internal representations where per-sample object modeling would add
-  unnecessary allocation and overhead
+  `RunMetadata`, `OrderMatchObservation`, `DrivingPhaseSummary`,
+  `DrivingPhaseInterval`, `SpeedProfileSummary`, `LocationIntensitySummary`
+- performance-sensitive raw capture / DSP subsystem: arrays and columns
 - analysis machinery: `PhaseSegment`
-- boundary representations: `Report`, `HistoryRecord`, API shapes, DTOs,
-  persistence shapes, export/render/template shapes, config transport shapes,
-  archival/history shapes
+- boundary representations: `ReportView`, `HistoryRunListEntry`,
+  `StoredHistoryRun`, API shapes, persistence shapes, export/render shapes,
+  config transport shapes
 
-`DiagnosticCase` scopes zero or one `Car` context (a case may exist before car
-details are known), and every `TestRun`, `RunCapture`, and `RunSetup` in that
-case is interpreted within that same car context when present.
+Every `TestRun`, `RunCapture` and `RunSetup` of a run is interpreted within
+that run's car context when it has one; a run may have no car.
 
 ## Invariant enforcement
 
@@ -94,7 +129,7 @@ Domain objects own invariant enforcement at construction/factory boundaries.
 Adapters, codecs, and settings stores may sanitize payloads, but they should
 feed domain objects rather than duplicating business rules in parallel.
 
-Current examples on `main`:
+Current examples:
 
 - `Car` normalizes blank names to `Unnamed Car` and rebuilds its
   `OrderReferenceSpec` / aspect state from sanitized settings input.
@@ -121,66 +156,43 @@ Current examples on `main`:
   non-finite ranking scores.
 - `TestRun` requires `top_causes` to be drawn from `findings`.
 
-The backend therefore does not rely on one external boundary to keep objects
-valid; invariant ownership lives with the domain concepts that use those rules.
-
-## Aggregate hierarchy
-
-The aggregate hierarchy is decisive:
-
-- `DiagnosticCase` is the top-level aggregate root.
-- `TestRun` is the analyzed run aggregate.
-- `Finding` is a run-level conclusion object contained by `TestRun`.
-- `Run` is capture lifecycle, not analyzed diagnostic meaning.
-- `RunCapture` is immutable capture evidence from one completed `Run`.
-- `RunSetup` is the run-setup context for capture interpretation.
-
-Supporting typed diagnostics concepts provide internal interpretation support
-and do not change aggregate ownership. `DrivingSegment` remains a core
-run-level concept within `TestRun`. `DrivingPhaseSummary`,
-`DrivingPhaseInterval`, `DrivingPhaseSegment`, `RunMetadataSnapshot`,
-`OrderMatchObservation`, `SpeedProfileSummary`, and
-`LocationIntensitySummary` remain supporting diagnostics-layer concepts.
-
 ## Domain graph
 
 ```text
-DiagnosticCase
-  is scoped to one Car
-  contains TestRun*
-
-Car
-  owns case-scoped vehicle interpretive context
-  owns OrderReferenceSpec as supporting typed value context
-
 TestRun
   contains one RunCapture
   contains DrivingSegment*
   contains Finding*
+  has SpeedProfile?, RunSuitability?
 
 RunCapture
-  references one Run (by id)
+  references one Run (by run_id)
   contains one RunSetup
 
 RunSetup
   contains Sensor*
   contains one SpeedSource
+  contains one ConfigurationSnapshot
+
+Car
+  owns OrderReferenceSpec and CarOrderReferenceStatus
+  is copied into a run as CarSnapshot (recording) and RunCarMetadata (persisted)
 ```
 
 Reasoning chain:
 
 ```text
-RunCapture (raw samples stay arrays) -> Finding -> Report
+RunCapture (raw samples stay arrays) -> TestRun -> Finding -> diagnosis -> ReportView
 ```
 
 ## Concept categories
 
 ### Core diagnostic aggregates and entities
 
-`DiagnosticCase`, `TestRun`, `Finding`, `Run`, `RunCapture`, `RunSetup`,
-`Car`, `Symptom`, `DrivingSegment`, `Sensor`,
-`SensorPlacement`, `SpeedSource`, `SpeedProfile`, `RunSuitability`, `SuitabilityCheck`,
-`ConfigurationSnapshot`, `LocationHotspot`.
+`TestRun`, `Finding`, `Run`, `RunCapture`, `RunSetup`, `Car`,
+`DrivingSegment`, `Sensor`, `SensorPlacement`, `SpeedSource`, `SpeedProfile`,
+`RunSuitability`, `SuitabilityCheck`, `ConfigurationSnapshot`,
+`LocationHotspot`.
 
 ### Domain enums
 
@@ -188,171 +200,80 @@ RunCapture (raw samples stay arrays) -> Finding -> Report
 confidence users see), `DiagnosisVerdict`, `DrivingPhase`, `SpeedSourceKind`,
 `RunStatus`.
 
-### Domain value objects exported from Car scope
+### Domain value objects of the car context
 
-`TireSpec`, `OrderReferenceSpec`.
+`TireSpec`, `AxleTireSetup`, `OrderReferenceSpec`, `CarOrderReferenceStatus`,
+`EngineProfile`, `CarSnapshot`.
 
-### Domain value objects exported from Finding scope
+### Domain value objects of a finding
 
 `Signature`, `FindingEvidence`, `VibrationOrigin`.
-
-### Supporting typed internal diagnostics concepts
-
-- `RunMetadataSnapshot`: typed internal diagnostics/reconstruction metadata
-  concept, distinct from arbitrary raw metadata JSON
-- `OrderMatchObservation`: one observed match between measured behavior and an
-  order/reference hypothesis
-- `DrivingPhaseSummary`: typed internal summary of driving-phase behavior
-- `DrivingPhaseInterval`: one interval on the driving-phase timeline
-- `DrivingPhaseSegment`: one summarized segment of phase behavior
-- `SpeedProfileSummary`: typed internal summary of speed-profile statistics
-  used by diagnostics, distinct from `SpeedProfile`
-- `LocationIntensitySummary`: typed internal summary of intensity by vehicle
-  location or observation point
 
 ### Analysis machinery
 
 `PhaseSegment` and low-level numeric/signal-processing helpers support the
-model but are not domain concepts in this model. The raw capture / DSP /
-high-volume sample-processing subsystem is intentionally performance-sensitive;
-its per-sample transport and signal-processing representations may remain
-simple arrays, compact records, or dict-like sample payloads rather than
-typed object-per-sample models.
+model but are not domain concepts. The raw capture / DSP subsystem keeps its
+per-sample data as arrays and columns.
 
 ### Boundary representations
 
-`Report`, `HistoryRecord`, API payloads, DTOs, persistence models, export/
-render/template shapes, config transport shapes, and archival shapes are edge
+`ReportView`, `HistoryRunListEntry`, `StoredHistoryRun`, API payloads,
+persistence models, export/render shapes and config transport shapes are edge
 representations.
 
 ## Object ownership rules
 
-- `DiagnosticCase` owns case identity and run containment.
-- `Car` owns case-scoped vehicle interpretive context.
-- `OrderReferenceSpec` is owned within `Car` interpretive context as a
-  supporting typed value object.
+- `Car` owns the vehicle context; `OrderReferenceSpec` and
+  `CarOrderReferenceStatus` are its value objects.
 - `TestRun` owns run-level diagnostic interpretation and conclusion structure.
 - `Finding` owns run-level conclusion semantics within a `TestRun`.
 - `Run` owns recording lifecycle semantics.
 - `RunCapture` owns immutable captured evidence from one completed run.
 - `RunSetup` owns stable setup context used to interpret a run capture.
-- `DrivingSegment` owns run-level segmented driving behavior within `TestRun`.
-- `SpeedProfile` owns run-level speed behavior within the core diagnostic
-  model.
-- `RunMetadataSnapshot` owns typed internal diagnostics/reconstruction
-  metadata semantics and is distinct from raw stored metadata maps and
-  arbitrary metadata JSON at storage boundaries.
-- `OrderMatchObservation` owns one typed internal observed match between
-  measured behavior and an order/reference hypothesis.
-- `DrivingPhaseSummary` owns typed internal summary semantics for
-  driving-phase behavior.
-- `DrivingPhaseInterval` owns one typed internal interval on the
-  driving-phase timeline.
-- `DrivingPhaseSegment` owns one typed internal summarized segment of phase
-  behavior.
-- `SpeedProfileSummary` owns typed internal speed-profile statistics used by
-  diagnostics and is distinct from the core `SpeedProfile`.
-- `LocationIntensitySummary` owns typed internal intensity summary by vehicle
-  location or observation point.
-- Performance-sensitive raw sample and DSP representations may remain simple
-  high-volume structures inside that subsystem boundary and do not own
-  higher-level diagnostic meaning.
+- `DrivingSegment` owns run-level segmented driving behaviour within `TestRun`.
+- `SpeedProfile` owns run-level speed behaviour.
+- `RunMetadata` owns the typed persisted run metadata and is distinct from the
+  raw metadata JSON in storage.
+- `OrderMatchObservation`, `DrivingPhaseSummary`, `DrivingPhaseInterval`,
+  `SpeedProfileSummary` and `LocationIntensitySummary` each own one typed
+  internal diagnostics summary or observation.
+- Raw sample and DSP representations do not own higher-level diagnostic
+  meaning.
 - Boundary representations own no diagnostic meaning.
 
 ## Domain vs analysis machinery vs boundary representations
 
-The model separates four layers:
-
-- **Domain truth:** aggregates and domain entities centered on
-  `DiagnosticCase` -> `TestRun` -> `Finding`, with capture lifecycle/evidence
-  through `Run` -> `RunCapture` -> `RunSetup`, and case-scoped vehicle
-  interpretive context through `Car` -> `OrderReferenceSpec`.
-- **Internal typed diagnostics support:** `RunMetadataSnapshot`,
+- **Domain truth:** `TestRun` -> `Finding`, with capture lifecycle/evidence
+  through `Run` -> `RunCapture` -> `RunSetup`, and the vehicle context through
+  `Car` -> `OrderReferenceSpec`.
+- **Internal typed diagnostics support:** `RunMetadata`,
   `OrderMatchObservation`, `DrivingPhaseSummary`, `DrivingPhaseInterval`,
-  `DrivingPhaseSegment`, `SpeedProfileSummary`, and
-  `LocationIntensitySummary`. These objects support diagnostics,
-  reconstruction, and interpretation. They do not replace the aggregates and
-  they are not boundary payloads.
-- **Performance-sensitive raw sample / DSP support:** high-volume raw capture,
-  telemetry, and signal-processing representations that may remain simple
-  arrays, compact records, or dict-like sample payloads. There is no
-  per-sample typed object in this model, and the raw sample / DSP layer does
-  not own stable diagnostic meaning.
-- **Boundary representations:** transport, storage, export, and presentation
-  shapes, including `Report` and `HistoryRecord`.
+  `SpeedProfileSummary` and `LocationIntensitySummary`.
+- **Performance-sensitive raw sample / DSP support:** arrays and columns; no
+  per-sample typed object.
+- **Boundary representations:** transport, storage, export and presentation
+  shapes, including `ReportView` and the History records.
 
-Boundary shapes are projections of domain or internal typed meaning, never the
-owners of that meaning. The raw sample / DSP layer is a deliberate internal
-performance boundary, not the owner of stable diagnostic interpretation.
-
-In code these are concepts, not import layers: domain truth and the typed
-diagnostics support objects live in `apps/server/vibesensor/domain/`; the raw
-sample / DSP support lives in `dsp/`, `live/`, and `recording/`; boundary
-shapes live with the feature that owns them (`summary/` for the persisted
-analysis summary, `history/`, `report/`, `web/`). Package import rules are
-listed in `docs/ai/repo-map.md` and enforced by import-linter.
-
-## Strong OOP rules for this repo
-
-Stable internal concepts with meaning, repeated interpretation, repeated
-derivation, or repeated normalization belong in typed objects.
-
-The model distinguishes sharply between three representation contexts:
-
-- high-volume raw capture / DSP / sample-processing internals, where simple
-  arrays, compact records, and dict-like sample payloads are intentionally
-  retained for performance
-- diagnostics / reconstruction / interpretation internals, where stable
-  meaning belongs in typed objects
-- storage, transport, render, and archival boundaries, where payload-shaped
-  representations may remain dict-like
-
-In this model, the typed diagnostics concepts are
-`RunMetadataSnapshot`, `OrderMatchObservation`, `DrivingPhaseSummary`,
-`DrivingPhaseInterval`, `DrivingPhaseSegment`, `SpeedProfileSummary`, and
-`LocationIntensitySummary`.
-
-Simple representations in the raw capture / DSP subsystem must not become the
-owners of higher-level diagnostic meaning. Boundary payloads must not become
-the owners of diagnostic meaning. `RunSample` is not a typed object in
-this model.
+In code these are concepts, not import layers: domain truth and most typed
+diagnostics support objects live in `apps/server/vibesensor/domain/`
+(`RunMetadata` lives with the recording that writes it); the raw sample / DSP
+support lives in `dsp/`, `live/`, and `recording/`; boundary shapes live with
+the feature that owns them (`summary/` for the persisted analysis summary,
+`history/`, `report/`, `web/`). Package import rules are in the import-linter
+contract in `apps/server/pyproject.toml`.
 
 ## Model ambiguities resolved by this document
 
-- **`Run` vs `TestRun`:** `Run` is capture lifecycle; `TestRun` is analyzed
-  diagnostic run; `RunCapture` bridges them.
-- **Core `DrivingSegment` vs diagnostics `DrivingPhaseSegment`:**
-  `DrivingSegment` is a core run-level domain concept within `TestRun`.
-  `DrivingPhaseSegment` is a supporting typed diagnostics/reconstruction
-  concept for summarized phase behavior. `PhaseSegment` remains analysis
-  machinery.
-- **`DrivingPhaseSummary` vs `DrivingPhaseInterval`:**
-  `DrivingPhaseSummary` is a typed internal summary of driving-phase behavior;
-  `DrivingPhaseInterval` is one interval on the driving-phase timeline.
-- **`SpeedProfile` vs `SpeedProfileSummary`:** `SpeedProfile` is a core
-  run-level domain concept; `SpeedProfileSummary` is a supporting typed
-  internal diagnostics summary of speed-profile statistics.
-- **`RunMetadataSnapshot` vs raw metadata maps:** `RunMetadataSnapshot` is the
-  typed internal diagnostics/reconstruction metadata concept; raw metadata
-  maps and arbitrary metadata JSON remain boundary or storage
-  representations.
-- **`OrderMatchObservation`:** `OrderMatchObservation` is one observed match
-  between measured behavior and an order/reference hypothesis.
-- **`LocationIntensitySummary` vs boundary intensity tables:**
-  `LocationIntensitySummary` is a typed internal diagnostics summary by
-  vehicle location or observation point; boundary tables or payload rows are
-  projections.
-- **`Car` context ownership:** `Car` owns case-scoped vehicle interpretive
-  context. `OrderReferenceSpec` is a supporting typed value object within that
-  context.
-- **Typed internal concepts vs boundary maps:** the seven diagnostics concepts
-  carry stable internal diagnostics meaning. Raw maps may still exist at
-  storage, transport, and render boundaries.
-- **Performance boundary:** raw per-sample capture, signal-processing, and
-  high-volume telemetry representations remain intentionally simple inside the
-  performance-sensitive subsystem boundary. Stable higher-level diagnostics
-  meaning above that boundary is carried by typed objects.
-- **No `RunSample` object:** per-sample raw data is intentionally
-  not promoted to a typed object in this model.
-- **`Report` vs `HistoryRecord`:** `Report` communicates conclusions;
-  `HistoryRecord` archives state. Neither is core diagnostic truth.
+- **`Run` vs `TestRun`:** `Run` is capture lifecycle; `TestRun` is the
+  analysed diagnostic run; `RunCapture` bridges them.
+- **`DrivingSegment` vs `PhaseSegment`:** `DrivingSegment` is a run-level
+  domain concept within `TestRun`; `PhaseSegment` is analysis machinery.
+- **`DrivingPhaseSummary` vs `DrivingPhaseInterval`:** the summary of
+  driving-phase behaviour, and one interval on its timeline.
+- **`SpeedProfile` vs `SpeedProfileSummary`:** the core run-level concept,
+  and the statistics snapshot the summary codecs use.
+- **`Car` vs `CarSnapshot` vs `RunCarMetadata`:** the saved car, its frozen
+  copy while recording, and its copy in the persisted run metadata.
+- **`ReportView` vs History records:** `ReportView` words the conclusions for
+  the PDF; the History records list and load stored runs. Neither is core
+  diagnostic truth.

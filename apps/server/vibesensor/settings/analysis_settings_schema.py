@@ -8,8 +8,11 @@ from collections.abc import Mapping
 
 from vibesensor.domain._numeric import coerce_float
 from vibesensor.domain.analysis_settings import (
+    ANALYSIS_SETTINGS_BOUNDS,
+    ANALYSIS_SETTINGS_DEFAULTS,
+    ANALYSIS_SETTINGS_NON_NEGATIVE_KEYS,
+    ANALYSIS_SETTINGS_POSITIVE_REQUIRED_KEYS,
     ANALYSIS_SETTINGS_REFERENCE_KEYS,
-    AnalysisSettingsSnapshot,
 )
 from vibesensor.settings.settings_types import (
     AnalysisSettingsPayload,
@@ -19,11 +22,7 @@ from vibesensor.settings.settings_types import (
 
 LOGGER = logging.getLogger(__name__)
 
-ANALYSIS_SETTINGS_POSITIVE_REQUIRED_KEYS = AnalysisSettingsSnapshot.POSITIVE_REQUIRED_KEYS
-ANALYSIS_SETTINGS_NON_NEGATIVE_KEYS = AnalysisSettingsSnapshot.NON_NEGATIVE_KEYS
-ANALYSIS_SETTINGS_BOUNDS = AnalysisSettingsSnapshot._BOUNDS
-ANALYSIS_SETTINGS_DEFAULTS = AnalysisSettingsSnapshot.DEFAULTS
-ANALYSIS_SETTINGS_EXTRA_NUMERIC_FIELDS: tuple[str, ...] = (
+_EXTRA_NUMERIC_FIELDS: tuple[str, ...] = (
     "front_tire_width_mm",
     "front_tire_aspect_pct",
     "front_rim_in",
@@ -31,24 +30,13 @@ ANALYSIS_SETTINGS_EXTRA_NUMERIC_FIELDS: tuple[str, ...] = (
     "rear_tire_aspect_pct",
     "rear_rim_in",
 )
-ANALYSIS_SETTINGS_AXLE_FIELDS: tuple[str, ...] = ("default_axle_for_speed",)
 ANALYSIS_SETTINGS_NUMERIC_FIELDS: tuple[str, ...] = (
     *ANALYSIS_SETTINGS_REFERENCE_KEYS,
     *ANALYSIS_SETTINGS_DEFAULTS,
 )
-ANALYSIS_SETTINGS_FIELDS: tuple[str, ...] = (
-    *ANALYSIS_SETTINGS_NUMERIC_FIELDS,
-    *ANALYSIS_SETTINGS_EXTRA_NUMERIC_FIELDS,
-    *ANALYSIS_SETTINGS_AXLE_FIELDS,
-)
 
 __all__ = [
-    "ANALYSIS_SETTINGS_BOUNDS",
-    "ANALYSIS_SETTINGS_DEFAULTS",
-    "ANALYSIS_SETTINGS_FIELDS",
-    "ANALYSIS_SETTINGS_NON_NEGATIVE_KEYS",
     "ANALYSIS_SETTINGS_NUMERIC_FIELDS",
-    "ANALYSIS_SETTINGS_POSITIVE_REQUIRED_KEYS",
     "sanitize_analysis_settings",
 ]
 
@@ -58,7 +46,7 @@ def sanitize_analysis_settings(payload: Mapping[str, object]) -> AnalysisSetting
 
     allowed = ANALYSIS_SETTINGS_NUMERIC_FIELDS
     out: dict[str, float | str] = {}
-    for key in (*allowed, *ANALYSIS_SETTINGS_EXTRA_NUMERIC_FIELDS):
+    for key in (*allowed, *_EXTRA_NUMERIC_FIELDS):
         raw = payload.get(key)
         if raw is None:
             continue
@@ -92,9 +80,7 @@ def sanitize_analysis_settings(payload: Mapping[str, object]) -> AnalysisSetting
     if default_axle_for_speed is not None:
         out["default_axle_for_speed"] = default_axle_for_speed
     attempted = [key for key in allowed if payload.get(key) is not None]
-    attempted.extend(
-        key for key in ANALYSIS_SETTINGS_EXTRA_NUMERIC_FIELDS if payload.get(key) is not None
-    )
+    attempted.extend(key for key in _EXTRA_NUMERIC_FIELDS if payload.get(key) is not None)
     if payload.get("default_axle_for_speed") is not None:
         attempted.append("default_axle_for_speed")
     if attempted and not out:

@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from test_support.analysis import sample_columns_of, stored_peaks_of
+from test_support.analysis import sample_columns_of, sensor_frames_from_mappings, stored_peaks_of
 from test_support.raw_capture_assertions import warning_codes
 from test_support.raw_capture_fixtures import (
     post_analysis_metadata,
@@ -37,7 +37,6 @@ from vibesensor.recording.raw_capture import (
     RawRunCapture,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_LOSS_POLICY,
     WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
@@ -73,7 +72,7 @@ def _rate_capture(
         ]
     )
     manifest = RawCaptureSensorManifest(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=sample_rate_hz,
         data_file="sensor-a.raw.i16le",
         index_file="sensor-a.index.jsonl",
@@ -127,7 +126,7 @@ def test_build_post_analysis_input_uses_corrected_observed_sample_rate(
         samples=sensor_frames_from_mappings(
             [
                 {
-                    "client_id": "sensor-a",
+                    "sensor_id": "sensor-a",
                     "t_s": 0.0,
                     "analysis_window_end_us": int(
                         raw_start_offset_us
@@ -171,7 +170,6 @@ def test_build_post_analysis_input_uses_corrected_observed_sample_rate(
     assert [warning.code for warning in result.raw_replay.warnings] == [
         WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE
     ]
-    assert result.raw_replay_window_coverages[0].reason == "sample_rate_mismatch"
 
 
 def _sample_t_s(*, raw_start_offset_us: int, sample_end: int) -> float:
@@ -191,7 +189,7 @@ def _timing_capture(
     sensor_manifests: list[RawCaptureSensorManifest] = []
     total_samples = 0
     total_bytes = 0
-    for client_id, chunks in sensors:
+    for sensor_id, chunks in sensors:
         sample_start = 0
         byte_offset = 0
         chunk_indexes: list[RawCaptureChunkIndex] = []
@@ -213,10 +211,10 @@ def _timing_capture(
             np.vstack(sample_arrays) if sample_arrays else np.empty((0, 3), dtype=np.int16)
         )
         manifest = RawCaptureSensorManifest(
-            client_id=client_id,
+            sensor_id=sensor_id,
             sample_rate_hz=_SAMPLE_RATE_HZ,
-            data_file=f"{client_id}.raw.i16le",
-            index_file=f"{client_id}.index.jsonl",
+            data_file=f"{sensor_id}.raw.i16le",
+            index_file=f"{sensor_id}.index.jsonl",
             sample_count=int(samples_i16.shape[0]),
             chunk_count=len(chunk_indexes),
             bytes_written=int(samples_i16.nbytes),
@@ -224,7 +222,7 @@ def _timing_capture(
             last_t0_us=chunks[-1][0] if chunks else None,
             clock_sync=(verified_clock_sync() if run_start_monotonic_us is not None else None)
             if clock_sync_by_sensor is None
-            else clock_sync_by_sensor.get(client_id),
+            else clock_sync_by_sensor.get(sensor_id),
             declared_sample_rate_hz=_SAMPLE_RATE_HZ,
             sample_rate_proof_state="observed_consistent",
         )
@@ -273,14 +271,14 @@ def test_build_post_analysis_input_marks_gap_windows_partial_and_falls_back() ->
         samples=sensor_frames_from_mappings(
             [
                 {
-                    "client_id": "sensor-a",
+                    "sensor_id": "sensor-a",
                     "t_s": _sample_t_s(raw_start_offset_us=raw_start_offset_us, sample_end=_FFT_N),
                     "sample_rate_hz": _SAMPLE_RATE_HZ,
                     "vibration_strength_db": 0.0,
                     "dominant_freq_hz": 0.0,
                 },
                 {
-                    "client_id": "sensor-a",
+                    "sensor_id": "sensor-a",
                     "t_s": 0.24,
                     "sample_rate_hz": _SAMPLE_RATE_HZ,
                     "vibration_strength_db": 12.0,
@@ -304,10 +302,7 @@ def test_build_post_analysis_input_marks_gap_windows_partial_and_falls_back() ->
         WARNING_CODE_RAW_REPLAY_TIMING_FALLBACK,
         WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
     ]
-    assert [coverage.coverage_state for coverage in result.raw_replay_window_coverages] == [
-        "complete",
-        "partial",
-    ]
+    assert result.raw_replay.complete_window_count == 1
     assert result.samples.vibration_strength_db[1] == 12.0
     # The partial window's sample keeps its stored peaks.
     peaks = result.diagnostics_run.peaks
@@ -351,7 +346,7 @@ def test_build_post_analysis_input_falls_back_for_legacy_raw_capture_without_anc
         samples=sensor_frames_from_mappings(
             [
                 {
-                    "client_id": "sensor-a",
+                    "sensor_id": "sensor-a",
                     "t_s": _sample_t_s(raw_start_offset_us=raw_start_offset_us, sample_end=_FFT_N),
                     "sample_rate_hz": _SAMPLE_RATE_HZ,
                     "vibration_strength_db": 11.0,
@@ -388,7 +383,7 @@ def _outcome_capture(
         ]
     )
     sensor_manifest = RawCaptureSensorManifest(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=sample_rate_hz,
         data_file="sensor-a.raw.i16le",
         index_file="sensor-a.index.jsonl",
@@ -446,7 +441,7 @@ def test_build_post_analysis_input_marks_no_valid_bin_fft_windows_unusable() -> 
         samples=sensor_frames_from_mappings(
             [
                 {
-                    "client_id": "sensor-a",
+                    "sensor_id": "sensor-a",
                     "t_s": fft_n / sample_rate_hz,
                     "sample_rate_hz": sample_rate_hz,
                     "vibration_strength_db": 0.0,
@@ -470,7 +465,6 @@ def test_build_post_analysis_input_marks_no_valid_bin_fft_windows_unusable() -> 
     assert result.raw_replay.fft_unusable_window_count == 1
     assert result.raw_replay.replay_confidence == "fallback"
     assert result.raw_replay.raw_capture_mode == "summary_only"
-    assert result.raw_replay_window_coverages[0].reason == "fft_no_valid_bins"
     assert WARNING_CODE_RAW_REPLAY_FFT_UNUSABLE in warning_codes(result.raw_replay.warnings)
     assert math.isnan(rebuilt.vibration_strength_db[0])
     assert result.diagnostics_run.peaks.row.size == 0
@@ -485,7 +479,7 @@ def test_build_post_analysis_input_marks_fatal_raw_capture_loss_policy() -> None
     raw_capture = RawRunCapture(
         manifest=replace(
             raw_capture.manifest,
-            sensor_losses=(RawCaptureSensorLossStats(client_id="sensor-a", losses=loss_stats),),
+            sensor_losses=(RawCaptureSensorLossStats(sensor_id="sensor-a", losses=loss_stats),),
             losses=loss_stats,
         ),
         sensors=raw_capture.sensors,
@@ -497,7 +491,7 @@ def test_build_post_analysis_input_marks_fatal_raw_capture_loss_policy() -> None
         samples=sensor_frames_from_mappings(
             [
                 {
-                    "client_id": "sensor-a",
+                    "sensor_id": "sensor-a",
                     "t_s": 64 / 800,
                     "sample_rate_hz": 800,
                     "vibration_strength_db": 0.0,
@@ -547,7 +541,7 @@ def test_each_replayed_window_is_the_live_spectrum_of_its_samples(
         samples=sensor_frames_from_mappings(
             [
                 {
-                    "client_id": "sensor-a",
+                    "sensor_id": "sensor-a",
                     "t_s": 0.0,
                     "analysis_window_end_us": raw_start_offset_us + sample_end * period_us,
                     "sample_rate_hz": _SAMPLE_RATE_HZ,

@@ -57,13 +57,9 @@ htmlcov/
 coverage.xml
 
 # Runtime data
-apps/server/data/*.csv
-apps/server/data/*.jsonl
-apps/server/data/*.log
-apps/server/data/*.db
-apps/server/data/*.db-shm
-apps/server/data/*.db-wal
-apps/server/data/clients.json
+# Everything the server writes next to its history DB with the dev and Docker
+# configs: history.db, raw-runs/, app.log, per-boot state, DB backups.
+apps/server/data/
 apps/server/wifi-secrets.env
 
 # act (local GitHub Actions runner) secrets

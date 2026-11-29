@@ -25,7 +25,7 @@ def test_load_config_preserves_absolute_paths(tmp_path: Path) -> None:
     _write_config(
         config_path,
         {
-            "logging": {
+            "storage": {
                 "history_db_path": "/tmp/history.db",
                 "app_log_path": "/tmp/app.log",
             },
@@ -34,18 +34,18 @@ def test_load_config_preserves_absolute_paths(tmp_path: Path) -> None:
 
     result = load_config(config_path)
 
-    assert result.logging.history_db_path == Path("/tmp/history.db")
-    assert result.logging.app_log_path == Path("/tmp/app.log")
+    assert result.storage.history_db_path == Path("/tmp/history.db")
+    assert result.storage.app_log_path == Path("/tmp/app.log")
 
 
 def test_load_config_preserves_parent_traversal_relative_to_config(tmp_path: Path) -> None:
     config_path = tmp_path / "configs" / "dev" / "config.yaml"
-    _write_config(config_path, {"logging": {"history_db_path": "../shared/history.db"}})
+    _write_config(config_path, {"storage": {"history_db_path": "../shared/history.db"}})
 
     result = load_config(config_path)
 
     assert (
-        result.logging.history_db_path.resolve()
+        result.storage.history_db_path.resolve()
         == (tmp_path / "configs" / "shared" / "history.db").resolve()
     )
 
@@ -53,7 +53,7 @@ def test_load_config_preserves_parent_traversal_relative_to_config(tmp_path: Pat
 def test_load_config_uses_real_config_parent_for_symlinks(tmp_path: Path) -> None:
     real_dir = tmp_path / "real"
     real_config = real_dir / "config.yaml"
-    _write_config(real_config, {"logging": {"history_db_path": "data/history.db"}})
+    _write_config(real_config, {"storage": {"history_db_path": "data/history.db"}})
     link_dir = tmp_path / "linked"
     link_dir.mkdir()
     symlink_path = link_dir / "config.yaml"
@@ -61,7 +61,7 @@ def test_load_config_uses_real_config_parent_for_symlinks(tmp_path: Path) -> Non
 
     result = load_config(symlink_path)
 
-    assert result.logging.history_db_path.resolve() == (real_dir / "data/history.db").resolve()
+    assert result.storage.history_db_path.resolve() == (real_dir / "data/history.db").resolve()
 
 
 def test_load_config_missing_explicit_file_raises_file_not_found(tmp_path: Path) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tests_e2e._docker_edge_helpers import _cleanup_run, _simulate, _wait_complete
-from tests_e2e.e2e_helpers import ANALYZABLE_SIM_DURATION_S, api_json, remove_all_clients
+from tests_e2e.e2e_helpers import ANALYZABLE_SIM_DURATION_S, api_json, remove_all_sensors
 
 pytestmark = pytest.mark.e2e
 
@@ -19,7 +19,7 @@ def test_sensors_syncing_after_recording_start_are_replayed_from_raw_capture_e2e
     e2e_env: dict[str, str],
 ) -> None:
     base = e2e_env["base_url"]
-    remove_all_clients(base)
+    remove_all_sensors(base)
     run_id = str(api_json(base, "/api/recording/start", method="POST")["run_id"])
     try:
         _simulate(
@@ -45,4 +45,4 @@ def test_sensors_syncing_after_recording_start_are_replayed_from_raw_capture_e2e
     finally:
         api_json(base, "/api/recording/stop", method="POST")
         _cleanup_run(base, run_id)
-        remove_all_clients(base)
+        remove_all_sensors(base)

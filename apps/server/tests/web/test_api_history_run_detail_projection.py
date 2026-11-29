@@ -49,7 +49,7 @@ def test_history_run_detail_includes_raw_capture_quality() -> None:
                 return None
             losses = RawCaptureLossStats(queue_overflow_chunk_count=120)
             sensor = RawCaptureSensorManifest(
-                client_id="sensor-a",
+                sensor_id="sensor-a",
                 sample_rate_hz=800,
                 data_file="sensor-a.raw.i16le",
                 index_file="sensor-a.index.jsonl",
@@ -66,7 +66,7 @@ def test_history_run_detail_includes_raw_capture_quality() -> None:
                     total_samples=64_000,
                     total_bytes=384_000,
                     created_at="2026-01-01T00:00:00Z",
-                    sensor_losses=(RawCaptureSensorLossStats(client_id="sensor-a", losses=losses),),
+                    sensor_losses=(RawCaptureSensorLossStats(sensor_id="sensor-a", losses=losses),),
                     losses=losses,
                 ),
             )
@@ -83,21 +83,6 @@ def test_history_run_detail_includes_raw_capture_quality() -> None:
     assert quality["severity"] == "fatal"
     assert quality["reason"] == "raw_capture_queue_overflow_fatal"
     assert quality["queue_overflow_chunk_count"] == 120
-
-
-def test_history_run_detail_preserves_analysis_case_id() -> None:
-    metadata = make_metadata()
-    samples = [sample(i) for i in range(5)]
-    analysis = summarize_mappings(metadata, samples, lang="en")
-    analysis["case_id"] = "case-123"
-    app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
-    )
-
-    with TestClient(app) as client:
-        payload = client.get("/api/history/run-1").json()
-
-    assert payload["analysis"]["case_id"] == "case-123"
 
 
 def test_history_run_detail_includes_degraded_raw_capture_finalize_state() -> None:
@@ -267,7 +252,6 @@ def test_history_run_preserves_missing_optional_analysis_fields() -> None:
     metadata = make_metadata()
     samples = [sample(0)]
     analysis = summarize_mappings(metadata, samples, lang="en")
-    analysis.pop("plots", None)
     analysis.pop("analysis_metadata", None)
     db = FakeHistoryDB(metadata, samples, analysis)
     app = make_app_from_state(history_state(db))
@@ -285,5 +269,4 @@ def test_history_run_preserves_missing_optional_analysis_fields() -> None:
     assert getattr(route, "response_model_exclude_unset", False) is True
     assert "findings" in payload
     assert "samples" not in payload
-    assert "plots" not in payload
     assert "analysis_metadata" not in payload

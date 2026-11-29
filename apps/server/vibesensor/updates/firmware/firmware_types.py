@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import TypedDict
 
 import msgspec
 
@@ -15,7 +14,6 @@ from vibesensor.common.process_settings import (
 __all__ = [
     "BundleMeta",
     "FirmwareCacheConfig",
-    "FirmwareCacheInfoPayload",
     "FlashManifest",
     "FlashManifestRecord",
     "ManifestEnvironment",
@@ -23,18 +21,6 @@ __all__ = [
     "ManifestSegment",
     "ManifestSegmentRecord",
 ]
-
-
-class FirmwareCacheInfoPayload(TypedDict, total=False):
-    status: str
-    message: str
-    source: str
-    tag: str
-    asset: str
-    timestamp: str
-    sha256: str
-    cache_dir: str
-    bundle_path: str
 
 
 class ManifestSegmentRecord(msgspec.Struct, kw_only=True, frozen=True):

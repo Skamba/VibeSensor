@@ -11,13 +11,14 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from pypdf import PdfReader
 
 from vibesensor.dsp.constants import FFT_N, SAMPLE_RATE_HZ
-from vibesensor.simulator.sim_client import make_client_id
+from vibesensor.simulator.sim_sensor import make_sensor_id
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -29,7 +30,7 @@ ANALYZABLE_SIM_DURATION_S = 2 * ANALYSIS_WINDOW_S
 
 Strength metrics only exist once a sensor has streamed a full analysis window; a
 shorter capture ends in ``MissingStrengthMetricsError``. The second window covers
-simulator startup and client registration.
+simulator startup and sensor registration.
 """
 
 CAPPED_RECORDING_S = 10.0
@@ -141,7 +142,7 @@ def non_ref_findings(data: dict) -> list[dict]:
     ]
 
 
-def run_simulator(
+def simulator_command(
     *,
     base_url: str,
     sim_host: str,
@@ -154,8 +155,8 @@ def run_simulator(
     scenario: str = "one-wheel-mild",
     fault_wheel: str = "rear-left",
     speed_kmh: float = 0.0,
-) -> None:
-    sim_cmd = [
+) -> list[str]:
+    return [
         sys.executable,
         "-m",
         "vibesensor.simulator.sim_sender",
@@ -183,30 +184,34 @@ def run_simulator(
         "--no-interactive",
         *(["--gps-port", gps_port] if gps_port is not None else []),
     ]
-    subprocess.run(sim_cmd, cwd=str(ROOT), check=True)
 
 
-def sim_client_ids(count: int) -> list[str]:
+def run_simulator(**kwargs: Any) -> None:
+    """Run ``vibesensor-sim`` to completion; ``kwargs`` are ``simulator_command``'s."""
+    subprocess.run(simulator_command(**kwargs), cwd=str(ROOT), check=True)
+
+
+def sim_sensor_ids(count: int) -> list[str]:
     """API ids of the sensors a ``run_simulator(count=count)`` run registers.
 
     The simulator derives each sensor id from its index, so every run with the
     same count registers the same ids.
     """
-    return [make_client_id(index + 1).hex() for index in range(count)]
+    return [make_sensor_id(index + 1).hex() for index in range(count)]
 
 
-def registered_client_ids(base_url: str) -> set[str]:
-    return {str(client["id"]) for client in api_json(base_url, "/api/clients")["clients"]}
+def registered_sensor_ids(base_url: str) -> set[str]:
+    return {str(sensor["id"]) for sensor in api_json(base_url, "/api/sensors")["sensors"]}
 
 
-def remove_all_clients(base_url: str) -> None:
-    """Remove every registered client; the server releases their assigned locations.
+def remove_all_sensors(base_url: str) -> None:
+    """Remove every registered sensor; the server releases their assigned locations.
 
-    A test that assigns locations must call this before its clients age out of the
+    A test that assigns locations must call this before its sensors age out of the
     registry, or later tests on the same server get 409 conflicts for those locations.
     """
-    for client_id in registered_client_ids(base_url):
-        api_json(base_url, f"/api/clients/{client_id}", method="DELETE", expected_status=(200, 404))
+    for sensor_id in registered_sensor_ids(base_url):
+        api_json(base_url, f"/api/sensors/{sensor_id}", method="DELETE", expected_status=(200, 404))
 
 
 def wait_for(

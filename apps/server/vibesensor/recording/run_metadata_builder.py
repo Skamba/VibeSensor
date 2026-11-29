@@ -16,8 +16,6 @@ from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_schema import (
     FFT_WINDOW_TYPE,
     PEAK_PICKER_METHOD,
-    RUN_METADATA_TYPE,
-    RUN_SCHEMA_VERSION,
     RunCarMetadata,
     RunGuidedPhase,
     RunMetadata,
@@ -27,16 +25,16 @@ from vibesensor.recording.run_schema import (
 )
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import ClientRegistry
+    from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.power.monitor import PowerIssue
     from vibesensor.settings.ui_preferences import UiPreferencesService
 
 
-def firmware_version_for_run(registry: ClientRegistry) -> str | None:
-    """Collect firmware version string(s) from active clients."""
+def firmware_version_for_run(registry: SensorRegistry) -> str | None:
+    """Collect firmware version string(s) from active sensors."""
     versions: set[str] = set()
-    for client_id in registry.active_client_ids():
-        record = registry.get(client_id)
+    for sensor_id in registry.active_sensor_ids():
+        record = registry.get(sensor_id)
         if record is None:
             continue
         firmware_version = record.firmware_version.strip()
@@ -69,8 +67,6 @@ def create_run_metadata(
 ) -> RunMetadata:
     """The metadata of a newly recorded run, with the current analysis versions."""
     return RunMetadata(
-        record_type=RUN_METADATA_TYPE,
-        schema_version=RUN_SCHEMA_VERSION,
         run_id=run_id,
         start_time_utc=start_time_utc,
         end_time_utc=end_time_utc,

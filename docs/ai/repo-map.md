@@ -27,15 +27,16 @@ This file is the repo map, not a workflow or policy guide. On-demand navigation 
 One package per feature under `apps/server/vibesensor/`; each owns its types, logic, and persistence glue.
 
 - `app/`: FastAPI/Granian bootstrap, config loading, the composition root (`composition.py`), and the runtime lifecycle.
-- `web/`: HTTP/WebSocket routes, Pydantic request/response models, middleware, health snapshot, `WebServices` + `create_router()`.
-- `ingest/`: UDP wire protocol, data receiver/control plane, client registry, ingest diagnostics.
+- `web/`: HTTP/WebSocket routes, Pydantic request/response models, middleware, the `/api/health` serialiser (`health_snapshot.py`), `WebServices` + `create_router()`.
+- `ingest/`: UDP wire protocol, data receiver/control plane, sensor registry, ingest diagnostics.
 - `live/`: signal processor, processing loop, live WebSocket payload and broadcaster.
 - `dsp/`: FFT, order bands, canonical dB strength math (many spectra at once as columns, `StrengthRows`, for the post-stop replay; the live tick's metrics are one row), the order-line significance rule over arrays that the report and the live view share (`line_significance.py`), DSP constants.
 - `recording/`: `RunRecorder`, sample flush, raw-capture writer, run metadata/sensor-frame codecs, capture readiness, the guided brake step's stop counter; `sample_peaks.py` holds a run's sample peaks as columns (`SamplePeaks`), which the post-run analysis reads instead of `SensorFrame.top_peaks`; `sample_columns.py` holds the post-run analysis's samples as columns (`SampleColumns`), which it reads instead of `SensorFrame`s.
 - `analysis/`: post-run diagnostics (findings, `orders/`, `peaks/`) and the post-analysis worker; `drive_table.py` holds a drive's samples as columns and its analysed peaks as one flat table, built once per analysis and read by the findings stages ("Drive table" in `docs/analysis_pipeline.md`); `orders/matching.py` keeps each hypothesis's matched windows as columns (`MatchedWindows`) and `orders/tracking.py` its line reads (`CellReads`, `TrackedCells`).
 - `summary/`: the persisted analysis-summary contract and its (de)serialization; read by history, report, and web.
-- `report/`: PDF report of a stored run: `view_model.py` (stored analysis + run metadata -> localized text; `build_owner_page` is also History's opened-run page 1), `pdf.py` (ReportLab pages and charts), `service.py` (history delivery + cache), `i18n.py`.
-- `history/`: `HistoryDB` (SQLite), history queries/projections, exports.
+- `report/`: PDF report of a stored run: `view_model.py` (stored analysis + run metadata -> localized text; `build_owner_page` is also History's opened-run page 1), `history_insights.py` (History's insights response, built from the same view model), `pdf.py` (ReportLab pages and charts), `service.py` (history delivery + cache), `i18n.py`.
+- `health/`: the system health verdict (`verdict.py::evaluate_health`: `status`, `degradation_reasons`, `subsystems`) and the mutable `RuntimeHealthState` (`state.py`) that startup and supervision write.
+- `history/`: `HistoryDB` (SQLite), its open path (`db_quarantine.py` sets an unopenable DB aside), history queries/projections, exports. The settings snapshot table in the same file is read and written by `settings/settings_store.py`.
 - `settings/`: persisted car/sensor/speed-source/analysis/UI settings and the car library.
 - `speed/`: GPS (gpsd), Bluetooth OBD (`obd/`), selected-speed-source coordination.
 - `updates/`: wheel/firmware updater, releases, Wi-Fi uplink.
@@ -54,13 +55,7 @@ One package per feature under `apps/server/vibesensor/`; each owns its types, lo
 
 ## Backend package rules
 
-Enforced by the import-linter contracts in `apps/server/pyproject.toml` (annotation-only `TYPE_CHECKING` imports are exempt):
-
-| Rule | Meaning |
-|---|---|
-| Layers: `cli`/`simulator` > `app` > `web` > feature packages > `domain`/`common` | Feature packages never import `web`, `app`, or `cli`; `domain` and `common` import no feature package. |
-| Live path stays light | `ingest`, `live`, and `dsp` never import `analysis`, `history`, `recording`, `report`, or `summary`. |
-| Reports never run analysis | `report` never imports `analysis`; it renders stored summaries. |
+One import-linter `layers` contract in `apps/server/pyproject.toml` orders every package; a package imports only packages below it (annotation-only `TYPE_CHECKING` imports are exempt). The order is written out once, under "Backend/domain boundaries" in `.github/copilot-instructions.md`; `make lint` enforces it.
 
 ## UI ownership
 
@@ -68,6 +63,7 @@ Enforced by the import-linter contracts in `apps/server/pyproject.toml` (annotat
 - `apps/ui/src/pages/<page>/`: page component, page store, pure helpers; pages never import each other.
 - `apps/ui/src/live_store.ts` + `live_transport.ts`: live data the pages share and the WebSocket feed that fills it.
 - `apps/ui/src/api/http.ts`, `apps/ui/src/ws.ts`, generated contracts, validators: canonical transport/contract seams.
+- `apps/ui/src/api/<group>.ts`: one module per server route group (`settings`, `speed_source`, `recording`, `history`, `sensors`, `car_library`, `update`, `esp_flash`, `system`), typed with the aliases in `api/types.ts`.
 - Contract sync details: `apps/ui/README.md`.
 
 ## Firmware and Pi image

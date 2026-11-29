@@ -3,9 +3,9 @@ import {
   type LiveWsPayload,
 } from "./contracts/ws_payload_types";
 import type {
-  AdaptedClient,
+  AdaptedSensor,
   AdaptedPayload,
-  SpectrumClientData,
+  SpectrumSensorData,
   SpectrumFrameData,
 } from "./transport/live_models";
 import { uiLogger } from "./ui_logger";
@@ -14,8 +14,8 @@ import { validateLiveWsPayload } from "./ws_payload_validator";
 function hasCompleteSpectrumData(
   freq: number[],
   combined: number[],
-  strengthMetrics: SpectrumClientData["strength_metrics"] | null,
-): strengthMetrics is NonNullable<SpectrumClientData["strength_metrics"]> {
+  strengthMetrics: SpectrumSensorData["strength_metrics"] | null,
+): strengthMetrics is NonNullable<SpectrumSensorData["strength_metrics"]> {
   return (
     freq.length > 0 &&
     combined.length > 0 &&
@@ -27,13 +27,13 @@ function hasCompleteSpectrumData(
 function adaptSpectra(
   spectra: LiveWsPayload["spectra"],
 ): AdaptedPayload["spectra"] | null {
-  if (!spectra?.clients) return null;
+  if (!spectra?.sensors) return null;
   const sharedFreq = spectra.freq ?? [];
 
-  const adaptedClients: Record<string, SpectrumClientData> = {};
-  for (const [clientId, spectrum] of Object.entries(spectra.clients)) {
-    const rawPerClientFreq = spectrum.freq ?? [];
-    const freq = rawPerClientFreq.length > 0 ? rawPerClientFreq : sharedFreq;
+  const adaptedSensors: Record<string, SpectrumSensorData> = {};
+  for (const [sensorId, spectrum] of Object.entries(spectra.sensors)) {
+    const rawPerSensorFreq = spectrum.freq ?? [];
+    const freq = rawPerSensorFreq.length > 0 ? rawPerSensorFreq : sharedFreq;
     const combined = spectrum.combined_spectrum_amp_g ?? [];
     const strengthMetrics = spectrum.strength_metrics ?? null;
     const peakMg = spectrum.peak_mg;
@@ -43,7 +43,7 @@ function adaptSpectra(
     ) {
       continue;
     }
-    adaptedClients[clientId] = {
+    adaptedSensors[sensorId] = {
       freq,
       combined,
       strength_metrics: strengthMetrics,
@@ -52,7 +52,7 @@ function adaptSpectra(
   }
 
   const adaptedSpectra: SpectrumFrameData = {
-    clients: adaptedClients,
+    sensors: adaptedSensors,
   };
   if (typeof spectra.frame_fingerprint === "string") {
     adaptedSpectra.frame_fingerprint = spectra.frame_fingerprint;
@@ -82,7 +82,7 @@ export function adaptServerPayload(payload: unknown): AdaptedPayload {
   warnOnUnknownSchemaVersion(validatedPayload.schema_version);
 
   return {
-    clients: validatedPayload.clients as AdaptedClient[],
+    sensors: validatedPayload.sensors as AdaptedSensor[],
     speed_mps: validatedPayload.speed_mps,
     rotational_speeds: validatedPayload.rotational_speeds
       ? validatedPayload.rotational_speeds

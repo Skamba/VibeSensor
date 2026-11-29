@@ -41,8 +41,6 @@ def test_analysis_summary_is_assembled_from_the_analysis_result() -> None:
     assert summary["rows"] == len(samples)
     assert summary["sensor_count_used"] == len(ALL_WHEEL_SENSORS)
     assert isinstance(summary["run_noise_baseline_db"], float)
-    assert summary["data_quality"]["speed_coverage"]["count_non_null"] == len(samples)
-    assert "peaks_table" in summary["plots"]
 
 
 def test_projection_keeps_strength_metric_when_evidence_exists_without_nested_strength() -> None:
@@ -152,7 +150,6 @@ def _canonical_metadata() -> dict[str, object]:
 
 def test_project_analysis_summary_projects_run_suitability_from_reconstructed_test_run() -> None:
     summary = {
-        "case_id": "case-001",
         "run_id": "run-001",
         "metadata": _canonical_metadata(),
         "findings": [make_finding_payload(finding_id="F001", confidence=0.8)],
@@ -181,7 +178,6 @@ def _minimal_summary(**overrides: object) -> dict[str, object]:
         "run_id": "run-1",
         "rows": 10,
         "duration_s": 5.0,
-        "record_length": "0:05",
         "lang": "en",
         "report_date": "2025-01-01T10:00:00Z",
         "metadata": {
@@ -206,7 +202,6 @@ def _minimal_summary(**overrides: object) -> dict[str, object]:
             "weak_spatial_separation": False,
         },
         "sensor_locations": ["front_left", "front_right"],
-        "sensor_locations_connected_throughout": ["front_left"],
         "sensor_count_used": 2,
         "start_time_utc": "2025-01-01T10:00:00Z",
         "end_time_utc": "2025-01-01T10:00:05Z",

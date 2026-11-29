@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
-from test_support.analysis import sample_columns_of, sample_peaks_of
+from test_support.analysis import sample_columns_of, sample_peaks_of, sensor_frames_from_mappings
 from test_support.history_db_lifecycle import (
     build_history_db,
     create_analyzing_run,
@@ -28,7 +28,6 @@ from vibesensor.analysis.post_analysis import PostAnalysisWorker
 from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.sample_store import SampleSelectionColumns
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 
 _ROWS = [{"t_s": 1.0, "vibration_strength_db": 10.0}, {"t_s": 2.0, "vibration_strength_db": 11.0}]
 

@@ -14,6 +14,7 @@ import pytest
 from test_support.venv_slots import add_slot, make_legacy_venv
 
 from vibesensor.updates.boot_check import (
+    HEALTH_DEADLINE_S,
     MAX_CANDIDATE_STARTS,
     PENDING_FILE,
     REVERTED_FILE,
@@ -150,10 +151,10 @@ def test_supervisor_reverts_and_kills_a_candidate_that_never_gets_healthy(
     )
 
     assert outcome == "reverted"
-    assert clock.now >= 60.0
+    assert clock.now >= HEALTH_DEADLINE_S
     assert signals[-1] == (4242, signal.SIGKILL)
     assert slots.active_slot() == "1.0"
-    assert "not healthy within 60 s" in (slots.root / REVERTED_FILE).read_text()
+    assert f"not healthy within {HEALTH_DEADLINE_S:g} s" in (slots.root / REVERTED_FILE).read_text()
 
 
 def test_supervisor_leaves_the_decision_to_the_next_start_when_the_server_dies(
@@ -195,6 +196,7 @@ def health_server() -> Iterator[tuple[str, dict[str, object]]]:
         yield f"http://127.0.0.1:{server.server_port}/api/health", payload
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def _ready_payload(**changes: object) -> dict[str, object]:

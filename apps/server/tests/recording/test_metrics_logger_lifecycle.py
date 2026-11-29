@@ -34,7 +34,6 @@ def test_start_append_stop_produces_complete_run_in_db(
             {
                 **fake_analysis,
                 "analysis_metadata": {},
-                "case_id": "mock-case",
             }
         ),
     )
@@ -154,7 +153,7 @@ def test_restart_recording_emits_stop_then_start_lifecycle_events(
 def test_start_recording_holds_lock_during_flush_and_finalize(make_logger) -> None:
     logger = make_logger()
     logger.start_recording()
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 
@@ -181,7 +180,7 @@ def test_start_recording_holds_lock_during_flush_and_finalize(make_logger) -> No
 def test_stop_recording_holds_lock_during_flush_and_finalize(make_logger) -> None:
     logger = make_logger()
     logger.start_recording()
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
 
@@ -212,21 +211,21 @@ def test_start_recording_flushes_active_signal_buffers(
     logger = make_logger()
     flush_calls: list[tuple[str, str]] = []
 
-    def fake_flush_client_buffer(
-        client_id: str,
+    def fake_flush_sensor_buffer(
+        sensor_id: str,
         *,
         reason: str = "sensor reset",
     ) -> None:
-        flush_calls.append((client_id, reason))
+        flush_calls.append((sensor_id, reason))
 
-    monkeypatch.setattr(logger.processor, "flush_client_buffer", fake_flush_client_buffer)
+    monkeypatch.setattr(logger.processor, "flush_sensor_buffer", fake_flush_sensor_buffer)
 
     logger.start_recording()
     logger.start_recording()
 
     assert flush_calls == [
-        ("active", "recording run start"),
-        ("active", "recording run start"),
+        ("aabbccddee01", "recording run start"),
+        ("aabbccddee01", "recording run start"),
     ]
 
 
@@ -236,7 +235,7 @@ def test_stop_recording_refreshes_recent_metrics_before_final_flush(
 ) -> None:
     logger = make_logger()
     logger.start_recording()
-    active = logger.registry.get("active")
+    active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
     active.latest_metrics = {"combined": {"peaks": []}}
@@ -265,8 +264,8 @@ def test_stop_recording_refreshes_recent_metrics_before_final_flush(
         },
     }
 
-    def fake_compute_metrics(client_id: str, sample_rate_hz: int | None = None):
-        compute_calls.append((client_id, sample_rate_hz))
+    def fake_compute_metrics(sensor_id: str, sample_rate_hz: int | None = None):
+        compute_calls.append((sensor_id, sample_rate_hz))
         active.latest_metrics = refreshed_metrics
         return refreshed_metrics
 
@@ -284,6 +283,6 @@ def test_stop_recording_refreshes_recent_metrics_before_final_flush(
 
     logger.stop_recording()
 
-    assert compute_calls == [("active", 800)]
+    assert compute_calls == [("aabbccddee01", 800)]
     assert captured_rows
     assert captured_rows[-1].vibration_strength_db == 18.0

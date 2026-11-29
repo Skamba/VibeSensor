@@ -16,15 +16,15 @@ namespace {
 constexpr uint8_t kTransportErrorStaleFrameDrop = 11;
 constexpr uint8_t kTransportErrorRetransmitLimitDrop = 12;
 
-void derive_fallback_client_id(uint8_t client_id[vibesensor::kClientIdBytes]) {
+void derive_fallback_sensor_id(uint8_t sensor_id[vibesensor::kSensorIdBytes]) {
   uint64_t fallback_id = ESP.getEfuseMac();
   if (fallback_id == 0ULL) {
     fallback_id = (static_cast<uint64_t>(esp_random()) << 32) | esp_random();
     fallback_id &= 0x0000FFFFFFFFFFFFULL;
     fallback_id |= 0x020000000000ULL;
   }
-  for (size_t i = 0; i < vibesensor::kClientIdBytes; ++i) {
-    client_id[vibesensor::kClientIdBytes - 1U - i] =
+  for (size_t i = 0; i < vibesensor::kSensorIdBytes; ++i) {
+    sensor_id[vibesensor::kSensorIdBytes - 1U - i] =
         static_cast<uint8_t>(fallback_id & 0xFFU);
     fallback_id >>= 8U;
   }
@@ -58,7 +58,7 @@ void send_ack(TransportState& state,
               uint8_t ack_status) {
   uint8_t packet[vibesensor::kAckBytes];
   size_t len = vibesensor::pack_ack(
-      packet, sizeof(packet), state.client_id, cmd_seq, ack_status);
+      packet, sizeof(packet), state.sensor_id, cmd_seq, ack_status);
   if (len == 0) {
     return;
   }
@@ -74,7 +74,7 @@ void send_sync_clock_ack(TransportState& state,
   uint8_t packet[vibesensor::kAckSyncClockBytes];
   size_t len = vibesensor::pack_ack_sync_clock(packet,
                                                sizeof(packet),
-                                               state.client_id,
+                                               state.sensor_id,
                                                cmd_seq,
                                                device_receive_us,
                                                device_send_us,
@@ -90,11 +90,11 @@ void send_sync_clock_ack(TransportState& state,
 void initialize_transport(TransportState& state) {
   // Read the station MAC from eFuse: on Arduino-ESP32 3.x WiFi.macAddress() returns
   // 00:00:00:00:00:00 once the station interface is down (e.g. after a failed boot connect).
-  if (esp_read_mac(state.client_id, ESP_MAC_WIFI_STA) != ESP_OK) {
-    derive_fallback_client_id(state.client_id);
+  if (esp_read_mac(state.sensor_id, ESP_MAC_WIFI_STA) != ESP_OK) {
+    derive_fallback_sensor_id(state.sensor_id);
   }
   state.control_port =
-      static_cast<uint16_t>(kControlPortBase + (state.client_id[5] % 100));
+      static_cast<uint16_t>(kControlPortBase + (state.sensor_id[5] % 100));
   state.handshake_complete = false;
   state.data_udp.begin(0);
   state.control_udp.begin(state.control_port);
@@ -108,11 +108,11 @@ bool send_hello(TransportState& state, RuntimeStatus& status) {
   uint8_t packet[128];
   size_t len = vibesensor::pack_hello(packet,
                                       sizeof(packet),
-                                      state.client_id,
+                                      state.sensor_id,
                                       state.control_port,
                                       kSampleRateHz,
                                       kFrameSamples,
-                                      kClientName,
+                                      kSensorName,
                                       kFirmwareVersion,
                                       status.queue_overflow_drops,
                                       vibesensor::kHelloCapExplicitAck);
@@ -169,7 +169,7 @@ void service_tx(TransportState& state,
 
     size_t len = vibesensor::pack_data(packet,
                                        sizeof(packet),
-                                       state.client_id,
+                                       state.sensor_id,
                                        frame->seq,
                                        frame->t0_us,
                                        frame->xyz,
@@ -216,7 +216,7 @@ void service_control_rx(TransportState& state,
   }
 
   if (packet[0] == vibesensor::kMsgHelloAck) {
-    if (!vibesensor::parse_hello_ack(packet, read, state.client_id)) {
+    if (!vibesensor::parse_hello_ack(packet, read, state.sensor_id)) {
       status.control_parse_errors++;
       set_last_error(status, 9);
       return;
@@ -228,7 +228,7 @@ void service_control_rx(TransportState& state,
   if (packet[0] == vibesensor::kMsgDataAck) {
     uint32_t last_seq_received = 0;
     bool ok_ack = vibesensor::parse_data_ack(
-        packet, read, state.client_id, &last_seq_received);
+        packet, read, state.sensor_id, &last_seq_received);
     if (ok_ack) {
       ack_data_frames(queue_state, last_seq_received);
     }
@@ -243,7 +243,7 @@ void service_control_rx(TransportState& state,
   uint32_t round_trip_us = 0;
   bool ok = vibesensor::parse_cmd(packet,
                                   read,
-                                  state.client_id,
+                                  state.sensor_id,
                                   &cmd_id,
                                   &cmd_seq,
                                   &identify_ms,
@@ -290,7 +290,7 @@ void service_data_rx(TransportState& state,
     }
     uint32_t last_seq_received = 0;
     bool ok_ack = vibesensor::parse_data_ack(
-        packet, read, state.client_id, &last_seq_received);
+        packet, read, state.sensor_id, &last_seq_received);
     if (ok_ack) {
       ack_data_frames(queue_state, last_seq_received);
     } else {

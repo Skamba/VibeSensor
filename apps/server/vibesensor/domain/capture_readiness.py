@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
+from vibesensor.domain.car import ReferenceProvenance, reference_is_estimate
+from vibesensor.domain.vehicle_configuration import VehicleFuelType
+
 __all__ = [
     "CaptureCapabilities",
     "CaptureReadiness",
@@ -13,10 +16,47 @@ __all__ = [
     "CaptureReadinessPolicy",
     "DrivelineCapability",
     "EngineCapability",
+    "ReadinessCheckKey",
+    "ReadinessReason",
     "WheelCapability",
+    "capture_capabilities",
 ]
 
 type CaptureReadinessDetailValue = int | float | str
+type ReadinessCheckKey = Literal[
+    "sensors_ready", "reference_ready", "speed_stable", "capture_ready"
+]
+"""The three checks in the order they are evaluated, then the overall verdict."""
+type ReadinessReason = Literal[
+    # sensors_ready
+    "sensors_ready",
+    "no_live_sensors",
+    "sensor_locations_missing",
+    "frame_loss_high",
+    "sensor_timing_unreliable",
+    "recent_frame_loss",
+    "limited_sensor_coverage",
+    # reference_ready
+    "reference_ready",
+    "active_car_missing",
+    "speed_source_missing",
+    "speed_source_not_live",
+    "speed_source_fallback_active",
+    "speed_sample_missing",
+    "speed_sample_stale",
+    "obd_rpm_missing",
+    "obd_rpm_stale",
+    # speed_stable
+    "speed_stable",
+    "speed_too_low",
+    "speed_stabilizing",
+    "speed_variation_high",
+    # capture_ready
+    "capture_ready",
+    "capture_blocked",
+    "ready_with_warnings",
+]
+"""Why a check has its state; the UI words each one (``readiness.ts``)."""
 type WheelCapability = Literal["ok", "missing_tire", "manual_speed"]
 type DrivelineCapability = Literal[
     "ok", "estimated_final_drive", "missing_final_drive", "missing_tire", "manual_speed"
@@ -39,9 +79,9 @@ type EngineCapability = Literal[
 class CaptureReadinessCheck:
     """One checklist item inside the live capture-readiness evaluation."""
 
-    check_key: str
+    check_key: ReadinessCheckKey
     state: Literal["pass", "warn", "fail"]
-    reason_key: str | None = None
+    reason_key: ReadinessReason | None = None
     details: tuple[tuple[str, CaptureReadinessDetailValue], ...] = ()
 
     @property
@@ -61,7 +101,8 @@ class CaptureReadinessCheck:
 class CaptureCapabilities:
     """Which order families the run can test (never blocks capture).
 
-    Mirrors the post-run source checks: ``wheel`` needs the tire size,
+    ``capture_capabilities`` is the rule, shared with the post-run source
+    checks and the car pages: ``wheel`` needs the tire size,
     ``driveline`` also the final drive (``estimated_final_drive`` when it is a
     weak library value), and ``engine`` is ``measured`` with fresh OBD-II RPM,
     else estimated from speed assuming top gear (``estimated_ratios`` when the
@@ -77,6 +118,62 @@ class CaptureCapabilities:
     wheel: WheelCapability
     driveline: DrivelineCapability
     engine: EngineCapability
+
+
+def capture_capabilities(
+    *,
+    tire: ReferenceProvenance,
+    final_drive: ReferenceProvenance,
+    top_gear: ReferenceProvenance,
+    fuel_type: VehicleFuelType | None,
+    manual_speed: bool = False,
+    rpm_measured: bool = False,
+) -> CaptureCapabilities:
+    """What a car's references let a run test (the rule ``CaptureCapabilities`` states).
+
+    The one owner of that rule: the live readiness passes the run's speed
+    source and OBD-II state, the post-run source checks the run's
+    (``analysis/diagnosis/source_checks.py``), and the UI's car pages read the table generated
+    from this function for a car alone (``carCaptureCapabilities`` in
+    ``apps/ui/src/constants.ts``). *fuel_type* ``None`` is a combustion engine.
+    """
+    no_tire = tire == "missing"
+    no_final_drive = final_drive == "missing"
+    no_top_gear = top_gear == "missing"
+    weak_final_drive = reference_is_estimate(final_drive)
+    weak_top_gear = reference_is_estimate(top_gear)
+    wheel: WheelCapability
+    driveline: DrivelineCapability
+    if no_tire:
+        wheel = driveline = "missing_tire"
+    else:
+        wheel = "manual_speed" if manual_speed else "ok"
+        if no_final_drive:
+            driveline = "missing_final_drive"
+        elif manual_speed:
+            driveline = "manual_speed"
+        else:
+            driveline = "estimated_final_drive" if weak_final_drive else "ok"
+    engine: EngineCapability
+    if fuel_type == "EV":
+        engine = "not_applicable"
+    elif rpm_measured:
+        engine = "measured"
+    elif no_tire:
+        engine = "missing_tire"
+    elif no_final_drive and no_top_gear:
+        engine = "missing_ratios"
+    elif no_final_drive:
+        engine = "missing_final_drive"
+    elif no_top_gear:
+        engine = "missing_top_gear"
+    elif manual_speed:
+        engine = "manual_speed"
+    elif fuel_type == "PHEV":
+        engine = "hybrid_estimated"
+    else:
+        engine = "estimated_ratios" if weak_final_drive or weak_top_gear else "estimated_top_gear"
+    return CaptureCapabilities(wheel=wheel, driveline=driveline, engine=engine)
 
 
 @dataclass(frozen=True, slots=True)

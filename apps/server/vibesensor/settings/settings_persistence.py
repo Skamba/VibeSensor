@@ -25,7 +25,7 @@ from vibesensor.speed.speed_source_config import SpeedSourceConfig
 
 if TYPE_CHECKING:
     from vibesensor.domain.car import Car
-    from vibesensor.history.history_db import HistoryDB
+    from vibesensor.settings.settings_store import SettingsSnapshotStore
 
 __all__ = ["SettingsPersistenceCoordinator"]
 
@@ -40,19 +40,19 @@ class SettingsPersistenceCoordinator:
 
     __slots__ = (
         "_car_state",
-        "_db",
         "_lock",
         "_sensor_state",
         "_speed_source_state",
+        "_store",
         "_ui_preferences_state",
     )
 
     def __init__(
         self,
-        db: HistoryDB | None = None,
+        store: SettingsSnapshotStore | None = None,
     ) -> None:
         self._lock = RLock()
-        self._db = db
+        self._store = store
         self._car_state = CarSettingsState()
         self._sensor_state = SensorSettingsState()
         self._speed_source_state = SpeedSourceSettingsState()
@@ -80,9 +80,9 @@ class SettingsPersistenceCoordinator:
         return self._ui_preferences_state
 
     def _load(self) -> None:
-        if self._db is None:
+        if self._store is None:
             return
-        snapshot = self._db.get_settings_snapshot()
+        snapshot = self._store.load()
         if snapshot is None:
             return
 
@@ -128,11 +128,11 @@ class SettingsPersistenceCoordinator:
             }
 
     def _persist(self) -> None:
-        if self._db is None:
+        if self._store is None:
             return
         payload = self.snapshot()
         try:
-            self._db.set_settings_snapshot(payload)
+            self._store.save(payload)
         except (sqlite3.Error, OSError) as exc:
             LOGGER.error("Failed to persist settings to SQLite", exc_info=True)
             raise PersistenceError("Failed to persist settings to SQLite") from exc

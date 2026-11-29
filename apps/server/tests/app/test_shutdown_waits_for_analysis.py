@@ -19,7 +19,7 @@ async def test_shutdown_waits_for_analysis_before_db_close(tmp_path: Path, monke
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "logging": {"history_db_path": str(tmp_path / "history.db")},
+                "storage": {"history_db_path": str(tmp_path / "history.db")},
             },
         ),
         encoding="utf-8",

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-import tempfile
+import threading
 from pathlib import Path
 from typing import cast
 
@@ -44,7 +44,7 @@ class ServerReleaseFetcher:
     _MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024  # 200 MB hard limit
     _MAX_DOWNLOAD_MB = _MAX_DOWNLOAD_BYTES // (1024 * 1024)
 
-    def _download_asset(self, url: str, dest: Path) -> None:
+    def _download_asset(self, url: str, dest: Path, *, stop: threading.Event | None) -> None:
         """Stream a release asset to disk with an upper size bound."""
 
         download_release_asset(
@@ -55,6 +55,7 @@ class ServerReleaseFetcher:
             max_bytes=self._MAX_DOWNLOAD_BYTES,
             chunk_size=DOWNLOAD_CHUNK_BYTES,
             size_limit_message=f"Asset exceeds {self._MAX_DOWNLOAD_MB} MB limit",
+            stop=stop,
         )
 
     def find_latest_release(self) -> ReleaseInfo:
@@ -79,15 +80,22 @@ class ServerReleaseFetcher:
             server_repo=self._config.server_repo,
         )
 
-    def download_asset(self, name: str, url: str, dest_dir: str | Path | None = None) -> Path:
-        """Download one release asset (the wheel or the wheelhouse) into *dest_dir*."""
-        if dest_dir is None:
-            dest_dir = Path(tempfile.mkdtemp(prefix="vibesensor-release-"))
-        dest_dir = Path(dest_dir)
+    def download_asset(
+        self,
+        name: str,
+        url: str,
+        dest_dir: Path,
+        *,
+        stop: threading.Event | None = None,
+    ) -> Path:
+        """Download one release asset (the wheel or the wheelhouse) into *dest_dir*.
+
+        Setting *stop* ends a running download (see ``download_release_asset``).
+        """
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         dest = dest_dir / name
         LOGGER.info("Downloading %s", name)
-        self._download_asset(url, dest)
+        self._download_asset(url, dest, stop=stop)
         LOGGER.info("Downloaded %s", name)
         return dest

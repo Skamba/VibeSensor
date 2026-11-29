@@ -11,7 +11,8 @@ requires-python = ">=3.13"
 dependencies = [
   "anyio>=4.11,<5",
   "fastapi>=0.111,<1",
-  "httpx>=0.27,<1",
+  # Capped at the series pytest-httpx (dev) supports, so the Pi gets the httpx the tests ran on.
+  "httpx>=0.27,<0.29",
   "msgspec>=0.19,<1",
   "pydantic>=2.14,<3",
   "starlette>=0.37.2,<2",
@@ -42,7 +43,6 @@ dev = [
   "import-linter>=2.11,<3",
   "mypy>=2.2,<3",
   "pypdf>=5,<7",
-  "pypdfium2>=5.7.0,<6",
   "pytest>=8,<10",
   "pytest-asyncio>=0.23,<2",
   "pytest-benchmark>=5.2,<6",
@@ -61,8 +61,6 @@ vibesensor-sim = "vibesensor.simulator.sim_sender:main"
 vibesensor-ws-smoke = "vibesensor.simulator.ws_smoke:main"
 vibesensor-config-preflight = "vibesensor.cli.preflight:main"
 vibesensor-fw-refresh = "vibesensor.updates.firmware.firmware_cache:refresh_cache_cli"
-vibesensor-fw-info = "vibesensor.updates.firmware.firmware_cache:cache_info_cli"
-vibesensor-release-fetch = "vibesensor.updates.releases.cli:fetch_latest_wheel_cli"
 
 [tool.setuptools.dynamic]
 version = {attr = "vibesensor._version.__version__"}
@@ -88,14 +86,28 @@ pythonpath = [".", "tests", "../../tools/car_library"]
 testpaths = ["tests"]
 markers = [
     "e2e: end-to-end tests",
-      "diagnostic_matrix: accuracy benchmark repeated over more sensor-id seeds (make test-diagnostic-matrix)",
-    "long_sim: longer simulated-run tests (>20 s of synthetic data)",
+    "browser: e2e journeys that drive the built UI in a real browser (make test-e2e-browser)",
+    "diagnostic_matrix: accuracy benchmark repeated over more sensor-id seeds (make test-diagnostic-matrix)",
     "smoke: minimal critical path checks",
     "benchmark: explicit performance regression benchmarks run outside default CI",
 ]
 filterwarnings = [
     "ignore:cannot collect test class 'TestRun':pytest.PytestCollectionWarning",
+    # An unclosed SQLite connection, file or socket fails the suite. Raised in a
+    # finaliser, it surfaces as an unraisable-exception warning, so both are errors.
+    "error::ResourceWarning",
+    "error::pytest.PytestUnraisableExceptionWarning",
 ]
+
+[tool.coverage.run]
+source = ["vibesensor"]
+branch = true
+
+[tool.coverage.report]
+# Line and branch coverage of `make coverage` (the `make test` selection).
+# A floor a little under today's figure; raise it when coverage rises.
+fail_under = 92
+precision = 1
 
 [tool.ruff]
 line-length = 100
@@ -152,7 +164,13 @@ warn_unreachable = false
 # Package dependency rules, enforced by `lint-imports` in `make lint` and CI.
 root_package = "vibesensor"
 # Annotation-only imports (under `if TYPE_CHECKING:`) never load a module at
-# runtime, so they do not count against these contracts.
+# runtime, so they do not count against these contracts. The setting is
+# session-wide, so no contract can check annotations. The lower packages that
+# still name a higher one this way are `recording` and `clock` (they write
+# through `history.history_db.HistoryDB`) and `ingest.udp_data_rx` (it feeds
+# the live processor and the raw-capture writer). `settings` and the rest of
+# `ingest` name nothing above them: the settings snapshot has its own store
+# (`settings.settings_store`), and sensor names and locations live in settings.
 exclude_type_checking_imports = true
 
 [[tool.importlinter.contracts]]
@@ -171,6 +189,7 @@ layers = [
   "vibesensor.report",
   "vibesensor.history",
   "vibesensor.summary",
+  "vibesensor.health",
   "vibesensor.recording",
   "vibesensor.live",
   "vibesensor.ingest | vibesensor.dsp",

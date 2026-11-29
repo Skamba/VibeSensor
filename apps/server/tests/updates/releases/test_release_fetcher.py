@@ -350,8 +350,8 @@ class TestServerReleaseFetcher:
         wheel_content = b"fake-wheel-content"
 
         class _DownloadFetcher(ServerReleaseFetcher):
-            def _download_asset(self, url: str, dest: Path) -> None:
-                del url
+            def _download_asset(self, url: str, dest: Path, *, stop: object) -> None:
+                del url, stop
                 dest.write_bytes(wheel_content)
 
         fetcher = _DownloadFetcher(ReleaseFetcherConfig(server_repo="Skamba/VibeSensor"))

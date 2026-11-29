@@ -46,7 +46,7 @@ def _engine_drive(
             sample = make_sample(
                 t_s=step * 0.5,
                 speed_kmh=speed_kmh,
-                client_name=location,
+                sensor_name=location,
                 location=location,
                 top_peaks=[
                     {
@@ -81,7 +81,7 @@ def _propshaft_upshifts(
                 sample = make_sample(
                     t_s=index * 0.5,
                     speed_kmh=speed_kmh,
-                    client_name=location,
+                    sensor_name=location,
                     location=location,
                     top_peaks=[
                         {"hz": 2.0 * shaft_hz, "amp": 0.06 * jitter},

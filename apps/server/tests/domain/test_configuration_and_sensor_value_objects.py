@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-from vibesensor.domain.diagnostic_case import DiagnosticCase
-from vibesensor.domain.finding import Finding
-from vibesensor.domain.finding_types import VibrationSource
-from vibesensor.domain.run_capture import ConfigurationSnapshot, RunCapture
+from vibesensor.domain.run_capture import ConfigurationSnapshot
 from vibesensor.domain.sensor import Sensor, SensorPlacement
-from vibesensor.domain.test_run import TestRun
 from vibesensor.recording.run_capture_codec import configuration_snapshot_from_run_metadata
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 
@@ -83,35 +79,6 @@ class TestConfigurationSnapshot:
         md = _metadata(sensor_model="MPU6050", custom_key="custom_value")
         snap = configuration_snapshot_from_run_metadata(run_metadata_from_mapping(md))
         assert snap.sensor_model == "MPU6050"
-
-    def test_case_snapshot_accessible_via_capture(self) -> None:
-        snap_a = configuration_snapshot_from_run_metadata(
-            run_metadata_from_mapping(_metadata(sensor_model="MPU6050"))
-        )
-        snap_b = configuration_snapshot_from_run_metadata(
-            run_metadata_from_mapping(_metadata(sensor_model="BMI270"))
-        )
-
-        from vibesensor.domain.run_capture import RunSetup
-
-        finding = Finding(suspected_source=VibrationSource.WHEEL_TIRE, confidence=0.8)
-        case = DiagnosticCase(case_id="case-snap")
-        case = case.add_run(
-            TestRun(
-                capture=RunCapture(run_id="r1", setup=RunSetup(configuration_snapshot=snap_a)),
-                findings=(finding,),
-                top_causes=(finding,),
-            )
-        )
-        case = case.add_run(
-            TestRun(
-                capture=RunCapture(run_id="r2", setup=RunSetup(configuration_snapshot=snap_b)),
-                findings=(finding,),
-                top_causes=(finding,),
-            )
-        )
-        assert case.test_runs[0].capture.setup.configuration_snapshot == snap_a
-        assert case.test_runs[1].capture.setup.configuration_snapshot == snap_b
 
 
 class TestSensor:

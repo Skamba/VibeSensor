@@ -17,6 +17,7 @@ from test_support.analysis import (
     sample_column_values,
     sample_columns_of,
     sample_peaks_of,
+    sensor_frames_from_mappings,
 )
 from test_support.history_db_lifecycle import (
     build_history_db,
@@ -33,7 +34,6 @@ from vibesensor.analysis.post_analysis_loader import (
 )
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frames_from_mappings
 
 
 def _store_run(
@@ -85,7 +85,7 @@ def test_long_runs_keep_loud_events_when_thinned(
 
 def _varied_row(index: int) -> dict[str, object]:
     """Rows whose loudness ties, goes missing or hides in the peak list."""
-    row: dict[str, object] = {"t_s": 0.25 * index, "client_id": f"s{index % 3}"}
+    row: dict[str, object] = {"t_s": 0.25 * index, "sensor_id": f"s{index % 3}"}
     if index % 7:
         row["vibration_strength_db"] = float((index * 37) % 11)
     if index % 5 == 0:

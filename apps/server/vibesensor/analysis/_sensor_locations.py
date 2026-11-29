@@ -34,16 +34,16 @@ def location_labels(
     """Each sample's stable language-neutral location label, as an index into the labels.
 
     A sensor in *metadata*'s sensor snapshot has the label of its snapshot,
-    another the label of its samples' own location code, name and client id.
+    another the label of its samples' own location code, name and sensor id.
     The labels come in the order a pass over the samples meets them in.
     """
     by_sensor: list[str] = []
-    for location, client_name, client_id in samples.sensors:
-        snapshot = metadata.sensor_snapshot_for(client_id) if metadata is not None else None
+    for location, sensor_name, sensor_id in samples.sensors:
+        snapshot = metadata.sensor_snapshot_for(sensor_id) if metadata is not None else None
         by_sensor.append(
             _sensor_snapshot_label(snapshot)
             if snapshot is not None
-            else _sample_location_label(location, client_name, client_id)
+            else _sample_location_label(location, sensor_name, sensor_id)
         )
     label_of_sensor, labels = coded(by_sensor)
     return first_seen(label_of_sensor[samples.sensor_of], labels)
@@ -52,26 +52,26 @@ def location_labels(
 # A drive's samples come from a few sensors, and each step of the analysis asks
 # for every sample's label.
 @lru_cache(maxsize=256)
-def _sample_location_label(location: str, client_name: str, client_id: str) -> str:
-    """The label of a sample with location code *location* from sensor *client_name*."""
+def _sample_location_label(location: str, sensor_name: str, sensor_id: str) -> str:
+    """The label of a sample with location code *location* from sensor *sensor_name*."""
     location_code = location.strip()
     if location_code:
         translated = _label_for_code(location_code)
         return str(translated) if translated else location_code
 
-    client_name_raw = client_name.strip()
-    if client_name_raw:
-        return client_name_raw
-    client_id_raw = client_id.strip()
-    if client_id_raw:
-        return fallback_location_label(client_id_raw)
+    sensor_name_raw = sensor_name.strip()
+    if sensor_name_raw:
+        return sensor_name_raw
+    sensor_id_raw = sensor_id.strip()
+    if sensor_id_raw:
+        return fallback_location_label(sensor_id_raw)
     return "Unknown sensor"
 
 
-def fallback_location_label(client_id: str) -> str:
+def fallback_location_label(sensor_id: str) -> str:
     """Return a stable fallback label when no explicit location is available."""
 
-    suffix = client_id[-4:] if len(client_id) >= 4 else client_id
+    suffix = sensor_id[-4:] if len(sensor_id) >= 4 else sensor_id
     return f"Sensor …{suffix}" if suffix else "Unknown sensor"
 
 

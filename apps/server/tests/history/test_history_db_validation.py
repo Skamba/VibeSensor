@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from typing import cast
 
 import pytest
@@ -18,11 +19,10 @@ from vibesensor.summary.contracts import AnalysisSummary
 
 
 def test_create_run_sanitizes_non_finite_metadata(db: HistoryDB) -> None:
-    create_recording_run(db, "run-nan", reference_context={"tire_circumference_m": float("nan")})
+    create_recording_run(db, "run-nan", accel_scale_g_per_lsb=float("nan"))
     run = db.get_run("run-nan")
     assert run is not None
-    assert run.metadata.wheel_circumference_m is None
-    assert run.metadata.tire_circumference_m is None
+    assert run.metadata.accel_scale_g_per_lsb is None
 
 
 def test_list_runs_clamps_negative_limit_to_all_rows(db: HistoryDB) -> None:
@@ -121,11 +121,11 @@ def test_delete_refuses_a_run_that_is_still_recording(db: HistoryDB) -> None:
 def test_reopening_a_current_version_db_restores_missing_schema_objects(tmp_path) -> None:
     path = tmp_path / "history.db"
     HistoryDB(path).close()
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("DROP INDEX idx_runs_status")
 
     HistoryDB(path).close()
 
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
     assert "idx_runs_status" in names

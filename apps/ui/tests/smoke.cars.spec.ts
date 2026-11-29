@@ -755,11 +755,19 @@ test("journey: a slow older model list never replaces the newer one", async ({
   await openCarsTab(page);
   await page.locator("#addCarBtn").click();
   const wizard = page.locator("#addCarWizard");
+  const slowVwModels = page.waitForResponse((response) =>
+    response.url().includes("/api/car-library/models?brand=VW"),
+  );
   await wizard.locator('#wizardBrandList [data-value="VW"]').click();
   await page.locator("#wizardBackBtn").click();
   await wizard.locator('#wizardBrandList [data-value="Volvo"]').click();
   await expect(wizard.locator("#wizardModelList")).toContainText("V60");
-  await page.waitForTimeout(1000);
+  // Wait for the older VW answer itself, then one frame for the page to
+  // have handled it, instead of a fixed pause.
+  await (await slowVwModels).finished();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => resolve(null))),
+  );
   await expect(wizard.locator("#wizardModelList")).toContainText("V60");
   await expect(wizard.locator("#wizardModelList")).not.toContainText("Polo");
 });

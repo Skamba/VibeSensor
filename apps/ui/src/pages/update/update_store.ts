@@ -1,12 +1,12 @@
 import { batch, computed, effect, signal } from "@preact/signals";
 
+import { getHealthStatus } from "../../api/system";
 import {
   cancelUpdate as cancelUpdateApi,
-  getHealthStatus,
   getUpdateInternetStatus,
   getUpdateStatus,
   startUpdate as startUpdateApi,
-} from "../../api/settings";
+} from "../../api/update";
 import type {
   HealthStatusPayload,
   UpdateStatusPayload,

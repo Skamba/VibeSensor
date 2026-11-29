@@ -1,5 +1,6 @@
-# Docker overrides — only fields that differ from Pi defaults.
-# Disables Pi-only services and keeps rollback data in container-local storage.
+# Docker overrides — only fields that differ from defaults.
+# Today the same two overrides as config.dev.yaml. The Dockerfile, the dev
+# Compose stack and the e2e server fixture start the server with this file.
 
 server:
   port: 8000

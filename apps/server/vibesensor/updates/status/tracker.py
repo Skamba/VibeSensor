@@ -309,6 +309,18 @@ class UpdateStatusTracker:
             if str(note).startswith("Cleanup also failed:"):
                 self.add_issue("cleanup", str(note))
 
+    def fail_unexpected(self, error: Exception) -> None:
+        """End the job for an exception outside the updater's own error types."""
+        if self._status.state is UpdateState.idle:
+            return
+        self.fail(
+            self._status.phase.value,
+            "Update failed with an unexpected error",
+            f"{type(error).__name__}: {error}",
+            log_message=f"Update failed with an unexpected error: {type(error).__name__}",
+            terminal_state=UpdateTerminalState.workflow_failed,
+        )
+
     def fail_timeout(self, *, timeout_s: float) -> None:
         if self._status.state is UpdateState.idle:
             return

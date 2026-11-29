@@ -8,10 +8,12 @@ and open the history again, as the next start does.
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
+import pytest
 from test_support.history_db_lifecycle import create_recording_run
 
 from vibesensor.history.history_db import INTERRUPTED_WITHOUT_DATA_ERROR, HistoryDB
@@ -33,7 +35,7 @@ _SYNC = RawCaptureSensorClockSync(
 def _chunk(index: int, *, samples: int = 4) -> RawCaptureChunk:
     values = np.full((samples, 3), index, dtype=np.int16)
     return RawCaptureChunk(
-        client_id="sensor-a",
+        sensor_id="sensor-a",
         sample_rate_hz=800,
         t0_us=_RUN_START_MONOTONIC_US + index * 5_000,
         sample_count=samples,
@@ -47,7 +49,7 @@ def _record_until_the_power_cut(db_path: Path, run_id: str) -> None:
     create_recording_run(db, run_id, started_at=_START)
     db.append_samples(
         run_id,
-        [sensor_frame_from_mapping({"t_s": 0.5 + 0.25 * i, "client_id": "a"}) for i in range(13)],
+        [sensor_frame_from_mapping({"t_s": 0.5 + 0.25 * i, "sensor_id": "a"}) for i in range(13)],
     )
     for index in range(3):
         db.append_raw_capture_chunk(run_id, _chunk(index))
@@ -131,7 +133,7 @@ def test_a_run_cut_off_after_its_raw_capture_was_finalized_keeps_that_manifest(
     db_path = tmp_path / "history.db"
     db = HistoryDB(db_path)
     create_recording_run(db, "run-late", started_at=_START)
-    db.append_samples("run-late", [sensor_frame_from_mapping({"t_s": 2.0, "client_id": "a"})])
+    db.append_samples("run-late", [sensor_frame_from_mapping({"t_s": 2.0, "sensor_id": "a"})])
     db.append_raw_capture_chunk("run-late", _chunk(0))
     finalized = db.finalize_raw_capture(
         "run-late",
@@ -148,3 +150,26 @@ def test_a_run_cut_off_after_its_raw_capture_was_finalized_keeps_that_manifest(
     assert run.raw_capture_manifest == finalized
     assert run.end_time_utc == datetime(2026, 1, 1, 0, 0, 2, tzinfo=UTC).isoformat()
     db.close()
+
+
+def _open_files_under(directory: Path) -> list[str]:
+    fd_dir = Path("/proc/self/fd")
+    targets = []
+    for fd in fd_dir.iterdir():
+        try:
+            targets.append(os.readlink(fd))
+        except OSError:
+            continue
+    return [target for target in targets if target.startswith(str(directory))]
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+def test_closing_the_db_closes_the_raw_files_of_a_run_still_recording(tmp_path: Path) -> None:
+    db = HistoryDB(tmp_path / "history.db")
+    create_recording_run(db, "run-open", started_at=_START)
+    db.append_raw_capture_chunk("run-open", _chunk(0))
+    assert _open_files_under(tmp_path / "raw-runs")
+
+    db.close()
+
+    assert _open_files_under(tmp_path / "raw-runs") == []

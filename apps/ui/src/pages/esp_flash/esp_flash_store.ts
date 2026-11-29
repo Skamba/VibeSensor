@@ -7,7 +7,7 @@ import {
   getEspFlashPorts,
   getEspFlashStatus,
   startEspFlash,
-} from "../../api/settings";
+} from "../../api/esp_flash";
 import type {
   EspFlashHistoryAttemptPayload,
   EspFlashStatusPayload,

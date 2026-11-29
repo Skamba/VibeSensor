@@ -1,7 +1,7 @@
 """VibeSensor simulator package.
 
 Module layout:
-- ``sim_client.py``: pure simulated sensor state and frame generation
+- ``sim_sensor.py``: pure simulated sensor state and frame generation
 - ``sim_scene.py``: pure multi-sensor road-scene mutation logic
 - ``scripted_scenario_models.py``: typed simulator scenario dataclasses
 - ``scripted_scenario_loader.py``: strict resource loading and validation

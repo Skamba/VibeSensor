@@ -45,8 +45,8 @@ void append_full_frame(FrameQueueState& state,
   }
 }
 
-void copy_client_id(uint8_t out[vibesensor::kClientIdBytes],
-                    const std::array<uint8_t, vibesensor::kClientIdBytes>& value) {
+void copy_sensor_id(uint8_t out[vibesensor::kSensorIdBytes],
+                    const std::array<uint8_t, vibesensor::kSensorIdBytes>& value) {
   for (size_t i = 0; i < value.size(); ++i) {
     out[i] = value[i];
   }
@@ -58,7 +58,7 @@ void setUp() {
   arduino_test::reset_time();
   WiFi.reset();
   ESP.setEfuseMac(0xD05A00000001ULL);
-  const uint8_t station_mac[vibesensor::kClientIdBytes] = {0xD0, 0x5A, 0x00, 0x00, 0x00, 0x01};
+  const uint8_t station_mac[vibesensor::kSensorIdBytes] = {0xD0, 0x5A, 0x00, 0x00, 0x00, 0x01};
   arduino_test::set_station_mac(station_mac);
 }
 
@@ -67,7 +67,7 @@ void test_service_tx_tracks_send_failures_and_retries_after_backoff() {
   FrameQueueState queue_state = make_queue_state(frames, 1);
   RuntimeStatus status{};
   TransportState transport{};
-  copy_client_id(transport.client_id, fixture::kCommandClientId);
+  copy_sensor_id(transport.sensor_id, fixture::kCommandSensorId);
   transport.handshake_complete = true;
   WiFi.setStatus(WL_CONNECTED);
   arduino_test::set_millis(1000);
@@ -102,12 +102,13 @@ void test_service_control_rx_handles_handshake_identify_and_sync_clock() {
   TransportState transport{};
   LedState led_state;
   vibesensor::runtime::begin_leds(led_state);
-  copy_client_id(transport.client_id, fixture::kCommandClientId);
+  copy_sensor_id(transport.sensor_id, fixture::kCommandSensorId);
 
-  uint8_t hello_ack[vibesensor::kHelloAckBytes] = {};
-  const size_t hello_ack_len =
-      vibesensor::pack_hello_ack(hello_ack, sizeof(hello_ack), transport.client_id);
-  transport.control_udp.queueIncoming(hello_ack, hello_ack_len);
+  // The server's HELLO_ACK for this sensor: type, version, sensor id.
+  uint8_t hello_ack[vibesensor::kHelloAckBytes] = {vibesensor::kMsgHelloAck,
+                                                   vibesensor::kProtoVersion};
+  memcpy(hello_ack + 2, transport.sensor_id, vibesensor::kSensorIdBytes);
+  transport.control_udp.queueIncoming(hello_ack, sizeof(hello_ack));
   vibesensor::runtime::service_control_rx(transport, queue_state, led_state, status);
   TEST_ASSERT_TRUE(transport.handshake_complete);
 
@@ -119,7 +120,7 @@ void test_service_control_rx_handles_handshake_identify_and_sync_clock() {
   TEST_ASSERT_EQUAL_UINT32(1, transport.control_udp.sent_packets.size());
   uint8_t expected_ack[vibesensor::kAckBytes] = {};
   const size_t expected_ack_len = vibesensor::pack_ack(
-      expected_ack, sizeof(expected_ack), transport.client_id, fixture::kIdentifyCmdSeq, 0);
+      expected_ack, sizeof(expected_ack), transport.sensor_id, fixture::kIdentifyCmdSeq, 0);
   TEST_ASSERT_EQUAL_UINT32(expected_ack_len, transport.control_udp.sent_packets[0].payload.size());
   TEST_ASSERT_EQUAL_UINT8_ARRAY(
       expected_ack, transport.control_udp.sent_packets[0].payload.data(), expected_ack_len);
@@ -144,7 +145,7 @@ void test_service_tx_drops_stale_and_retry_exhausted_frames() {
   FrameQueueState queue_state = make_queue_state(frames, 1);
   RuntimeStatus status{};
   TransportState transport{};
-  copy_client_id(transport.client_id, fixture::kCommandClientId);
+  copy_sensor_id(transport.sensor_id, fixture::kCommandSensorId);
   transport.handshake_complete = true;
   WiFi.setStatus(WL_CONNECTED);
 
@@ -180,7 +181,7 @@ void test_frames_queued_during_a_short_wifi_drop_are_sent_after_reconnect() {
   FrameQueueState queue_state = make_queue_state(frames, 32);
   RuntimeStatus status{};
   TransportState transport{};
-  copy_client_id(transport.client_id, fixture::kCommandClientId);
+  copy_sensor_id(transport.sensor_id, fixture::kCommandSensorId);
   WiFi.setStatus(WL_DISCONNECTED);
 
   // One frame from before the drop: 3 s old once Wi-Fi is back.
@@ -217,28 +218,28 @@ void test_frames_queued_during_a_short_wifi_drop_are_sent_after_reconnect() {
 void test_initialize_transport_uses_station_mac_while_wifi_is_down() {
   TransportState transport{};
   WiFi.setStatus(WL_DISCONNECTED);
-  const uint8_t station_mac[vibesensor::kClientIdBytes] = {0x24, 0x0A, 0xC4, 0x12, 0x34, 0x63};
+  const uint8_t station_mac[vibesensor::kSensorIdBytes] = {0x24, 0x0A, 0xC4, 0x12, 0x34, 0x63};
   arduino_test::set_station_mac(station_mac);
 
   vibesensor::runtime::initialize_transport(transport);
 
-  TEST_ASSERT_EQUAL_UINT8_ARRAY(station_mac, transport.client_id, vibesensor::kClientIdBytes);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(station_mac, transport.sensor_id, vibesensor::kSensorIdBytes);
   TEST_ASSERT_EQUAL_UINT16(
       vibesensor::runtime::kControlPortBase + (0x63U % 100U),
       transport.control_port);
 }
 
-void test_initialize_transport_uses_efuse_fallback_client_id_when_mac_read_fails() {
+void test_initialize_transport_uses_efuse_fallback_sensor_id_when_mac_read_fails() {
   TransportState transport{};
-  const uint8_t unused_mac[vibesensor::kClientIdBytes] = {};
+  const uint8_t unused_mac[vibesensor::kSensorIdBytes] = {};
   arduino_test::set_station_mac(unused_mac, ESP_FAIL);
   ESP.setEfuseMac(0x112233445566ULL);
 
   vibesensor::runtime::initialize_transport(transport);
 
-  const uint8_t expected_client_id[vibesensor::kClientIdBytes] = {
+  const uint8_t expected_sensor_id[vibesensor::kSensorIdBytes] = {
       0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
-  TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_client_id, transport.client_id, vibesensor::kClientIdBytes);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_sensor_id, transport.sensor_id, vibesensor::kSensorIdBytes);
   TEST_ASSERT_EQUAL_UINT16(
       vibesensor::runtime::kControlPortBase + 2U,
       transport.control_port);
@@ -251,6 +252,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_service_tx_drops_stale_and_retry_exhausted_frames);
   RUN_TEST(test_frames_queued_during_a_short_wifi_drop_are_sent_after_reconnect);
   RUN_TEST(test_initialize_transport_uses_station_mac_while_wifi_is_down);
-  RUN_TEST(test_initialize_transport_uses_efuse_fallback_client_id_when_mac_read_fails);
+  RUN_TEST(test_initialize_transport_uses_efuse_fallback_sensor_id_when_mac_read_fails);
   return UNITY_END();
 }

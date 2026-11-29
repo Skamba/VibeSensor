@@ -81,9 +81,9 @@ def test_build_release_smoke_config_rewrites_runtime_paths(tmp_path: Path) -> No
         "control_port": 19081,
     }
     assert data["gps"]["gps_enabled"] is False
-    assert data["logging"]["history_db_path"].endswith("history.db")
-    assert data["logging"]["app_log_path"].endswith("app.log")
-    assert str(tmp_path) in data["logging"]["history_db_path"]
+    assert data["storage"]["history_db_path"].endswith("history.db")
+    assert data["storage"]["app_log_path"].endswith("app.log")
+    assert str(tmp_path) in data["storage"]["history_db_path"]
 
 
 def test_validate_firmware_dist_accepts_generated_manifest(tmp_path: Path) -> None:
@@ -363,6 +363,7 @@ def _patch_release_smoke_process(
         env: dict[str, str] | None = None,
         cwd: Path | None = None,
         stdout=None,
+        device_config: Path | None = None,
     ):
         recorded["popen"] = (
             (config_path,),
@@ -370,6 +371,7 @@ def _patch_release_smoke_process(
                 "env": env,
                 "cwd": cwd,
                 "stdout": stdout,
+                "device_config": device_config,
             },
         )
         return FakeProcess()
@@ -437,6 +439,7 @@ def test_run_server_smoke_probes_health_and_static(monkeypatch, tmp_path: Path) 
     assert popen_kwargs["env"]["VIBESENSOR_SERVE_STATIC"] == "0"
     assert popen_kwargs["env"]["VIBESENSOR_UPDATE_STATE_PATH"].endswith("update_status.json")
     assert popen_kwargs["stdout"] == subprocess.PIPE
+    assert popen_kwargs["device_config"] == SERVER_ROOT / "config.dev.yaml"
     assert recorded["config"][2:] == ("127.0.0.1", 18081)
     assert recorded["terminated"] is True
 

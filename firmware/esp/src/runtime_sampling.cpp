@@ -1,6 +1,7 @@
 #include "runtime_sampling.h"
 
 #include <esp_err.h>
+#include <esp_task_wdt.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -325,12 +326,39 @@ void arm_next_poll(SamplingState& state) {
   }
 }
 
+// Enrols the sampling task in the task watchdog on its first poll and feeds
+// it. Enrolment is retried every poll until it works: the watchdog may not be
+// initialised yet when the task starts (main.cpp configures it after startup).
+void feed_sampling_watchdog(SamplingState& state) {
+  if (!state.watchdog_subscribed) {
+    const esp_err_t err = esp_task_wdt_add(nullptr);
+    // ESP_ERR_INVALID_ARG: this task is already subscribed.
+    state.watchdog_subscribed = err == ESP_OK || err == ESP_ERR_INVALID_ARG;
+  }
+  if (state.watchdog_subscribed) {
+    (void)esp_task_wdt_reset();
+  }
+}
+
+// One poll. The wait for the timer is bounded, so a timer that failed to arm
+// cannot park the task: it wakes anyway, arms the next poll and keeps draining.
+// Only a poll the timer started feeds the task watchdog, so the watchdog resets
+// the sensor both when a poll hangs (a stuck I2C transaction) and when the
+// timer stays dead; either way the loop task would still say HELLO while no
+// data flows, and only a reset helps.
+void run_sampling_poll(SamplingState& state) {
+  const bool timer_fired = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kSamplingPollWaitTimeoutMs)) > 0;
+  if (timer_fired) {
+    feed_sampling_watchdog(state);
+  }
+  arm_next_poll(state);
+  poll_sensor_fifo(state);
+}
+
 void sampling_task_main(void* arg) {
   auto& state = *static_cast<SamplingState*>(arg);
   while (true) {
-    (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    arm_next_poll(state);
-    poll_sensor_fifo(state);
+    run_sampling_poll(state);
   }
 }
 

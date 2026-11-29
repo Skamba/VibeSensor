@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from math import ceil
 from typing import TYPE_CHECKING
 
@@ -12,12 +12,12 @@ import numpy.typing as npt
 
 from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput
 from vibesensor.analysis.summary_payload import analysis_result_to_summary
-from vibesensor.common.json_types import JsonArray, JsonObject
-from vibesensor.common.json_utils import i18n_ref, payload_object_from_json
+from vibesensor.common.json_utils import i18n_ref
 from vibesensor.summary.analysis_metadata import (
+    AnalysisMetadataPayload,
+    SensorMountProfilePayload,
     report_analysis_metadata_from_mapping,
 )
-from vibesensor.summary.contracts import RunSuitabilityCheck
 from vibesensor.summary.fallback_reasons import (
     REPORT_FALLBACK_REASONS_METADATA_KEY,
     derive_report_fallback_reasons,
@@ -85,12 +85,10 @@ def _speed_missing_warning(
 def build_post_analysis_summary(run: PostAnalysisRunInput) -> PersistedAnalysis:
     """Run diagnostics analysis and return the internal persisted-analysis object."""
     from vibesensor.analysis.run_analysis import analyze_run
-    from vibesensor.domain.run_suitability import SuitabilityCheck
-    from vibesensor.report.i18n import tr
+    from vibesensor.domain.run_suitability import RunSuitability, SuitabilityCheck
 
     result = analyze_run(run.diagnostics_run, lang=run.language, file_name=run.run_id)
     summary_payload = analysis_result_to_summary(result)
-    summary_payload["case_id"] = result.diagnostic_case.case_id
     replay = run.raw_replay
     if any(
         warning.code == WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE for warning in replay.warnings
@@ -104,29 +102,12 @@ def build_post_analysis_summary(run: PostAnalysisRunInput) -> PersistedAnalysis:
             )
         )
 
-    def append_run_suitability_warning(
-        *,
-        check_key: str,
-        state: str,
-        explanation: str,
-    ) -> None:
-        run_suitability = summary_payload["run_suitability"]
-        warning_payload: RunSuitabilityCheck = {
-            "check_key": check_key,
-            "state": state,
-            "explanation": explanation,
-        }
-        run_suitability.append(warning_payload)
-
-    analysis_metadata: JsonObject = {
+    analysis_metadata: AnalysisMetadataPayload = {
         "analyzed_sample_count": len(run.samples),
-        "analyzed_summary_row_count": len(run.samples),
         "total_sample_count": run.total_summary_row_count,
-        "total_summary_row_count": run.total_summary_row_count,
         "sampling_method": run.sampling_method,
         "raw_capture_available": run.raw_replay.raw_capture_available,
         "raw_backed_sample_count": run.raw_replay.raw_backed_summary_row_count,
-        "raw_backed_summary_row_count": run.raw_replay.raw_backed_summary_row_count,
         "raw_capture_mode": run.raw_replay.raw_capture_mode,
         "raw_replay_window_count": run.raw_replay.replay_window_count,
         "raw_replay_complete_window_count": run.raw_replay.complete_window_count,
@@ -181,9 +162,9 @@ def build_post_analysis_summary(run: PostAnalysisRunInput) -> PersistedAnalysis:
         analysis_metadata["calibration_profile_id"] = run.context.calibration_profile_id
     if run.context.vehicle_baseline_profile_id is not None:
         analysis_metadata["vehicle_baseline_profile_id"] = run.context.vehicle_baseline_profile_id
-    sensor_mount_profiles: JsonArray = []
+    sensor_mount_profiles: list[SensorMountProfilePayload] = []
     for snapshot in run.context.sensor_snapshots:
-        mount_profile: JsonObject = {"sensor_id": snapshot.sensor_id}
+        mount_profile: SensorMountProfilePayload = {"sensor_id": snapshot.sensor_id}
         if snapshot.location_code:
             mount_profile["mount_location"] = snapshot.location_code
         if snapshot.mount_orientation is not None:
@@ -212,10 +193,8 @@ def build_post_analysis_summary(run: PostAnalysisRunInput) -> PersistedAnalysis:
         analysis_metadata["sampling_base_stride"] = run.stride
         analysis_metadata["sampling_evenly_spaced_sample_count"] = run.evenly_spaced_sample_count
         analysis_metadata["sampling_event_sample_count"] = run.event_sample_count
-        analysis_metadata["sampling_evenly_spaced_row_count"] = run.evenly_spaced_sample_count
-        analysis_metadata["sampling_event_row_count"] = run.event_sample_count
     _set_initial_report_fallback_reasons(analysis_metadata)
-    summary_payload["analysis_metadata"] = payload_object_from_json(analysis_metadata)
+    summary_payload["analysis_metadata"] = analysis_metadata
     summary_warnings: list[RunContextWarning] = list(run.raw_replay.warnings)
     if run.context.interrupted:
         summary_warnings.append(
@@ -254,35 +233,22 @@ def build_post_analysis_summary(run: PostAnalysisRunInput) -> PersistedAnalysis:
         warnings_payload.extend(summary_warning_payloads(summary_warnings))
         summary_payload["warnings"] = warnings_payload
 
+    # Stored as i18n references, like every other check: the reader words them.
+    extra_checks: list[SuitabilityCheck] = []
     short_run_check = _short_run_check(run)
     if short_run_check is not None:
-        explanation = _translate_check_explanation(
-            run.language,
-            short_run_check,
-            tr=tr,
-        )
-        append_run_suitability_warning(
-            check_key=short_run_check.check_key,
-            state=short_run_check.state,
-            explanation=explanation,
-        )
-
+        extra_checks.append(short_run_check)
     if run.sampling_method != "full":
-        stride_check = SuitabilityCheck(
-            check_key="SUITABILITY_CHECK_ANALYSIS_SAMPLING",
-            state="warn",
-            details=(("stride", run.stride),),
+        extra_checks.append(
+            SuitabilityCheck(
+                check_key="SUITABILITY_CHECK_ANALYSIS_SAMPLING",
+                state="warn",
+                details=(("stride", run.stride),),
+            )
         )
-        explanation = tr(
-            run.language,
-            "SUITABILITY_ANALYSIS_SAMPLING_STRIDE_WARNING",
-            stride=str(run.stride),
-        )
-        append_run_suitability_warning(
-            check_key=stride_check.check_key,
-            state=stride_check.state,
-            explanation=explanation,
-        )
+    summary_payload["run_suitability"].extend(
+        run_suitability_payload(RunSuitability(checks=tuple(extra_checks)))
+    )
 
     # Built here and held nowhere else: no copy needed (a deep copy of a long
     # drive's summary takes seconds on the Pi).
@@ -294,7 +260,7 @@ def _count_of(codes: npt.NDArray[np.intp], matches: Sequence[bool]) -> int:
     return int(np.count_nonzero(np.array(matches, dtype=np.bool_)[codes]))
 
 
-def _set_initial_report_fallback_reasons(analysis_metadata: JsonObject) -> None:
+def _set_initial_report_fallback_reasons(analysis_metadata: AnalysisMetadataPayload) -> None:
     fallback_reasons = derive_report_fallback_reasons(
         report_analysis_metadata_from_mapping(analysis_metadata)
     )
@@ -385,17 +351,3 @@ def _minimum_summary_row_count(run: PostAnalysisRunInput) -> int:
     if feature_interval_s is not None and feature_interval_s > 0:
         return max(1, int(ceil(_MIN_POST_ANALYSIS_DURATION_S / float(feature_interval_s))))
     return 2
-
-
-def _translate_check_explanation(
-    language: str,
-    check: SuitabilityCheck,
-    *,
-    tr: Callable[..., str],
-) -> str:
-    explanation = check.explanation_i18n_ref()
-    if not isinstance(explanation, dict) or "_i18n_key" not in explanation:
-        return str(explanation) if explanation is not None else ""
-    key = str(explanation["_i18n_key"])
-    params = {k: v for k, v in explanation.items() if k not in {"_i18n_key", "_suffix"}}
-    return str(tr(language, key, **params))

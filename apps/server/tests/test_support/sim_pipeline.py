@@ -1,6 +1,6 @@
 """Drive simulator sensors through the real server pipeline in-process, on virtual time.
 
-The simulator's own sensor model (``SimClient.make_frame``, its device clock and
+The simulator's own sensor model (``SimSensor.make_frame``, its device clock and
 its ``CMD_SYNC_CLOCK`` handling) talks to the production services built by
 ``build_runtime()``: HELLO/ACK over ``ControlDatagramProtocol``, clock sync from
 ``UDPControlPlane``, DATA through ``DataDatagramProtocol`` into the DSP and the
@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 import yaml
 
+from test_support.udp_transports import DiscardTransport
 from vibesensor.app.composition import AppRuntime, build_runtime
 from vibesensor.app.config_loader import load_config
 from vibesensor.common.time_utils import utc_now_iso
@@ -61,9 +62,9 @@ from vibesensor.simulator.confounders import (
 )
 from vibesensor.simulator.road_surface import RoadSurface
 from vibesensor.simulator.scripted_scenario_models import ScenarioPhase, phase_speed_kmh
-from vibesensor.simulator.scripted_targeting import apply_phase, target_clients
-from vibesensor.simulator.sim_client import SimClient, make_client_id
-from vibesensor.simulator.sim_runtime import ClientProtocol
+from vibesensor.simulator.scripted_targeting import apply_phase, target_sensors
+from vibesensor.simulator.sim_runtime import SensorProtocol
+from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 from vibesensor.simulator.wheel_kinematics import DrivenAxle, DriveState, SimCar, SimTire
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.speed.obd.polling import ObdPidPollResult, ObdPollResult
@@ -238,7 +239,7 @@ class SimPipelineResult:
     run_id: str
     analysis: PersistedAnalysis
     report: ReportView
-    client_ids: dict[str, str]
+    sensor_ids: dict[str, str]
     history_db: HistoryDB
     metadata: RunMetadata
     post_analysis_s: float
@@ -324,19 +325,11 @@ class _LatencyTransport:
         return None
 
 
-class _DiscardTransport:
-    def sendto(self, data: bytes, addr: tuple[str, int] | None = None) -> None:
-        del data, addr
-
-    def close(self) -> None:
-        return None
-
-
 @dataclass(slots=True)
 class _Sensor:
     spec: BenchSensor
-    sim: SimClient
-    protocol: ClientProtocol
+    sim: SimSensor
+    protocol: SensorProtocol
     frame_index: int = 0
     first_due_us: float | None = None
     addr: tuple[str, int] = field(default=("", 0))
@@ -346,7 +339,7 @@ def _runtime_config(tmp_path: Path, max_recording_duration_s: float | None) -> P
     tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "config.yaml"
     config: dict[str, Any] = {
-        "logging": {"history_db_path": str(tmp_path / "history.db")},
+        "storage": {"history_db_path": str(tmp_path / "history.db")},
         "gps": {"gps_enabled": False},
     }
     if max_recording_duration_s is not None:
@@ -399,7 +392,7 @@ def run_sim_pipeline(
     sensors: Sequence[BenchSensor],
     scenario_name: str,
     phases: Sequence[ScenarioPhase],
-    client_seed: int,
+    sensor_seed: int,
     lang: str = "en",
     trace_post_analysis_memory: bool = False,
     car_start: bool = False,
@@ -452,7 +445,7 @@ def run_sim_pipeline(
             sensors=sensors,
             scenario_name=scenario_name,
             phases=phases,
-            client_seed=client_seed,
+            sensor_seed=sensor_seed,
             trace_post_analysis_memory=trace_post_analysis_memory,
             car_start=car_start,
             speed_source=speed_source,
@@ -481,7 +474,7 @@ def run_sim_pipeline(
 @dataclass(frozen=True, slots=True)
 class _RecordedDrive:
     run_id: str
-    client_ids: dict[str, str]
+    sensor_ids: dict[str, str]
     guided_brake_stops: int
     mount_turn_deg: dict[str, float]
     analysis_started: float
@@ -506,7 +499,7 @@ def _analysed(runtime: AppRuntime, recorded: _RecordedDrive, *, lang: str) -> Si
         run_id=recorded.run_id,
         analysis=run.analysis,
         report=report,
-        client_ids=recorded.client_ids,
+        sensor_ids=recorded.sensor_ids,
         history_db=history_db,
         metadata=run.metadata,
         post_analysis_s=post_analysis_s,
@@ -524,7 +517,7 @@ def _record(
     sensors: Sequence[BenchSensor],
     scenario_name: str,
     phases: Sequence[ScenarioPhase],
-    client_seed: int,
+    sensor_seed: int,
     trace_post_analysis_memory: bool,
     car_start: bool,
     speed_source: SpeedSource,
@@ -576,7 +569,7 @@ def _record(
         ingest_diagnostics=lifecycle.ingest_diagnostics,
         sync_clock_now=lifecycle.control_plane.send_sync_clock,
     )
-    data_protocol.connection_made(_DiscardTransport())  # type: ignore[arg-type]
+    data_protocol.connection_made(DiscardTransport())  # type: ignore[arg-type]
 
     with _virtual_time(clock), asyncio.Runner() as runner:
         sims: dict[int, _Sensor] = {}
@@ -591,13 +584,13 @@ def _record(
         control_protocol.connection_made(to_sensors)  # type: ignore[arg-type]
         lifecycle.control_plane.transport = to_sensors  # type: ignore[assignment]
 
-        physical_car = car.sim_car(client_seed)
-        clients: list[SimClient] = []
+        physical_car = car.sim_car(sensor_seed)
+        devices: list[SimSensor] = []
         for index, spec in enumerate(sensors):
             control_port = _SENSOR_CONTROL_BASE + index
-            sim = SimClient(
+            sim = SimSensor(
                 name=spec.advertised_name,
-                client_id=make_client_id(client_seed * 16 + index + 1),
+                sensor_id=make_sensor_id(sensor_seed * 16 + index + 1),
                 control_port=control_port,
                 sample_rate_hz=_SAMPLE_RATE_HZ,
                 frame_samples=_FRAME_SAMPLES,
@@ -621,7 +614,7 @@ def _record(
                     accessories=spec.accessories,
                 )
             if car_start:
-                boot_rng = random.Random(client_seed * 16 + index)
+                boot_rng = random.Random(sensor_seed * 16 + index)
                 sim.device_boot_mono_s = boot_rng.uniform(
                     -_CAR_START_BOOT_SPREAD_S, _CAR_START_BOOT_SPREAD_S
                 )
@@ -638,9 +631,9 @@ def _record(
                 spike_s=spec.uplink_latency_spike_s,
                 seed=index,
             )
-            sensor = _Sensor(spec=spec, sim=sim, protocol=ClientProtocol(sim), addr=addr)
+            sensor = _Sensor(spec=spec, sim=sim, protocol=SensorProtocol(sim), addr=addr)
             sims[control_port] = sensor
-            clients.append(sim)
+            devices.append(sim)
 
         start_s = clock.now_s
         for sensor in sims.values():
@@ -660,12 +653,12 @@ def _record(
         # Before the drive: the simulator starts in its first phase, the user
         # assigns locations once the sensors show up.
         if speed_source == "obd2":
-            web.speed_source_service.update_speed_source(
+            web.speed_source_settings.update_speed_source(
                 {"speedSource": "obd2", "manualSpeedKph": fallback_speed_kmh, **_OBD_ADAPTER}  # type: ignore[typeddict-item]
             )
             lifecycle.obd_runner.mark_connected()
         else:
-            web.speed_source_service.update_speed_source(
+            web.speed_source_settings.update_speed_source(
                 {"speedSource": "gps", "manualSpeedKph": fallback_speed_kmh}
             )
             lifecycle.gps_monitor.gps_enabled = True
@@ -678,20 +671,20 @@ def _record(
             physical_car if obd_rpm else None,
             obd_speed_over_read,
         )
-        apply_phase(clients, scenario_name, phases[0])
-        _set_true_speed(clients, phases[0].speed_start_kmh)
-        for client in clients:
+        apply_phase(devices, scenario_name, phases[0])
+        _set_true_speed(devices, phases[0].speed_start_kmh)
+        for device in devices:
             # The car holds its starting speed until the drive starts.
-            client.current_accel_mps2 = 0.0
+            device.current_accel_mps2 = 0.0
         if speed_dropout_s is None or speed_dropout_s[0] > 0.0:
             report_speed(phases[0].speed_start_kmh, phases[0])
         loop.run_until(start_s + 1.0)
-        client_ids: dict[str, str] = {}
+        sensor_ids: dict[str, str] = {}
         for sensor in sims.values():
-            client_id = sensor.sim.client_id.hex()
-            assert registry.get(client_id) is not None, sensor.spec
-            _assign_location(runtime, client_id, sensor.spec.location_code)
-            client_ids[sensor.spec.location_code] = client_id
+            sensor_id = sensor.sim.sensor_id.hex()
+            assert registry.get(sensor_id) is not None, sensor.spec
+            _assign_location(runtime, sensor_id, sensor.spec.location_code)
+            sensor_ids[sensor.spec.location_code] = sensor_id
         if not car_start:
             loop.run_until(start_s + SENSORS_RUN_BEFORE_DRIVE_S)
 
@@ -712,7 +705,7 @@ def _record(
             mark_step = guided and (
                 index == 0 or phase.guided_phase != phases[index - 1].guided_phase
             )
-            _schedule_phase(loop, clients, scenario_name, phase, phase_start, mark_step, recorder)
+            _schedule_phase(loop, devices, scenario_name, phase, phase_start, mark_step, recorder)
             phase_start += phase.duration_s
         _schedule_speed_reports(
             loop,
@@ -744,7 +737,7 @@ def _record(
 
     return _RecordedDrive(
         run_id=run_id,
-        client_ids=client_ids,
+        sensor_ids=sensor_ids,
         guided_brake_stops=guided_brake_stops,
         mount_turn_deg=mount_turn_deg,
         analysis_started=analysis_started,
@@ -753,7 +746,7 @@ def _record(
     )
 
 
-def _tilt_deg(sim: SimClient) -> float:
+def _tilt_deg(sim: SimSensor) -> float:
     return sim.confounders.tilt_deg if sim.confounders is not None else 0.0
 
 
@@ -769,7 +762,7 @@ def _start_sensor(
         assert sim.control_transport is not None
         sim.control_transport.sendto(
             pack_hello(
-                client_id=sim.client_id,
+                sensor_id=sim.sensor_id,
                 control_port=sim.control_port,
                 sample_rate_hz=sim.sample_rate_hz,
                 name=sim.name,
@@ -782,8 +775,8 @@ def _start_sensor(
 
     loop.every(_HELLO_INTERVAL_S, hello, first_s=clock.now_s + sim.start_offset_s)
     frame_duration_us = sim.frame_samples * 1_000_000.0 / sim.sample_rate_hz
-    loss_rng = random.Random(sim.client_id)
-    retry_rng = random.Random(sim.client_id[::-1])
+    loss_rng = random.Random(sim.sensor_id)
+    retry_rng = random.Random(sim.sensor_id[::-1])
     data_addr = (_SENSOR_HOST, 40_000 + sim.control_port)
     # Like the firmware (runtime_queue.cpp / runtime_transport.cpp): a frame is
     # stamped with the clock offset in effect when it is queued, and the queue is
@@ -795,7 +788,7 @@ def _start_sensor(
         assert sensor.first_due_us is not None and sim.rng is not None
         frame_start_us = sensor.first_due_us + sensor.frame_index * frame_duration_us
         packet = pack_data(
-            client_id=sim.client_id,
+            sensor_id=sim.sensor_id,
             seq=sim.seq,
             t0_us=max(0, int(round(frame_start_us)) + sim.clock_offset_us),
             samples=sim.make_frame(),
@@ -895,10 +888,10 @@ def _pid_read(value: float) -> ObdPidPollResult:
     )
 
 
-def _set_true_speed(clients: Sequence[SimClient], speed_kmh: float) -> None:
+def _set_true_speed(devices: Sequence[SimSensor], speed_kmh: float) -> None:
     """The car's true speed, which the simulated tones follow."""
-    for client in clients:
-        client.current_speed_kmh = speed_kmh
+    for device in devices:
+        device.current_speed_kmh = speed_kmh
 
 
 def _speed_reporter(
@@ -936,18 +929,14 @@ def _speed_reporter(
     return report_speed
 
 
-def _assign_location(runtime: AppRuntime, client_id: str, location_code: str) -> None:
-    """Mirror ``POST /api/clients/{id}/location``."""
-    web = runtime.web
-    stored = web.sensor_metadata_store.assign_sensor_location(client_id, location_code)
-    stored_sensor = stored[client_id]
-    web.registry.set_location(client_id, stored_sensor["location_code"])
-    web.registry.set_name(client_id, stored_sensor["name"])
+def _assign_location(runtime: AppRuntime, sensor_id: str, location_code: str) -> None:
+    """Mirror ``POST /api/sensors/{id}/location``."""
+    runtime.web.sensor_settings.assign_sensor_location(sensor_id, location_code)
 
 
 def _schedule_phase(
     loop: _EventLoop,
-    clients: list[SimClient],
+    devices: list[SimSensor],
     scenario_name: str,
     phase: ScenarioPhase,
     phase_start_s: float,
@@ -957,7 +946,7 @@ def _schedule_phase(
     """Replay one scripted phase the way ``run_scripted_scenario`` does."""
 
     def begin() -> None:
-        apply_phase(clients, scenario_name, phase)
+        apply_phase(devices, scenario_name, phase)
         if mark_step:
             recorder.mark_guided_phase(phase.guided_phase)
 
@@ -966,7 +955,7 @@ def _schedule_phase(
         loop.at(
             phase_start_s + pulse.at_s,
             lambda pulse=pulse: [
-                client.pulse(pulse.strength) for client in target_clients(clients, pulse.target)
+                device.pulse(pulse.strength) for device in target_sensors(devices, pulse.target)
             ],
         )
     elapsed = 0.0
@@ -974,7 +963,7 @@ def _schedule_phase(
         speed = phase_speed_kmh(phase, elapsed)
         loop.at(
             phase_start_s + elapsed + 1e-6,
-            lambda speed=speed: _set_true_speed(clients, speed),
+            lambda speed=speed: _set_true_speed(devices, speed),
         )
         elapsed += _SPEED_UPDATE_PERIOD_S
 

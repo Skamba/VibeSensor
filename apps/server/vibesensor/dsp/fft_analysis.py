@@ -94,7 +94,7 @@ _EMPTY_BOOL: BoolArray = np.empty(0, dtype=np.bool_)
 
 # pyFFTW plans own internal aligned I/O buffers and are not safe to call
 # concurrently from multiple threads with the same buffer. The processing
-# pipeline dispatches per-client FFTs across a worker pool, so we keep one
+# pipeline dispatches per-sensor FFTs across a worker pool, so we keep one
 # plan per (axes_count, fft_n) per thread via ``threading.local``. The dict
 # itself is guarded by a lock; plan construction is lazy on first use.
 _PLAN_CACHE_LOCK = threading.Lock()

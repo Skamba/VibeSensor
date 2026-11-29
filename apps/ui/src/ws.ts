@@ -25,7 +25,7 @@ export interface WsClient {
   connect(): void;
   close(): void;
   dispose(): void;
-  send(payload: { client_id: string | null }): void;
+  send(payload: { sensor_id: string | null }): void;
 }
 
 /**
@@ -35,13 +35,13 @@ export interface WsClient {
  */
 const RESUME_QUIET_MS = 3000;
 
-function hasSpectraClients(payload: unknown): boolean {
+function hasSpectraSensors(payload: unknown): boolean {
   const record =
     payload && typeof payload === "object"
       ? (payload as Partial<LiveWsPayload>)
       : null;
-  const clients = record?.spectra?.clients;
-  return Boolean(clients && Object.keys(clients).length > 0);
+  const sensors = record?.spectra?.sensors;
+  return Boolean(sensors && Object.keys(sensors).length > 0);
 }
 
 /**
@@ -55,7 +55,7 @@ export function createWsClient(options: WsClientOptions): WsClient {
     // 3s is too aggressive on weaker Pi + hotspot links and causes false stale flicker.
     staleAfterMs: 10000,
     reconnectDelayMs: 1200,
-    hasData: hasSpectraClients,
+    hasData: hasSpectraSensors,
     ...options,
   };
 
@@ -129,7 +129,7 @@ export function createWsClient(options: WsClientOptions): WsClient {
     disposeVisibilityListener();
   }
 
-  function send(payload: { client_id: string | null }): void {
+  function send(payload: { sensor_id: string | null }): void {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(payload));
     }

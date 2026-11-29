@@ -27,13 +27,40 @@ VENV_TIMEOUT_S = 120.0
 PIP_TIMEOUT_S = 420.0
 SMOKE_PORT = 18082
 SMOKE_TIMEOUT_S = 90.0
+
+QUICK_CHECK_BYTES_PER_S = 10 * 1024 * 1024
+"""Assumed slowest rate of the startup ``PRAGMA quick_check``, which reads the whole
+history database before the server answers. An estimate for a slow SD card, not a
+measurement; it only has to be low enough that a healthy start is never reverted."""
+
+
+def boot_deadline_s(history_db_path: Path | None) -> float:
+    """How long the boot check waits for the new version: longer for a large history DB.
+
+    The smoke test runs on an empty database, so its timeout says nothing about
+    the startup check of the real one.
+    """
+    try:
+        db_bytes = history_db_path.stat().st_size if history_db_path is not None else 0
+    except OSError:
+        db_bytes = 0
+    return HEALTH_DEADLINE_S + db_bytes / QUICK_CHECK_BYTES_PER_S
+
+
 _INSTALLING = UpdatePhase.installing.value
 
 
 class ReleaseVenvInstaller:
     """Own the install -> smoke -> activate steps for one release."""
 
-    __slots__ = ("_commands", "_health_url", "_slots", "_smoke_config", "_status")
+    __slots__ = (
+        "_commands",
+        "_health_url",
+        "_history_db_path",
+        "_slots",
+        "_smoke_config",
+        "_status",
+    )
 
     def __init__(
         self,
@@ -43,7 +70,9 @@ class ReleaseVenvInstaller:
         slots: VenvSlots,
         smoke_config: Path,
         health_url: str,
+        history_db_path: Path | None = None,
     ) -> None:
+        self._history_db_path = history_db_path
         self._commands = commands
         self._status = status
         self._slots = slots
@@ -126,13 +155,14 @@ class ReleaseVenvInstaller:
 
     def activate(self, slot: str) -> None:
         """Arm the boot check and switch the active slot to *slot*."""
+        deadline_s = boot_deadline_s(self._history_db_path)
         try:
-            self._slots.activate(slot, health_url=self._health_url)
+            self._slots.activate(slot, health_url=self._health_url, deadline_s=deadline_s)
         except OSError as exc:
             raise _slot_error(f"Could not switch to venv slot {slot}", exc) from exc
         self._status.log(
             f"Switched to {slot}; it reverts automatically unless healthy "
-            f"within {HEALTH_DEADLINE_S:.0f} s of restarting",
+            f"within {deadline_s:.0f} s of restarting",
         )
 
     async def _active_slot(self) -> str:

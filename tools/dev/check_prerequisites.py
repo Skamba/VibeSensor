@@ -73,9 +73,12 @@ def _check_python(expected_version: str) -> CheckResult:
     candidate_errors: list[tuple[str, str]] = []
     for candidate in _python_candidates(expected_version):
         candidate_path = Path(candidate)
-        resolved = (
-            str(candidate_path) if candidate_path.is_absolute() else _which(candidate)
-        )
+        if candidate_path.is_absolute():
+            # `.venv/bin/python` does not exist before `make setup`; that is
+            # not an error, the host interpreters below are checked instead.
+            resolved = str(candidate_path) if candidate_path.exists() else None
+        else:
+            resolved = _which(candidate)
         if resolved is None:
             continue
         ok, output = _run(

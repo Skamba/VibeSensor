@@ -17,7 +17,7 @@ from tests_e2e.e2e_helpers import (
     parse_export_zip,
     pdf_text,
     recording_status,
-    remove_all_clients,
+    remove_all_sensors,
     wait_export_ready,
     wait_for_stable,
     wait_report_pdf_ready,
@@ -31,13 +31,13 @@ def test_no_data_stop_records_a_failed_history_run_with_the_reason_e2e(
     e2e_env: dict[str, str],
 ) -> None:
     base = e2e_env["base_url"]
-    remove_all_clients(base)
+    remove_all_sensors(base)
 
     def _quiescence_state() -> dict[str, object]:
         status = recording_status(base)
-        clients = api_json(base, "/api/clients").get("clients", [])
+        sensors = api_json(base, "/api/sensors").get("sensors", [])
         return {
-            "client_ids": [client.get("id") for client in clients],
+            "sensor_ids": [sensor.get("id") for sensor in sensors],
             "run_id": status.get("run_id"),
             "analysis_in_progress": status.get("analysis_in_progress"),
             "last_completed_run_id": status.get("last_completed_run_id"),
@@ -45,7 +45,7 @@ def test_no_data_stop_records_a_failed_history_run_with_the_reason_e2e(
 
     def _quiescent_state() -> dict[str, object] | None:
         state = _quiescence_state()
-        return state if not state["client_ids"] and state["run_id"] is None else None
+        return state if not state["sensor_ids"] and state["run_id"] is None else None
 
     wait_for_stable(
         _quiescent_state,
@@ -53,7 +53,7 @@ def test_no_data_stop_records_a_failed_history_run_with_the_reason_e2e(
         stable_for_s=2.5,
         interval_s=0.25,
         message=(
-            "simulator clients or active recording did not stay quiescent before empty-run check"
+            "simulator sensors or active recording did not stay quiescent before empty-run check"
         ),
         state=_quiescence_state,
     )

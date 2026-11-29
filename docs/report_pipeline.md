@@ -6,7 +6,7 @@ The PDF report has two phases:
 
 1. **Post-stop analysis** (`vibesensor.analysis.post_analysis_executor` +
    `vibesensor.analysis`) runs once when a recording ends and persists the
-   `PersistedAnalysis`. Its `diagnosis` block (`analysis/diagnosis.py`, contract
+   `PersistedAnalysis`. Its `diagnosis` block (the `analysis/diagnosis/` package, contract
    in `summary/diagnosis_contracts.py`) is the single verdict that both the
    History UI and the PDF show: verdict, confidence level, order label, zone,
    mg amplitudes per location, amplitude vs speed, recurring-peak spectrum,
@@ -27,7 +27,11 @@ GET /api/history/{run_id}/report.pdf?lang=nl   [vibesensor.web.history]
 History opens a run's diagnosis with the same page 1. The insights response
 (`GET /api/history/{run_id}/insights?lang=nl`) carries it as `owner`, built by
 `build_owner_page(analysis, lang=..., speed_unit=...)`, the function the PDF's
-page 1 comes from, so the app never words a verdict itself. `owner.result` is
+page 1 comes from, so the app never words a verdict itself. One function
+assembles the whole response, `build_history_insights`
+(`vibesensor.report.history_insights`): the owner page, the checks, and the
+warnings worded as on the PDF's quality page; `web/history_services.py` only
+validates it against the response model. `owner.result` is
 the run's result in a few words ("Front-left wheel", "No result"), which the
 History list titles each run with, and `owner.tone` is the verdict box color
 both draw: green only when the run checked something and found nothing, and
@@ -166,4 +170,4 @@ file.pdf]` (`vibesensor.cli.report`) renders the same report from a stored run.
 3. Draw it in the matching page function in `report/pdf.py`.
 4. Cover it in `tests/report/test_report_view_model.py` (text per scenario) and
    `tests/report/test_report_pdf.py` (rendered text per variant). Check long
-   values visually by rendering sample pages to PNG (`pypdfium2`).
+   values visually by opening the rendered PDF.

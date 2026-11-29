@@ -51,7 +51,7 @@ def create_websocket_routes(broadcaster: LiveBroadcaster) -> APIRouter:
 
     @router.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
-        selected = ws.query_params.get("client_id")
+        selected = ws.query_params.get("sensor_id")
         if selected is not None:
             try:
                 selected = normalize_sensor_id(selected)

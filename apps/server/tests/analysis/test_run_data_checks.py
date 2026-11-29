@@ -22,8 +22,8 @@ def test_degraded_run_warns_on_every_data_check() -> None:
             add_index_accel_offset=True,
             include_secondary_peak=True,
         )
-        row["client_id"] = "solo-1"
-        row["client_name"] = "front-left wheel"
+        row["sensor_id"] = "solo-1"
+        row["sensor_name"] = "front-left wheel"
         row["frames_dropped_total"] = idx * 2
         row["queue_overflow_drops"] = idx
         if idx in {0, 5, 10}:

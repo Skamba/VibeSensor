@@ -4,7 +4,7 @@ import random
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from vibesensor.simulator.sim_client import SimClient
+    from vibesensor.simulator.sim_sensor import SimSensor
 
 __all__ = ["RoadSceneController"]
 
@@ -44,8 +44,8 @@ def cross_corner_coupling(source_name: str, sink_name: str) -> float:
 
 
 class RoadSceneController:
-    def __init__(self, clients: list[SimClient]):
-        self.clients = clients
+    def __init__(self, sensors: list[SimSensor]):
+        self.sensors = sensors
         self.rng = random.Random(2026)
 
     @staticmethod
@@ -56,72 +56,72 @@ class RoadSceneController:
         return "rough_road"
 
     def _apply_quiet(self) -> None:
-        for client in self.clients:
-            client.scene_mode = "quiet"
-            client.profile_name = self._baseline_profile(client.name)
-            client.scene_gain = self.rng.uniform(0.18, 0.30)
-            client.scene_noise_gain = self.rng.uniform(0.88, 1.04)
-            client.amp_scale = self.rng.uniform(0.36, 0.55)
-            client.noise_scale = self.rng.uniform(0.94, 1.08)
+        for sensor in self.sensors:
+            sensor.scene_mode = "quiet"
+            sensor.profile_name = self._baseline_profile(sensor.name)
+            sensor.scene_gain = self.rng.uniform(0.18, 0.30)
+            sensor.scene_noise_gain = self.rng.uniform(0.88, 1.04)
+            sensor.amp_scale = self.rng.uniform(0.36, 0.55)
+            sensor.noise_scale = self.rng.uniform(0.94, 1.08)
 
     def _apply_single_active(self) -> None:
-        active_idx = self.rng.randrange(0, len(self.clients))
-        active_name = self.clients[active_idx].name
-        for i, client in enumerate(self.clients):
-            client.scene_mode = "single"
-            coupling = cross_corner_coupling(active_name, client.name)
+        active_idx = self.rng.randrange(0, len(self.sensors))
+        active_name = self.sensors[active_idx].name
+        for i, sensor in enumerate(self.sensors):
+            sensor.scene_mode = "single"
+            coupling = cross_corner_coupling(active_name, sensor.name)
             if i == active_idx:
-                client.profile_name = "wheel_mild_imbalance"
-                client.scene_gain = self.rng.uniform(0.78, 1.05)
-                client.scene_noise_gain = self.rng.uniform(0.98, 1.14)
-                client.amp_scale = self.rng.uniform(0.90, 1.08)
-                client.noise_scale = self.rng.uniform(1.00, 1.12)
-                client.pulse(self.rng.uniform(0.28, 0.85))
+                sensor.profile_name = "wheel_mild_imbalance"
+                sensor.scene_gain = self.rng.uniform(0.78, 1.05)
+                sensor.scene_noise_gain = self.rng.uniform(0.98, 1.14)
+                sensor.amp_scale = self.rng.uniform(0.90, 1.08)
+                sensor.noise_scale = self.rng.uniform(1.00, 1.12)
+                sensor.pulse(self.rng.uniform(0.28, 0.85))
             else:
-                client.profile_name = self._baseline_profile(client.name)
-                client.scene_gain = self.rng.uniform(0.28, 0.40) + 0.18 * coupling
-                client.scene_noise_gain = self.rng.uniform(0.92, 1.08) + 0.06 * coupling
-                client.amp_scale = self.rng.uniform(0.52, 0.70) + 0.22 * coupling
-                client.noise_scale = self.rng.uniform(0.95, 1.06)
+                sensor.profile_name = self._baseline_profile(sensor.name)
+                sensor.scene_gain = self.rng.uniform(0.28, 0.40) + 0.18 * coupling
+                sensor.scene_noise_gain = self.rng.uniform(0.92, 1.08) + 0.06 * coupling
+                sensor.amp_scale = self.rng.uniform(0.52, 0.70) + 0.22 * coupling
+                sensor.noise_scale = self.rng.uniform(0.95, 1.06)
 
     def _apply_all_active(self) -> None:
         pulse_strength = self.rng.uniform(0.22, 0.60)
-        for client in self.clients:
-            client.scene_mode = "all"
-            client.profile_name = self._baseline_profile(client.name)
-            client.scene_gain = self.rng.uniform(0.48, 0.74)
-            client.scene_noise_gain = self.rng.uniform(0.94, 1.14)
-            client.amp_scale = self.rng.uniform(0.70, 0.94)
-            client.noise_scale = self.rng.uniform(0.98, 1.12)
-            client.pulse(pulse_strength * self.rng.uniform(0.90, 1.10))
+        for sensor in self.sensors:
+            sensor.scene_mode = "all"
+            sensor.profile_name = self._baseline_profile(sensor.name)
+            sensor.scene_gain = self.rng.uniform(0.48, 0.74)
+            sensor.scene_noise_gain = self.rng.uniform(0.94, 1.14)
+            sensor.amp_scale = self.rng.uniform(0.70, 0.94)
+            sensor.noise_scale = self.rng.uniform(0.98, 1.12)
+            sensor.pulse(pulse_strength * self.rng.uniform(0.90, 1.10))
 
     def _apply_all_sync_event(self) -> None:
         # Synchronized moderate road impact on every sensor (broadband, no order tones).
         pulse_strength = self.rng.uniform(0.25, 0.55)
-        for client in self.clients:
-            client.scene_mode = "all-sync"
-            client.profile_name = self._baseline_profile(client.name)
-            client.scene_gain = self.rng.uniform(0.52, 0.80)
-            client.scene_noise_gain = self.rng.uniform(0.92, 1.12)
-            client.amp_scale = self.rng.uniform(0.76, 0.98)
-            client.noise_scale = self.rng.uniform(0.98, 1.10)
-            client.pulse(pulse_strength * self.rng.uniform(0.90, 1.10))
+        for sensor in self.sensors:
+            sensor.scene_mode = "all-sync"
+            sensor.profile_name = self._baseline_profile(sensor.name)
+            sensor.scene_gain = self.rng.uniform(0.52, 0.80)
+            sensor.scene_noise_gain = self.rng.uniform(0.92, 1.12)
+            sensor.amp_scale = self.rng.uniform(0.76, 0.98)
+            sensor.noise_scale = self.rng.uniform(0.98, 1.10)
+            sensor.pulse(pulse_strength * self.rng.uniform(0.90, 1.10))
 
     def _apply_highway_100_sync(self) -> None:
         # A synchronized event around 100 km/h across all sensors.
         pulse_strength = self.rng.uniform(0.20, 0.50)
-        for client in self.clients:
-            client.scene_mode = "highway100-sync"
-            client.profile_name = (
+        for sensor in self.sensors:
+            sensor.scene_mode = "highway100-sync"
+            sensor.profile_name = (
                 "wheel_mild_imbalance"
-                if normalize_wheel_slot(client.name) is not None
+                if normalize_wheel_slot(sensor.name) is not None
                 else "rear_body"
             )
-            client.scene_gain = self.rng.uniform(0.54, 0.78)
-            client.scene_noise_gain = self.rng.uniform(0.90, 1.08)
-            client.amp_scale = self.rng.uniform(0.78, 1.00)
-            client.noise_scale = self.rng.uniform(0.96, 1.08)
-            client.pulse(pulse_strength * self.rng.uniform(0.85, 1.15))
+            sensor.scene_gain = self.rng.uniform(0.54, 0.78)
+            sensor.scene_noise_gain = self.rng.uniform(0.90, 1.08)
+            sensor.amp_scale = self.rng.uniform(0.78, 1.00)
+            sensor.noise_scale = self.rng.uniform(0.96, 1.08)
+            sensor.pulse(pulse_strength * self.rng.uniform(0.85, 1.15))
 
     def next_scene(self) -> tuple[str, float]:
         mode = self.rng.choices(

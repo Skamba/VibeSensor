@@ -136,7 +136,6 @@ class VehicleConfiguration:
     production_end_year: int | None = None
     engine_code: str | None = None
     engine_name: str | None = None
-    transmission_code: str | None = None
     gear_ratios: tuple[float, ...] | None = None
     final_drive_front: float | None = None
     final_drive_rear: float | None = None

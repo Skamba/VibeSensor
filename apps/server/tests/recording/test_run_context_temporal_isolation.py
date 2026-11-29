@@ -51,7 +51,7 @@ def test_recording_keeps_run_start_context_when_settings_change_mid_run(
     status = logger.start_recording()
     run_id = status.run_id
     assert run_id is not None
-    active_record = logger.registry.get("active")
+    active_record = logger.registry.get("aabbccddee01")
     assert active_record is not None
     active_record.frames_total = 1
 

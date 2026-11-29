@@ -172,7 +172,10 @@ class PowerCut:
 
 @contextmanager
 def _running_server(
-    runtime_root: Path, *, config_overrides: dict[str, object] | None = None
+    runtime_root: Path,
+    *,
+    config_overrides: dict[str, object] | None = None,
+    serve_static: bool = False,
 ) -> Iterator[PowerCut]:
     with _reserved_tcp_port() as http_port, _reserved_tcp_port() as gps_port:
         for attempt in range(1, _START_ATTEMPTS + 1):
@@ -187,6 +190,7 @@ def _running_server(
                 udp_control_port=_free_udp_port(),
                 gps_port=gps_port,
                 config_overrides=config_overrides,
+                serve_static=serve_static,
             )
             try:
                 _wait_ready(server.base_url, process, server.log_path)
@@ -215,6 +219,7 @@ def _start_server(
     udp_control_port: int,
     gps_port: int,
     config_overrides: dict[str, object] | None,
+    serve_static: bool,
 ) -> tuple[E2EServer, subprocess.Popen[str]]:
     runtime = build_isolated_server_config(
         _BASE_CONFIG,
@@ -231,7 +236,9 @@ def _start_server(
     config.update(config_overrides or {})
     runtime.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     env = build_isolated_server_env(
-        runtime.root, repo_root=ROOT, extra_env={"VIBESENSOR_SERVE_STATIC": "0"}
+        runtime.root,
+        repo_root=ROOT,
+        extra_env={"VIBESENSOR_SERVE_STATIC": "1" if serve_static else "0"},
     )
     server = E2EServer(
         runtime=runtime,
@@ -292,6 +299,18 @@ def capped_e2e_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[E2ES
 @pytest.fixture
 def capped_e2e_env(capped_e2e_server: E2EServer) -> dict[str, str]:
     return _env_for(capped_e2e_server)
+
+
+@pytest.fixture
+def ui_e2e_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[E2EServer]:
+    """A dedicated server that also serves the built UI (``tools/build_ui_static.py``)."""
+    with _running_server(tmp_path_factory.mktemp("e2e-ui-server"), serve_static=True) as power:
+        yield power.server
+
+
+@pytest.fixture
+def ui_e2e_env(ui_e2e_server: E2EServer) -> dict[str, str]:
+    return _env_for(ui_e2e_server)
 
 
 @pytest.fixture

@@ -15,6 +15,65 @@ export interface components {
             units?: string | null;
             value?: number | null;
         };
+        /**
+         * The persisted ``analysis_metadata`` block: how the post-analysis ran.
+         *
+         * Counts are in samples (one stored summary row is one sample). The
+         * ``sampling_*`` keys past ``sampling_method`` are present only when the
+         * analysis did not read every sample.
+         */
+        AnalysisMetadataPayload: {
+            analyzed_sample_count?: number;
+            calibration_profile_id?: string;
+            fallback_reasons?: string[];
+            peak_detector_version?: string;
+            raw_backed_sample_count?: number;
+            raw_capture_available?: boolean;
+            raw_capture_finalize_error_summary?: string;
+            raw_capture_finalize_queue_depth?: number;
+            raw_capture_finalize_status?: string;
+            raw_capture_loss_policy_max_events_per_minute?: number;
+            raw_capture_loss_policy_max_sensor_drop_ratio?: number;
+            raw_capture_loss_policy_reason?: string;
+            raw_capture_loss_policy_severity?: string;
+            raw_capture_mode?: string;
+            raw_min_sensor_duration_s?: number;
+            raw_min_sensor_sample_count?: number;
+            raw_replay_complete_window_count?: number;
+            raw_replay_confidence?: string;
+            raw_replay_dropped_chunk_count?: number;
+            raw_replay_fft_unusable_window_count?: number;
+            raw_replay_gap_count?: number;
+            raw_replay_high_rtt_sensor_count?: number;
+            raw_replay_invalid_chunk_count?: number;
+            raw_replay_late_packet_chunk_count?: number;
+            raw_replay_legacy_sensor_count?: number;
+            raw_replay_missing_window_count?: number;
+            raw_replay_overlap_count?: number;
+            raw_replay_partial_window_count?: number;
+            raw_replay_queue_overflow_chunk_count?: number;
+            raw_replay_sample_rate_mismatch_count?: number;
+            raw_replay_sample_rate_unverified_sensor_count?: number;
+            raw_replay_stale_sync_sensor_count?: number;
+            raw_replay_sync_unverified_sensor_count?: number;
+            raw_replay_timing_fallback_count?: number;
+            raw_replay_timing_unreliable_sensor_count?: number;
+            raw_replay_udp_ingest_queue_drop_count?: number;
+            raw_replay_unanchored_sensor_count?: number;
+            raw_replay_window_count?: number;
+            raw_replay_write_error_chunk_count?: number;
+            sampling_base_stride?: number;
+            sampling_evenly_spaced_sample_count?: number;
+            sampling_event_sample_count?: number;
+            sampling_method?: string;
+            sensor_mount_profiles?: components["schemas"]["SensorMountProfilePayload"][];
+            strength_algorithm_version?: string;
+            summary_duration_s?: number;
+            total_sample_count?: number;
+            vehicle_baseline_profile_id?: string;
+            vehicle_context_unaligned_rpm_sample_count?: number;
+            vehicle_context_unaligned_speed_sample_count?: number;
+        };
         /** Structured partial payload for analysis-setting updates and car aspects. */
         AnalysisSettingsPayload: {
             current_gear_ratio?: number | null;
@@ -78,9 +137,7 @@ export interface components {
         /** Persisted analysis summary (``runs.analysis_json``) and its HTTP response schema. */
         AnalysisSummary: {
             accel_scale_g_per_lsb: number | null;
-            analysis_metadata?: components["schemas"]["PayloadObject"];
-            case_id?: string | null;
-            data_quality: components["schemas"]["DataQualityResponse"];
+            analysis_metadata?: components["schemas"]["AnalysisMetadataPayload"];
             diagnosis: components["schemas"]["DiagnosisPayload"];
             duration_s: number;
             end_time_utc?: string | null;
@@ -99,9 +156,7 @@ export interface components {
             phase_segments: components["schemas"]["PhaseSegmentSummaryResponse"][];
             phase_speed_breakdown: components["schemas"]["PhaseSpeedBreakdownRow"][];
             phase_timeline: components["schemas"]["PhaseTimelineEntryResponse"][];
-            plots?: components["schemas"]["PlotDataResult"] | null;
             raw_sample_rate_hz: number | null;
-            record_length: string;
             report_date?: string | null;
             rows: number;
             run_id: string;
@@ -110,7 +165,6 @@ export interface components {
             sensor_count_used: number;
             sensor_intensity_by_location: components["schemas"]["LocationIntensitySummaryResponse"][];
             sensor_locations: string[];
-            sensor_locations_connected_throughout: string[];
             sensor_model?: string | null;
             speed_breakdown: components["schemas"]["SpeedBreakdownRow"][];
             speed_breakdown_skipped_reason: components["schemas"]["PayloadObject"] | null;
@@ -125,6 +179,8 @@ export interface components {
         ApiPayloadObject: {
             [key: string]: components["schemas"]["JsonSchemaValue"];
         };
+        ArtifactAvailabilityState: "not_recorded" | "pending" | "available" | "missing" | "degraded";
+        ArtifactLifecycleState: "not_recorded" | "pending" | "ready" | "degraded" | "missing";
         /** The browser's clock and IANA time zone, reported when the UI connects. */
         BrowserClockRequest: {
             epoch_ms: number;
@@ -269,70 +325,7 @@ export interface components {
             active_car_id: string | null;
             cars: components["schemas"]["CarConfigPayload"][];
         };
-        ClientApiRow: {
-            connected: boolean;
-            dropped_frames: number;
-            firmware_status: components["schemas"]["FirmwareStatus"];
-            firmware_version: string;
-            frame_loss_recent: boolean;
-            frame_samples: number;
-            frames_total: number;
-            id: string;
-            last_seen_age_ms: number | null;
-            location_code: string;
-            mac_address: string;
-            name: string;
-            sample_rate_hz: number;
-        };
-        /** Response body with available sensor-location options. */
-        ClientLocationsResponse: {
-            locations: components["schemas"]["LocationOptionResponse"][];
-        };
-        /** Response body listing known sensor clients and their live connection state. */
-        ClientsResponse: {
-            clients: components["schemas"]["ClientApiRow"][];
-        };
         ConfidenceLevelValue: "strong" | "moderate" | "weak";
-        /** Response body for acceleration sanity diagnostics. */
-        DataQualityAccelSanityResponse: {
-            saturation_count: number | null;
-            sensor_limit: number | null;
-            x_mean: number | null;
-            x_variance: number | null;
-            y_mean: number | null;
-            y_variance: number | null;
-            z_mean: number | null;
-            z_variance: number | null;
-        };
-        /** Response body for grouped outlier summaries. */
-        DataQualityOutliersResponse: {
-            accel_magnitude: components["schemas"]["OutlierSummaryResponse"];
-            amplitude_metric: components["schemas"]["OutlierSummaryResponse"];
-        };
-        /** Response body for required-field missing percentages. */
-        DataQualityRequiredMissingPctResponse: {
-            accel_x: number;
-            accel_y: number;
-            accel_z: number;
-            speed_kmh: number;
-            t_s: number;
-        };
-        /** Response body for run-level data-quality diagnostics. */
-        DataQualityResponse: {
-            accel_sanity: components["schemas"]["DataQualityAccelSanityResponse"];
-            outliers: components["schemas"]["DataQualityOutliersResponse"];
-            required_missing_pct: components["schemas"]["DataQualityRequiredMissingPctResponse"];
-            speed_coverage: components["schemas"]["DataQualitySpeedCoverageResponse"];
-        };
-        /** Response body for summarized speed-coverage statistics. */
-        DataQualitySpeedCoverageResponse: {
-            count_non_null: number;
-            max_kmh: number | null;
-            mean_kmh: number | null;
-            min_kmh: number | null;
-            non_null_pct: number;
-            stddev_kmh: number | null;
-        };
         /** Response body confirming deletion of a history run. */
         DeleteHistoryRunResponse: {
             run_id: string;
@@ -365,6 +358,7 @@ export interface components {
             guided_phases_undetected?: components["schemas"]["GuidedPhaseValue"][];
             location: string | null;
             location_amplitudes: components["schemas"]["LocationAmplitudeRow"][];
+            location_dominant: boolean;
             order_code: components["schemas"]["OrderCodeValue"] | null;
             order_findings: components["schemas"]["OrderFindingRow"][];
             presence_ratio: number | null;
@@ -375,6 +369,7 @@ export interface components {
             speed_dependence: components["schemas"]["SpeedDependenceValue"] | null;
             speed_max_kmh: number | null;
             speed_min_kmh: number | null;
+            speed_span: components["schemas"]["SpeedSpanValue"] | null;
             unexplained_vibration: components["schemas"]["UnexplainedVibration"] | null;
             verdict: components["schemas"]["DiagnosisVerdictValue"];
             weak_reasons: string[];
@@ -516,9 +511,7 @@ export interface components {
             mean_noise_floor_db?: number | null;
             mean_relative_error?: number | null;
             median_intensity_db?: number | null;
-            median_relative_to_run_noise?: number | null;
             p95_intensity_db?: number | null;
-            p95_relative_to_run_noise?: number | null;
             per_phase_confidence?: {
                 [key: string]: number;
             } | null;
@@ -583,19 +576,24 @@ export interface components {
         HTTPValidationError: {
             detail?: components["schemas"]["ValidationError"][];
         };
-        /** Response body for aggregated client data-loss counters. */
+        /** Response body for aggregated sensor data-loss counters. */
         HealthDataLossResponse: {
-            affected_clients: number;
+            affected_sensors: number;
             buffer_overflow_drops: number;
             frames_dropped: number;
             parse_errors: number;
             queue_overflow_drops: number;
             server_queue_drops: number;
-            tracked_clients: number;
+            tracked_sensors: number;
         };
-        HealthIngestClientResponse: {
+        HealthIngestResponse: {
+            raw_capture: components["schemas"]["HealthRawCaptureResponse"];
+            sensors: components["schemas"]["HealthIngestSensorResponse"][];
+            udp: components["schemas"]["HealthUdpIngestResponse"];
+            ws_publish: components["schemas"]["HealthWsPublishResponse"];
+        };
+        HealthIngestSensorResponse: {
             advertised_sample_rate_hz: number;
-            client_id: string;
             duplicates_received: number;
             effective_sample_rate_hz: number | null;
             estimated_ingest_hz: number;
@@ -611,15 +609,10 @@ export interface components {
             processed_packets: number;
             processed_samples: number;
             queue_overflow_drops: number;
+            sensor_id: string;
             server_queue_drops: number;
             timing_min_lag_ms: number | null;
             timing_state: components["schemas"]["SensorTimingState"];
-        };
-        HealthIngestResponse: {
-            clients: components["schemas"]["HealthIngestClientResponse"][];
-            raw_capture: components["schemas"]["HealthRawCaptureResponse"];
-            udp: components["schemas"]["HealthUdpIngestResponse"];
-            ws_publish: components["schemas"]["HealthWsPublishResponse"];
         };
         HealthRawCaptureResponse: {
             dropped_chunks: number;
@@ -632,7 +625,7 @@ export interface components {
         HealthRecentDataLossResponse: {
             buffer_overflow_drops: number;
             expected_frames_dropped: number;
-            frame_loss_clients: number;
+            frame_loss_sensors: number;
             frames_dropped: number;
             parse_errors: number;
             queue_overflow_drops: number;
@@ -650,6 +643,7 @@ export interface components {
             db_max_write_duration_s: number;
             degradation_reasons: string[];
             frame_size_mismatch_count: number;
+            history_db_quarantined: string[];
             ingest: components["schemas"]["HealthIngestResponse"];
             intake_stats: components["schemas"]["IntakeStatsPayload"];
             max_tick_duration_s: number;
@@ -704,7 +698,7 @@ export interface components {
         };
         /** Response body describing persisted artifact availability for a history run. */
         HistoryArtifactAvailabilityResponse: {
-            raw_capture: "not_recorded" | "pending" | "available" | "missing" | "degraded";
+            raw_capture: components["schemas"]["ArtifactAvailabilityState"];
         };
         HistoryCheckLineResponse: {
             label: string;
@@ -770,7 +764,7 @@ export interface components {
             diagnostic_context?: components["schemas"]["ApiPayloadObject"];
             duration_ms: number;
             stage_name: string;
-            status: "ok" | "skipped" | "degraded" | "failed";
+            status: components["schemas"]["RunFinalizationStageStatus"];
             warnings?: string[];
         };
         /** Response body for a localized history/run trust warning. */
@@ -789,10 +783,8 @@ export interface components {
         /** Response body for the localized history insights endpoint payload. */
         HistoryInsightsResponse: {
             accel_scale_g_per_lsb: number | null;
-            analysis_metadata?: components["schemas"]["PayloadObject"];
-            case_id?: string | null;
+            analysis_metadata?: components["schemas"]["AnalysisMetadataPayload"];
             checks: components["schemas"]["HistoryChecksResponse"];
-            data_quality: components["schemas"]["DataQualityResponse"];
             diagnosis: components["schemas"]["DiagnosisPayload"];
             duration_s: number;
             end_time_utc?: string | null;
@@ -812,9 +804,7 @@ export interface components {
             phase_segments: components["schemas"]["PhaseSegmentSummaryResponse"][];
             phase_speed_breakdown: components["schemas"]["PhaseSpeedBreakdownRow"][];
             phase_timeline: components["schemas"]["PhaseTimelineEntryResponse"][];
-            plots?: components["schemas"]["PlotDataResult"] | null;
             raw_sample_rate_hz: number | null;
-            record_length: string;
             report_date?: string | null;
             rows: number;
             run_id: string;
@@ -823,7 +813,6 @@ export interface components {
             sensor_count_used: number;
             sensor_intensity_by_location: components["schemas"]["LocationIntensitySummaryResponse"][];
             sensor_locations: string[];
-            sensor_locations_connected_throughout: string[];
             sensor_model?: string | null;
             speed_breakdown: components["schemas"]["SpeedBreakdownRow"][];
             speed_breakdown_skipped_reason: components["schemas"]["PayloadObject"] | null;
@@ -918,7 +907,7 @@ export interface components {
         HistoryRawCaptureFinalizeResponse: {
             error_summary?: string | null;
             queue_depth?: number | null;
-            status: "completed" | "not_configured" | "enqueue_timeout" | "timeout" | "failed";
+            status: components["schemas"]["RawCaptureFinalizeStatus"];
         };
         /** Response body describing raw-capture loss policy for one run. */
         HistoryRawCaptureQualityResponse: {
@@ -928,17 +917,17 @@ export interface components {
             queue_overflow_chunk_count: number;
             queue_overflow_sensor_count: number;
             reason: string;
-            severity: "ok" | "warn" | "degraded" | "fatal";
+            severity: components["schemas"]["RawCaptureLossPolicySeverity"];
             total_chunk_count: number;
             total_dropped_chunk_count: number;
             total_loss_event_count: number;
         };
         /** Response body describing the canonical derived lifecycle for a history run. */
         HistoryRunLifecycleResponse: {
-            post_analysis: "pending" | "running" | "ready" | "degraded";
-            raw_capture: "not_recorded" | "pending" | "ready" | "degraded" | "missing";
-            report: "pending" | "ready" | "degraded";
-            stage: "recording" | "post_analysis_pending" | "post_analysis_running" | "post_analysis_ready" | "post_analysis_degraded";
+            post_analysis: components["schemas"]["PostAnalysisLifecycleState"];
+            raw_capture: components["schemas"]["ArtifactLifecycleState"];
+            report: components["schemas"]["ReportLifecycleState"];
+            stage: components["schemas"]["RunLifecycleStage"];
         };
         /** Response body for a single history run with metadata and optional analysis. */
         HistoryRunResponse: {
@@ -955,7 +944,7 @@ export interface components {
             sample_count: number;
             status: string;
         };
-        /** Request body for the ``/api/clients/{id}/identify`` endpoint. */
+        /** Request body for the ``/api/sensors/{id}/identify`` endpoint. */
         IdentifyRequest: {
             duration_ms: number;
         };
@@ -1123,36 +1112,8 @@ export interface components {
             speed_max_kmh: number | null;
             speed_min_kmh: number | null;
         };
-        /** Response body for an outlier-summary bucket. */
-        OutlierSummaryResponse: {
-            count: number;
-            lower_bound: number | null;
-            outlier_count: number;
-            outlier_pct: number;
-            upper_bound: number | null;
-        };
         PayloadObject: components["schemas"]["JsonSchemaObject"];
         PayloadValue: components["schemas"]["JsonSchemaValue"];
-        /** Typed HTTP contract for one ranked peak table row. */
-        PeakTableRow: {
-            burstiness: number;
-            frequency_hz: number;
-            max_intensity_db: number | null;
-            median_intensity_db: number | null;
-            median_vs_run_noise_ratio: number;
-            order_label: string;
-            p95_intensity_db: number | null;
-            p95_vs_run_noise_ratio: number;
-            peak_classification: string;
-            persistence_score: number;
-            presence_ratio: number;
-            rank: number;
-            run_noise_baseline_db: number | null;
-            strength_db: number | null;
-            strength_floor_db: number | null;
-            suspected_source: string;
-            typical_speed_band: string;
-        };
         /** HTTP contract for optional driving-phase evidence attached to a finding. */
         PhaseEvidence: {
             cruise_fraction?: number | null;
@@ -1209,15 +1170,7 @@ export interface components {
             speed_min_kmh: number | null;
             start_t_s: number | null;
         };
-        /**
-         * Typed HTTP contract for the ``plots`` section of a run summary.
-         *
-         * Only the ranked peak table is produced. Runs persisted by older versions may
-         * still carry additional plot series; they are ignored on validation.
-         */
-        PlotDataResult: {
-            peaks_table: components["schemas"]["PeakTableRow"][];
-        };
+        PostAnalysisLifecycleState: "pending" | "running" | "ready" | "degraded";
         /** The Pi's supply voltage and SoC temperature, as ``/api/health`` reports them. */
         PowerSnapshot: {
             hottest_state_seen: "unknown" | "normal" | "warm" | "hot";
@@ -1226,6 +1179,10 @@ export interface components {
             undervoltage_now: boolean | null;
             undervoltage_seen: boolean;
         };
+        RawCaptureFinalizeStatus: "completed" | "not_configured" | "enqueue_timeout" | "timeout" | "failed";
+        RawCaptureLossPolicySeverity: "ok" | "warn" | "degraded" | "fatal";
+        ReadinessCheckKey: "sensors_ready" | "reference_ready" | "speed_stable" | "capture_ready";
+        ReadinessReason: "sensors_ready" | "no_live_sensors" | "sensor_locations_missing" | "frame_loss_high" | "sensor_timing_unreliable" | "recent_frame_loss" | "limited_sensor_coverage" | "reference_ready" | "active_car_missing" | "speed_source_missing" | "speed_source_not_live" | "speed_source_fallback_active" | "speed_sample_missing" | "speed_sample_stale" | "obd_rpm_missing" | "obd_rpm_stale" | "speed_stable" | "speed_too_low" | "speed_stabilizing" | "speed_variation_high" | "capture_ready" | "capture_blocked" | "ready_with_warnings";
         /** Which order families the active car can test; informational, never blocks capture. */
         RecordingCaptureCapabilitiesResponse: {
             driveline: components["schemas"]["DrivelineCapability"];
@@ -1234,11 +1191,11 @@ export interface components {
         };
         /** One capture-readiness checklist item returned by the recording status route. */
         RecordingCaptureReadinessCheckResponse: {
-            check_key: string;
+            check_key: components["schemas"]["ReadinessCheckKey"];
             details?: {
                 [key: string]: number | string;
             };
-            reason_key?: string | null;
+            reason_key?: components["schemas"]["ReadinessReason"] | null;
             state: "pass" | "warn" | "fail";
         };
         /** Backend-owned live capture-readiness summary for idle/pre-record states. */
@@ -1281,13 +1238,16 @@ export interface components {
         };
         RecordingStopReason: "manual" | "restart" | "shutdown" | "no_data_timeout" | "max_duration";
         ReferenceProvenanceValue: "user_confirmed" | "official_exact" | "official_derived" | "reputable_secondary_crosschecked" | "family_default" | "unverified" | "missing";
-        /** Response body confirming removal of a disconnected client. */
-        RemoveClientResponse: {
+        /** Response body confirming removal of a disconnected sensor. */
+        RemoveSensorResponse: {
             id: string;
             status: string;
         };
+        ReportLifecycleState: "pending" | "ready" | "degraded";
         ResolvedSpeedSource: "gps" | "obd2" | "manual" | "fallback_manual" | "none";
         RpmSourceValue: "measured" | "estimated_top_gear" | "none";
+        RunFinalizationStageStatus: "ok" | "skipped" | "degraded" | "failed";
+        RunLifecycleStage: "recording" | "post_analysis_pending" | "post_analysis_running" | "post_analysis_ready" | "post_analysis_degraded";
         /** Health snapshot dict returned by ``RunRecorder.health_snapshot()``. */
         RunRecorderHealthSnapshot: {
             analysis_active_run_id: string | null;
@@ -1311,6 +1271,21 @@ export interface components {
             explanation?: components["schemas"]["PayloadValue"];
             state: string;
         };
+        SensorApiRow: {
+            connected: boolean;
+            dropped_frames: number;
+            firmware_status: components["schemas"]["FirmwareStatus"];
+            firmware_version: string;
+            frame_loss_recent: boolean;
+            frame_samples: number;
+            frames_total: number;
+            id: string;
+            last_seen_age_ms: number | null;
+            location_code: string;
+            mac_address: string;
+            name: string;
+            sample_rate_hz: number;
+        };
         /**
          * HTTP contract for an order's own level at one sensor (``SensorOrderLevel``).
          *
@@ -1324,17 +1299,31 @@ export interface components {
             location: string;
             windows: number;
         };
+        /** Response body with available sensor-location options. */
+        SensorLocationsResponse: {
+            locations: components["schemas"]["LocationOptionResponse"][];
+        };
+        /** Where and how one sensor of the run was mounted. */
+        SensorMountProfilePayload: {
+            mount_location?: string;
+            mount_orientation?: string;
+            sensor_id: string;
+        };
         SensorTimingState: "unknown" | "ok" | "timestamp_lag" | "rate_mismatch";
-        /** Response body confirming the new location assignment for a client. */
-        SetClientLocationResponse: {
-            id: string;
-            location_code: string;
-            mac_address: string;
-            name: string;
+        /** Response body listing known sensors and their live connection state. */
+        SensorsResponse: {
+            sensors: components["schemas"]["SensorApiRow"][];
         };
         /** Request body for setting the sensor location code. */
         SetLocationRequest: {
             location_code: string;
+        };
+        /** Response body confirming the new location assignment for a sensor. */
+        SetSensorLocationResponse: {
+            id: string;
+            location_code: string;
+            mac_address: string;
+            name: string;
         };
         /** Whether one source family was the candidate, ruled out, or not testable. */
         SourceCheck: {
@@ -1404,6 +1393,7 @@ export interface components {
             speed_source: components["schemas"]["ResolvedSpeedSource"];
             stale_timeout_s: number;
         };
+        SpeedSpanValue: "range" | "narrow";
         /** Response body for one summarized speed-profile snapshot. */
         SpeedStatsResponse: {
             max_kmh: number | null;

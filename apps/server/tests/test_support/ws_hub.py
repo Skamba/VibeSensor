@@ -27,7 +27,7 @@ def sent_json_sequence(ws: AsyncMock) -> list[dict[str, object]]:
 
 def build_broadcaster(
     payload_source: object,
-    *selected_client_ids: str | None,
+    *selected_sensor_ids: str | None,
     ingest_diagnostics: IngestDiagnosticsCollector | None = None,
     push_hz: int = 10,
     heavy_push_hz: int = 4,
@@ -39,8 +39,8 @@ def build_broadcaster(
         heavy_push_hz=heavy_push_hz,
     )
     websockets: list[AsyncMock] = []
-    for selected_client_id in selected_client_ids:
+    for selected_sensor_id in selected_sensor_ids:
         ws = make_websocket()
-        broadcaster.add(ws, selected_client_id, on_drop=ws.on_drop)
+        broadcaster.add(ws, selected_sensor_id, on_drop=ws.on_drop)
         websockets.append(ws)
     return broadcaster, websockets

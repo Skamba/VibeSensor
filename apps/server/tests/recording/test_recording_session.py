@@ -14,19 +14,19 @@ def test_recording_session_start_owns_context_snapshots_and_ingest_drop_baseline
     make_logger,
 ) -> None:
     recorder = make_logger()
-    active = recorder.registry.get("active")
+    active = recorder.registry.get("aabbccddee01")
     assert active is not None
     active.server_queue_drops = 2
 
     snapshot = recorder._recording_session.start_new_run()
     active.server_queue_drops = 5
 
-    assert recorder.processor.flush_calls == [("active", "recording run start")]
+    assert recorder.processor.flush_calls == [("aabbccddee01", "recording run start")]
     assert recorder._lifecycle.run_id == snapshot.run_id
     assert recorder._recording_session.run_context_snapshot(snapshot.run_id).analysis_settings
     assert recorder._recording_session.run_sensor_snapshots_for_run(snapshot.run_id)
     assert recorder._recording_session.ingest_drop_losses() == {
-        "active": RawCaptureLossStats(udp_ingest_queue_drop_count=3),
+        "aabbccddee01": RawCaptureLossStats(udp_ingest_queue_drop_count=3),
     }
 
 
@@ -81,7 +81,7 @@ def test_guided_phases_close_each_step_when_the_next_starts(
     assert recorder.status().guided_phases_completed == ("sweep", "hold", "coast_down")
 
     # The finished run's stored metadata carries the guided phases for analysis.
-    active = recorder.registry.get("active")
+    active = recorder.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
     recorder.stop_recording()

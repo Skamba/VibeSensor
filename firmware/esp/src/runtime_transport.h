@@ -13,7 +13,7 @@ namespace vibesensor::runtime {
 struct TransportState {
   WiFiUDP data_udp;
   WiFiUDP control_udp;
-  uint8_t client_id[vibesensor::kClientIdBytes] = {};
+  uint8_t sensor_id[vibesensor::kSensorIdBytes] = {};
   uint16_t control_port = 0;
   uint32_t last_hello_ms = 0;
   bool handshake_complete = false;

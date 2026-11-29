@@ -81,7 +81,7 @@ _FFT_CHUNKS_AHEAD = 3
 class RawReplayWindowCoverage:
     """Per-window replay coverage classification for one persisted summary sample."""
 
-    client_id: str
+    sensor_id: str
     t_s: float | None
     coverage_state: RawReplayCoverageState
     raw_backed: bool
@@ -156,7 +156,7 @@ class _ResolvedWindow:
 class _SensorRequests:
     """One sensor's samples whose raw window is looked for, and when each window ends."""
 
-    client_id: str
+    sensor_id: str
     timeline: RawSensorTimeline
     sensor_data: RawCaptureSensorData
     sample_rate_hz: int
@@ -393,23 +393,25 @@ def _sensor_requests(
 
     The others get their coverage, and why they have no raw window, in *coverages*.
     """
-    client_of, client_ids = samples.clients()
+    sensor_id_of, sensor_ids = samples.sensor_ids()
     found: list[_SensorRequests] = []
-    for client_id, rows in zip(client_ids, rows_of_groups(client_of, len(client_ids)), strict=True):
-        timeline = timelines.get(client_id)
-        sensor_data = raw_capture.sensor_data(client_id)
+    for sensor_id, rows in zip(
+        sensor_ids, rows_of_groups(sensor_id_of, len(sensor_ids)), strict=True
+    ):
+        timeline = timelines.get(sensor_id)
+        sensor_data = raw_capture.sensor_data(sensor_id)
         if timeline is None or sensor_data is None:
-            _uncover(coverages, rows, client_id, times, "sensor_missing")
+            _uncover(coverages, rows, sensor_id, times, "sensor_missing")
             continue
         sensor_manifest = sensor_data.manifest
         sample_rate_hz = int(sensor_manifest.sample_rate_hz or timeline.sample_rate_hz or 0)
         if sample_rate_hz <= 0:
-            _uncover(coverages, rows, client_id, times, "sample_rate_missing")
+            _uncover(coverages, rows, sensor_id, times, "sample_rate_missing")
             continue
         requested_rates = samples.sample_rate_hz[rows]
         mismatch = (requested_rates > 0) & (requested_rates != sample_rate_hz)
         if sensor_manifest.sample_rate_unverified:
-            _uncover(coverages, rows[mismatch], client_id, times, "sample_rate_mismatch")
+            _uncover(coverages, rows[mismatch], sensor_id, times, "sample_rate_mismatch")
             rows, mismatch = rows[~mismatch], mismatch[~mismatch]
             if not rows.size:
                 continue
@@ -418,7 +420,7 @@ def _sensor_requests(
         )
         found.append(
             _SensorRequests(
-                client_id=client_id,
+                sensor_id=sensor_id,
                 timeline=timeline,
                 sensor_data=sensor_data,
                 sample_rate_hz=sample_rate_hz,
@@ -442,21 +444,21 @@ def _sensor_requests(
 def _uncover(
     coverages: list[RawReplayWindowCoverage | None],
     rows: npt.NDArray[np.intp],
-    client_id: str,
+    sensor_id: str,
     times: list[float | None],
     reason: str,
 ) -> None:
-    """The coverage of samples *rows* (of sensor *client_id*), which have no raw window."""
+    """The coverage of samples *rows* (of sensor *sensor_id*), which have no raw window."""
     for row in rows.tolist():
-        coverages[row] = _uncovered(client_id, times[row], "missing", reason)
+        coverages[row] = _uncovered(sensor_id, times[row], "missing", reason)
 
 
 def _uncovered(
-    client_id: str, t_s: float | None, coverage_state: RawReplayCoverageState, reason: str | None
+    sensor_id: str, t_s: float | None, coverage_state: RawReplayCoverageState, reason: str | None
 ) -> RawReplayWindowCoverage:
     """A sample's coverage without a complete raw window, and why: it is not rebuilt."""
     return RawReplayWindowCoverage(
-        client_id=client_id,
+        sensor_id=sensor_id,
         t_s=t_s,
         coverage_state=coverage_state,
         raw_backed=False,
@@ -483,12 +485,12 @@ def _segmented_window(
         coverage_reason = (
             "timing_fallback" if window.timing_source == "legacy_t_s" else window.reason
         )
-        return _uncovered(sensor.client_id, t_s, window.coverage_state, coverage_reason)
+        return _uncovered(sensor.sensor_id, t_s, window.coverage_state, coverage_reason)
     window_i16 = assemble_raw_window_samples(
         sensor_data=sensor.sensor_data, segments=window.segments
     )
     if window_i16.shape[0] != fft_n:
-        return _uncovered(sensor.client_id, t_s, "partial", "window_truncated")
+        return _uncovered(sensor.sensor_id, t_s, "partial", "window_truncated")
     return _RawWindow(
         row=int(sensor.rows[position]),
         reason=sensor.reasons[position],
@@ -611,10 +613,12 @@ def _raw_capture_mode(
 
 def _missing_coverages(samples: SampleColumns, reason: str) -> tuple[RawReplayWindowCoverage, ...]:
     """Each sample's coverage where none has a raw window, for *reason*."""
-    client_of, client_ids = samples.clients()
+    sensor_id_of, sensor_ids = samples.sensor_ids()
     return tuple(
-        _uncovered(client_ids[client], t_s, "missing", reason)
-        for client, t_s in zip(client_of.tolist(), optional_floats(samples.t_s), strict=True)
+        _uncovered(sensor_ids[sensor_index], t_s, "missing", reason)
+        for sensor_index, t_s in zip(
+            sensor_id_of.tolist(), optional_floats(samples.t_s), strict=True
+        )
     )
 
 
@@ -663,8 +667,8 @@ def _build_replay_context(
     fft_n: int,
 ) -> _ReplayBuildContext:
     timelines = {
-        sensor.manifest.client_id: build_raw_sensor_timeline(
-            raw_capture, sensor_id=sensor.manifest.client_id
+        sensor.manifest.sensor_id: build_raw_sensor_timeline(
+            raw_capture, sensor_id=sensor.manifest.sensor_id
         )
         for sensor in raw_capture.sensors
     }
@@ -775,7 +779,7 @@ def _rebuild_samples(
             rebuilt.rebuilt[indexes] = True
             for window, mean_xyz in zip(chunk, computed.mean_xyz, strict=True):
                 coverages[window.row] = RawReplayWindowCoverage(
-                    client_id=sensor.client_id,
+                    sensor_id=sensor.sensor_id,
                     t_s=times[window.row],
                     coverage_state="complete",
                     raw_backed=False,
@@ -798,7 +802,7 @@ def _rebuild_samples(
                 freq_hz=freq_hz, amp_g=rows[first + position], rows=rows, row=first + position
             )
             coverages[window.row] = RawReplayWindowCoverage(
-                client_id=sensor.client_id,
+                sensor_id=sensor.sensor_id,
                 t_s=times[window.row],
                 coverage_state="complete",
                 raw_backed=True,

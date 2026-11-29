@@ -9,7 +9,7 @@
 
 namespace vibesensor::runtime {
 
-constexpr char kClientName[] = "vibe-node";
+constexpr char kSensorName[] = "vibe-node";
 
 // Build identity fw-<date>+<digest of the build inputs>, defined at build time by
 // tools/firmware/firmware_build_version.py (PlatformIO extra script).
@@ -56,13 +56,10 @@ constexpr uint16_t kConfiguredSampleRateHz = static_cast<uint16_t>(VIBESENSOR_SA
 constexpr uint16_t kSampleRateHz = vibesensor::reliability::clamp_sample_rate(
     kConfiguredSampleRateHz, kSampleRateMinHz, kSampleRateMaxHz);
 constexpr uint16_t kFrameSamplesMaxByDatagram =
-    static_cast<uint16_t>((kMaxDatagramBytes - vibesensor::kDataHeaderBytes) / 6);
+    vibesensor::reliability::max_frame_samples(kMaxDatagramBytes, vibesensor::kDataHeaderBytes);
 constexpr uint16_t kConfiguredFrameSamples = static_cast<uint16_t>(VIBESENSOR_FRAME_SAMPLES);
-constexpr uint16_t kFrameSamples = (kConfiguredFrameSamples == 0)
-                                       ? 1
-                                       : ((kConfiguredFrameSamples > kFrameSamplesMaxByDatagram)
-                                              ? kFrameSamplesMaxByDatagram
-                                              : kConfiguredFrameSamples);
+constexpr uint16_t kFrameSamples = vibesensor::reliability::clamp_frame_samples(
+    kConfiguredFrameSamples, kMaxDatagramBytes, vibesensor::kDataHeaderBytes);
 constexpr uint16_t kServerDataPort = static_cast<uint16_t>(VIBESENSOR_SERVER_DATA_PORT);
 constexpr uint16_t kServerControlPort = static_cast<uint16_t>(VIBESENSOR_SERVER_CONTROL_PORT);
 constexpr uint16_t kControlPortBase = static_cast<uint16_t>(VIBESENSOR_CONTROL_PORT_BASE);
@@ -142,6 +139,14 @@ constexpr int kSamplingTaskCore = VIBESENSOR_SAMPLING_TASK_CORE;
 constexpr uint32_t kSamplingPollIntervalUs =
     static_cast<uint32_t>(VIBESENSOR_SAMPLING_POLL_INTERVAL_US);
 constexpr uint32_t kSamplingPollJitterUs = static_cast<uint32_t>(VIBESENSOR_SAMPLING_POLL_JITTER_US);
+// The sampling task waits at most this long for its poll timer before it polls
+// anyway and re-arms the timer (see run_sampling_poll in runtime_sampling.cpp).
+constexpr uint32_t kSamplingPollWaitTimeoutMs = 250;
+// Task watchdog timeout for the loop task and the sampling task: a task that
+// stops for this long resets the sensor.
+constexpr uint32_t kTaskWatchdogTimeoutMs = 15000;
+// When the sampling task cannot be started the sensor restarts after this delay.
+constexpr uint32_t kSamplingStartFailureRestartDelayMs = 2000;
 constexpr uint8_t kAdxlRateCode = adxl345_rate_code(kSampleRateHz);
 constexpr size_t kSampleHandoffQueueSamples = static_cast<size_t>(kFrameSamples) * 2U;
 constexpr size_t kMaxTxFramesPerLoop = 2;
@@ -190,6 +195,11 @@ static_assert(static_cast<uint64_t>(kSamplingPollIntervalUs + kSamplingPollJitte
                       kSampleRateHz <=
                   16ULL * 1000000ULL,
               "the longest sampling poll interval must stay within half the ADXL345 FIFO");
+static_assert(static_cast<uint64_t>(kSamplingPollWaitTimeoutMs) * 1000ULL >=
+                  4ULL * (kSamplingPollIntervalUs + kSamplingPollJitterUs),
+              "the sampling poll wait timeout must stay well above the longest poll interval");
+static_assert(kSamplingPollWaitTimeoutMs * 4U <= kTaskWatchdogTimeoutMs,
+              "the sampling poll wait timeout must stay well below the task watchdog timeout");
 static_assert(kSampleHandoffQueueSamples >= static_cast<size_t>(kFrameSamples),
               "sample handoff queue must hold at least one frame of samples");
 

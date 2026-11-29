@@ -28,8 +28,6 @@ class SpeedProfile:
     has_cruise: bool = False
     has_acceleration: bool = False
     cruise_fraction: float = 0.0
-    idle_fraction: float = 0.0
-    speed_unknown_fraction: float = 0.0
     sample_count: int = 0
 
     @classmethod
@@ -56,8 +54,6 @@ class SpeedProfile:
             has_cruise=phase.has_cruise,
             has_acceleration=phase.has_acceleration,
             cruise_fraction=_fraction(phase.cruise_pct),
-            idle_fraction=_fraction(phase.idle_pct),
-            speed_unknown_fraction=_fraction(phase.speed_unknown_pct),
             sample_count=speed_stats.sample_count,
         )
 

@@ -31,6 +31,7 @@ import msgspec
 from vibesensor.updates import boot_check
 from vibesensor.updates.boot_check import (
     CURRENT_LINK,
+    HEALTH_DEADLINE_S,
     PENDING_FILE,
     REVERTED_FILE,
     SERVER_APP,
@@ -142,12 +143,26 @@ class VenvSlots:
             if slot.name != keep:
                 shutil.rmtree(slot)
 
-    def activate(self, candidate: str, *, health_url: str) -> None:
-        """Arm the boot check for *candidate*, then make it the active slot."""
+    def activate(
+        self,
+        candidate: str,
+        *,
+        health_url: str,
+        deadline_s: float = HEALTH_DEADLINE_S,
+    ) -> None:
+        """Arm the boot check for *candidate*, then make it the active slot.
+
+        The candidate is reverted unless it works within *deadline_s* of starting.
+        """
         previous = self.active_slot()
         if previous is None:
             raise RuntimeError(f"{self.root} has no active slot")
-        pending = PendingBoot(candidate=candidate, previous=previous, health_url=health_url)
+        pending = PendingBoot(
+            candidate=candidate,
+            previous=previous,
+            health_url=health_url,
+            deadline_s=deadline_s,
+        )
         write_json_atomic(self.root / PENDING_FILE, asdict(pending))
         try:
             switch_current(self.root, candidate)
