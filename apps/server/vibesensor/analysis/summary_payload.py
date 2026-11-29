@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from vibesensor.analysis._sample_metrics import noise_baseline_db
-from vibesensor.analysis.diagnosis import build_diagnosis
+from vibesensor.analysis.diagnosis.build import build_diagnosis
 from vibesensor.analysis.mount_tilt import loose_mount_warnings
 from vibesensor.analysis.phase_segmentation import PhaseSegment
 from vibesensor.common.json_types import JsonValue

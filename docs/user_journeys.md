@@ -410,7 +410,7 @@ before the choice was recorded count GPS as not chosen.
 | Source | Hardware | What it enables | What it cannot do |
 |---|---|---|---|
 | GPS | A USB GPS receiver read through gpsd ([configuration_reference.md](configuration_reference.md)). It is listed as an alternative in the [hardware BOM](../hardware/README.md), and the Pi 3 A+ has a single USB port ([Pishop](https://www.pishop.us/product/raspberry-pi-3-model-a-plus-512mb-ram/)) that USB internet also uses. | Live speed for wheel and driveline orders; sweeps; coast-down. | RPM is estimated from ratios, assuming top gear. |
-| OBD-II | A **Bluetooth** ELM327 adapter paired with the Pi (`settings.speed.obd_caption`). Wi-Fi dongles cannot be used. | Live speed *and measured RPM*. With measured RPM the engine is testable without tire size or final drive (`_source_checks` in `apps/server/vibesensor/analysis/diagnosis.py`). | Nothing extra: readiness needs fresh RPM, not the ratios. |
+| OBD-II | A **Bluetooth** ELM327 adapter paired with the Pi (`settings.speed.obd_caption`). Wi-Fi dongles cannot be used. | Live speed *and measured RPM*. With measured RPM the engine is testable without tire size or final drive (`build_source_checks` in `apps/server/vibesensor/analysis/diagnosis/source_checks.py`). | Nothing extra: readiness needs fresh RPM, not the ratios. |
 | Manual | None. | Only a test held at that one fixed speed (`apps/server/vibesensor/speed/speed_resolution.py`). | Sweeps, amplitude vs speed, and the coast-down check. Every sample is treated as being at the set speed. |
 
 - **Tell (target):** each choice explains what it enables, using the table
@@ -579,8 +579,8 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
     rather than "tapped but not detected".
 
   The coast-down classifies the vibration as following road speed or engine
-  speed (`_speed_dependence` in `diagnosis.py`), and a contradicting coast-down
-  downgrades the verdict (`_contradicts_coast_test`).
+  speed (`coast_down_speed_dependence` in `diagnosis/speed_dependence.py`), and a contradicting coast-down
+  downgrades the verdict (`contradicts_coast_test`).
 
   Brake judder is found from the firm stops of any drive: braking at 0.2 g or
   more for at least 2.5 s from 15 km/h up (see "Braking" in
@@ -874,11 +874,11 @@ Legend:
 
 | Layout | Source type | Location |
 |---|---|---|
-| One sensor (anywhere) | ~ source type (wheel/driveline/engine), with `single_sensor` as the weak reason, always shown (`_weak_reasons` in `diagnosis.py`); a wheel or brake fault is Moderate at most | ✗ wheel/tire: "could not be pinned to one wheel (only the front-left wheel had a sensor)"; driveline: the zone the drive layout gives (tunnel, or a FWD car's front axle) |
+| One sensor (anywhere) | ~ source type (wheel/driveline/engine), with `single_sensor` as the weak reason, always shown (`weak_reasons_for` in `diagnosis/verdict.py`); a wheel or brake fault is Moderate at most | ✗ wheel/tire: "could not be pinned to one wheel (only the front-left wheel had a sensor)"; driveline: the zone the drive layout gives (tunnel, or a FWD car's front axle) |
 | Cabin only (seat/trunk) | ✓ | wheel/tire: "could not be pinned to one wheel (felt strongest at the {zone})" |
-| One wheel + cabin | ✓ (`single_wheel_sensor`, Moderate at most) | ✗ no corner or axle: the one wheel sensor feels every wheel (`_zone` in `diagnosis.py`) |
+| One wheel + cabin | ✓ (`single_wheel_sensor`, Moderate at most) | ✗ no corner or axle: the one wheel sensor feels every wheel (`fault_zone` in `diagnosis/zones.py`) |
 | Four wheels (± cabin) | ✓ | ✓ corner / axle / all four; all four gets the neutral coast check, not an axle swap (`_confirm_check` in `view_model.py`) |
-| Engine bay / tunnel / transmission sensors | ✓ | ✓ driveline/engine zone (`_zone`) |
+| Engine bay / tunnel / transmission sensors | ✓ | ✓ driveline/engine zone (`fault_zone`) |
 
 **Today:** as the table; the Sensors tab's mounting panel and the Live
 capability line state the current layout's consequence.
@@ -909,7 +909,7 @@ capability line state the current layout's consequence.
   confirm step is a repeat drive instead of a neutral coast. The report's
   test conditions print "Powertrain: electric (EV)" and say plainly that the
   motor's electrical and gear-mesh orders are not analysed
-  (`_source_checks`, `_order_markers` in `diagnosis.py`; `_conditions`,
+  (`build_source_checks` and `_order_markers` in the `analysis/diagnosis/` package; `_conditions`,
   `_Ctx.source_key` in `report/view_model.py`). The motor's check names its
   reduction ratio, never a final drive ("Electric motor: not testable: no
   reduction ratio"; `_MOTOR_CHECK_KEYS` in `view_model.py`). Readiness reports the engine
@@ -920,7 +920,7 @@ capability line state the current layout's consequence.
   `hybrid_estimated`. With OBD-II, a measured 0 rpm means the engine was off
   (it is never replaced by an estimate), and if the engine ran for less than
   35% of the measured samples the engine check is `not_testable` with reason
-  `engine_not_running` (`_rpm_readings` in `diagnosis.py`,
+  `engine_not_running` (`_rpm_readings` in `diagnosis/references.py`,
   `effective_engine_rpm` in `_reference_resolution.py`). On a combustion car
   (or an unknown powertrain) a 0 rpm reading while driving is a bad reading,
   not an engine off: the RPM is estimated from speed as without OBD-II, and no

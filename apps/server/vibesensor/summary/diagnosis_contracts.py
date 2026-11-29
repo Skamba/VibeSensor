@@ -1,6 +1,6 @@
 """Persisted/HTTP contract for the run diagnosis the UI and the PDF both show.
 
-The analysis computes this block once per run (``vibesensor.analysis.diagnosis``).
+The analysis computes this block once per run (``vibesensor.analysis.diagnosis.build``).
 Consumers translate it; they never re-derive the verdict, the confidence level,
 order labels, amplitudes, or zones.
 """

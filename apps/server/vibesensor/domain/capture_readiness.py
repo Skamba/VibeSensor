@@ -97,7 +97,7 @@ def capture_capabilities(
 
     The one owner of that rule: the live readiness passes the run's speed
     source and OBD-II state, the post-run source checks the run's
-    (``analysis/diagnosis.py``), and the UI's car pages read the table generated
+    (``analysis/diagnosis/source_checks.py``), and the UI's car pages read the table generated
     from this function for a car alone (``carCaptureCapabilities`` in
     ``apps/ui/src/constants.ts``). *fuel_type* ``None`` is a combustion engine.
     """

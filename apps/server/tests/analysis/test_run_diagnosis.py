@@ -11,7 +11,7 @@ from test_support.core import engine_hz, standard_metadata, wheel_hz
 from test_support.findings import make_finding
 from test_support.synthetic_samples import make_engine_order_samples, make_sample
 
-from vibesensor.analysis.diagnosis import build_diagnosis
+from vibesensor.analysis.diagnosis.build import build_diagnosis
 from vibesensor.analysis.drive_table import build_drive_table
 from vibesensor.analysis.orders.tracking import window_duration_s
 from vibesensor.domain.finding import Finding

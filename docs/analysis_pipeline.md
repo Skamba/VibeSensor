@@ -264,7 +264,7 @@ on demand (`report/view_model.py`, rendered by `report/pdf.py`; see
 `docs/report_pipeline.md`).
 
 Persisted post-stop analysis strength/intensity outputs are in dB. The one
-exception is the `diagnosis` block (`analysis/diagnosis.py`), which reports
+exception is the `diagnosis` block (`analysis/diagnosis/`), which reports
 amplitude at the diagnosed order in mg next to its dB above the location's
 noise floor, the same floor `vibration_strength_db` stands over (see
 `docs/metrics.md`). Raw ingest/sample acceleration fields may
@@ -353,10 +353,18 @@ axle it is reported unlocated.
 
 ### The diagnosis block
 
-`analysis/diagnosis.py:build_diagnosis()` runs once per run, after findings and
+`analysis/diagnosis/build.py:build_diagnosis()` runs once per run, after findings and
 top causes exist, and is persisted as `summary["diagnosis"]`
 (`summary/diagnosis_contracts.py`). It is the single verdict the History UI and
-the PDF both show:
+the PDF both show. `build_diagnosis` orchestrates the package's rules, one
+module per concern: `references.py` (the run's order references, their
+provenance and capabilities), `alternatives.py` (engine orders on a road-speed
+order's rhythm), `amplitudes.py` (per-location amplitudes, floors, ratios),
+`order_evidence.py` (matched speeds, frequency, braking, presence),
+`order_rows.py` (the worksheet's order rows), `verdict.py` (verdict, level and
+weak reasons), `zones.py` (zone and driveline parts), `source_checks.py`,
+`speed_dependence.py` (guided steps and the coast-down), `felt.py` and
+`charts.py` (the PDF's chart data). The block:
 
 - `verdict`: `fault` (Strong/Moderate candidate), `weak_evidence` (Weak
   candidate), or `no_fault` (no candidate, or a Weak candidate fainter than the
@@ -432,7 +440,7 @@ the PDF both show:
   turn at wheel speed and show at the wheel order); next to `propshaft_rear`
   it is the AWD car's front propshaft (if fitted) and front differential
   pinion. Empty for an EV, without
-  a layout, or for another source (`_driveline_parts` in `diagnosis.py`).
+  a layout, or for another source (`driveline_parts` in `diagnosis/zones.py`).
 - `unexplained_vibration`: a `no_fault` run with no candidate where a sensor
   still felt a vibration in the elevated strength band (see `docs/metrics.md`):
   where it stood out most and its level (`{location, amplitude_mg}`), else `null`.

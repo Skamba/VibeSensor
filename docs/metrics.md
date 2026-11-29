@@ -66,8 +66,8 @@ axes' amplitudes averaged in power), as the RMS over a peak's band
 equivalent noise bandwidth of 1.5 bins (Harris 1978), so a tone of vector peak
 `A` reads there `A * sqrt(1.5 / (3 * 7))`, about `0.267 A`, at 800 Hz / 2048
 samples (7 bins in the band). The mg shown is the level over that factor,
-`level_g / tone_line_level_g(1, bin_hz) * 1000` (`_tone_mg` in
-`analysis/diagnosis.py`; `tone_line_level_g` in `dsp/window_spectrum.py`,
+`level_g / tone_line_level_g(1, bin_hz) * 1000` (`tone_mg` in
+`analysis/diagnosis/amplitudes.py`; `tone_line_level_g` in `dsp/window_spectrum.py`,
 checked against a synthesised tone in `tests/dsp/test_window_spectrum.py`: a
 30 mg tone on one axis reads a level of 8 mg, and shows as 30 mg). A tone on
 one axis shows its own peak; the same peak on every axis shows `sqrt(3)`
@@ -222,7 +222,7 @@ page 1 rules out:
 - an order the coast-down put on another source counts as that source's (its
   findings are the diagnosis's);
 - without measured RPM an engine order that turns with a wheel or propshaft
-  order in top gear (`_road_alike`: E1 on T2 on the default car) is one
+  order in top gear (`road_alike` in `analysis/diagnosis/alternatives.py`: E1 on T2 on the default car) is one
   spectral line read twice. It counts once, for the diagnosed source when it
   is one of the two, else for the cause ranked first by evidence; a cause left
   with no line of its own is not listed.
