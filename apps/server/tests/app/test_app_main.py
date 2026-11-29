@@ -1,4 +1,4 @@
-"""CLI/bootstrap main-entry coverage for port fallback and reload wiring."""
+"""CLI/bootstrap main-entry coverage for the configured port and reload wiring."""
 
 from __future__ import annotations
 
@@ -49,7 +49,13 @@ def _run_with_restored_root_logging(callable_obj: Callable[[], None]) -> None:
         root_logger.setLevel(original_level)
 
 
-def _run_main(monkeypatch, *, port: int, fail_port: int | None = None) -> list[int]:
+def _run_main(
+    monkeypatch,
+    *,
+    port: int,
+    fail_port: int | None = None,
+    calls: list[int] | None = None,
+) -> list[int]:
     """Shared harness: patch app_module, call ``main()``, return recorded port calls."""
     from vibesensor.app import serve as app_module
 
@@ -64,7 +70,7 @@ def _run_main(monkeypatch, *, port: int, fail_port: int | None = None) -> list[i
         lambda config_path=None: _loaded_config(host="0.0.0.0", port=port),
     )
     monkeypatch.setattr(app_module, "export_config_path_env", lambda config_path: None)
-    calls: list[int] = []
+    calls = [] if calls is None else calls
 
     class FakeGranian:
         def __init__(self, *args, **kwargs):
@@ -81,15 +87,18 @@ def _run_main(monkeypatch, *, port: int, fail_port: int | None = None) -> list[i
     return calls
 
 
-@pytest.mark.parametrize(
-    ("port", "fail_port", "expected_calls"),
-    [
-        pytest.param(80, 80, [80, 8000], id="fallback-on-bind-fail"),
-        pytest.param(9000, None, [9000], id="configured-port-no-fallback"),
-    ],
-)
-def test_main_port_behaviour(monkeypatch, port, fail_port, expected_calls) -> None:
-    assert _run_main(monkeypatch, port=port, fail_port=fail_port) == expected_calls
+@pytest.mark.parametrize("port", [80, 9000])
+def test_main_serves_on_the_configured_port(monkeypatch, port) -> None:
+    assert _run_main(monkeypatch, port=port) == [port]
+
+
+@pytest.mark.parametrize("port", [80, 9000])
+def test_main_fails_when_the_configured_port_cannot_be_bound(monkeypatch, port) -> None:
+    """No silent move to another port: the bind error ends the server."""
+    calls: list[int] = []
+    with pytest.raises(OSError, match="permission denied"):
+        _run_main(monkeypatch, port=port, fail_port=port, calls=calls)
+    assert calls == [port]
 
 
 def test_create_app_from_env_uses_exported_config_path(monkeypatch) -> None:

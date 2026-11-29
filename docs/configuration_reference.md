@@ -72,7 +72,7 @@ keys are ignored with a warning.
 | Key | Default | Notes |
 |-----|---------|-------|
 | `server.host` | `0.0.0.0` | Bind host for the FastAPI server. |
-| `server.port` | `80` | TCP port for HTTP/UI traffic. Must stay within `1`-`65535`. Dev configs typically override this to `8000`. |
+| `server.port` | `80` | TCP port for HTTP/UI traffic. Must stay within `1`-`65535`. Dev configs typically override this to `8000`. There is no fallback port: if the server cannot bind this port it exits with the bind error. |
 
 ### Local mutation safety
 

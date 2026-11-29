@@ -2,23 +2,27 @@
 
 This file is the human-facing operational guide for common VibeSensor incidents and release checks. Developer quick commands live in [.github/copilot-instructions.md](../.github/copilot-instructions.md).
 
-Prebuilt Pi access defaults (hotspot address, HTTP fallback, SSH defaults, and remote-simulator examples) live in [infra/pi-image/pi-gen/README.md](../infra/pi-image/pi-gen/README.md).
+Prebuilt Pi access defaults (hotspot address, HTTP port, SSH defaults, and remote-simulator examples) live in [infra/pi-image/pi-gen/README.md](../infra/pi-image/pi-gen/README.md).
 
 ## Quick health checks
 
-Local or Docker-backed stack:
+Local or Docker-backed stack (`config.dev.yaml` and `config.docker.yaml` use port `8000`):
 
 ```bash
 docker compose ps
-curl -sf http://127.0.0.1/api/health || curl -sf http://127.0.0.1:8000/api/health
+curl -sf http://127.0.0.1:8000/api/health
 ```
 
-Pi hotspot path:
+Pi hotspot path (port `80`):
 
 ```bash
-curl -sf http://10.4.0.1/api/health || curl -sf http://10.4.0.1:8000/api/health
-curl -sf http://10.4.0.1/api/clients || curl -sf http://10.4.0.1:8000/api/clients
+curl -sf http://10.4.0.1/api/health
+curl -sf http://10.4.0.1/api/clients
 ```
+
+The server listens only on `server.port`. If it cannot bind that port, it
+exits with the bind error in the journal (`journalctl -u vibesensor`) and
+systemd retries; it never moves to another port.
 
 When interpreting `/api/health`, check `startup_state`, `startup_phase`, and
 `background_task_failures` before chasing downstream symptoms. A healthy boot
@@ -656,7 +660,7 @@ docker compose ps
 vibesensor-sim --count 5 --duration 10 --no-interactive
 ```
 
-If the stack does not serve on port `80`, use `http://127.0.0.1:8000` as the dev fallback.
+The Docker stack serves on `http://127.0.0.1:8000` (`config.docker.yaml`).
 On Linux/Docker/Pi, this stack should be running on Granian with the canonical
 `uvloop` event loop by default; unsupported non-Linux local development is the
 only place the default asyncio loop remains expected.
