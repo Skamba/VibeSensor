@@ -178,7 +178,10 @@ def test_build_wheelhouse_downloads_pi_binaries_and_proves_an_offline_install(
     for command in (download, dry_run):
         assert "--only-binary=:all:" in command
         assert command[command.index("--python-version") + 1] == "3.13"
-        assert "linux_armv7l" in command
+        # PyPI's manylinux wheels outrank piwheels' plain linux_armv7l builds.
+        platforms = [command[i + 1] for i, arg in enumerate(command) if arg == "--platform"]
+        assert platforms[0] == "manylinux_2_39_armv7l"
+        assert platforms[-1] == "linux_armv7l"
         assert command[-1] == f"{wheel_path.resolve()}[esp]"
         assert command[command.index("--constraint") + 1] == str(
             REPO_ROOT / "apps" / "server" / "constraints.txt"

@@ -421,7 +421,9 @@ sudo systemctl start vibesensor.service
 2. Before shipping a release, ensure the `release` job in the main release workflow builds the wheel and the Pi dependency wheelhouse, publishes the Wheel / ESP artifacts, and passes the smoke validation step.
 3. Treat the `release` job itself as the complete release gate: it must build the wheel, publish the wheel, wheelhouse, and ESP artifacts, and pass the smoke validation step before you treat the release as shipped.
    The wheelhouse (`vibesensor-wheelhouse-<version>-cp313-linux_armv7l.tar`) holds
-   every runtime dependency as armv7l/CPython 3.13 wheels from PyPI and piwheels. If
+   every runtime dependency as armv7l/CPython 3.13 wheels: a package's own manylinux
+   wheel from PyPI where it has one, otherwise piwheels' build (`PI_PLATFORMS` in
+   `tools/release/main_release.py` lists the manylinux platforms first). If
    `build-wheelhouse` fails because a dependency has no binary Pi wheel yet, pin that
    dependency to the last version piwheels has built, or wait for piwheels to build it.
 4. Updates never modify the running version. The release wheel and wheelhouse are
