@@ -250,7 +250,11 @@ to produce the image. The current flow is:
 2. sync runtime repo + app artifacts into the tracked stage templates,
 3. copy those templates into the generated `pi-gen` stage tree,
 4. build an ARM wheelhouse, install the server from the prebuilt wheel (non-editable), and
-   move the venv into its first A/B slot (`python -m vibesensor.updates.venv_slots adopt`),
+   move the venv into its first A/B slot (`python -m vibesensor.updates.venv_slots adopt`).
+   The wheelhouse takes a package's own manylinux wheel from PyPI where it has one and
+   piwheels' build only otherwise (`prefer_pypi_wheels`). Since pip 26.3, pip ranks
+   piwheels' plain `linux_armv7l` builds first, and piwheels' granian 2.8.9 hung at import
+   in the image's validation chroot.
 5. run `install_systemd_units.sh` in the chroot: install the root-side helpers, render the
    server, hotspot, hotspot watchdog timer and privileged socket units, write the root-side
    stamp, and enable the units,

@@ -798,20 +798,58 @@ udp["control_host"] = "0.0.0.0"
 udp["control_port"] = 19001
 path.write_text(yaml.safe_dump(config, sort_keys=False))
 PY
+show_smoke_log() {
+  if [ -s /tmp/vibesensor-smoke.log ]; then
+    tail -n 200 /tmp/vibesensor-smoke.log
+  else
+    echo "(server wrote no output)"
+  fi
+}
+# Wait for the bind instead of running for a fixed time, and report how long
+# it took. timeout runs the server in its own process group: it stops the
+# server and its worker when we are done, and if the server never binds it
+# sends SIGABRT, so faulthandler writes every thread stack to the log first.
 set +e
-timeout 10s /opt/VibeSensor/apps/server/.venv/bin/vibesensor-server --config /tmp/vibesensor-smoke-config.yaml >/tmp/vibesensor-smoke.log 2>&1
+started=$SECONDS
+PYTHONFAULTHANDLER=1 timeout -s ABRT -k 15s 120s /opt/VibeSensor/apps/server/.venv/bin/vibesensor-server --config /tmp/vibesensor-smoke-config.yaml >/tmp/vibesensor-smoke.log 2>&1 &
+pid=$!
+deadline=$((started + 150))
+outcome=timeout
+while [ "$SECONDS" -lt "$deadline" ]; do
+  if grep -q "Listening at:" /tmp/vibesensor-smoke.log; then
+    outcome=listening
+    break
+  fi
+  if ! kill -0 "$pid" 2>/dev/null; then
+    outcome=exited
+    break
+  fi
+  sleep 1
+done
+elapsed=$((SECONDS - started))
+kill -TERM "$pid" 2>/dev/null
+wait "$pid"
 code=$?
 set -e
-if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then
-  echo "Server startup smoke command failed with code=${code}"
-  tail -n 80 /tmp/vibesensor-smoke.log || true
-  exit 1
-fi
-if ! grep -q "Listening at:" /tmp/vibesensor-smoke.log; then
-  echo "Server startup smoke did not reach successful startup"
-  tail -n 80 /tmp/vibesensor-smoke.log || true
-  exit 1
-fi
+case "$outcome" in
+  listening)
+    echo "Server bound its port after ~${elapsed}s"
+    ;;
+  exited)
+    if [ "$code" -eq 124 ]; then
+      echo "Server startup smoke: server did not bind its port within 120s (stacks at SIGABRT below)"
+    else
+      echo "Server startup smoke: server exited with code=${code} before binding its port"
+    fi
+    show_smoke_log
+    exit 1
+    ;;
+  *)
+    echo "Server startup smoke: server did not bind its port within ${elapsed}s"
+    show_smoke_log
+    exit 1
+    ;;
+esac
 echo "SERVER_STARTUP_SMOKE_OK"
 '; then
     echo "Validation failed: vibesensor-server startup smoke failed in ARM chroot"

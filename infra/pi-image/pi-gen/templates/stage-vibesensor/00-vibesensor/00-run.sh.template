@@ -40,6 +40,38 @@ read_supported_python_floor() {
   printf '%s\n' "${floor}"
 }
 
+# piwheels (Raspberry Pi OS's extra index) fills in packages that have no
+# armv7l wheel on PyPI. Since pip 26.3 a plain linux_armv7l wheel outranks a
+# manylinux one, so once piwheels builds a release that PyPI also ships for
+# armv7l, pip takes the piwheels build. The piwheels granian 2.8.9 hung while
+# importing in the image's validation chroot, where PyPI's had passed. Swap every
+# linux_armv7l wheel for PyPI's wheel of the same version when PyPI has one.
+prefer_pypi_wheels() {
+  local pip_bin="$1" whl base name version pypi_dir pypi_whl
+  pypi_dir=/tmp/vibesensor-pypi-wheel
+  for whl in "${WHEELHOUSE}"/*-linux_armv7l.whl; do
+    [ -e "${whl}" ] || continue
+    base="$(basename "${whl}")"
+    name="${base%%-*}"
+    version="$(printf '%s\n' "${base}" | cut -d- -f2)"
+    rm -rf "${pypi_dir}"
+    mkdir -p "${pypi_dir}"
+    # PIP_CONFIG_FILE=/dev/null drops /etc/pip.conf, and with it piwheels.
+    if ! PIP_CONFIG_FILE=/dev/null "${pip_bin}" download --quiet --no-deps \
+      --only-binary=:all: --index-url https://pypi.org/simple \
+      --cache-dir "${PIP_TMP_CACHE}" --dest "${pypi_dir}" \
+      "${name}==${version}" >/dev/null 2>&1; then
+      continue
+    fi
+    pypi_whl="$(find "${pypi_dir}" -maxdepth 1 -type f -name '*manylinux*.whl' | head -n 1)"
+    [ -n "${pypi_whl}" ] || continue
+    echo "Using PyPI wheel $(basename "${pypi_whl}") instead of piwheels ${base}"
+    rm -f "${whl}"
+    mv "${pypi_whl}" "${WHEELHOUSE}/"
+  done
+  rm -rf "${pypi_dir}"
+}
+
 if [ ! -f "${PREBUILT_WHEEL}" ]; then
   echo "ERROR: missing prebuilt app wheel at ${PREBUILT_WHEEL}"
   exit 1
@@ -60,6 +92,7 @@ python3 -m venv /tmp/vibesensor-wheel-build
 /tmp/vibesensor-wheel-build/bin/pip wheel "${PIP_WHEEL_ARGS[@]}" \
   "setuptools>=68" \
   "wheel>=0.38"
+prefer_pypi_wheels /tmp/vibesensor-wheel-build/bin/pip
 rm -rf /tmp/vibesensor-wheel-build
 
 python3 -m venv /opt/VibeSensor/apps/server/.venv

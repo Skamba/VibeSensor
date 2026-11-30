@@ -49,13 +49,19 @@ GITHUB_API_TIMEOUT_S = 30
 # CPython 3.13 on a Pi 3 (armv7l, glibc 2.41). PyPI has few armv7l wheels, so
 # piwheels (Raspberry Pi OS's own wheel index) fills in numpy, scipy, pyfftw, etc.
 PI_PYTHON_VERSION = "3.13"
+# pip prefers the platforms in this order. A package's own manylinux wheel on
+# PyPI comes first; piwheels' plain linux_armv7l build only fills in packages
+# PyPI has no armv7l wheel for. Listed first, linux_armv7l would swap in the
+# piwheels build of any release piwheels also builds (its granian 2.8.9 hung
+# at import in the Pi image), so the shipped wheels would change under us.
+# infra/pi-image applies the same rule (prefer_pypi_wheels in the stage script).
 PI_PLATFORMS = (
-    "linux_armv7l",
-    "manylinux2014_armv7l",
     *(
         f"manylinux_2_{minor}_armv7l"
-        for minor in (17, 24, 26, 27, 28, 31, 34, 35, 36, 38, 39)
+        for minor in (39, 38, 36, 35, 34, 31, 28, 27, 26, 24, 17)
     ),
+    "manylinux2014_armv7l",
+    "linux_armv7l",
 )
 WHEELHOUSE_INDEXES = ("https://pypi.org/simple", "https://www.piwheels.org/simple")
 # Exact versions of the server's runtime dependencies (and the `esp` extra).
