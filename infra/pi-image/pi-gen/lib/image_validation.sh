@@ -800,18 +800,18 @@ path.write_text(yaml.safe_dump(config, sort_keys=False))
 PY
 show_smoke_log() {
   if [ -s /tmp/vibesensor-smoke.log ]; then
-    tail -n 80 /tmp/vibesensor-smoke.log
+    tail -n 200 /tmp/vibesensor-smoke.log
   else
     echo "(server wrote no output)"
   fi
 }
-# Wait for the bind instead of running for a fixed time: under qemu user-mode
-# emulation the supervisor needs ~10 s to import and bind, so the fixed 10 s
-# run this replaced had no margin. timeout (its own process group) stops the server and its
-# worker when we are done, and is the hard limit if the server never binds.
+# Wait for the bind instead of running for a fixed time, and report how long
+# it took. timeout runs the server in its own process group: it stops the
+# server and its worker when we are done, and if the server never binds it
+# sends SIGABRT, so faulthandler writes every thread stack to the log first.
 set +e
 started=$SECONDS
-timeout -k 15s 180s /opt/VibeSensor/apps/server/.venv/bin/vibesensor-server --config /tmp/vibesensor-smoke-config.yaml >/tmp/vibesensor-smoke.log 2>&1 &
+PYTHONFAULTHANDLER=1 timeout -s ABRT -k 15s 120s /opt/VibeSensor/apps/server/.venv/bin/vibesensor-server --config /tmp/vibesensor-smoke-config.yaml >/tmp/vibesensor-smoke.log 2>&1 &
 pid=$!
 deadline=$((started + 150))
 outcome=timeout
@@ -836,7 +836,11 @@ case "$outcome" in
     echo "Server bound its port after ~${elapsed}s"
     ;;
   exited)
-    echo "Server startup smoke: server exited with code=${code} before binding its port"
+    if [ "$code" -eq 124 ]; then
+      echo "Server startup smoke: server did not bind its port within 120s (stacks at SIGABRT below)"
+    else
+      echo "Server startup smoke: server exited with code=${code} before binding its port"
+    fi
     show_smoke_log
     exit 1
     ;;
