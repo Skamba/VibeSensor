@@ -12,7 +12,7 @@ dependencies = [
   "anyio>=4.11,<5",
   "fastapi>=0.111,<1",
   # Capped at the series pytest-httpx (dev) supports, so the Pi gets the httpx the tests ran on.
-  "httpx>=0.27,<0.29",
+  "httpx>=0.27,<0.30",
   "msgspec>=0.19,<1",
   "pydantic>=2.14,<3",
   "starlette>=0.37.2,<2",
@@ -29,14 +29,14 @@ dependencies = [
 
 [project.optional-dependencies]
 esp = [
-  "esp-idf-nvs-partition-gen>=0.3,<0.4",
+  "esp-idf-nvs-partition-gen>=0.3,<0.5",
   "esptool>=5.2.0,<6",
   "pyserial>=3.3,<4",
 ]
 dev = [
   "deptry>=0.25,<0.26",
   # Flasher tests build the sensor Wi-Fi NVS image (runtime dependency is in `esp`).
-  "esp-idf-nvs-partition-gen>=0.3,<0.4",
+  "esp-idf-nvs-partition-gen>=0.3,<0.5",
   # Starlette's TestClient (FastAPI `TestClient`) runs on httpx2; plain httpx is deprecated there.
   "httpx2>=2.16,<3",
   "hypothesis>=6.131,<7",
