@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from dataclasses import dataclass
 from typing import Any
 from unittest.mock import create_autospec, patch
@@ -10,7 +11,11 @@ from unittest.mock import create_autospec, patch
 import pytest
 
 from vibesensor.common.exceptions import ProcessingError
+from vibesensor.ingest.protocol_messages import HelloMessage
+from vibesensor.ingest.protocol_packing import pack_ack_sync_clock
+from vibesensor.ingest.protocol_parsing import parse_cmd
 from vibesensor.ingest.registry import SensorRegistry
+from vibesensor.ingest.udp_control_tx import UDPControlPlane
 from vibesensor.live.processing_loop import (
     CLOCK_SYNC_INTERVAL_S,
     MAX_CONSECUTIVE_FAILURES,
@@ -309,6 +314,59 @@ class TestProcessingLoopMismatchDetection:
 
         assert control_plane.broadcast_calls == 1
 
+    @pytest.mark.asyncio
+    async def test_a_prompt_ack_to_the_periodic_sync_is_matched(self) -> None:
+        """The sensor answers within a few ms; the ACK must find its exchange pending.
+
+        Broadcast from a worker thread, the command left before it was marked as
+        sent, so an ACK the event loop handled in between was dropped as unmatched.
+        """
+        loop = asyncio.get_running_loop()
+        sensor = bytes.fromhex("aabbccddeeff")
+        registry = SensorRegistry()
+        registry.update_from_hello(
+            HelloMessage(
+                sensor_id=sensor,
+                control_port=9010,
+                sample_rate_hz=800,
+                name="node",
+                firmware_version="fw",
+            ),
+            ("127.0.0.1", 54000),
+        )
+        plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=0)
+
+        class _AnsweringTransport:
+            """The sensor's ACK reaches the loop as soon as the command is sent."""
+
+            def sendto(self, payload: bytes, _addr: tuple[str, int]) -> None:
+                cmd_seq = parse_cmd(payload).cmd_seq
+                device_us = 5_000_000
+                ack = pack_ack_sync_clock(
+                    sensor, cmd_seq, device_receive_us=device_us, device_send_us=device_us + 10
+                )
+                handled = threading.Event()
+
+                def _deliver() -> None:
+                    plane.protocol.datagram_received(ack, ("127.0.0.1", 9010))
+                    handled.set()
+
+                loop.call_soon_threadsafe(_deliver)
+                if threading.current_thread() is not threading.main_thread():
+                    # Off the loop the ACK can be handled before sendto returns.
+                    assert handled.wait(2.0)
+
+        plane.transport = _AnsweringTransport()  # type: ignore[assignment]
+        runner, _state = _make_tick_runner(registry=registry, control_plane=plane)
+
+        await runner.run(sync_clock=True)
+        await asyncio.sleep(0)
+
+        record = registry.get("aabbccddeeff")
+        assert record is not None
+        assert record.pending_sync_cmd_seq is None
+        assert record.sync_offset_us is not None
+
 
 class TestProcessingLoopCadence:
     @pytest.mark.asyncio
@@ -375,50 +433,47 @@ class TestProcessingLoopCadence:
             if now[0] - 100.0 >= run_for_s:
                 raise asyncio.CancelledError
 
-        async def _inline_to_thread(func, /, *args, **kwargs):
-            return func(*args, **kwargs)
-
         monkeypatch.setattr("vibesensor.live.processing_loop.time.monotonic", lambda: now[0])
         monkeypatch.setattr("vibesensor.live.processing_loop.anyio.sleep", _clock_sleep)
-        monkeypatch.setattr(
-            "vibesensor.live.processing_loop.anyio.to_thread.run_sync", _inline_to_thread
-        )
         with pytest.raises(asyncio.CancelledError):
             await loop.run()
 
         assert control_plane.broadcast_calls == 5
 
     @pytest.mark.asyncio
-    async def test_sync_clock_offloads_broadcast_to_thread(
+    async def test_clock_sync_after_a_stalled_tick_does_not_burst(
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        processor = _StubProcessor()
+        """A tick that stalls past several sync intervals is followed by one
+        broadcast, then the normal 2 s spacing, not one broadcast per missed slot."""
         control_plane = _StubControlPlane()
-        runner, _state = _make_tick_runner(
-            processor=processor,
-            control_plane=control_plane,
-        )
-        to_thread_calls: list[tuple[object | None, str]] = []
+        loop, _state = _make_loop(fft_update_hz=4, control_plane=control_plane)
+        now = [100.0]
+        broadcast_times: list[float] = []
+        original_broadcast = control_plane.broadcast_sync_clock
 
-        async def fake_to_thread(func, /, *args, **kwargs):
-            to_thread_calls.append(
-                (
-                    getattr(func, "__self__", None),
-                    getattr(func, "__name__", type(func).__name__),
-                ),
-            )
-            return func(*args, **kwargs)
+        def _broadcast() -> int:
+            broadcast_times.append(now[0])
+            return original_broadcast()
 
-        monkeypatch.setattr(
-            "vibesensor.live.processing_loop.anyio.to_thread.run_sync",
-            fake_to_thread,
-        )
+        control_plane.broadcast_sync_clock = _broadcast  # type: ignore[method-assign]
+        sleeps = [0]
 
-        await runner.run(sync_clock=True)
+        async def _clock_sleep(delay: float) -> None:
+            sleeps[0] += 1
+            # The third tick's work stalls the loop for 5 sync intervals.
+            now[0] += delay + (5 * CLOCK_SYNC_INTERVAL_S if sleeps[0] == 3 else 0.0)
+            if now[0] - 100.0 >= 20.0:
+                raise asyncio.CancelledError
 
-        assert to_thread_calls[0] == (control_plane, "broadcast_sync_clock")
-        assert control_plane.broadcast_calls == 1
+        monkeypatch.setattr("vibesensor.live.processing_loop.time.monotonic", lambda: now[0])
+        monkeypatch.setattr("vibesensor.live.processing_loop.anyio.sleep", _clock_sleep)
+        with pytest.raises(asyncio.CancelledError):
+            await loop.run()
+
+        spacings = [b - a for a, b in zip(broadcast_times, broadcast_times[1:], strict=False)]
+        assert min(spacings) >= CLOCK_SYNC_INTERVAL_S, broadcast_times
 
     @pytest.mark.asyncio
     async def test_sample_rate_mismatch_logged_once(self) -> None:

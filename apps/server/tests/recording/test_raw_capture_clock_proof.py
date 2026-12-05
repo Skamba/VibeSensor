@@ -100,6 +100,9 @@ def _stream_synced_frames(registry: SensorRegistry, *, duration_s: float, lag_s:
     ("sync_age_s", "round_trip_us", "expected_proof"),
     [
         pytest.param(1.0, 2_000, "verified", id="fresh"),
+        # Acknowledged just after the proof read the clock (a finalize thread
+        # takes it while the event loop handles the ACK): fresher than fresh.
+        pytest.param(-0.001, 2_000, "verified", id="acknowledged-as-the-proof-is-taken"),
         pytest.param(16.0, 2_000, "stale_sync", id="older-than-15-s"),
         pytest.param(1.0, 60_000, "high_rtt", id="round-trip-over-50-ms"),
         pytest.param(None, 0, "missing_sync", id="never-synced"),

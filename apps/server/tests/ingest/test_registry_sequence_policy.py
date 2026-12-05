@@ -303,3 +303,42 @@ def test_a_sequence_counter_wrapping_past_32_bits_is_one_unbroken_stream() -> No
     row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 400
     assert row["dropped_frames"] == 0
+
+
+def test_a_restart_after_a_long_session_is_one_reset_not_one_per_frame() -> None:
+    """Counter back by more than 1000 with a t0 that did not rewind: one new session.
+
+    The restart flushes the live buffer and forgets the clock sync once; the new
+    session's next frames continue it.
+    """
+    registry, sensor_id = _make_registry_with_hello()
+    mono = 2.0
+    for seq in range(2000):
+        registry.update_from_data(
+            _data_msg(sensor_id, seq, 10_000_000 + seq * 250_000),
+            ("10.4.0.2", 50000),
+            now=mono,
+            now_mono=mono,
+        )
+        mono += 0.25
+    # The sender restarts 30 s later; its fresh clock reads later than its last frame.
+    mono += 30.0
+    t0_us = 10_000_000 + 2000 * 250_000 + 5_000_000
+    results = []
+    for seq in range(20):
+        results.append(
+            registry.update_from_data(
+                _data_msg(sensor_id, seq, t0_us + seq * 250_000),
+                ("10.4.0.2", 50000),
+                now=mono,
+                now_mono=mono,
+            )
+        )
+        mono += 0.25
+
+    record = registry.get(sensor_id.hex())
+    assert record is not None
+    assert [result.reset_detected for result in results] == [True] + [False] * 19
+    assert [result.is_late or result.is_duplicate for result in results] == [False] * 20
+    assert record.last_seq == 19
+    assert record.frames_dropped == 0

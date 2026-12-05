@@ -665,8 +665,8 @@ def _raw_capture_clock_proof_state(
 ) -> RawCaptureClockProofState:
     if sync_offset_us is None or sync_rtt_us is None or last_sync_monotonic_us is None:
         return "missing_sync"
-    if observed_monotonic_us < last_sync_monotonic_us:
-        return "stale_sync"
+    # A sync acknowledged after the proof's clock reading (the ACK, on the event
+    # loop, can land while a finalize thread takes the proof) is the freshest there is.
     if (observed_monotonic_us - last_sync_monotonic_us) > _RAW_CAPTURE_MAX_SYNC_AGE_US:
         return "stale_sync"
     if sync_rtt_us > _RAW_CAPTURE_MAX_SYNC_RTT_US:

@@ -226,6 +226,56 @@ def test_broadcast_sync_clock_rolls_ack_timestamps_into_next_sync_payload(
     assert plane.transport is None
 
 
+def test_an_offset_without_a_measured_round_trip_is_not_counted_as_applied(
+    fake_transport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The sensor applies a carried offset only with a round trip above zero; a
+    measured 0 us round trip goes out as zero, so the sensor stays on device time."""
+    sensor_hex = "aabbccddeeff"
+    registry = _make_registry()
+    registry.update_from_hello(
+        HelloMessage(
+            sensor_id=bytes.fromhex(sensor_hex),
+            control_port=9010,
+            sample_rate_hz=800,
+            name="node",
+            firmware_version="fw",
+        ),
+        ("127.0.0.1", 54000),
+        now=1.0,
+    )
+    plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
+    plane.transport = fake_transport
+    current_mono = [1.0]
+    monkeypatch.setattr("vibesensor.ingest.udp_control_tx.time.monotonic", lambda: current_mono[0])
+
+    def ack(cmd_seq: int) -> None:
+        # The sensor held the command for the whole exchange: no round trip left.
+        plane.protocol.datagram_received(
+            pack_ack_sync_clock(
+                bytes.fromhex(sensor_hex),
+                cmd_seq=cmd_seq,
+                device_receive_us=997_000,
+                device_send_us=1_001_500,
+            ),
+            ("127.0.0.1", 9010),
+        )
+
+    assert plane.send_sync_clock(sensor_hex) is True
+    current_mono[0] = 1.0045
+    ack(parse_cmd(fake_transport.sent[-1][0]).cmd_seq)
+    follow_up = parse_cmd(fake_transport.sent[-1][0])
+    _server_time_us, offset_us, round_trip_us = struct.unpack("<QqI", follow_up.params)
+    assert (offset_us, round_trip_us) == (3_000, 0)
+
+    ack(follow_up.cmd_seq)
+
+    record = registry.get(sensor_hex)
+    assert record is not None
+    assert record.clock_offset_applied is False
+
+
 @pytest.mark.asyncio
 async def test_a_sensor_says_hello_and_is_identified_over_real_sockets() -> None:
     import asyncio

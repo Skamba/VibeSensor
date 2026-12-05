@@ -9,11 +9,13 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from test_support.clock_sync import complete_clock_sync
 
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
+from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
 from vibesensor.ingest.protocol_wire import DATA_ACK_STRUCT
-from vibesensor.ingest.registry import DataUpdateResult
+from vibesensor.ingest.registry import DataUpdateResult, SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 
 
@@ -179,8 +181,21 @@ async def test_frames_before_clock_sync_reach_live_processing_but_not_raw_captur
     fake_transport,
     drain_queue,
 ) -> None:
-    registry = RecordingRegistry(
-        results=[DataUpdateResult(clock_synced=False), DataUpdateResult(clock_synced=True)],
+    """A frame on bare device time feeds the live view without its stamp (the
+    buffer places it by arrival); only frames on the server clock carry their
+    stamp to the live buffer and enter raw capture."""
+    sensor_id = bytes.fromhex("010203040506")
+    registry = SensorRegistry()
+    registry.update_from_hello(
+        HelloMessage(
+            sensor_id=sensor_id,
+            control_port=9010,
+            sample_rate_hz=800,
+            frame_samples=4,
+            name="node",
+            firmware_version="fw",
+        ),
+        ("h", 1),
     )
     processor = RecordingProcessor()
     raw_capture_sink = RecordingRawCaptureSink()
@@ -191,16 +206,28 @@ async def test_frames_before_clock_sync_reach_live_processing_but_not_raw_captur
         queue_maxsize=8,
     )
     proto.connection_made(fake_transport)
-    sensor_id = bytes.fromhex("010203040506")
     samples = np.zeros((4, 3), dtype=np.int16)
-    proto.datagram_received(pack_data(sensor_id, seq=1, t0_us=5_000, samples=samples), ("h", 1))
-    proto.datagram_received(pack_data(sensor_id, seq=2, t0_us=9_000_000, samples=samples), ("h", 1))
+    offset_us = 500_000_000  # the server clock runs 500 s ahead of the device clock
+    now_us = int(real_time.monotonic() * 1_000_000)
+    device_t0_us = now_us - offset_us - 5_000
+    server_t0_us = now_us + 5_000  # stamped as it went out, 5 ms after the first
 
+    proto.datagram_received(
+        pack_data(sensor_id, seq=1, t0_us=device_t0_us, samples=samples), ("h", 1)
+    )
+    await drain_queue(proto, timeout=1.0)
+    complete_clock_sync(registry, sensor_id.hex(), offset_us=offset_us, now_mono_s=now_us / 1e6)
+    proto.datagram_received(
+        pack_data(sensor_id, seq=2, t0_us=server_t0_us, samples=samples), ("h", 1)
+    )
     await drain_queue(proto, timeout=1.0)
 
-    assert len(processor.ingested) == 2
+    assert [(sid, t0_us) for sid, _samples, _rate, t0_us in processor.ingested] == [
+        ("010203040506", None),
+        ("010203040506", server_t0_us),
+    ]
     assert raw_capture_sink.presync_chunks == ["010203040506"]
-    assert [record[2] for record in raw_capture_sink.captured] == [9_000_000]
+    assert [record[2] for record in raw_capture_sink.captured] == [server_t0_us]
 
 
 @pytest.mark.asyncio

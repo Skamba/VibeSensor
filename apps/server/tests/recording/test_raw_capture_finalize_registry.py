@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import logging
 
+import pytest
+
 from vibesensor.recording.raw_capture_finalize_registry import RawCaptureFinalizeRegistry
 from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult
+from vibesensor.recording.run_schema import RawCaptureFinalizeStatus
 
 
 def test_raw_capture_finalize_registry_keeps_success_over_late_duplicate(
@@ -40,3 +43,19 @@ def test_raw_capture_finalize_registry_replaces_timeout_with_late_result() -> No
     assert completed is not None
     assert completed.status == "completed"
     assert registry.finalize_for_run("run-2") == completed
+
+
+@pytest.mark.parametrize("settled_status", ["failed", "enqueue_timeout", "not_configured"])
+def test_only_a_timed_out_finalize_takes_a_late_result(
+    settled_status: RawCaptureFinalizeStatus,
+) -> None:
+    """A late result answers a finalize the writer gave up waiting for; a run whose
+    finalize settled otherwise (it failed, never reached the writer, or had no
+    capture) keeps that outcome."""
+    registry = RawCaptureFinalizeRegistry(logger=logging.getLogger("test.raw.finalize"))
+    settled = registry.record_result("run-3", RawCaptureFinalizeResult(status=settled_status))
+
+    late = registry.record_late_result("run-3", RawCaptureFinalizeResult(status="completed"))
+
+    assert late is None
+    assert registry.finalize_for_run("run-3") == settled

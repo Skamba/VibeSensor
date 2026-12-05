@@ -606,3 +606,61 @@ def test_a_chunk_racing_stop_is_written_before_the_run_is_finalized(
     data_path = tmp_path / RAW_CAPTURE_DIR_NAME / "run-race" / "aabbccddeeff.raw.i16le"
     assert data_path.stat().st_size == result.manifest.total_bytes
     assert sensor.samples_i16[400].tolist() == [3, 3, 3]
+
+
+def test_a_sensor_that_never_announces_its_rate_holds_at_most_20_chunks() -> None:
+    """Chunks wait for the sensor's rate (its HELLO) in a bounded hold; past it they
+    count as invalid, and the held ones are written once the rate is known."""
+    history_db = _StoringHistoryDb()
+    writer = RunRawCaptureWriter(history_db=history_db, logger=logging.getLogger(__name__))
+    writer.start_run("run-hold")
+
+    for index in range(25):
+        writer.capture_raw_samples(
+            sensor_id="sensor-x", sample_rate_hz=None, t0_us=index, samples=_samples()
+        )
+    writer.capture_raw_samples(
+        sensor_id="sensor-x", sample_rate_hz=800, t0_us=25, samples=_samples()
+    )
+    result = writer.finalize_run("run-hold")
+
+    assert result.manifest is not None
+    loss = result.manifest.sensor_loss("sensor-x")
+    assert loss is not None
+    assert loss.losses.invalid_chunk_count == 5
+    assert [chunk.t0_us for chunk in history_db.stored_chunks["sensor-x"]] == [
+        *range(20),
+        25,
+    ]
+    assert writer.shutdown()
+
+
+def test_chunks_of_a_stopped_run_written_after_the_next_started_stay_with_their_run() -> None:
+    """Stop's finalize timed out behind a slow write and the next run started: the
+    stopped run's remaining chunks neither count as the new run's raw samples nor
+    save a checkpoint (which would carry the new run's start)."""
+
+    class _SlowHistoryDb(_FirstAppendBlocksHistoryDb):
+        def __init__(self) -> None:
+            super().__init__()
+            self.checkpoints: list[tuple[str, object]] = []
+
+        def checkpoint_raw_capture(self, run_id: str, **anchors: object) -> None:
+            self.checkpoints.append((run_id, anchors.get("run_start_monotonic_us")))
+
+    history_db = _SlowHistoryDb()
+    writer = RunRawCaptureWriter(history_db=history_db, logger=logging.getLogger(__name__))
+    writer.start_run("run-a", run_start_monotonic_us=1_000)
+    for index in range(3):
+        writer.capture_raw_samples(
+            sensor_id="aabbccddeeff", sample_rate_hz=800, t0_us=index, samples=_samples()
+        )
+    assert history_db.first_started.wait(timeout=2.0)
+    assert writer.finalize_run("run-a", timeout_s=0.1).status == "timeout"
+    writer.start_run("run-b", run_start_monotonic_us=2_000)
+
+    history_db.block_append.set()
+    assert writer.shutdown(timeout_s=2.0)
+
+    assert writer.written_sample_count == 0
+    assert history_db.checkpoints == []

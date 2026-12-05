@@ -310,7 +310,11 @@ class ProcessingTickRunner:
         if self._control_plane is None:
             return
         try:
-            await anyio.to_thread.run_sync(self._control_plane.broadcast_sync_clock)
+            # On the event loop, like every other send on the control transport:
+            # asyncio transports are not thread-safe, and the sensor's ACK, handled
+            # on the loop, must find the exchange already recorded as pending. A few
+            # non-blocking UDP sends are cheap.
+            self._control_plane.broadcast_sync_clock()
         except OSError as exc:
             raise ProcessingTickFailure(ProcessingFailureCategory.SYNC_CLOCK, exc) from exc
 

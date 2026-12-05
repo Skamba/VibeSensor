@@ -457,8 +457,10 @@ def apply_data_message_update(
                     _count_dropped_frames(record, gap, mono=mono, expected_loss=expected_loss)
                     missed_frames = gap
 
-    if record.last_seq is None or ((seq - record.last_seq) & _SEQ_MASK) < _SEQ_HALF:
-        record.last_seq = seq
+    # Every accepted frame is the newest: one behind it is a duplicate, late, or
+    # starts a new session, whose numbering starts here. Left on the old
+    # session's number, every later frame would read as another restart.
+    record.last_seq = seq
     record.last_t0_us = t0_us
     if clock_synced:
         record.timing_guard.observe(

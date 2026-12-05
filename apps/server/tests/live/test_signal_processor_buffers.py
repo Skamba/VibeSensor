@@ -387,3 +387,22 @@ def test_a_low_rate_sensor_still_fills_an_fft_block(rate_first_seen_by: str) -> 
     peaks = axis_peaks_from_spectrum(freq_slice=x_spectrum["freq"], amp_slice=x_spectrum["amp"])
     assert peaks[0]["hz"] == pytest.approx(5.0, abs=0.1)
     assert proc.buffer_overflow_drops() == 0
+
+
+def test_a_synced_sensor_back_after_a_gap_longer_than_its_buffer_keeps_streaming() -> None:
+    """A Wi-Fi reconnect can take 25 s: more lost samples than the buffer holds.
+
+    The buffer fills with lost (NaN) samples up to its capacity and the new chunk
+    lands newest, at its own time.
+    """
+    processor = _processor()  # 200 Hz, 2 s: a 400-sample buffer
+    chunk = _noise(50)
+    processor.ingest("s", chunk, sample_rate_hz=200, t0_us=1_000_000_000)
+    processor.ingest("s", chunk, sample_rate_hz=200, t0_us=1_025_000_000)
+
+    assert processor.latest_sample_xyz("s") == pytest.approx(tuple(chunk[-1]))
+    processor.compute_metrics("s", sample_rate_hz=200)
+    time_range = processor.latest_analysis_time_range("s")
+    assert time_range is not None
+    assert time_range.synced is True
+    assert time_range.end_s == pytest.approx(1_025.25)
