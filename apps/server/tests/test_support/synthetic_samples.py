@@ -13,6 +13,7 @@ from typing import Any, TypedDict
 import numpy as np
 
 from test_support.core import _fault_transfer_fraction, _stable_hash, engine_hz, wheel_hz
+from vibesensor.domain.locations import location_code_for_label
 from vibesensor.dsp.strength_bands import bucket_for_strength
 from vibesensor.live.payload_types import AxisMetrics
 
@@ -74,7 +75,9 @@ def make_sample(
         sample["engine_rpm"] = engine_rpm
     if dominant_freq_hz is not None:
         sample["dominant_freq_hz"] = dominant_freq_hz
-    if location:
+    # Placing a sensor names it after its location, so a sensor named like a
+    # location is a placed one; only the location code places it.
+    if location := location or location_code_for_label(sensor_name) or "":
         sample["location"] = location
     if strength_peak_amp_g is not None:
         sample["strength_peak_amp_g"] = strength_peak_amp_g

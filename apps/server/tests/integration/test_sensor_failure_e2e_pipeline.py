@@ -184,6 +184,15 @@ def _run_pipeline(
         gps_monitor=observed_speed(gps_monitor),
         processor=processor,
         history_db=history_db,
+        # Recording needs placed sensors: each sensor's location code.
+        sensor_metadata_reader=SimpleNamespace(
+            get_sensors=lambda: {
+                sensor.sensor_id.hex(): {
+                    "location_code": f"{sensor.location}_wheel".replace("-", "_")
+                }
+                for sensor in sensors
+            }
+        ),
         ui_preferences=SimpleNamespace(language="en", time_zone=None),
     )
     proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=256)
@@ -304,7 +313,7 @@ def test_sensor_queue_overflow_counter_reaches_report_data_trust(
     assert not frame_integrity.passed
     assert "0 dropped frames" in frame_integrity.detail
     assert "7 queue overflows" in frame_integrity.detail
-    assert "front-left" in artifacts.pdf_text
+    assert "front-left wheel" in artifacts.pdf_text
 
 
 def test_overflow_from_before_a_server_restart_is_no_warning_and_no_run_loss(

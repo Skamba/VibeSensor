@@ -7,6 +7,7 @@ from functools import lru_cache
 import numpy as np
 import numpy.typing as npt
 
+from vibesensor.domain.locations import is_wheel_location, location_code_for_label
 from vibesensor.domain.locations import label_for_code as _label_for_code
 from vibesensor.recording.run_schema import RunMetadata, RunSensorMetadata
 from vibesensor.recording.sample_columns import SampleColumns, coded, first_seen, rows_of_groups
@@ -18,13 +19,7 @@ def _sensor_snapshot_label(snapshot: RunSensorMetadata, *, lang: str = "en") -> 
     if location_code:
         translated = _label_for_code(location_code)
         return str(translated) if translated else location_code
-    display_name = snapshot.display_name.strip()
-    if display_name:
-        return display_name
-    sensor_id = snapshot.sensor_id.strip()
-    if sensor_id:
-        return fallback_location_label(sensor_id)
-    return "Unknown sensor"
+    return _unplaced_sensor_label(snapshot.display_name, snapshot.sensor_id)
 
 
 def location_labels(
@@ -58,13 +53,21 @@ def _sample_location_label(location: str, sensor_name: str, sensor_id: str) -> s
     if location_code:
         translated = _label_for_code(location_code)
         return str(translated) if translated else location_code
+    return _unplaced_sensor_label(sensor_name, sensor_id)
 
-    sensor_name_raw = sensor_name.strip()
-    if sensor_name_raw:
-        return sensor_name_raw
-    sensor_id_raw = sensor_id.strip()
-    if sensor_id_raw:
-        return fallback_location_label(sensor_id_raw)
+
+def _unplaced_sensor_label(sensor_name: str, sensor_id: str) -> str:
+    """The label of a sensor with no location code.
+
+    Only an assigned location places a sensor: a name that reads as a location
+    ("front-left") would place it there, so such a sensor gets its id label.
+    """
+    name = sensor_name.strip()
+    if name and location_code_for_label(name) is None and not is_wheel_location(name):
+        return name
+    sensor_id = sensor_id.strip()
+    if sensor_id:
+        return fallback_location_label(sensor_id)
     return "Unknown sensor"
 
 

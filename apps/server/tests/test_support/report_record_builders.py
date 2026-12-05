@@ -7,6 +7,7 @@ from typing import Any
 from test_support.analysis import summarize_sensor_frames
 from test_support.core import canonicalize_run_context_metadata
 from vibesensor.analysis._run_input import normalize_run_metadata
+from vibesensor.domain.locations import location_code_for_label
 from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
     run_metadata_to_json_object,
@@ -211,6 +212,9 @@ def analysis_sample_with_peaks(
         ],
         "sensor_name": sensor_name,
     }
+    # A sensor named after a location is a placed one (see ``make_sample``).
+    if location := location_code_for_label(sensor_name):
+        sample["location"] = location
     if strength_floor_amp_g is not None:
         sample["strength_floor_amp_g"] = strength_floor_amp_g
     return sample

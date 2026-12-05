@@ -252,9 +252,11 @@ def _assert_source_contains(
 
 
 def _assert_location_contains(d: dict[str, Any], expected: str) -> None:
-    """Assert ``strongest_location`` in *d* contains *expected* (case-insensitive)."""
-    loc = str(d.get("strongest_location") or "").lower()
-    assert expected.lower() in loc, f"Expected location containing {expected!r}, got {loc!r}"
+    """Assert ``strongest_location`` in *d* contains *expected* (case, ``-`` and ``_`` ignored)."""
+    loc = str(d.get("strongest_location") or "").lower().replace("-", " ").replace("_", " ")
+    assert expected.lower().replace("-", " ").replace("_", " ") in loc, (
+        f"Expected location containing {expected!r}, got {loc!r}"
+    )
 
 
 def _assert_speed_band_overlap(band: str, min_kmh: float, max_kmh: float) -> None:
