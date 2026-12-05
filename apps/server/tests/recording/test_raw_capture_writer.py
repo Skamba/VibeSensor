@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import logging
 import threading
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import numpy as np
 from test_support.clock_sync import complete_clock_sync
+from test_support.history_db_lifecycle import create_recording_run
 
+from vibesensor.history.raw_capture_store import RAW_CAPTURE_DIR_NAME
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
 from vibesensor.ingest.registry import SensorRegistry
@@ -515,3 +518,75 @@ def test_raw_capture_writer_shutdown_returns_false_when_queue_stays_full() -> No
 
     history_db.block_append.set()
     assert writer.shutdown(timeout_s=5.0) is True
+
+
+def test_a_chunk_racing_stop_is_written_before_the_run_is_finalized(
+    history_db, tmp_path: Path
+) -> None:
+    """A chunk whose capture started before Stop lands in the run, not after its manifest.
+
+    Stop's finalize may arrive while a sensor's chunk is being queued. If the
+    chunk were queued behind the finalize request, the worker would reopen the
+    finished run's files with a fresh stream: an index entry at sample 0 that
+    points at an earlier chunk's bytes, a data file longer than the manifest,
+    and two file handles left open.
+    """
+    create_recording_run(history_db, "run-race")
+    writer = RunRawCaptureWriter(history_db=history_db, logger=logging.getLogger(__name__))
+    writer.start_run("run-race", run_start_monotonic_us=0)
+
+    def block(value: int) -> np.ndarray:
+        return np.full((200, 3), value, dtype=np.int16)
+
+    for index in range(2):
+        writer.capture_raw_samples(
+            sensor_id="aabbccddeeff",
+            sample_rate_hz=800,
+            t0_us=index * 250_000,
+            samples=block(index + 1),
+        )
+
+    queue_ = writer._queue
+    original_put_nowait = queue_.put_nowait
+    original_put = queue_.put
+    racing = threading.Event()
+    finalize_queued = threading.Event()
+
+    def put_nowait(item: object) -> None:
+        if not racing.is_set():
+            racing.set()
+            # Give Stop's finalize the chance to queue ahead of this chunk.
+            finalize_queued.wait(timeout=0.3)
+        original_put_nowait(item)
+
+    def put(item: object, *args: object, **kwargs: object) -> None:
+        original_put(item, *args, **kwargs)
+        finalize_queued.set()
+
+    queue_.put_nowait = put_nowait  # type: ignore[method-assign]
+    queue_.put = put  # type: ignore[method-assign]
+    capture = threading.Thread(
+        target=writer.capture_raw_samples,
+        kwargs={
+            "sensor_id": "aabbccddeeff",
+            "sample_rate_hz": 800,
+            "t0_us": 500_000,
+            "samples": block(3),
+        },
+    )
+    capture.start()
+    assert racing.wait(timeout=2.0)
+    result = writer.finalize_run("run-race")
+    capture.join(timeout=2.0)
+    assert writer.shutdown(timeout_s=2.0)
+
+    assert result.completed and result.manifest is not None
+    capture_ = history_db.load_raw_capture("run-race")
+    assert capture_ is not None
+    (sensor,) = capture_.sensors
+    assert sensor.chunks.sample_start.tolist() == [0, 200, 400]
+    assert sensor.chunks.t0_us.tolist() == [0, 250_000, 500_000]
+    assert result.manifest.total_samples == 600
+    data_path = tmp_path / RAW_CAPTURE_DIR_NAME / "run-race" / "aabbccddeeff.raw.i16le"
+    assert data_path.stat().st_size == result.manifest.total_bytes
+    assert sensor.samples_i16[400].tolist() == [3, 3, 3]

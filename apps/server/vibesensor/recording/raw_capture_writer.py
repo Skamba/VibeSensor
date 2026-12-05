@@ -272,13 +272,18 @@ class RunRawCaptureWriter:
             if not held:
                 run_stats.record_invalid_chunk(sensor_id)
             return
-        if run_stats is not None:
-            run_stats.record_seen(sensor_id)
-            with self._lock:
-                held_chunks = run_stats.take_held_chunks(sensor_id)
-            for held_chunk in held_chunks:
-                self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, held_chunk)
-        self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, chunk)
+        # Queue under the lock finalize_run takes to end the run, so a chunk is
+        # either queued ahead of the run's finalize request or dropped with its
+        # run: queued behind it, it would reopen the finished run's files.
+        # put_nowait never blocks, so ingest does not wait on the worker.
+        with self._lock:
+            if self._active_run_id != run_id:
+                return
+            if run_stats is not None:
+                run_stats.record_seen(sensor_id)
+                for held_chunk in run_stats.take_held_chunks(sensor_id):
+                    self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, held_chunk)
+            self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, chunk)
 
     def _enqueue_chunk(
         self,
