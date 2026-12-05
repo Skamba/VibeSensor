@@ -1,7 +1,7 @@
 """Two wheel corners hearing one wheel order: one finding per corner.
 
 A second corner within twice the leader's level gets its own, weaker finding;
-a near tie names both corners in one finding and never the leader again.
+a near tie names both corners in one finding and neither again on its own.
 """
 
 from __future__ import annotations
@@ -52,12 +52,14 @@ def test_a_near_tie_names_each_corner_once() -> None:
     summary = _two_corner_summary(0.058)
 
     t1 = _wheel_1x(summary["findings"])
-    # The tie (both corners) and the second corner; the leader has no copy of its own.
+    # One finding naming both corners; neither corner gets a copy of its own.
     assert [finding["strongest_location"] for finding in t1] == [
         "ambiguous location: Front Left Wheel / Front Right Wheel",
+    ]
+    assert t1[0]["location_hotspot"]["ambiguous_locations"] == [
+        "Front Left Wheel",
         "Front Right Wheel",
     ]
     assert [finding["strongest_location"] for finding in _wheel_1x(summary["top_causes"])] == [
         "ambiguous location: Front Left Wheel / Front Right Wheel",
-        "Front Right Wheel",
     ]

@@ -259,8 +259,15 @@ function locationText(
   summary: HistoryInsightsPayload,
   t: Translate,
 ): string {
+  // A near tie stores English display text ("ambiguous location: A / B") as
+  // its location; its hotspot lists the corners it names.
+  const tied = finding.location_hotspot?.ambiguous_location
+    ? (finding.location_hotspot.ambiguous_locations ?? [])
+    : [];
   const location =
-    finding.strongest_location || summary.most_likely_origin?.location;
+    tied.length > 1
+      ? tied.join(" / ")
+      : finding.strongest_location || summary.most_likely_origin?.location;
   return location ? locationLabel(location, t) : t("report.missing");
 }
 

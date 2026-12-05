@@ -221,6 +221,34 @@ ui-typecheck` and `make ui-test`.
     drop went out again at over 5 s against the 3 s bound the server assumes.
   - The fallback sensor id (MAC unreadable) reversed the MAC's byte order;
     a random fallback could be a multicast address.
+  - A poll about 36-45 ms late at 800 Hz filled the FIFO and lost 1-8 samples
+    that were neither counted nor resynced: a full FIFO resynced the sample
+    clock only beyond 8 periods. It now resyncs beyond one period (a single
+    estimate is good to about 0.4 period), so a loss of 2 or more samples is
+    counted to within one, and a full FIFO that lost nothing still is not.
+    `test_sampling_schedule` no longer skips the window after a stall.
+  - An ADXL345 that browned out on its own (a loose cable) came back from
+    power-on reset in standby: every read worked, the FIFO stayed empty, and
+    the sensor stayed connected without data until reboot. A sensor with no
+    sample for max(250 ms, 10 periods) since its last sample or (re)start is
+    now re-initialised (`nodata` counter, error 17).
+  - Bus recovery and re-init never restarted the I2C driver: the core's
+    `Wire.begin()` on a started bus is a no-op. The driver now calls
+    `Wire.end()` first. The `Wire.h` seam copies the core (no-op `begin()`,
+    deferred `endTransmission(false)`, all-or-nothing reads); it used to
+    re-init on every `begin()` and NACK inside `endTransmission(false)`.
+  - Wi-Fi reused the transport's error codes 11 and 12 for a failed connect and
+    a reconnect attempt; they are now 15 and 16, and `HARDENING.md` lists every
+    code. Nothing on the server or in `tools/` parses them.
+  - The Wi-Fi backoff counted the attempt before computing its wait, so it ran
+    8 s then 10 s, not the documented 4 s, 8 s, 10 s. The wait now uses the
+    count before the attempt.
+  - Tests added for `service_control_rx` (a measure-only sync keeps the offset
+    and is still acknowledged, identify cap, unknown command status 2, a
+    foreign HELLO_ACK), the HELLO drop count, sample-clock steering onto an
+    823 Hz sensor, and a slow FIFO status read not steering the clock; each
+    fails under the mutation it guards. A handoff-overflow test that repeated
+    `test_runtime_queue`'s `test_queue_overflow_drops_oldest_frame` was removed.
 - Firmware tests: the contract fixtures now set every byte of the 32- and
   64-bit fields, int16 extremes and over-long HELLO strings (a codec dropping
   a high byte passed before); parser rejection, `service_data_rx`,
@@ -396,6 +424,198 @@ ui-typecheck` and `make ui-test`.
   - `docs/history_db_schema.md` "Outdated stored analyses" now says that
     damaged analyses are re-queued too, and that the list reads only whether
     an analysis is stored.
+
+### Review loop round 2
+
+- UI (each fix has a vitest spec or smoke journey that failed first):
+  - The Analysis tab loaded the tuning once, but the server answers it per
+    active car: after switching car it showed the previous car's values, and
+    Save wrote them onto the new car. A car switch now reloads it, and an
+    answer for a car switched away from is dropped.
+  - The add-car wizard opened from Live handed focus back to the Live button,
+    hidden behind Settings by then, so focus fell to the page body. A dialog
+    now returns focus to its opener only while that is shown, else to its
+    fallback (Add Car).
+  - A History list that failed to load said nothing and showed "Capture the
+    first run from Live"; the next visit did not retry. It now shows the
+    error instead of the empty state, and a visit after a failure loads again.
+  - Language and speed-unit saves applied whichever answer came last, so two
+    quick picks could leave the earlier one shown; the stored preferences
+    loading at start could also undo a save. Only the latest save applies.
+  - A failed serial-port listing on ESP Flash was an unhandled rejection with
+    no message; it now shows the error.
+  - A paired OBD adapter read "pairing failed" when only the reload after it
+    failed; that failure is now reported on its own.
+  - A rejected live payload showed the validator's English detail on the
+    chart in Dutch too; the chart shows the catalog text and the detail goes
+    to the log.
+- UI tests: `poll()` dropping a superseded request's error and not polling on
+  after a load answers while the page is hidden, the WebSocket keeping a
+  quiet socket that speaks again, the reconnect backoff's 15 s cap and its
+  reset after a delivery, and the shell's latest-navigation-wins rule had no
+  test (each could be removed with the suite passing); each has one now.
+- Backend settings, speed, clock, power and app (each fix has a test that
+  failed first; each gap's test kills a mutant that survived before):
+  - An ELM327 request's timeout applied to each socket read, so an adapter or
+    paired GPS receiver that kept sending without the `>` prompt held the
+    request as long as it talked. The timeout is now a deadline for the whole
+    exchange, and a reply over 4 KiB without a prompt is a transport error.
+  - The car wizard checked only that tire size and ratios were positive, and
+    the server clamped a value outside `ANALYSIS_SETTINGS_BOUNDS` (a typed
+    2255 mm tire became 500 mm) and saved it as user-confirmed. The car and
+    analysis-settings routes now refuse such a value with a 422 naming the
+    field. The bounds reach the UI as `analysisSettingsBounds`, the wizard
+    shows the range under the field and blocks Finish, and its `min`/`max`
+    attributes follow the bounds (aspect `min` was 20, the server's 10).
+    Clamping stays only for values loaded from stored settings; no library
+    value is out of range.
+  - Tests added for timed-observation pruning and tolerance, time-zone
+    persistence and its no-op write, `adjtimex` sync states and a failed step
+    other than EPERM, run-time correction without a boot id, on a closed
+    database and once per change to trusted, power-monitor boundaries
+    (`issues_since`, hot hysteresis, undervoltage duration, no boot id), a
+    task started after `cancel_all`, OBD RPM speed-up (six good polls, 90 %
+    of the faster step), and keeping an AWD axle only while the layout stays.
+  - Tests that could not fail were tightened (kernel sync state, the AWD to
+    RWD axle, the GPS update age), and two lifecycle tests repeating
+    supervisor tests were folded into the live-view retry test.
+  - A JSON string with a lone surrogate (`"\ud800"`) in a car name, variant
+    or OBD device name was refused by validation, but the 422 handler in
+    `web/error_boundary.py` echoed the input and could not encode it, so the
+    client got a 500. The echoed errors now escape lone surrogates; the
+    request gets its 422 and nothing is stored.
+- Analysis, domain and summary (each fix has a regression test that failed
+  first; each gap's test kills a mutant that survived the scoped suite, and
+  the split, connected-locations and felt-level mutants the accuracy
+  benchmark too):
+  - A near tie between two wheel corners (dominance under 1.15) gave the
+    tie, the leading corner and the second corner as three findings of one
+    order, filling all three top causes: the multi-corner split compared each
+    corner with the tie's display text ("ambiguous location: A / B") and so
+    copied the leader too. A near tie is now not split at all: its finding
+    already names both corners, the only alternatives its hotspot holds, so
+    a split could only repeat one of them.
+  - A History projection of a stored run whose analysis selected no top
+    cause reported every finding under the surfacing threshold as a top
+    cause. The analysis and the projection now share one rule,
+    `TestRun.effective_top_causes()` (the actionable top causes, else every
+    one; a reference finding never).
+  - Tests added for the second corner's own weaker finding, which locations
+    count as connected throughout the run (count, mid-run gap, late join),
+    a non-surfacing order adding nothing to its source's felt level,
+    reloading a stored run's top causes as its own findings, the best speed
+    bin when the short stretch's bin comes first, and the 0.25 surfacing
+    edge. Two hotspot tests restating the weak-separation formula and the
+    factory's equality with the constructor were removed.
+  - A near tie's finding stores the English display text
+    "ambiguous location: A / B" as its `strongest_location`, and History
+    showed it as stored, in English in every language. History now names the
+    tie's corners from `location_hotspot.ambiguous_locations`, translated, and
+    a location the server joins with " / " (a spread-out origin) has each part
+    translated. The stored text is unchanged, so stored runs read the same.
+- Cross-component (UI and server contracts):
+  - The hand-written UI validators were only checked to produce values that
+    fit the generated contract type (`satisfies v.GenericSchema<T>`), so a
+    validator could refuse a value the server sends, such as a new enum
+    member. Each now also has a compile-time check that it accepts every
+    contract value (`AcceptsEveryContractValue`). The update status `state`,
+    `phase` and `transport` are typed as their enums in the HTTP contract,
+    and the UI checks `phase` against them.
+  - When the broadcaster failed to build a live payload it sent
+    `{"error": "payload_build_failed"}`, which the UI rejected as a malformed
+    payload ("Invalid server payload."). The frame is now in the generated
+    WS types; the UI shows it as a server error that clears with the next
+    valid payload.
+
+- Updater, root helpers, image build and simulator (each fix has a test that
+  failed first; each gap's test kills a mutant that survived the scoped suite):
+  - The updater's ESP firmware refresh did nothing: it ran
+    `python -m vibesensor.updates.firmware.firmware_cache`, which lost its
+    main block in #93, so it imported the module and exited 0. Every update
+    since then logged a refreshed cache, and a refresh-only update ("ESP
+    firmware checked") downloaded nothing; devices kept the image's baseline
+    bundle. It now calls the `vibesensor-fw-refresh` entry point with `-c`
+    (the main block is back for manual runs), and a test runs the real
+    command: a refresh that cannot reach its release fails.
+  - The simulator's server auto-start ran `python -m vibesensor.app`, a
+    package without `__main__`, so it exited 1 at once. It now runs the
+    `vibesensor-server` entry point, and a test runs that command.
+  - `tests/hygiene/test_module_entry_points.py` checks every
+    `-m vibesensor...` run in the code, units, scripts, image build, Makefile
+    and workflows has a main block (or `__main__`).
+  - Tests added: the update allowlist refuses each allowed command used
+    otherwise (python3 with other code, systemctl or systemd-run on another
+    verb or unit, `nmcli connection export/import/reload`, other `dev wifi`
+    and `device` verbs); the privileged helper refuses a NUL in an argument,
+    keeps only the last 64 Ki characters of each stream, does not pass on a
+    caller pid from its own environment, and knows a caller only on a Unix
+    socket; the firmware cache directory is flushed after activation; a
+    wheelhouse with a link, a directory or a hidden `.whl` is refused.
+  - The image test that `constraints.txt` reaches the chroot only checked
+    that `stage_assembly.sh` never mentions it; it now runs
+    `sync_stage_repo_snapshot` and checks what the snapshot carries (rsync
+    where installed: CI's backend tests install it; a stand-in for its
+    exclude rules elsewhere).
+  - The allowlist test listing allowed commands repeated
+    `test_every_root_command_the_updater_sends_passes_the_allowlist`, which
+    records them from the updater; only the connect without `--wait` it does
+    not send stays. No root-side file changed: `ROOT_SIDE_DIGEST` is unchanged.
+
+- History, report and web (each fix has a regression test that failed first;
+  each gap's test kills a mutant that survived the scoped suite):
+  - The server could not start on a history DB that fails `quick_check`,
+    the state meant to stay readable with writes disabled: startup's
+    re-queue of outdated analyses writes, so `build_runtime` raised and the
+    service crash-looped. Startup now re-queues and re-analyses nothing on a
+    write-disabled DB, and `list_runs()` there checks each analysis with
+    `_UNUSABLE_ANALYSIS_SQL` and lists an unusable one as `analysis_corrupt`
+    (elsewhere it still reads only `typeof`). A test starts `build_runtime`
+    on a real damaged DB.
+  - After an analysis schema bump startup re-analysed at most 1000 runs
+    (`stale_analyzing_run_ids` had `LIMIT 1000`); the rest stayed
+    `analyzing` (not deletable, insights 202) until the next restart. The
+    limit is gone.
+  - Tests added: the PDF cache key's time zone (a zone change renders
+    again), a re-analysed run's PDF rendered again, `analysis_completed_at`
+    cleared on re-queue, an oversized PDF not cached, and an export over
+    more than one read batch and stream chunk whose spools must stay next
+    to the database (the system temp directory is missing in the test).
+  - The web history tests and the history service tests ran on two fake
+    `HistoryDB`s; they now use a real one, and both fakes are gone.
+
+- Ingest, recording and live (each fix has a regression test that failed
+  first; each gap's test kills a mutant that survived the scoped suite):
+  - A sensor restart after more than 1000 frames left `last_seq` on the old
+    session's number (it only moved forward), so up to 1000 of the new
+    session's frames each read as another restart: clock sync forgotten and
+    stream reset on every frame. Every accepted frame now sets `last_seq`.
+  - The periodic clock sync broadcast ran in a worker thread
+    (`anyio.to_thread`), sending on the asyncio transport, which is not
+    thread-safe, and racing the ACK handled on the loop: an ACK arriving
+    before `mark_sync_sent` was dropped as unmatched. It now runs on the
+    event loop, like every other control send.
+  - The raw-capture clock proof called a sync acknowledged after the proof
+    read the clock (the loop handling an ACK while a finalize thread takes
+    the proof) `stale_sync`. That sync is the freshest; the check is gone.
+  - Tests added: a buffer back after a gap longer than itself, a slow
+    exchange slewed within its half round trip, stamps ahead of arrival, a
+    reboot seconds after the last frame, the 5 ms synced band, the 8-step
+    device-timeline window, an estimate jump before any offset applied, a
+    restarted sender's timing verdict, an offset with no measured round trip,
+    clock sync after a stalled tick, a stopped run's late chunks and
+    checkpoints, the 20 held chunks of a sensor with no rate, and which
+    finalize states take a late result.
+  - The pre-sync frame test in `test_udp_data_rx.py` checked only counts on
+    a fake registry; it now runs a real `SensorRegistry` through
+    `complete_clock_sync` and asserts the exact timestamps each side gets.
+  - `docs/time_alignment.md` described an 8-byte sync command and an offset
+    computed on the sensor; it now describes the 33-byte command, the raw
+    device times in the ACK and the offset the server measures and applies.
+  - Two mutants survive as equivalent: clearing the dedup window on a
+    firmware change (a short restart or reboot already clears it before the
+    duplicate check; otherwise the frame is dropped either way) and the
+    proof of a held chunk (overwritten by the next chunk's once the rate is
+    known; it differs only for a sensor that stored no chunk).
 
 ## 2026-11-29
 

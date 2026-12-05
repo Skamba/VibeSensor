@@ -10,8 +10,14 @@ const KNOWN_CODES: ReadonlySet<string> = new Set(defaultLocationCodes);
 /**
  * A location as a run stores it (a code like "engine_bay" or the server's
  * English label "Engine Bay") in the UI language; unknown text passes through.
+ * Alternatives the server joins with " / " (a spread-out origin) are each
+ * translated.
  */
 export function locationLabel(location: string, t: Translate): string {
+  const parts = location.split(" / ");
+  if (parts.length > 1) {
+    return parts.map((part) => locationLabel(part, t)).join(" / ");
+  }
   const code = location
     .trim()
     .toLowerCase()

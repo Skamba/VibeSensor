@@ -239,6 +239,28 @@ test("titles a run by its date and the server's result, and opens with the PDF's
   expect(heatmap?.extras).toEqual(["custom bracket · 21.1 dB"]);
 });
 
+test("a near tie's location names both corners in the UI language", () => {
+  const run = historyListRun("run-001", "missing");
+  const summary = populatedInsights("run-001");
+  summary.findings[1] = {
+    ...summary.findings[1],
+    suspected_source: "wheel/tire",
+    // The server stores its English display text as the tie's location.
+    strongest_location:
+      "ambiguous location: Front Left Wheel / Front Right Wheel",
+    location_hotspot: {
+      top_location: "Front Left Wheel",
+      ambiguous_location: true,
+      ambiguous_locations: ["Front Left Wheel", "Front Right Wheel"],
+    },
+  };
+
+  expect(moreFindings(run, loaded(summary)).visibleSecondary[0]).toMatchObject({
+    source: "history.source.wheel_tire",
+    location: "location.front_left_wheel / location.front_right_wheel",
+  });
+});
+
 test("a run without a fault, or without enough evidence, is titled by its result alone", () => {
   const run = historyListRun("run-005");
   const title = (owner: Partial<HistoryInsightsPayload["owner"]>) => {
