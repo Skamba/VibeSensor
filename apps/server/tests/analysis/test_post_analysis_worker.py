@@ -218,8 +218,8 @@ def test_a_store_that_keeps_failing_is_retried_then_recorded_as_the_error(
     worker.schedule("run-exhausted")
 
     assert worker.wait(timeout_s=10.0)
-    assert len(errors) > 1
-    assert set(errors) == {"post-analysis failed for run run-exhausted: db locked"}
+    # One report per attempt: the first and its three retries.
+    assert errors == ["post-analysis failed for run run-exhausted: db locked"] * 4
     assert store.errors == [("run-exhausted", "db locked")]
     snapshot = worker.snapshot()
     assert snapshot.last_completed_run_id == "run-exhausted"

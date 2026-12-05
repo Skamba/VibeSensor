@@ -62,19 +62,19 @@ def _final_top_causes(
     domain_findings: tuple[DomainFinding, ...],
     domain_top_causes: tuple[DomainFinding, ...],
 ) -> tuple[DomainFinding, ...]:
-    if not domain_top_causes:
-        return ()
-    top_causes_by_id = {
-        finding.finding_id: finding for finding in domain_top_causes if finding.finding_id
-    }
-    if top_causes_by_id:
-        return tuple(
-            top_causes_by_id[finding.finding_id]
-            for finding in domain_findings
-            if finding.finding_id in top_causes_by_id
-        )
+    """The selected top causes among *domain_findings*, in the selection's ranking.
+
+    ``select_top_causes`` ranks them by phase-adjusted score (a cause heard
+    while cruising over one heard only while the speed changed); the ranking by
+    evidence that ``rank_by_felt`` keeps where no cabin sensor measured is this one.
+    """
+    finding_ids = {finding.finding_id for finding in domain_findings if finding.finding_id}
     domain_findings_set = set(domain_findings)
-    return tuple(finding for finding in domain_top_causes if finding in domain_findings_set)
+    return tuple(
+        cause
+        for cause in domain_top_causes
+        if (cause.finding_id in finding_ids if cause.finding_id else cause in domain_findings_set)
+    )
 
 
 def analyze_run(

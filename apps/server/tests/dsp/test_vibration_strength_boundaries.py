@@ -147,9 +147,13 @@ class TestComputeVibrationStrengthBoundaries:
             freq_hz=[0.0, 1.0, 2.0, 3.0, 4.0],
             combined_spectrum_amp_g_values=[0.001, 0.001, 0.001, 0.004, 0.08],
         )
-        assert result["top_peaks"]
-        assert result["top_peaks"][0]["hz"] == pytest.approx(4.0)
-        assert result["vibration_strength_db"] > 0.0
+        # The band holds the bins within 1.2 Hz the spectrum has: 3 and 4 Hz.
+        band_rms = math.sqrt((0.004**2 + 0.08**2) / 2.0)
+        assert [peak["hz"] for peak in result["top_peaks"]] == [pytest.approx(4.0)]
+        assert result["peak_amp_g"] == pytest.approx(band_rms)
+        assert result["vibration_strength_db"] == pytest.approx(
+            20.0 * math.log10((band_rms + 0.05 * 0.001) / (0.001 + 0.05 * 0.001))
+        )
 
 
 # -- vibration_strength_db_scalar direct tests --------------------------------
@@ -180,7 +184,3 @@ class TestVibrationStrengthDbScalar:
         """NaN or negative inputs are clamped to 0 g before the ratio is taken."""
         db = vibration_strength_db_scalar(peak_band_rms_amp_g=peak, floor_amp_g=floor)
         assert db == pytest.approx(expected_db)
-
-    def test_custom_epsilon(self) -> None:
-        db = vibration_strength_db_scalar(peak_band_rms_amp_g=0.0, floor_amp_g=0.0, epsilon_g=1e-6)
-        assert db == 0.0

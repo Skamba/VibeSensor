@@ -293,34 +293,6 @@ class TestFindingEnrichments:
         f2 = Finding(confidence=0.5, ranking_score=1.0)
         assert f1.rank_key > f2.rank_key
 
-    @pytest.mark.parametrize(
-        ("finding", "expected"),
-        [
-            pytest.param(
-                Finding(confidence=0.8),
-                pytest.approx(0.8 * 0.85),
-                id="no-phase",
-            ),
-            pytest.param(
-                Finding(confidence=0.8, cruise_fraction=1.0),
-                pytest.approx(0.8),
-                id="full-cruise",
-            ),
-        ],
-    )
-    def test_phase_adjusted_score_cases(self, finding: Finding, expected: float) -> None:
-        assert finding.phase_adjusted_score == expected
-
-    def test_with_id(self) -> None:
-        finding = Finding(
-            finding_id="F001", suspected_source=VibrationSource.ENGINE, confidence=0.7
-        )
-        renamed = finding.with_id("F002")
-        assert renamed.finding_id == "F002"
-        assert renamed.suspected_source == "engine"
-        assert renamed.confidence == 0.7
-        assert finding.finding_id == "F001"
-
     def test_from_payload_extracts_evidence_fields(self) -> None:
         finding = finding_from_payload(
             {

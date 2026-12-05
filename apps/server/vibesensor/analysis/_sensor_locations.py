@@ -33,6 +33,7 @@ def location_labels(
     The labels come in the order a pass over the samples meets them in.
     """
     by_sensor: list[str] = []
+    unplaced: list[bool] = []
     for location, sensor_name, sensor_id in samples.sensors:
         snapshot = metadata.sensor_snapshot_for(sensor_id) if metadata is not None else None
         by_sensor.append(
@@ -40,8 +41,48 @@ def location_labels(
             if snapshot is not None
             else _sample_location_label(location, sensor_name, sensor_id)
         )
+        unplaced.append(not (snapshot.location_code if snapshot is not None else location).strip())
+    sensor_ids = [sensor_id.strip() for _location, _name, sensor_id in samples.sensors]
+    by_sensor = _unique_unplaced_labels(by_sensor, unplaced, sensor_ids)
     label_of_sensor, labels = coded(by_sensor)
     return first_seen(label_of_sensor[samples.sensor_of], labels)
+
+
+def _unique_unplaced_labels(
+    labels: list[str], unplaced: list[bool], sensor_ids: list[str]
+) -> list[str]:
+    """*labels*, each unplaced sensor's told apart from another sensor's of the same label.
+
+    A placed sensor's label is its location, which sensors there share. An
+    unplaced one is labelled by its name, and sensors that were never named
+    advertise the same one (the firmware's ``vibe-node``): such a label is
+    followed by the end of each sensor's id, as long as it takes to tell
+    them apart. A label only one sensor has stays as it is.
+    """
+    ids_by_label: dict[str, set[str]] = {}
+    for label, is_unplaced, sensor_id in zip(labels, unplaced, sensor_ids, strict=True):
+        if is_unplaced:
+            ids_by_label.setdefault(label, set()).add(sensor_id)
+    shared = {label: ids for label, ids in ids_by_label.items() if len(ids) > 1}
+    if not shared:
+        return labels
+    unique: list[str] = []
+    for label, is_unplaced, sensor_id in zip(labels, unplaced, sensor_ids, strict=True):
+        peers = shared.get(label) if is_unplaced else None
+        if peers is None or not sensor_id:
+            unique.append(label)
+            continue
+        digits = next(
+            (
+                count
+                for count in range(4, max(map(len, peers)) + 1)
+                if len({peer[-count:] for peer in peers}) == len(peers)
+            ),
+            len(sensor_id),
+        )
+        base = "Sensor" if label == fallback_location_label(sensor_id) else label
+        unique.append(f"{base} …{sensor_id[-digits:]}")
+    return unique
 
 
 # A drive's samples come from a few sensors, and each step of the analysis asks

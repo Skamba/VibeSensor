@@ -1,10 +1,13 @@
-"""Top causes: findings grouped per source (one per wheel corner), trimmed by score drop-off."""
+"""Findings ranked and numbered; top causes per source (one per wheel corner) after drop-off."""
 
 from __future__ import annotations
 
 import pytest
 from test_support.findings import make_finding_payload
 
+from vibesensor.analysis.felt_ranking import rank_by_felt
+from vibesensor.analysis.findings import finalize_findings
+from vibesensor.analysis.run_analysis import _final_top_causes
 from vibesensor.analysis.top_cause_selection import group_findings_by_source, select_top_causes
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
@@ -172,3 +175,69 @@ def test_group_findings_by_source_keeps_tied_wheel_locations_separate_in_input_o
         "F_FRONT_RIGHT",
         "F_ENGINE",
     ]
+
+
+def _cause(
+    finding_id: str, source: VibrationSource, confidence: float, cruise: float, order: str = ""
+) -> Finding:
+    return Finding(
+        finding_id=finding_id,
+        suspected_source=source,
+        confidence=confidence,
+        cruise_fraction=cruise,
+        order=order,
+        strongest_location="Front Left Wheel" if source is VibrationSource.WHEEL_TIRE else None,
+    )
+
+
+def test_a_cause_heard_while_cruising_ranks_over_one_heard_only_while_the_speed_changed() -> None:
+    # Phase-adjusted: 0.80 x 0.85 = 0.68 against 0.76 x 1.0.
+    engine = _cause("F_ENGINE", VibrationSource.ENGINE, 0.80, cruise=0.0)
+    wheel = _cause("F_WHEEL", VibrationSource.WHEEL_TIRE, 0.76, cruise=1.0)
+
+    assert select_top_causes((engine, wheel)) == (wheel, engine)
+
+
+def test_the_drop_off_is_measured_on_the_phase_adjusted_score() -> None:
+    # 0.80 x 0.85 = 0.68 is 27 points under 0.95: past the 15-point drop-off,
+    # where its confidence alone (80 against 95) would just make it.
+    wheel = _cause("F_WHEEL", VibrationSource.WHEEL_TIRE, 0.95, cruise=1.0)
+    engine = _cause("F_ENGINE", VibrationSource.ENGINE, 0.80, cruise=0.0)
+
+    assert select_top_causes((wheel, engine)) == (wheel,)
+
+
+def test_a_source_is_represented_by_its_order_heard_while_cruising() -> None:
+    first = _cause("F_T1", VibrationSource.WHEEL_TIRE, 0.60, cruise=1.0, order="1x wheel")
+    second = _cause("F_T2", VibrationSource.WHEEL_TIRE, 0.65, cruise=0.0, order="2x wheel")
+
+    (representative,) = select_top_causes((second, first))
+
+    assert representative.finding_id == "F_T1"
+    assert representative.signature_labels == ("1x wheel", "2x wheel")
+
+
+def test_the_top_causes_keep_the_selection_ranking_not_the_findings_order() -> None:
+    # Findings are listed by confidence (``build_findings``); the top causes
+    # keep their phase-adjusted ranking ("Top-cause selection",
+    # docs/analysis_pipeline.md), which rank_by_felt keeps without a cabin sensor.
+    engine = _cause("F_ENGINE", VibrationSource.ENGINE, 0.80, cruise=0.0)
+    wheel = _cause("F_WHEEL", VibrationSource.WHEEL_TIRE, 0.76, cruise=1.0)
+    findings = (engine, wheel)
+
+    top_causes = _final_top_causes(findings, select_top_causes(findings))
+
+    assert [cause.finding_id for cause in top_causes] == ["F_WHEEL", "F_ENGINE"]
+    assert rank_by_felt(top_causes, findings) == top_causes
+
+
+def test_findings_are_listed_by_kind_then_rank_and_numbered_without_the_references() -> None:
+    reference = Finding(finding_id="REF_SPEED", confidence=None)
+    weaker = Finding(finding_id="weak", confidence=0.40, severity="")
+    stronger = Finding(finding_id="strong", confidence=0.80, severity="")
+    info = Finding(finding_id="note", confidence=0.90, severity="info")
+
+    finalized = finalize_findings((info, weaker, reference, stronger))
+
+    assert [finding.finding_id for finding in finalized] == ["REF_SPEED", "F001", "F002", "F003"]
+    assert [finding.confidence for finding in finalized] == [None, 0.80, 0.40, 0.90]

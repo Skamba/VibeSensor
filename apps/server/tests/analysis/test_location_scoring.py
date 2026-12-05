@@ -82,6 +82,73 @@ def test_near_tie_between_two_corners_is_reported_as_ambiguous() -> None:
     assert "ambiguous location" in str(sentence.get("location", ""))
 
 
+def _located(matches: list[OrderMatchObservation]) -> str:
+    _, result = summarize_order_match_locations(
+        matched_windows(matches, [0.0] * len(matches)), lang="en"
+    )
+    assert result is not None
+    return result.top_location
+
+
+def test_a_short_loud_stretch_does_not_name_the_location_over_the_drive() -> None:
+    # Front-left leads through 20 windows at 60-70 km/h; rear-right is louder
+    # only in 2 windows at 110-120 km/h, where the drive hardly went.
+    matches = [
+        *(
+            obs
+            for i in range(20)
+            for obs in (_obs(62.0 + 0.2 * i, 0.02, "Front Left"), _obs(62.0, 0.01, "Rear Right"))
+        ),
+        *(
+            obs
+            for i in range(2)
+            for obs in (_obs(112.0 + i, 0.06, "Rear Right"), _obs(112.0, 0.01, "Front Left"))
+        ),
+    ]
+
+    assert _located(matches) == "Front Left"
+
+
+def test_a_sensor_another_sensor_corroborates_outranks_a_lone_louder_one() -> None:
+    # Front-left and front-right peak at the same frequency (3 dB of
+    # corroboration each); rear-right's peak, 1 Hz off, has no peer.
+    def at(location: str, amp: float, matched_hz: float) -> OrderMatchObservation:
+        return OrderMatchObservation(
+            predicted_hz=10.5,
+            matched_hz=matched_hz,
+            rel_error=0.0,
+            amp=amp,
+            location=location,
+            speed_kmh=80.0,
+        )
+
+    matches = [
+        obs
+        for _ in range(10)
+        for obs in (
+            at("Front Left", 0.010, 10.0),
+            at("Front Right", 0.008, 10.0),
+            at("Rear Right", 0.012, 11.0),
+        )
+    ]
+
+    assert _located(matches) == "Front Left"
+
+
+def test_matches_far_off_the_order_weigh_less_in_the_location() -> None:
+    # Rear-right is louder, but its peaks sit 50 % off the predicted frequency.
+    matches = [
+        obs
+        for i in range(10)
+        for obs in (
+            _obs(80.0 + i, 0.010, "Front Left", rel_error=0.0),
+            _obs(80.0 + i, 0.012, "Rear Right", rel_error=0.5),
+        )
+    ]
+
+    assert _located(matches) == "Front Left"
+
+
 def test_a_wheel_sensor_that_drops_out_and_rejoins_does_not_move_the_fault() -> None:
     samples: list[dict[str, Any]] = []
     whz = wheel_hz(80.0)

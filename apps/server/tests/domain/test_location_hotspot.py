@@ -36,6 +36,8 @@ class TestComputeConfidence:
             pytest.param(1.0, 1, 50, 0.05, id="dominance-exactly-one"),
             pytest.param(10.0, 1, 1000, 1.0, id="maximum-cap"),
             pytest.param(1.25, 2, 10, 0.5 * (1.0 / 1.15), id="partial-dominance"),
+            pytest.param(1.6, 1, 20, 1.0, id="clear-lead-at-one-location"),
+            pytest.param(1.05, 6, 20, 0.1 / 1.75, id="faint-lead-over-six-locations"),
         ],
     )
     def test_exact_values(
@@ -43,10 +45,6 @@ class TestComputeConfidence:
     ) -> None:
         result = _confidence((dominance_ratio, location_count, total_samples))
         assert result == pytest.approx(expected, abs=0.001)
-
-    def test_high_dominance_few_locations_is_confident(self) -> None:
-        assert _confidence((1.6, 1, 20)) > 0.9
-        assert _confidence((1.05, 6, 20)) < 0.2
 
     @pytest.mark.parametrize(
         ("stronger", "weaker"),

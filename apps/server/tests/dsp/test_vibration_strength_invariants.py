@@ -44,21 +44,6 @@ def _valid_strength_value_strategy() -> st.SearchStrategy[float]:
     )
 
 
-def _epsilon_strategy() -> st.SearchStrategy[float | None]:
-    return st.one_of(
-        st.none(),
-        st.sampled_from((0.0, _MIN_SUBNORMAL, _MIN_NORMAL, 1e-12, 1e-6, 1.0)),
-        st.floats(
-            min_value=0.0,
-            max_value=1e6,
-            allow_nan=False,
-            allow_infinity=False,
-            allow_subnormal=True,
-            width=64,
-        ),
-    )
-
-
 @settings(deadline=None, max_examples=200)
 @given(floor=_valid_strength_value_strategy())
 def test_strength_db_scalar_is_zero_when_peak_equals_floor(floor: float) -> None:
@@ -116,18 +101,12 @@ def test_strength_db_scalar_is_non_increasing_as_floor_rises(
 @given(
     peak=_valid_strength_value_strategy(),
     floor=_valid_strength_value_strategy(),
-    epsilon_g=_epsilon_strategy(),
 )
 def test_strength_db_scalar_stays_finite_for_extreme_valid_inputs(
     peak: float,
     floor: float,
-    epsilon_g: float | None,
 ) -> None:
-    result = vibration_strength_db_scalar(
-        peak_band_rms_amp_g=peak,
-        floor_amp_g=floor,
-        epsilon_g=epsilon_g,
-    )
+    result = vibration_strength_db_scalar(peak_band_rms_amp_g=peak, floor_amp_g=floor)
     assert math.isfinite(result)
     assert abs(result) < 5000.0
 
