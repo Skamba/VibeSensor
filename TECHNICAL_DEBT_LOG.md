@@ -21,6 +21,54 @@ ui-typecheck` and `make ui-test`.
     `NO_ACTIONABLE_FINDINGS_WERE_GENERATED_FROM_CURRENT_DATA`. Analyses
     saved by older versions may still refer to them by key.
 
+## 2026-12-05
+
+### Test-suite strengthening: defects found and fixed
+
+- Behavioural tests were added where critical paths had none, each written
+  to fail first; the production cause was then fixed. Defects fixed:
+  - Recording: Stop's stage-results write erased the stored end time; a raw
+    chunk racing Stop reopened the finished capture; Stop during the first
+    flush's run creation left the run `recording` (never analysed).
+  - History: quarantining a corrupt database could prune the one just moved
+    aside; re-projecting a stored analysis rewrote the origin (English-only
+    explanation, title-cased locations) and read peak strengths below 0 dB
+    back as 0.0.
+  - Ingest: clock sync after a server restart and before the first HELLO;
+    sensors known only from bad datagrams were never evicted.
+  - Web and settings: NaN/Infinity bodies answered 500, not 422; a malformed
+    WebSocket frame closed the socket; sensor ids and MACs with spaces were
+    accepted (an invalid MAC unpaired the OBD adapter); config values YAML
+    spells differently than meant were accepted; per-axle tire sizes were
+    clamped, not dropped. An OBD poll finishing after deselect re-showed it.
+  - Live: a stop erased the fixed tones order hearing had placed; sensors at
+    25-200 Hz never filled an FFT block; a rate learned by compute never
+    resized the buffer.
+  - Analysis: thinning a long run could keep one sensor (or each sensor for
+    one stretch) when the row step was near a multiple of the sensor count.
+  - Updates: a wall-clock step back made the finished status unloadable; a
+    `server-v` tag gave an empty slot name whose cleanup removed every slot;
+    the Wi-Fi password was redacted after lines were capped, leaking its start;
+    a cancelled or timed-out smoke test left the release's server running
+    (commands now get SIGTERM before SIGKILL); the firmware refresh ignored
+    `VIBESENSOR_FIRMWARE_CACHE_DIR` and never recovered from a power cut.
+  - GPS: a gpsd line over 64 KiB ended the GPS task.
+  - `ROOT_SIDE_DIGEST` changed (the OBD admin helper's MAC check): devices
+    need the root side reinstalled for this release.
+- Found and left open, with the reason:
+  - An unplaced sensor named like a wheel ("front-left") is located at that
+    wheel by the analysis, against `docs/user_journeys.md`. Start is blocked
+    while a live sensor is unplaced, so it needs a sensor joining or being
+    unplaced mid-run; the synthetic fixtures (and possibly older runs)
+    identify wheels by name only, so changing it needs an owner decision.
+  - The PDF uses built-in Helvetica (WinAnsi): sensor names outside Latin-1
+    render as boxes. Fixing it means bundling a Unicode font.
+  - The 32-bit frame sequence wrap is not handled; it needs about 34 years
+    of frames, and handling it risks misreading sensor restarts.
+- Verified with `make ci` (except `shell-lint`: no `shellcheck` in the
+  environment; no shell script changed), `make contract-drift` and
+  `make test-e2e` (27 passed).
+
 ## 2026-11-29
 
 ### Five-reviewer audit and six fix workstreams

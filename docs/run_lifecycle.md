@@ -290,7 +290,8 @@ because there is nothing persistent to close.
   shows, instead of crashing the restarted server again
 - to stay within the Pi's memory, loading reads only `id`, `t_s` and the
   loudness columns of every summary row first, picks the rows to analyse (at most
-  12,000: evenly spaced plus the loudest of each stretch) and decodes only those;
+  12,000: evenly spaced ticks, every sensor's row at each, plus the loudest of
+  each stretch) and decodes only those;
   the raw waveform is memory-mapped read-only rather than copied, and both are
   released once the analysis input is built
 
