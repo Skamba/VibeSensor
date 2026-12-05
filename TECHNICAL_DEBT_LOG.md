@@ -77,7 +77,7 @@ ui-typecheck` and `make ui-test`.
     order (Arabic, Hebrew, Thai, Indic): that needs a shaping engine
     (HarfBuzz) as a new dependency, for names in scripts the UI does not
     offer.
-- Verified with `make ci` (4230 backend and 284 UI tests, `shell-lint`
+- Verified with `make ci` (4243 backend and 284 UI tests, `shell-lint`
   included), `make contract-drift`, `make test-e2e` (27 passed) and
   `make test-diagnostic-matrix` (222 passed).
 
