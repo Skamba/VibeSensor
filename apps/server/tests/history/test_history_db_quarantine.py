@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -232,3 +233,52 @@ def test_operational_sqlite_error_is_raised_and_nothing_is_moved(
 
     assert db_path.exists()
     assert not (tmp_path / "history-db-backups").exists()
+
+
+def _quarantine_garbage(db_path: Path, *, now: datetime, content: bytes = b"garbage ") -> None:
+    for stale in db_path.parent.glob("history.db*"):
+        stale.unlink()
+    db_path.write_bytes(content * 1024)
+    open_history_db(db_path, now=lambda: now).close()
+
+
+def test_the_database_just_moved_aside_is_kept_when_older_ones_look_newer(
+    tmp_path: Path,
+) -> None:
+    """A Pi without an RTC boots with its clock behind: older quarantines then
+    carry later modification times than the one just made, which must survive."""
+    db_path = tmp_path / "history.db"
+    for lap in range(2):
+        _quarantine_garbage(db_path, now=_NOW + timedelta(days=30, seconds=lap))
+    future_ns = int((_NOW + timedelta(days=60)).timestamp() * 1e9)
+    for name in list_quarantined_databases(db_path):
+        os.utime(tmp_path / "history-db-backups" / name, ns=(future_ns, future_ns))
+
+    _quarantine_garbage(db_path, now=_NOW, content=b"newest  ")
+
+    kept = list_quarantined_databases(db_path)
+    assert len(kept) == MAX_QUARANTINED_DATABASES
+    newest = tmp_path / "history-db-backups" / "history.unreadable-20261129T120000Z"
+    assert newest.name in kept
+    assert (newest / "history.db").read_bytes().startswith(b"newest  ")
+
+
+def test_two_quarantines_in_one_second_keep_both_databases(tmp_path: Path) -> None:
+    db_path = tmp_path / "history.db"
+    _quarantine_garbage(db_path, now=_NOW, content=b"first   ")
+    (tmp_path / "raw-runs" / "run-a").mkdir(parents=True)
+    _quarantine_garbage(db_path, now=_NOW, content=b"second  ")
+
+    backups = tmp_path / "history-db-backups"
+    assert sorted(list_quarantined_databases(db_path)) == [
+        "history.unreadable-20261129T120000Z",
+        "history.unreadable-20261129T120000Z-2",
+    ]
+    assert (
+        (backups / "history.unreadable-20261129T120000Z" / "history.db")
+        .read_bytes()
+        .startswith(b"first   ")
+    )
+    second = backups / "history.unreadable-20261129T120000Z-2"
+    assert (second / "history.db").read_bytes().startswith(b"second  ")
+    assert (second / "raw-runs" / "run-a").is_dir()
