@@ -118,3 +118,39 @@ async def test_a_command_with_long_non_ascii_output_still_returns_its_result(
         thread.join(timeout=5)
     finally:
         shutil.rmtree(socket_path.parent)
+
+
+@pytest.mark.asyncio
+async def test_a_helper_that_never_answers_fails_the_call_at_its_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wedged root-side helper must not hang an update step forever."""
+    import vibesensor.common.privileged_helper as client
+
+    # The margin covers systemd starting the helper; it is not what is under test.
+    monkeypatch.setattr(client, "_CONNECTION_MARGIN_S", 0.0)
+    socket_path = Path(tempfile.mkdtemp(prefix="vs-priv-")) / "helper.sock"
+    monkeypatch.setenv("VIBESENSOR_PRIVILEGED_SOCKET", str(socket_path))
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(socket_path))
+    server.listen()
+    held: list[socket.socket] = []
+
+    def _accept_and_stay_silent() -> None:
+        for _ in range(2):
+            conn, _addr = server.accept()
+            held.append(conn)
+
+    thread = threading.Thread(target=_accept_and_stay_silent, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(PrivilegedHelperUnavailableError, match="did not answer within 0.2s"):
+            run_privileged(UPDATE_HELPER, ["python3", "-c", "pass"], timeout_s=0.2)
+        with pytest.raises(PrivilegedHelperUnavailableError, match="did not answer within 0.2s"):
+            await run_privileged_async(UPDATE_HELPER, ["python3", "-c", "pass"], timeout_s=0.2)
+    finally:
+        thread.join(timeout=5)
+        for conn in held:
+            conn.close()
+        server.close()
+        shutil.rmtree(socket_path.parent)
