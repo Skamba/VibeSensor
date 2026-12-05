@@ -439,6 +439,38 @@ async def test_auto_detect_never_flashes_the_pis_own_serial_port(
         assert error in str(mgr.status.error)
 
 
+_ESP = SerialPortInfo(port="/dev/ttyACM0", description="USB JTAG", vid=0x303A)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+@pytest.mark.parametrize(
+    ("selected", "chosen", "error"),
+    [
+        pytest.param("/dev/ttyACM0", "/dev/ttyACM0", None, id="listed"),
+        pytest.param(
+            "/dev/ttyUSB3", None, "Selected serial port /dev/ttyUSB3 not found", id="gone"
+        ),
+    ],
+)
+async def test_a_port_the_user_selected_is_flashed_only_while_it_is_there(
+    tmp_path: Path, selected: str, chosen: str | None, error: str | None
+) -> None:
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    mgr, runner = _build_manager(cache_dir, ports=[_PI_UART, _ESP])
+
+    mgr.start(port=selected, auto_detect=False)
+    task = mgr.job_task
+    assert task is not None
+    await task
+
+    flashed_ports = {call[call.index("--port") + 1] for call in runner.calls if "--port" in call}
+    assert flashed_ports == ({chosen} if chosen else set())
+    if error is not None:
+        assert mgr.status.state.value == "failed"
+        assert error in str(mgr.status.error)
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_patch_esptool_which")
 async def test_esp_flash_api_lifecycle(tmp_path: Path) -> None:
@@ -679,3 +711,45 @@ async def test_a_client_polling_a_long_flash_log_gets_every_line_in_order(
     assert write_lines == [f"write {index}" for index in range(2500)]
     assert next_indices == sorted(next_indices)
     assert mgr.status.log_count == next_indices[-1]
+
+
+@pytest.mark.asyncio
+async def test_pyserial_ports_keep_the_usb_ids_auto_detect_relies_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    from vibesensor.updates.firmware.esp_serial import PyserialPortProvider, resolve_selected_port
+
+    # pyserial's ListPortInfo attributes; pyserial itself comes with the [esp] extra.
+    rows = [
+        SimpleNamespace(
+            device="/dev/ttyAMA0", description="ttyAMA0", vid=None, pid=None, serial_number=None
+        ),
+        SimpleNamespace(device="", description="ghost", vid=None, pid=None, serial_number=None),
+        SimpleNamespace(
+            device="/dev/ttyACM0",
+            description="USB JTAG/serial debug unit",
+            vid=0x303A,
+            pid=0x1001,
+            serial_number="",
+        ),
+    ]
+    list_ports = ModuleType("serial.tools.list_ports")
+    list_ports.comports = lambda: rows  # type: ignore[attr-defined]
+    tools = ModuleType("serial.tools")
+    tools.list_ports = list_ports  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "serial", ModuleType("serial"))
+    monkeypatch.setitem(sys.modules, "serial.tools", tools)
+    monkeypatch.setitem(sys.modules, "serial.tools.list_ports", list_ports)
+
+    ports = await PyserialPortProvider().list_ports()
+
+    assert ports == [
+        SerialPortInfo(port="/dev/ttyAMA0", description="ttyAMA0"),
+        SerialPortInfo(
+            port="/dev/ttyACM0", description="USB JTAG/serial debug unit", vid=0x303A, pid=0x1001
+        ),
+    ]
+    assert resolve_selected_port(None, ports) == "/dev/ttyACM0"
