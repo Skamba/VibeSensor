@@ -112,6 +112,11 @@ ui-typecheck` and `make ui-test`.
     native dependency) and a font per script. The supported scripts are in
     `docs/design_language.md`. The owner chose to keep this documented rather
     than add the dependency; a test checks such a name never breaks the report.
+  - The boot launcher's fork and exec (`updates/boot_check.py` `main` and
+    `_spawn_supervisor`) never count in line coverage: the launcher runs as a
+    copy of the module's source installed into each slot (`python -IS`). Three
+    real-process tests run that copy as systemd does; the owner accepted this
+    over reshaping the launcher to be measurable.
 - Also corrected: `docs/run_lifecycle.md` said a run whose history finalize
   failed is still queued for analysis; the code leaves it to the next start's
   recovery (now tested). `JsonContract`'s HTTP-schema half had no users and
