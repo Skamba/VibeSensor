@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -291,6 +292,53 @@ async def test_command_runner_bounds_stdout_and_stderr_capture(
     assert result[1] == "[output truncated to last 16 bytes]\n" + ("A" * 11) + "-tail"
     assert result[2] == "[output truncated to last 16 bytes]\n" + ("B" * 11) + "-tail"
     assert COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES == 64 * 1024
+
+
+@pytest.mark.asyncio
+async def test_command_runner_returns_the_exit_code_and_the_output_tail_written_piece_by_piece(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("vibesensor.updates.runner.COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES", 64)
+    script = (
+        "import os, sys, time\n"
+        "for i in range(30):\n"
+        "    sys.stdout.write(f'{i:02d}|'); sys.stdout.flush(); time.sleep(0.002)\n"
+        "sys.stderr.write(os.environ['UPDATE_STEP'] + ' on ' + os.environ['PATH'][:1])\n"
+        "sys.exit(3)\n"
+    )
+
+    rc, stdout, stderr = await CommandRunner().run(
+        [sys.executable, "-c", script], timeout=10, env={"UPDATE_STEP": "pip"}
+    )
+
+    assert rc == 3
+    written = "".join(f"{i:02d}|" for i in range(30))
+    assert stdout == "[output truncated to last 64 bytes]\n" + written[-64:]
+    # env adds to the server's environment instead of replacing it.
+    assert stderr == "pip on /"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("make_command", "expected_rc", "expected_stderr"),
+    [
+        (lambda tmp: str(tmp / "no-such-tool"), 127, "Command not found: {cmd}"),
+        (lambda tmp: str(tmp), 1, "Permission denied"),
+    ],
+    ids=["missing", "not-executable"],
+)
+async def test_a_command_that_cannot_start_is_a_failed_result_not_an_exception(
+    tmp_path: Path,
+    make_command: Callable[[Path], str],
+    expected_rc: int,
+    expected_stderr: str,
+) -> None:
+    cmd = make_command(tmp_path)
+
+    rc, stdout, stderr = await CommandRunner().run([cmd, "--version"], timeout=5)
+
+    assert (rc, stdout) == (expected_rc, "")
+    assert expected_stderr.format(cmd=cmd) in stderr
 
 
 _SMOKE_VALIDATOR_WITH_A_SLEEPING_SERVER = """
