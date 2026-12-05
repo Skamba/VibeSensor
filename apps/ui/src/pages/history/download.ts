@@ -1,4 +1,4 @@
-import { ApiError } from "../../api/http";
+import { ApiError, fetchOrNetworkError } from "../../api/http";
 
 const REVOKE_DELAY_MS = 1000;
 
@@ -23,7 +23,7 @@ export async function downloadFile(
   url: string,
   fallbackName: string,
 ): Promise<void> {
-  const response = await fetch(url);
+  const response = await fetchOrNetworkError(url);
   if (!response.ok) {
     let detail = `${response.status} ${response.statusText}`;
     try {

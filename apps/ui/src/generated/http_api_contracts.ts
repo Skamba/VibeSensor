@@ -1582,3 +1582,56 @@ export interface components {
         WheelCapability: "ok" | "missing_tire" | "manual_speed";
     };
 }
+
+/**
+ * Every route the server serves, as "METHOD /path/{param}", with the names
+ * of its query parameters. The UI's API client takes only these keys.
+ */
+export interface routes {
+    "GET /api/car-library/brands": { query: never };
+    "GET /api/car-library/models": { query: "brand" };
+    "POST /api/esp-flash/cancel": { query: never };
+    "GET /api/esp-flash/history": { query: never };
+    "GET /api/esp-flash/logs": { query: "after" };
+    "GET /api/esp-flash/ports": { query: never };
+    "POST /api/esp-flash/start": { query: never };
+    "GET /api/esp-flash/status": { query: never };
+    "GET /api/health": { query: never };
+    "GET /api/history": { query: never };
+    "DELETE /api/history/{run_id}": { query: never };
+    "GET /api/history/{run_id}": { query: never };
+    "GET /api/history/{run_id}/export": { query: never };
+    "GET /api/history/{run_id}/insights": { query: "lang" };
+    "GET /api/history/{run_id}/report.pdf": { query: "lang" };
+    "POST /api/recording/guided-phase": { query: never };
+    "POST /api/recording/start": { query: never };
+    "GET /api/recording/status": { query: never };
+    "POST /api/recording/stop": { query: never };
+    "GET /api/sensor-locations": { query: never };
+    "GET /api/sensors": { query: never };
+    "DELETE /api/sensors/{sensor_id}": { query: never };
+    "POST /api/sensors/{sensor_id}/identify": { query: never };
+    "POST /api/sensors/{sensor_id}/location": { query: never };
+    "GET /api/settings/analysis": { query: never };
+    "PUT /api/settings/analysis": { query: never };
+    "GET /api/settings/cars": { query: never };
+    "POST /api/settings/cars": { query: never };
+    "PUT /api/settings/cars/active": { query: never };
+    "DELETE /api/settings/cars/{car_id}": { query: never };
+    "PUT /api/settings/cars/{car_id}": { query: never };
+    "GET /api/settings/language": { query: never };
+    "PUT /api/settings/language": { query: never };
+    "POST /api/settings/obd/pair": { query: never };
+    "POST /api/settings/obd/scan": { query: never };
+    "GET /api/settings/obd/status": { query: never };
+    "GET /api/settings/speed-source": { query: never };
+    "PUT /api/settings/speed-source": { query: never };
+    "GET /api/settings/speed-source/status": { query: never };
+    "GET /api/settings/speed-unit": { query: never };
+    "PUT /api/settings/speed-unit": { query: never };
+    "POST /api/system/browser-clock": { query: never };
+    "POST /api/update/cancel": { query: never };
+    "GET /api/update/internet-status": { query: never };
+    "POST /api/update/start": { query: never };
+    "GET /api/update/status": { query: never };
+}

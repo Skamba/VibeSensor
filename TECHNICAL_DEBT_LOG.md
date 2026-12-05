@@ -811,6 +811,36 @@ ui-typecheck` and `make ui-test`.
     storing an analysis error keeping the end time the run was finalized
     with.
 
+### Review loop round 5
+
+- UI and contract sync (each fix has a test that failed first; the gap's
+  test kills a mutant that survived before):
+  - A request that never reached the server (phone off the hotspot, the Pi
+    restarting) showed the browser's own English text, such as "Failed to
+    fetch", in the Dutch UI too. Requests now reject with `NetworkError`,
+    which `errorMessage` shows as catalog text, and the history download
+    goes through the same path. A history smoke journey aborts the run list
+    request to check it.
+  - The live view dropped a heavy push's spectra when a light push replaced
+    it before the next apply, so the chart skipped frames when Wi-Fi
+    delivered pushes in bursts. The pending spectra are now kept.
+  - The Speed tab's status poll loaded the speed and OBD adapter statuses
+    with `Promise.all` and had no error handler, so one failed adapter
+    request (the server's Bluetooth query can outlast the UI's timeout)
+    froze the speed status with no sign of it. Both now settle: the speed
+    status always applies, an adapter failure is flagged on the OBD card,
+    and a failed speed status is marked as possibly out of date.
+  - The spectrum overlay put technical English ("Failed to fetch
+    dynamically imported module ...") into the Dutch chart load and frame
+    prepare messages. It now shows catalog text only and logs the detail
+    once.
+  - Nothing tied the UI's HTTP routes and methods to the server's: renaming
+    a route passed `tsc`, contract drift and every UI test. `make
+    sync-contracts` now generates a `routes` interface from OpenAPI, and
+    every API call names its route by one of its keys, with its path
+    parameters and query names checked, so such a change fails both checks.
+
+
 
 ## 2026-11-29
 

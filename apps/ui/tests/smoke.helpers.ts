@@ -42,12 +42,14 @@ function isApiPath(prefix: string): (url: URL) => boolean {
 
 /**
  * Console errors that are not the app's: the browser's log line for each
- * error status a journey stubs on purpose, and Vite's dev client failing to
- * forward a console message (it forwards when it detects a coding agent, and a
- * journey's fake WebSocket has replaced its HMR socket).
+ * error status a journey stubs on purpose or request it aborts on purpose,
+ * and Vite's dev client failing to forward a console message (it forwards
+ * when it detects a coding agent, and a journey's fake WebSocket has replaced
+ * its HMR socket).
  */
 const HARNESS_CONSOLE_ERRORS = [
   /^Failed to load resource: the server responded with a status of \d+/,
+  /^Failed to load resource: net::ERR_/,
   /^Failed to send error to Vite server:/,
 ];
 

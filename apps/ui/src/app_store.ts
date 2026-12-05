@@ -1,6 +1,6 @@
 import { signal } from "@preact/signals";
 
-import { InvalidResponseError } from "./api/http";
+import { InvalidResponseError, NetworkError } from "./api/http";
 import {
   getSettingsLanguage,
   getSettingsSpeedUnit,
@@ -70,6 +70,9 @@ export function errorMessage(error: unknown, fallback: string): string {
   }
   if (error instanceof InvalidResponseError) {
     return t("status.invalid_response");
+  }
+  if (error instanceof NetworkError) {
+    return t("status.network_error");
   }
   return error instanceof Error && error.message ? error.message : fallback;
 }

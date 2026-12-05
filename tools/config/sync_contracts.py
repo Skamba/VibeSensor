@@ -2,7 +2,7 @@
 
 Run through ``make sync-contracts``. Writes:
 
-- ``apps/ui/src/generated/http_api_contracts.ts`` (HTTP OpenAPI schemas -> TypeScript)
+- ``apps/ui/src/generated/http_api_contracts.ts`` (HTTP OpenAPI schemas and routes -> TypeScript)
 - ``apps/ui/src/contracts/ws_payload_types.ts`` (WS JSON Schema -> TypeScript)
 - ``apps/ui/src/constants.ts`` (backend-owned shared constants)
 - ``docs/protocol.md`` (protocol/ports reference)
@@ -229,11 +229,41 @@ def _render_ws_types() -> str:
     )
 
 
+def render_route_types(paths: dict[str, dict[str, object]]) -> str:
+    """Render ``export interface routes`` keyed ``"METHOD /path"`` with its query names.
+
+    The UI's API client (``apps/ui/src/api/http.ts``) takes only these keys, so a
+    route the server renames or drops fails ``tsc`` and contract drift.
+    """
+    entries = []
+    for path, operations in sorted(paths.items()):
+        for method, operation in sorted(operations.items()):
+            assert isinstance(operation, dict), f"{method} {path}: not an operation"
+            parameters = operation.get("parameters", [])
+            assert isinstance(parameters, list)
+            query = sorted(
+                parameter["name"] for parameter in parameters if parameter.get("in") == "query"
+            )
+            names = _union([json.dumps(name) for name in query]) if query else "never"
+            key = json.dumps(f"{method.upper()} {path}")
+            entries.append(f"{_INDENT}{key}: {{ query: {names} }};\n")
+    doc = (
+        "/**\n"
+        ' * Every route the server serves, as "METHOD /path/{param}", with the names\n'
+        " * of its query parameters. The UI's API client takes only these keys.\n"
+        " */\n"
+    )
+    return f"{doc}export interface routes {{\n{''.join(entries)}}}\n"
+
+
 def _render_http_types() -> str:
-    schemas = json.loads(export_http_schema())["components"]["schemas"]
-    return _GENERATED_HEADER.format(
-        source="vibesensor.cli.http_api_schema_export"
-    ) + render_schema_types(schemas)
+    schema = json.loads(export_http_schema())
+    return (
+        _GENERATED_HEADER.format(source="vibesensor.cli.http_api_schema_export")
+        + render_schema_types(schema["components"]["schemas"])
+        + "\n"
+        + render_route_types(schema["paths"])
+    )
 
 
 def main() -> None:

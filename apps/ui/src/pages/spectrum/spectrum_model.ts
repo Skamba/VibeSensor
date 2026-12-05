@@ -494,11 +494,12 @@ export function overlayMessage(
   input: OverlayInput,
   t: Translate,
 ): string | null {
+  // Each error's detail is technical English; the renderer and store log it.
   if (input.chartLoadError) {
-    return t("spectrum.chart_load_error", { message: input.chartLoadError });
+    return t("spectrum.chart_load_error");
   }
   if (input.prepareError) {
-    return t("spectrum.frame_prepare_error", { message: input.prepareError });
+    return t("spectrum.frame_prepare_error");
   }
   if (input.payloadError) {
     // The detail is technical English; live_transport logs it.

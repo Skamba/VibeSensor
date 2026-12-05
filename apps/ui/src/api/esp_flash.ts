@@ -8,41 +8,45 @@ import type {
   EspFlashStatusPayload,
 } from "./types";
 
-const JSON_HEADERS: HeadersInit = { "Content-Type": "application/json" };
-
 export async function getEspFlashPorts(): Promise<EspFlashPortsPayload> {
-  return await apiJson<EspFlashPortsPayload>("/api/esp-flash/ports");
+  return await apiJson<EspFlashPortsPayload>({
+    route: "GET /api/esp-flash/ports",
+  });
 }
 
 export async function startEspFlash(
   port: string | null,
   auto_detect: boolean,
 ): Promise<EspFlashStartPayload> {
-  return await apiJson<EspFlashStartPayload>("/api/esp-flash/start", {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ port, auto_detect }),
+  return await apiJson<EspFlashStartPayload>({
+    route: "POST /api/esp-flash/start",
+    json: { port, auto_detect },
   });
 }
 
 export async function getEspFlashStatus(): Promise<EspFlashStatusPayload> {
-  return await apiJson<EspFlashStatusPayload>("/api/esp-flash/status");
+  return await apiJson<EspFlashStatusPayload>({
+    route: "GET /api/esp-flash/status",
+  });
 }
 
 export async function getEspFlashLogs(
   after: number,
 ): Promise<EspFlashLogsPayload> {
-  return await apiJson<EspFlashLogsPayload>(
-    `/api/esp-flash/logs?after=${encodeURIComponent(String(after))}`,
-  );
+  return await apiJson<EspFlashLogsPayload>({
+    route: "GET /api/esp-flash/logs",
+    query: { after },
+  });
 }
 
 export async function cancelEspFlash(): Promise<EspFlashCancelPayload> {
-  return await apiJson<EspFlashCancelPayload>("/api/esp-flash/cancel", {
-    method: "POST",
+  return await apiJson<EspFlashCancelPayload>({
+    route: "POST /api/esp-flash/cancel",
   });
 }
 
 export async function getEspFlashHistory(): Promise<EspFlashHistoryPayload> {
-  return await apiJson<EspFlashHistoryPayload>("/api/esp-flash/history");
+  return await apiJson<EspFlashHistoryPayload>({
+    route: "GET /api/esp-flash/history",
+  });
 }

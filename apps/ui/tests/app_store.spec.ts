@@ -45,35 +45,51 @@ describe("app store", () => {
   });
 
   test.each(["en", "nl"] as const)(
-    "a timed-out or unreadable answer reads as %s catalog text",
+    "a timed-out, unreadable or unreachable answer reads as %s catalog text",
     async (language) => {
       const app = await loadStore();
       const { apiJson } = await import("../src/api/http");
       const i18n = await import("../src/i18n");
       server.use(
-        route("GET /slow", () => new Promise<Response>(() => {})),
+        route("GET /api/health", () => new Promise<Response>(() => {})),
         route(
-          "GET /garbled",
+          "GET /api/history",
           () =>
             new Response("{not json", {
               status: 200,
               headers: { "content-type": "application/json" },
             }),
         ),
+        // The phone left the hotspot: the browser rejects the fetch itself.
+        route("GET /api/update/status", () =>
+          Promise.reject(new TypeError("Failed to fetch")),
+        ),
       );
       await i18n.setLanguage(language);
       try {
-        const timedOut = await apiJson("/slow", { timeoutMs: 5 }).catch(
-          (error: unknown) => error,
-        );
+        const timedOut = await apiJson({
+          route: "GET /api/health",
+          timeoutMs: 5,
+        }).catch((error: unknown) => error);
         expect(app.errorMessage(timedOut, "fallback")).toBe(
           i18n.t("status.request_timed_out"),
         );
-        const garbled = await apiJson("/garbled").catch(
+        const garbled = await apiJson({ route: "GET /api/history" }).catch(
           (error: unknown) => error,
         );
         expect(app.errorMessage(garbled, "fallback")).toBe(
           i18n.t("status.invalid_response"),
+        );
+        const unreachable = await apiJson({
+          route: "GET /api/update/status",
+        }).catch((error: unknown) => error);
+        expect(app.errorMessage(unreachable, "fallback")).toBe(
+          i18n.t("status.network_error"),
+        );
+        expect(app.errorMessage(unreachable, "fallback")).toMatch(
+          language === "nl"
+            ? /^VibeSensor is niet bereikbaar/
+            : /^VibeSensor could/,
         );
         const cancelled = new DOMException("Aborted", "AbortError");
         expect(app.errorMessage(cancelled, "fallback")).toBe(
