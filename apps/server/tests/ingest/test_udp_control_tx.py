@@ -224,3 +224,49 @@ def test_broadcast_sync_clock_rolls_ack_timestamps_into_next_sync_payload(
 
     assert fake_transport.closed is True
     assert plane.transport is None
+
+
+@pytest.mark.asyncio
+async def test_a_sensor_says_hello_and_is_identified_over_real_sockets() -> None:
+    import asyncio
+    import socket
+
+    from vibesensor.ingest.protocol_parsing import parse_hello_ack
+    from vibesensor.ingest.protocol_wire import CMD_IDENTIFY, CMD_SYNC_CLOCK
+
+    sensor_hex = "aabbccddeeff"
+    plane = UDPControlPlane(registry=_make_registry(), bind_host="127.0.0.1", bind_port=0)
+    await plane.start()
+    assert plane.transport is not None
+    server_addr = plane.transport.get_extra_info("sockname")
+    loop = asyncio.get_running_loop()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sensor:
+        sensor.bind(("127.0.0.1", 0))
+        sensor.setblocking(False)
+        control_port = sensor.getsockname()[1]
+        try:
+            assert plane.send_identify(sensor_hex, 1000) == (False, None)
+
+            sensor.sendto(
+                pack_hello(bytes.fromhex(sensor_hex), control_port, 800, "front-left"),
+                server_addr,
+            )
+            hello_ack = await asyncio.wait_for(loop.sock_recv(sensor, 512), timeout=5)
+            assert parse_hello_ack(hello_ack).sensor_id.hex() == sensor_hex
+            # A sensor seen for the first time is clock-synced at once.
+            sync = parse_cmd(await asyncio.wait_for(loop.sock_recv(sensor, 512), timeout=5))
+            assert (sync.sensor_id.hex(), sync.cmd_id) == (sensor_hex, CMD_SYNC_CLOCK)
+
+            ok, cmd_seq = plane.send_identify("AA:BB:CC:DD:EE:FF", 1500)
+            command = parse_cmd(await asyncio.wait_for(loop.sock_recv(sensor, 512), timeout=5))
+            assert ok is True
+            assert (command.sensor_id.hex(), command.cmd_id, command.cmd_seq) == (
+                sensor_hex,
+                CMD_IDENTIFY,
+                cmd_seq,
+            )
+            assert plane.send_identify("not-a-sensor-id", 1500) == (False, None)
+            assert plane.send_identify("112233445566", 1500) == (False, None)
+        finally:
+            plane.close()
+    assert plane.send_identify(sensor_hex, 1500) == (False, None)
