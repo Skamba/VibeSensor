@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from test_support.history_db_lifecycle import create_recording_run, run_samples
 from test_support.history_db_lifecycle import make_analysis_summary as _analysis
-from test_support.history_db_sql import execute_statements, fetch_all, fetch_one
+from test_support.history_db_sql import execute_statements, fetch_one
 from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
@@ -103,19 +103,6 @@ def test_v2_nan_inf_sanitized(db: HistoryDB) -> None:
     assert rows[0].t_s == 1.0
     assert rows[0].sensor_id == "nan-sensor"
     assert rows[0].strength_bucket == "l2"
-
-
-def test_v2_no_json_blobs_in_storage(db: HistoryDB) -> None:
-    create_recording_run(db, "run-check")
-    db.append_samples("run-check", [sensor_frame_from_mapping(_sensor_frame_dict(0))])
-
-    columns = {row[1] for row in fetch_all(db, "PRAGMA table_info(samples_v2)")}
-
-    assert "sample_json" not in columns
-    assert "accel_x_g" in columns
-    assert "speed_kmh" in columns
-    assert "vibration_strength_db" in columns
-    assert "top_peaks" in columns
 
 
 def test_v4_db_rejected(tmp_path: Path) -> None:

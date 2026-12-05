@@ -69,10 +69,17 @@ def _history_test_client() -> tuple[TestClient, MagicMock, MagicMock, MagicMock]
         ("GET", "/api/history/run-1/export", "build_export"),
     ],
 )
+@pytest.mark.parametrize(
+    "error_type",
+    # A ValueError covers pydantic's ValidationError: a stored run that does not
+    # fit the response model.
+    [RuntimeError, ValueError],
+)
 def test_history_routes_return_sanitized_json_for_unexpected_service_failures(
     method: str,
     path: str,
     failing_attr: str,
+    error_type: type[Exception],
 ) -> None:
     client, run_service, report_service, export_service = _history_test_client()
     getattr(
@@ -84,7 +91,7 @@ def test_history_routes_return_sanitized_json_for_unexpected_service_failures(
             "build_export": export_service,
         }[failing_attr],
         failing_attr,
-    ).side_effect = RuntimeError("sensitive failure detail")
+    ).side_effect = error_type("sensitive failure detail")
 
     response = client.request(method, path)
 

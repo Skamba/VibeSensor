@@ -18,12 +18,17 @@ __all__ = [
     "AnalyzingRunHealth",
     "HistoryArtifactAvailability",
     "HistoryRunListEntry",
+    "RunDeleteRefusal",
     "StoredHistoryRun",
 ]
 
 type ArtifactAvailabilityState = Literal[
     "not_recorded", "pending", "available", "missing", "degraded"
 ]
+
+# Why ``HistoryDB.delete_run_if_safe`` kept a run: none stored, still recording
+# (``active``), or still being analyzed.
+type RunDeleteRefusal = Literal["not_found", "active", "analyzing"]
 
 
 @dataclass(frozen=True, slots=True)

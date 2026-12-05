@@ -324,6 +324,12 @@ _FLASH_START = ("esp_flash_manager", "/api/esp-flash/start", {"port": None, "aut
             id="update-conflict-409",
         ),
         pytest.param(
+            _UPDATE_START,
+            ValueError("password is not valid UTF-8"),
+            400,
+            id="update-value-error-400",
+        ),
+        pytest.param(
             _FLASH_START,
             ConfigurationError("port is required when auto_detect is False"),
             400,

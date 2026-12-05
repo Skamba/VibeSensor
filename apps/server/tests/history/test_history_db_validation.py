@@ -25,15 +25,6 @@ def test_create_run_sanitizes_non_finite_metadata(db: HistoryDB) -> None:
     assert run.metadata.accel_scale_g_per_lsb is None
 
 
-def test_list_runs_clamps_negative_limit_to_all_rows(db: HistoryDB) -> None:
-    for i in range(5):
-        db.create_run(f"run-{i}", "2026-01-01T00:00:00Z", _metadata(f"run-{i}"))
-        db.finalize_run(f"run-{i}", "2026-01-01T00:10:00Z")
-
-    result = db.list_runs(limit=-1)
-    assert len(result) == 5
-
-
 @pytest.mark.parametrize("run_id", [pytest.param("", id="empty"), pytest.param("   ", id="blank")])
 def test_append_samples_rejects_missing_run_id(db: HistoryDB, run_id: str) -> None:
     with pytest.raises(ValueError, match="run_id"):
@@ -89,26 +80,24 @@ def test_store_analysis_warns_on_missing_summary_keys(
 # -- atomic state transition tests ---------------------------------------------
 
 
-def test_store_analysis_rejects_terminal_status(db: HistoryDB) -> None:
+@pytest.mark.parametrize("terminal", ["complete", "error"])
+def test_a_finished_run_keeps_its_result_when_a_late_one_arrives(
+    db: HistoryDB, terminal: str
+) -> None:
     create_recording_run(db, "run-t", sensor_model="a", sample_rate_hz=100)
     db.finalize_run("run-t", "2026-01-01T00:10:00Z")
-    db.store_analysis("run-t", make_persisted_analysis(_analysis("run-t")))
-    # Second store_analysis should return False (already complete)
-    assert (
-        db.store_analysis(
-            "run-t",
-            make_persisted_analysis(_analysis("run-t", top_causes=["unexpected"])),
-        )
-        is False
-    )
+    if terminal == "complete":
+        assert db.store_analysis("run-t", make_persisted_analysis(_analysis("run-t")))
+    else:
+        assert db.store_analysis_error("run-t", "first failure")
+    before = db.get_run("run-t")
+    assert before is not None and before.status.value == terminal
 
+    late_analysis = make_persisted_analysis(_analysis("run-t", top_causes=["unexpected"]))
+    assert db.store_analysis("run-t", late_analysis) is False
+    assert db.store_analysis_error("run-t", "late failure") is False
 
-def test_store_analysis_error_rejects_terminal_status(db: HistoryDB) -> None:
-    create_recording_run(db, "run-te", sensor_model="a", sample_rate_hz=100)
-    db.finalize_run("run-te", "2026-01-01T00:10:00Z")
-    db.store_analysis("run-te", make_persisted_analysis(_analysis("run-te")))
-    # Error after complete should return False
-    assert db.store_analysis_error("run-te", "late failure") is False
+    assert db.get_run("run-t") == before
 
 
 def test_delete_refuses_a_run_that_is_still_recording(db: HistoryDB) -> None:

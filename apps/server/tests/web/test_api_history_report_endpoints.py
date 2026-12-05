@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from io import BytesIO
+from typing import Literal
 
 import pytest
 from _history_endpoint_helpers import (
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from test_support.analysis import summarize_mappings
 
+from vibesensor.history.history_db import HistoryDB
 from vibesensor.web.router import create_router
 
 
@@ -92,26 +94,27 @@ def test_report_pdf_cache_invalidates_when_analysis_completed_at_changes() -> No
 
 
 @pytest.mark.parametrize(
-    ("status", "analysis", "expected_status", "expected_detail"),
+    ("status", "stored_analysis", "expected_status", "expected_detail"),
     [
-        ("analyzing", {"status": "analyzing"}, 409, "Analysis is still in progress"),
-        ("error", {"status": "error"}, 422, "Analysis failed"),
+        ("analyzing", None, 409, "Analysis is still in progress"),
+        ("error", None, 422, "Analysis failed"),
         ("complete", None, 422, "No analysis available for this run"),
         (
             "complete",
-            {"some_field": 42},
+            '{"some_field": 42}',
             422,
             "Report data unavailable for this run. Re-analyze to regenerate the PDF.",
         ),
     ],
 )
 def test_report_pdf_status_and_analysis_errors(
-    status: str,
-    analysis: dict[str, object] | None,
+    history_db: HistoryDB,
+    status: Literal["analyzing", "error", "complete"],
+    stored_analysis: str | None,
     expected_status: int,
     expected_detail: str,
 ) -> None:
-    app = make_status_app(status=status, analysis=analysis, include_error_message=True)
+    app = make_status_app(history_db, status=status, stored_analysis=stored_analysis)
     with TestClient(app) as client:
         response = client.get("/api/history/run-1/report.pdf", params={"lang": "en"})
 

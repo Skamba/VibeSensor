@@ -14,12 +14,31 @@ from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
 from vibesensor.summary.contracts import AnalysisSummary
 
 
 def build_history_db(tmp_path: Path) -> HistoryDB:
     return HistoryDB(tmp_path / "history.db")
+
+
+def create_corrupted_history_db(tmp_path: Path, *, truncate_bytes: int = 100) -> Path:
+    """A history DB whose startup ``quick_check`` reports damage, so it opens write-disabled.
+
+    It holds one recording run, ``run-corrupt``, with 1000 samples; the cut file
+    tail leaves a page's free-space count wrong.
+    """
+    db_path = tmp_path / "history.db"
+    db = HistoryDB(db_path)
+    create_recording_run(db, "run-corrupt")
+    db.append_samples(
+        "run-corrupt",
+        [sensor_frame_from_mapping({"i": i, "x": 0.1}) for i in range(1000)],
+    )
+    db.close()
+    db_path.write_bytes(db_path.read_bytes()[:-truncate_bytes])
+    return db_path
 
 
 def make_stored_run(

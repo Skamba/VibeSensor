@@ -40,6 +40,7 @@ from vibesensor.history.raw_capture_store import (
 from vibesensor.history.records import (
     AnalyzingRunHealth,
     HistoryRunListEntry,
+    RunDeleteRefusal,
     StoredHistoryRun,
 )
 from vibesensor.history.run_clock_correction import StoredRunTimes, correct_run_times
@@ -91,10 +92,23 @@ _EXPECTED_ANALYSIS_KEYS: frozenset[str] = frozenset({"findings", "top_causes", "
 _APPEND_CHUNK_SIZE = 256
 # Address space only: pages map in as they are read and stay reclaimable page cache.
 _READ_MMAP_BYTES = 256 * 1024 * 1024
+# A stored analysis that ``get_run`` cannot use: not JSON, not an object, or
+# another schema version. ``json_valid`` comes first, as the other JSON
+# functions raise on malformed text.
+_UNUSABLE_ANALYSIS_SQL = (
+    "CASE WHEN NOT json_valid(analysis_json) THEN 1 "
+    "WHEN json_type(analysis_json) != 'object' THEN 1 "
+    f"ELSE COALESCE(json_extract(analysis_json, '$.{STORAGE_SCHEMA_VERSION_KEY}'), 0) "
+    f"!= {int(PERSISTED_ANALYSIS_SCHEMA_VERSION)} END"
+)
+# History's list reads only whether a run has an analysis: ``typeof`` comes from
+# the row header, never the text (a long drive's analysis is megabytes). Startup's
+# ``requeue_outdated_analyses`` leaves no unusable analysis behind, so a stored
+# one is a usable one; ``get_run`` still decodes and checks it.
 _RUN_LIST_COLUMNS = (
     "r.run_id, r.status, r.start_time_utc, r.end_time_utc, "
     "r.created_at, r.error_message, r.sample_count, r.car_name, "
-    "r.metadata_json, r.analysis_json, r.raw_capture_manifest_json"
+    "r.metadata_json, typeof(r.analysis_json) != 'null', r.raw_capture_manifest_json"
 )
 _STORED_RUN_COLUMNS = (
     "run_id, status, start_time_utc, end_time_utc, "
@@ -508,15 +522,20 @@ class HistoryDB:
             )
             return int(cur.rowcount) > 0
 
-    def delete_run_if_safe(self, run_id: str) -> tuple[bool, str | None]:
-        """Delete a terminal run and its sidecars; return ``(deleted, refusal_reason)``."""
+    def delete_run_if_safe(self, run_id: str) -> tuple[bool, RunDeleteRefusal | None]:
+        """Delete a terminal run and its sidecars; return ``(deleted, refusal_reason)``.
+
+        A refusal always has a reason: the status check and the delete share one
+        write transaction.
+        """
         with self._write() as cur:
             status_raw = _run_status(cur, run_id)
             if status_raw is None:
                 return False, "not_found"
             status = RunStatus(status_raw)
             if not is_run_deletable(status):
-                return False, "active" if status == RunStatus.RECORDING else status.value
+                # Only recording and analyzing are not terminal.
+                return False, "active" if status == RunStatus.RECORDING else "analyzing"
             cur.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
             deleted = int(cur.rowcount) > 0
         if deleted:
@@ -631,16 +650,10 @@ class HistoryDB:
 
     # -- run queries ----------------------------------------------------------
 
-    def list_runs(self, limit: int = 500) -> list[HistoryRunListEntry]:
-        """Newest runs first; ``limit <= 0`` returns every run."""
+    def list_runs(self) -> list[HistoryRunListEntry]:
+        """Every run, newest first: History has no paging, and runs stay while the disk has room."""
         with self._read() as cur:
-            if limit > 0:
-                cur.execute(
-                    f"SELECT {_RUN_LIST_COLUMNS} FROM runs r ORDER BY r.created_at DESC LIMIT ?",
-                    (limit,),
-                )
-            else:
-                cur.execute(f"SELECT {_RUN_LIST_COLUMNS} FROM runs r ORDER BY r.created_at DESC")
+            cur.execute(f"SELECT {_RUN_LIST_COLUMNS} FROM runs r ORDER BY r.created_at DESC")
             rows = cur.fetchall()
         return [
             project_run_list_entry(
@@ -709,20 +722,20 @@ class HistoryDB:
         return self._raw_capture_store.artifact_files(manifest)
 
     def requeue_outdated_analyses(self) -> list[str]:
-        """Send complete runs analysed under an older schema back to analysis.
+        """Send complete runs whose analysis cannot be used back to analysis; startup only.
 
-        Their stored analysis lacks fields the UI and the report now require, so
-        it is cleared and the run returns to ``analyzing``; startup re-queues
-        analyzing runs. Returns the affected run ids.
+        An analysis stored under an older schema lacks fields the UI and the
+        report now require; one that is not a JSON object of the current schema
+        (damaged) cannot be read at all. It is cleared and the run returns to
+        ``analyzing``; startup re-queues analyzing runs. Afterwards every stored
+        analysis is a usable one, which ``list_runs`` relies on. Returns the
+        affected run ids.
         """
         now = utc_now_iso()
         with self._write() as cur:
             cur.execute(
                 "SELECT run_id FROM runs WHERE status = 'complete' "
-                "AND analysis_json IS NOT NULL "
-                f"AND COALESCE(json_extract(analysis_json, '$.{STORAGE_SCHEMA_VERSION_KEY}'), 0)"
-                " != ?",
-                (PERSISTED_ANALYSIS_SCHEMA_VERSION,),
+                f"AND analysis_json IS NOT NULL AND {_UNUSABLE_ANALYSIS_SQL}"
             )
             run_ids = [str(row[0]) for row in cur.fetchall()]
             cur.executemany(

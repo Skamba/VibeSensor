@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from test_support.history_db_lifecycle import create_corrupted_history_db
 
 from vibesensor.clock.browser_clock import (
     CLOCK_STEP_THRESHOLD_S,
@@ -279,3 +280,35 @@ def test_route_keeps_the_stored_zone_when_the_browser_reports_an_unknown_one(
     assert response.json()["action"] == "within_threshold"
     assert response.json()["time_zone"] == "Europe/Amsterdam"
     assert response.json()["runs_corrected"] == 0
+
+
+def test_route_steps_the_clock_when_the_time_zone_cannot_be_saved(tmp_path: Path) -> None:
+    """A history DB that opened write-disabled must not keep the Pi on a wrong clock."""
+    from vibesensor.history.history_db import HistoryDB
+    from vibesensor.settings.services import build_settings_services
+    from vibesensor.web.browser_clock import create_browser_clock_routes
+
+    db = HistoryDB(create_corrupted_history_db(tmp_path))
+    try:
+        assert db.corruption_detected is True
+        preferences = build_settings_services(db.settings_store()).ui_preferences
+        clock = _Clock()
+        app = FastAPI()
+        app.include_router(create_browser_clock_routes(clock.corrector(), preferences))
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/system/browser-clock",
+                json={"epoch_ms": _HOUR_AHEAD_MS, "time_zone": "Europe/Amsterdam"},
+            )
+    finally:
+        db.close()
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "action": "stepped",
+        "offset_s": 3600.0,
+        # Not saved, so not used: the stored (here no) zone stays.
+        "time_zone": None,
+        "runs_corrected": 0,
+    }
+    assert clock.steps == [_SERVER_NOW_S + 3600.0]

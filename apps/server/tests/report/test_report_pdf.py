@@ -16,12 +16,13 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 from test_support.analysis import run_analysis
 from test_support.core import ALL_WHEEL_SENSORS
-from test_support.report_rendering import report_pdf_for
+from test_support.report_rendering import report_pdf_for, report_view_for
 from test_support.synthetic_samples import make_fault_samples, make_noise_samples
 
 from vibesensor.analysis.mount_tilt import LooseMount, loose_mount_warnings
 from vibesensor.report import pdf as report_pdf
 from vibesensor.report.car_diagram import DIAGRAM_POSITIONS
+from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.pdf_text import text_lines, text_width
 from vibesensor.report.view_model import CarDiagram, DiagramMarker
 from vibesensor.summary.warning_fields import summary_warning_payloads
@@ -51,6 +52,57 @@ def _variant(**diagnosis: Any) -> dict[str, Any]:
     return summary
 
 
+def _felt_row(source: str, codes: list[str], level_mg: float, **row: Any) -> dict[str, Any]:
+    return {
+        "finding_id": "F001",
+        "source": source,
+        "order_codes": codes,
+        "level_mg": level_mg,
+        "share": None,
+        "speed_min_kmh": 40.0,
+        "speed_max_kmh": 120.0,
+        "severity": None,
+        "workshop_mg": 25.0,
+        "normal_mg": None,
+        **row,
+    }
+
+
+_SWEPT_LOCATIONS = (
+    "Front Left Wheel",
+    "Rear Left Wheel",
+    "Front Right Wheel",
+    "Rear Right Wheel",
+    "Driver Seat",
+)
+
+# Felt at the driver seat, and swept from 40 to 120 km/h at five locations
+# (the chart draws the four strongest).
+_FELT_AND_SWEEP = _variant(
+    felt={
+        "reference": "Driver Seat",
+        "fallback": None,
+        "causes": [
+            _felt_row("wheel/tire", ["T1", "T2"], 60.0, share=0.8, severity="workshop"),
+            _felt_row(
+                "driveline",
+                ["P1"],
+                12.0,
+                share=0.2,
+                severity="below_workshop",
+                finding_id="F002",
+            ),
+            _felt_row("engine", ["E2"], 0.0, finding_id="F003", workshop_mg=12.0, normal_mg=2.0),
+        ],
+    },
+    amplitude_vs_speed=[
+        {"speed_kmh": float(kmh), "location": location, "amplitude_mg": 50.0 - 10 * i + kmh / 10}
+        for i, location in enumerate(_SWEPT_LOCATIONS)
+        for kmh in (40, 60, 80, 100, 120)
+    ],
+)
+
+
 _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...], tuple[str, ...]]] = {
     "healthy": (
         _HEALTHY,
@@ -73,6 +125,16 @@ _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...], tuple[str, ...]]] = {
         _variant(source="engine", order_code="E2", zone="engine_bay", confidence_level="strong"),
         ("Likely cause: the engine or its mounts (the engine bay)",),
         ("Inspect the engine and gearbox mounts.",),
+    ),
+    "felt_and_sweep": (
+        _FELT_AND_SWEEP,
+        ("Likely cause: a wheel or tire problem at the front-left wheel",),
+        (
+            "What the driver feels: levels at the driver seat",
+            "Wheels/tires (T1, T2) 60 mg 80 % At workshop level 25 mg",
+            "Driveline (P1) 12 mg 20 % Below workshop level 25 mg",
+            "Engine (E2) not measurable - - 12 mg (normal up to 2.0 mg)",
+        ),
     ),
     "weak": (
         _variant(
@@ -226,6 +288,31 @@ def test_charts_move_to_page_three_when_the_workshop_page_is_full(
     assert "Recurring peaks at" in pages[2]
     assert "All data checks passed" in pages[2]
     assert "Data quality and traceability" not in pages[2]
+
+
+@pytest.mark.parametrize(
+    ("speed_unit", "x_ticks"),
+    [
+        ("kmh", ["40", "60", "80", "100", "120", "km/h"]),
+        ("mps", ["10", "15", "20", "25", "30", "35", "40", "m/s"]),
+    ],
+)
+def test_the_speed_chart_plots_the_four_strongest_locations_in_the_report_unit(
+    speed_unit: str, x_ticks: list[str]
+) -> None:
+    pdf = render_report_pdf(report_view_for(_passing(_FELT_AND_SWEEP), speed_unit=speed_unit))
+
+    lines = [line.strip() for line in "\n".join(_pages(pdf)).splitlines()]
+    chart = lines[lines.index("T1 amplitude vs speed") + 1 :]
+    assert chart[: len(x_ticks)] == x_ticks
+    legend = chart[chart.index("mg") + 1 : chart.index("mg") + 5]
+    assert legend == [
+        "front-left wheel",
+        "rear-left wheel",
+        "front-right wheel",
+        "rear-right wheel",
+    ]
+    assert "driver seat" not in chart[: chart.index("mg") + 6]
 
 
 _REAR_CLUSTER = (

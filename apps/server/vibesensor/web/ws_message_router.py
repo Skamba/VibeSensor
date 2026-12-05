@@ -19,7 +19,9 @@ LOGGER = logging.getLogger(__name__)
 
 _WS_SENSOR_SELECTION_ADAPTER = TypeAdapter(WsSensorSelectionPayload)
 # A selection message is a few dozen characters; parsing a longer one only
-# costs time, and deep nesting can exhaust the parser's recursion.
+# costs time. It also bounds nesting to a depth of 2048, which CPython 3.13's
+# json parses; a build or version with a smaller C stack limit raises
+# RecursionError instead, which is caught as a malformed message.
 _MAX_MESSAGE_CHARS = 4096
 
 

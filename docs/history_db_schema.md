@@ -273,10 +273,13 @@ summary forbids unknown keys), or a stored value changes meaning (the
 diagnosis's mg scale, its `db_above_floor` floor, `unexplained_vibration` going
 from a flag to where and how strong), the version is bumped. On startup,
 `HistoryDB.requeue_outdated_analyses()` moves every `complete` run whose stored
-version differs back to `analyzing` with its analysis cleared, and the startup
-re-queue of `analyzing` runs re-analyses them from their stored samples (and raw
+analysis cannot be used (another version, or damaged: not valid JSON or not an
+object) back to `analyzing` with its analysis cleared, and the startup re-queue
+of `analyzing` runs re-analyses them from their stored samples (and raw
 capture, when still present). Readers treat an analysis with any other version
-as unsupported.
+as unsupported. Because startup leaves no unusable analysis behind,
+`list_runs()` reads only whether a run has one (`typeof(analysis_json)`), never
+the analysis itself, and lists every run.
 
 A database created by an older version may still have an unused nullable
 `runs.whole_run_artifact_manifest_json` column. Nothing reads or writes it.

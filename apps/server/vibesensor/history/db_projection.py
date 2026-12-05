@@ -207,7 +207,7 @@ def project_run_list_entry(
         sample_count,
         car_name,
         metadata_json,
-        analysis_json,
+        has_analysis,
         raw_capture_manifest_json,
     ) = row
     normalized_run_id = str(run_id)
@@ -223,11 +223,6 @@ def project_run_list_entry(
     )
     raw_capture_finalize = None if metadata is None else metadata.raw_capture_finalize
     status = RunStatus(str(status_raw))
-    analysis, analysis_corrupt = _coerce_analysis(
-        run_id=normalized_run_id,
-        analysis_json=str(analysis_json) if analysis_json is not None else None,
-        source="list_runs",
-    )
     raw_capture_manifest = coerce_raw_capture_manifest(
         run_id=normalized_run_id,
         manifest_json=str(raw_capture_manifest_json)
@@ -242,8 +237,10 @@ def project_run_list_entry(
         has_raw_capture_manifest=raw_capture_manifest_json is not None,
         raw_capture_manifest=raw_capture_manifest,
         raw_capture_finalize=raw_capture_finalize,
-        has_analysis=analysis is not None,
-        analysis_corrupt=analysis_corrupt,
+        # The list never loads an analysis: startup cleared every unusable one
+        # (``HistoryDB.requeue_outdated_analyses``).
+        has_analysis=bool(has_analysis),
+        analysis_corrupt=False,
     )
     return HistoryRunListEntry(
         run_id=normalized_run_id,

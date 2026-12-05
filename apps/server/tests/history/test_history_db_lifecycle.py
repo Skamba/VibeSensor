@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from test_support.history_db_lifecycle import (
     create_analyzing_run,
+    create_corrupted_history_db,
     create_recording_run,
     run_samples,
 )
@@ -29,19 +30,6 @@ from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
-
-
-def _create_corrupted_history_db(tmp_path: Path, *, truncate_bytes: int = 100) -> Path:
-    db_path = tmp_path / "history.db"
-    db = HistoryDB(db_path)
-    create_recording_run(db, "run-corrupt")
-    db.append_samples(
-        "run-corrupt",
-        [sensor_frame_from_mapping({"i": i, "x": 0.1}) for i in range(1000)],
-    )
-    db.close()
-    db_path.write_bytes(db_path.read_bytes()[:-truncate_bytes])
-    return db_path
 
 
 def test_append_samples_large_batch_persists_all_rows(db: HistoryDB) -> None:
@@ -138,34 +126,33 @@ def test_create_run_does_not_auto_recover_recording(db: HistoryDB) -> None:
     assert old_run is not None and old_run.status.value == "recording"
 
 
-def test_startup_quick_check_logs_corruption(
+def _quick_check_findings(db_path: Path) -> str:
+    """What ``PRAGMA quick_check`` finds in *db_path*, read without HistoryDB."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        rows = [str(row[0]) for row in conn.execute("PRAGMA quick_check")]
+    finally:
+        conn.close()
+    return "; ".join(row for row in rows if row != "ok")
+
+
+def test_startup_quick_check_reports_and_logs_what_it_found(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    db_path = _create_corrupted_history_db(tmp_path)
+    reported: list[str] = []
+    db_path = create_corrupted_history_db(tmp_path)
+    findings = _quick_check_findings(db_path)
+    assert "page" in findings  # the fixture's damage, as SQLite words it
 
     with caplog.at_level(logging.CRITICAL, logger="vibesensor.history"):
-        db = HistoryDB(db_path)
-    try:
-        assert "quick_check reported corruption" in caplog.text
-        assert db.corruption_detected is True
-    finally:
-        db.close()
-
-
-def test_startup_quick_check_reports_corruption_via_callback(
-    tmp_path: Path,
-) -> None:
-    reported: list[str] = []
-    db_path = _create_corrupted_history_db(tmp_path)
-    db = HistoryDB(
-        db_path,
-        corruption_reporter=reported.append,
-    )
+        db = HistoryDB(db_path, corruption_reporter=reported.append)
     try:
         assert db.corruption_detected is True
-        assert len(reported) == 1
-        assert reported[0]
+        assert reported == [findings]
+        assert caplog.messages == [
+            f"History DB quick_check reported corruption for {db_path}: {findings}"
+        ]
     finally:
         db.close()
 
@@ -173,7 +160,7 @@ def test_startup_quick_check_reports_corruption_via_callback(
 def test_startup_quick_check_blocks_future_writes(
     tmp_path: Path,
 ) -> None:
-    db_path = _create_corrupted_history_db(tmp_path)
+    db_path = create_corrupted_history_db(tmp_path)
     db = HistoryDB(db_path)
 
     try:

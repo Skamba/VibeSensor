@@ -129,7 +129,12 @@ def install_http_exception_handlers(app: FastAPI) -> None:
 
 @contextmanager
 def route_errors_to_http() -> Iterator[None]:
-    """Translate route-facing domain and operational errors into HTTP responses."""
+    """Translate route-facing domain and operational errors into HTTP responses.
+
+    Anything else, a ``ValueError`` (pydantic's ``ValidationError`` among them)
+    included, is a sanitized 500: a route that means a ``ValueError`` as a 4xx
+    catches it inside this block with ``http_exception_for_value_error``.
+    """
 
     try:
         yield
@@ -138,8 +143,6 @@ def route_errors_to_http() -> Iterator[None]:
     except OperationalError as exc:
         raise http_exception_for_operational_error(exc) from exc
     except HTTPException:
-        raise
-    except ValueError:
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=_UNEXPECTED_ROUTE_ERROR_DETAIL) from exc

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 from _history_endpoint_helpers import (
@@ -15,6 +15,7 @@ from _history_endpoint_helpers import (
 from fastapi.testclient import TestClient
 from test_support.analysis import summarize_mappings
 
+from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
 from vibesensor.report.view_model import build_history_checks, build_owner_page
@@ -23,20 +24,20 @@ from vibesensor.web.history_services import ProjectedHistoryRunService
 
 
 @pytest.mark.parametrize(
-    ("status", "analysis", "expected_status", "expected_detail"),
+    ("status", "expected_status", "expected_detail"),
     [
-        ("analyzing", {"status": "analyzing"}, 202, None),
-        ("error", {"status": "error"}, 422, "Analysis failed"),
-        ("complete", None, 422, "No analysis available for this run"),
+        ("analyzing", 202, None),
+        ("error", 422, "Analysis failed"),
+        ("complete", 422, "No analysis available for this run"),
     ],
 )
 def test_history_insights_status_and_analysis_errors(
-    status: str,
-    analysis: dict[str, object] | None,
+    history_db: HistoryDB,
+    status: Literal["analyzing", "error", "complete"],
     expected_status: int,
     expected_detail: str | None,
 ) -> None:
-    app = make_status_app(status=status, analysis=analysis, include_error_message=False)
+    app = make_status_app(history_db, status=status)
 
     with TestClient(app) as client:
         response = client.get("/api/history/run-1/insights")

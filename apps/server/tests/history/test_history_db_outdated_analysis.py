@@ -6,6 +6,7 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
 from test_support.analysis import run_analysis
 from test_support.history_db_lifecycle import create_recording_run
 from test_support.persisted_analysis import make_persisted_analysis
@@ -80,3 +81,33 @@ def test_outdated_analyses_are_cleared_and_requeued(tmp_path: Path) -> None:
         }
     finally:
         db.close()
+
+
+@pytest.mark.parametrize(
+    "analysis_json",
+    [
+        pytest.param('{"findings": [', id="malformed"),
+        pytest.param("[1, 2]", id="not-an-object"),
+        pytest.param("", id="empty"),
+        pytest.param('{"findings": [], "top_causes": [], "warnings": []}', id="no-schema-version"),
+    ],
+)
+def test_an_unreadable_stored_analysis_is_requeued_and_does_not_stop_startup(
+    db: HistoryDB, analysis_json: str
+) -> None:
+    """Startup runs this before serving; afterwards every stored analysis is a readable one."""
+    _store_complete_run(db, _CURRENT_RUN)
+    create_recording_run(db, _OLD_RUN)
+    with db._write() as cur:
+        cur.execute(
+            "UPDATE runs SET status = 'complete', analysis_json = ? WHERE run_id = ?",
+            (analysis_json, _OLD_RUN),
+        )
+
+    assert db.requeue_outdated_analyses() == [_OLD_RUN]
+
+    old = db.get_run(_OLD_RUN)
+    assert old is not None
+    assert (old.status, old.analysis, old.analysis_corrupt) == (RunStatus.ANALYZING, None, False)
+    current = db.get_run(_CURRENT_RUN)
+    assert current is not None and current.status == RunStatus.COMPLETE

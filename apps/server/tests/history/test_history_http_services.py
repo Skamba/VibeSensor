@@ -20,11 +20,10 @@ from vibesensor.domain.car import CarSnapshot
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.exports import HistoryExportService
 from vibesensor.history.records import HistoryRunListEntry, StoredHistoryRun
-from vibesensor.history.runs import HistoryRunService, raise_delete_run_error
+from vibesensor.history.runs import HistoryRunService
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
-from vibesensor.report.cache import HistoryReportPdfCache
 from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView
 from vibesensor.summary.contracts import AnalysisSummary
@@ -151,11 +150,6 @@ def _projected_run_service(
         service,
         current_car_reader=_SettingsStoreStub(active_car=active_car),
     )
-
-
-def test_raise_delete_run_error_maps_unknown_reason_to_domain_error() -> None:
-    with pytest.raises(AnalysisNotReadyError, match="Cannot delete run at this time"):
-        raise_delete_run_error("locked")
 
 
 @pytest.mark.asyncio
@@ -299,7 +293,6 @@ async def test_projected_run_service_projects_persisted_summary_through_domain()
                 top_causes=[],
                 run_suitability=[],
                 most_likely_origin={},
-                _internal={"secret": True},
             ),
         }
     )
@@ -310,7 +303,6 @@ async def test_projected_run_service_projects_persisted_summary_through_domain()
     assert analysis is not None
     assert analysis["top_causes"][0]["finding_id"] == "F001"
     assert analysis["most_likely_origin"]["suspected_source"] == "wheel/tire"
-    assert "_internal" not in analysis
 
 
 @pytest.mark.asyncio
@@ -329,7 +321,6 @@ async def test_projected_run_service_drops_persisted_origin_without_primary_find
                     "suspected_source": "wheel/tire",
                     "weak_spatial_separation": True,
                 },
-                _internal={"secret": True},
             ),
         }
     )
@@ -344,7 +335,6 @@ async def test_projected_run_service_drops_persisted_origin_without_primary_find
     assert analysis["most_likely_origin"]["explanation"] == {
         "_i18n_key": "ORIGIN_NO_RANKED_FINDING_AVAILABLE"
     }
-    assert "_internal" not in analysis
 
 
 @pytest.mark.asyncio
@@ -376,21 +366,3 @@ async def test_export_archive_builder_creates_csv_and_json_entries() -> None:
     assert rows[0]["location"] == "front_left_wheel"
     assert "extras" not in rows[0]
     assert "custom" not in rows[0]
-
-
-@pytest.mark.asyncio
-async def test_report_pdf_cache_builds_once_per_key() -> None:
-    cache = HistoryReportPdfCache()
-    calls = 0
-
-    def _build() -> bytes:
-        nonlocal calls
-        calls += 1
-        return b"%PDF-cache"
-
-    cache_key = ("run-1", "nl", None, None)
-    first = await cache.get_or_build(cache_key, _build)
-    second = await cache.get_or_build(cache_key, _build)
-
-    assert calls == 1
-    assert first == second == b"%PDF-cache"

@@ -7,14 +7,21 @@ import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from fastapi import FastAPI
 from test_support.analysis import summarize_mappings, summarize_sensor_frames
+from test_support.history_db_lifecycle import (
+    create_analyzing_run,
+    create_completed_run,
+    create_error_run,
+)
+from test_support.history_db_sql import execute_statements
 from test_support.persisted_analysis import make_persisted_analysis
 from test_support.web_state import FakeState
 
 from vibesensor.domain.run_status import RunStatus
+from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.records import (
     HistoryArtifactAvailability,
     HistoryRunListEntry,
@@ -177,7 +184,7 @@ class FakeHistoryDB:
             for row in self.samples
         ]
 
-    def list_runs(self, limit: int = 500) -> list[HistoryRunListEntry]:
+    def list_runs(self) -> list[HistoryRunListEntry]:
         metadata = _coerce_metadata(self.metadata)
         lifecycle = derive_run_artifact_lifecycle(
             status=RunStatus.COMPLETE,
@@ -205,17 +212,6 @@ class FakeHistoryDB:
             )
         ]
 
-    def get_active_run_id(self) -> str | None:
-        return None
-
-    def delete_run(self, run_id: str) -> bool:
-        return False
-
-    def delete_run_if_safe(self, run_id: str) -> tuple[bool, str | None]:
-        if run_id != "run-1":
-            return False, "not_found"
-        return True, None
-
 
 @dataclass
 class FakeLiveWs:
@@ -232,7 +228,7 @@ class FakeLiveWs:
 
 
 def history_state(
-    history_db: FakeHistoryDB,
+    history_db: FakeHistoryDB | HistoryDB,
     ws_broadcaster: FakeLiveWs | None = None,
     *,
     pdf_renderer: PdfRendererFn = _real_pdf_renderer,
@@ -295,53 +291,28 @@ def make_app_and_state(
 
 
 def make_status_app(
+    history_db: HistoryDB,
     *,
-    status: str,
-    analysis: dict[str, Any] | None,
-    include_error_message: bool,
-):
-    @dataclass
-    class StatusDB(FakeHistoryDB):
-        run_status: str = "complete"
-        run_analysis: dict[str, Any] | None = None
+    status: Literal["analyzing", "error", "complete"],
+    stored_analysis: str | None = None,
+) -> FastAPI:
+    """The router over *history_db* holding ``run-1`` in *status*.
 
-        def get_run(self, run_id: str) -> StoredHistoryRun | None:
-            if run_id != "run-1":
-                return None
-            metadata = _coerce_metadata(self.metadata)
-            invalid_analysis = self.run_analysis is not None and not {
-                "findings",
-                "top_causes",
-                "warnings",
-            }.issubset(self.run_analysis)
-            return StoredHistoryRun(
-                run_id=run_id,
-                status=RunStatus(self.run_status),
-                start_time_utc=metadata.start_time_utc,
-                end_time_utc=metadata.end_time_utc,
-                metadata=metadata,
-                analysis=(
-                    None
-                    if self.run_analysis is None or invalid_analysis
-                    else make_persisted_analysis(cast(dict[str, object], self.run_analysis))
-                ),
-                analysis_corrupt=invalid_analysis,
-                error_message=(
-                    "Analysis failed"
-                    if include_error_message and self.run_status == "error"
-                    else None
-                ),
-                created_at=metadata.start_time_utc,
-                sample_count=len(self.samples),
-                analysis_completed_at=self.analysis_completed_at,
-            )
-
-    metadata = make_metadata(language="en")
-    samples = [sample(0)]
-    db = StatusDB(metadata, samples, {}, run_status=status, run_analysis=analysis)
-    app = FastAPI()
-    app.include_router(create_router(history_state(db)))
-    return app
+    An ``error`` run failed with "Analysis failed". A ``complete`` run keeps
+    *stored_analysis* as its stored analysis text (``None``: none at all), as a
+    damaged row would.
+    """
+    if status == "analyzing":
+        create_analyzing_run(history_db, "run-1")
+    elif status == "error":
+        create_error_run(history_db, "run-1", error_message="Analysis failed")
+    else:
+        create_completed_run(history_db, "run-1")
+        execute_statements(
+            history_db,
+            ("UPDATE runs SET analysis_json = ? WHERE run_id = 'run-1'", (stored_analysis,)),
+        )
+    return make_app_from_state(history_state(history_db))
 
 
 def read_export_archive(body: bytes) -> tuple[set[str], dict[str, Any], list[dict[str, str]]]:

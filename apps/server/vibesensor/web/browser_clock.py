@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter
 
+from vibesensor.common.exceptions import PersistenceError
 from vibesensor.web.models.settings import BrowserClockRequest, BrowserClockResponse
 
 if TYPE_CHECKING:
@@ -30,7 +31,9 @@ def create_browser_clock_routes(
         """Store the browser's time zone, then step an unsynchronised system clock to its clock.
 
         The zone goes first: the report re-dates runs recorded on the unset
-        clock, and their local times use the stored zone.
+        clock, and their local times use the stored zone. A zone that cannot be
+        saved (a history DB opened write-disabled) is skipped: the clock is
+        independent of the database and is still stepped.
         """
 
         if req.time_zone is not None:
@@ -39,6 +42,11 @@ def create_browser_clock_routes(
             except ValueError:
                 # A zone this Pi's tzdata lacks; keep the clock result, keep the old zone.
                 LOGGER.info("Ignoring unknown browser time zone %r", req.time_zone)
+            except PersistenceError:
+                LOGGER.warning(
+                    "Could not save the browser time zone %r; keeping the stored one",
+                    req.time_zone,
+                )
         result = await asyncio.to_thread(clock.report, req.epoch_ms)
         return BrowserClockResponse(
             action=result.action.value,
