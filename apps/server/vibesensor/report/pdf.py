@@ -10,11 +10,12 @@ from dataclasses import dataclass
 from io import BytesIO
 from math import ceil, floor, inf, log10
 from pathlib import Path
+from typing import Any
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm as _mm
-from reportlab.lib.utils import simpleSplit
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.pdfmetrics import registerFont, stringWidth
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
@@ -40,12 +41,102 @@ MARGIN = 14 * MM
 CONTENT_W = PAGE_W - 2 * MARGIN
 # Names and labels the owner typed can be in any script; the PDF base fonts
 # only cover Latin-1, so other letters drew as boxes. DejaVu Sans covers Latin,
-# Greek and Cyrillic, and only the glyphs a report uses are embedded.
+# Greek and Cyrillic, and only the glyphs a report uses are embedded. Chinese,
+# Japanese and Korean text is drawn in the standard Adobe CJK fonts, which PDF
+# viewers supply, so no font file is shipped for them.
 _FONT_DIR = Path(__file__).resolve().parent.parent / "data" / "fonts"
 FONT = "VibeSensorSans"
 BOLD = "VibeSensorSans-Bold"
-registerFont(TTFont(FONT, str(_FONT_DIR / "DejaVuSans.ttf")))
-registerFont(TTFont(BOLD, str(_FONT_DIR / "DejaVuSans-Bold.ttf")))
+_FACES = {
+    FONT: TTFont(FONT, str(_FONT_DIR / "DejaVuSans.ttf")),
+    BOLD: TTFont(BOLD, str(_FONT_DIR / "DejaVuSans-Bold.ttf")),
+}
+_CJK_FONT = {"zh": "STSong-Light", "ja": "HeiseiKakuGo-W5", "ko": "HYGothic-Medium"}
+for _face in _FACES.values():
+    registerFont(_face)
+for _cid_font in _CJK_FONT.values():
+    registerFont(UnicodeCIDFont(_cid_font))
+_COVERED = {name: frozenset(face.face.charToGlyph) for name, face in _FACES.items()}
+_HANGUL = ((0x1100, 0x11FF), (0x3130, 0x318F), (0xA960, 0xA97F), (0xAC00, 0xD7FF))
+_KANA = ((0x3040, 0x30FF), (0x31F0, 0x31FF), (0xFF65, 0xFF9F))
+_CJK = (
+    (0x2E80, 0x2FDF),
+    (0x3000, 0x303F),
+    (0x3100, 0x312F),
+    (0x31A0, 0x31BF),
+    (0x3200, 0x9FFF),
+    (0xF900, 0xFAFF),
+    (0xFE30, 0xFE4F),
+    (0xFF00, 0xFFEF),
+    (0x20000, 0x2FA1F),
+)
+
+
+def _in(char: str, ranges: tuple[tuple[int, int], ...]) -> bool:
+    return any(low <= ord(char) <= high for low, high in ranges)
+
+
+def _font_runs(text: str, font: str) -> list[tuple[str, str]]:
+    """*text* split into runs, each with a font that has its characters.
+
+    A character the text font lacks is drawn in the CJK font of its script; a
+    Han character is Japanese in a text with kana, else Chinese.
+    """
+    covered = _COVERED.get(font)
+    if covered is None or all(ord(char) in covered for char in text):
+        return [(text, font)]
+    han = _CJK_FONT["ja"] if any(_in(char, _KANA) for char in text) else _CJK_FONT["zh"]
+    runs: list[tuple[str, str]] = []
+    for char in text:
+        run_font = font
+        if ord(char) not in covered:
+            if _in(char, _HANGUL):
+                run_font = _CJK_FONT["ko"]
+            elif _in(char, _KANA):
+                run_font = _CJK_FONT["ja"]
+            elif _in(char, _CJK):
+                run_font = han
+        if runs and runs[-1][1] == run_font:
+            runs[-1] = (runs[-1][0] + char, run_font)
+        else:
+            runs.append((char, run_font))
+    return runs
+
+
+def _text_width(text: str, font: str, size: float) -> float:
+    return float(sum(stringWidth(run, run_font, size) for run, run_font in _font_runs(text, font)))
+
+
+class _ReportCanvas(Canvas):  # type: ignore[misc]  # ReportLab ships no type hints
+    """A canvas that draws each character in a font that has it."""
+
+    def stringWidth(
+        self,
+        text: str,
+        fontName: str | None = None,
+        fontSize: float | None = None,
+    ) -> float:
+        return _text_width(text, fontName or self._fontname, fontSize or self._fontsize)
+
+    def drawString(self, x: float, y: float, text: str, *args: Any, **kwargs: Any) -> None:
+        font, size, leading = self._fontname, self._fontsize, self._leading
+        runs = _font_runs(text, font)
+        if runs == [(text, font)]:
+            super().drawString(x, y, text, *args, **kwargs)
+            return
+        for run, run_font in runs:
+            self.setFont(run_font, size, leading)
+            super().drawString(x, y, run)
+            x += stringWidth(run, run_font, size)
+        self.setFont(font, size, leading)
+
+    def drawRightString(self, x: float, y: float, text: str, *_args: Any, **_kwargs: Any) -> None:
+        self.drawString(x - self.stringWidth(text), y, text)
+
+    def drawCentredString(self, x: float, y: float, text: str, *_args: Any, **_kwargs: Any) -> None:
+        self.drawString(x - self.stringWidth(text) / 2, y, text)
+
+
 GAP = 4 * MM
 _CONTENT_BOTTOM = MARGIN + 4 * MM  # keeps clear of the footer line
 _CHART_H = 52 * MM
@@ -82,7 +173,7 @@ def render_report_pdf(view: ReportView) -> bytes:
     footer_line = view.quality.footer_line if view.quality.all_passed else None
 
     buffer = BytesIO()
-    canvas = Canvas(buffer, pagesize=A4, pageCompression=1)
+    canvas = _ReportCanvas(buffer, pagesize=A4, pageCompression=1)
     canvas.setTitle(view.title)
     canvas.setAuthor("VibeSensor")
     canvas.setCreator("VibeSensor")
@@ -109,14 +200,28 @@ def render_report_pdf(view: ReportView) -> bytes:
 def _lines(text: str, font: str, size: float, width: float) -> list[str]:
     """*text* wrapped at spaces to *width*; a word wider than that is broken."""
     lines: list[str] = []
-    for line in simpleSplit(text, font, size, width):
-        while stringWidth(line, font, size) > width and len(line) > 1:
+
+    def finish(line: str) -> None:
+        while len(line) > 1 and _text_width(line, font, size) > width:
             cut = len(line) - 1
-            while cut > 1 and stringWidth(line[:cut], font, size) > width:
+            while cut > 1 and _text_width(line[:cut], font, size) > width:
                 cut -= 1
             lines.append(line[:cut])
             line = line[cut:]
         lines.append(line)
+
+    for paragraph in text.split("\n"):
+        line = ""
+        # Only plain spaces break: a non-breaking space keeps a unit with its number.
+        for word in filter(None, paragraph.split(" ")):
+            candidate = f"{line} {word}" if line else word
+            if line and _text_width(candidate, font, size) > width:
+                finish(line)
+                line = word
+            else:
+                line = candidate
+        if line:
+            finish(line)
     return lines or [""]
 
 
@@ -612,7 +717,7 @@ def _charts_fit_on_workshop_page(page: MechanicPage) -> bool:
     """Lay the page-2 tables out on a scratch canvas to see whether the charts still fit."""
     if page.spectrum is None and page.speed_chart is None:
         return True
-    y = _mechanic_tables(Canvas(BytesIO(), pagesize=A4), page)
+    y = _mechanic_tables(_ReportCanvas(BytesIO(), pagesize=A4), page)
     return _chart_room(page, y) >= _CHART_MIN_H
 
 

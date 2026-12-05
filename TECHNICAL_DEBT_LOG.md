@@ -35,7 +35,9 @@ ui-typecheck` and `make ui-test`.
     explanation, title-cased locations) and read peak strengths below 0 dB
     back as 0.0.
   - Ingest: clock sync after a server restart and before the first HELLO;
-    sensors known only from bad datagrams were never evicted.
+    sensors known only from bad datagrams were never evicted; a frame counter
+    wrapping past 32 bits read as a sensor restart (FFT buffer flushed, clock
+    sync forgotten) and defeated duplicate detection.
   - Web and settings: NaN/Infinity bodies answered 500, not 422; a malformed
     WebSocket frame closed the socket; sensor ids and MACs with spaces were
     accepted (an invalid MAC unpaired the OBD adapter); config values YAML
@@ -54,7 +56,8 @@ ui-typecheck` and `make ui-test`.
     way; they now set the code, as placement does) loses its wheel locations
     when analysed again.
   - Report: the PDF printed names outside Latin-1 as boxes; it now embeds
-    the bundled DejaVu Sans. The findings table's "Present" heading overran
+    the bundled DejaVu Sans and draws Chinese, Japanese and Korean in the
+    standard Adobe CJK fonts. The findings table's "Present" heading overran
     its column, and a long typed word overran any column.
   - Updates: a wall-clock step back made the finished status unloadable; a
     `server-v` tag gave an empty slot name whose cleanup removed every slot;
@@ -70,9 +73,10 @@ ui-typecheck` and `make ui-test`.
   - `ROOT_SIDE_DIGEST` changed (the OBD admin helper's MAC check): devices
     need the root side reinstalled for this release.
 - Found and left open, with the reason:
-  - Scripts DejaVu Sans lacks (such as CJK) still print as boxes in the PDF.
-  - The 32-bit frame sequence wrap is not handled; it needs about 34 years
-    of frames, and handling it risks misreading sensor restarts.
+  - The PDF does not lay out scripts that need shaping or right-to-left
+    order (Arabic, Hebrew, Thai, Indic): that needs a shaping engine
+    (HarfBuzz) as a new dependency, for names in scripts the UI does not
+    offer.
 - Verified with `make ci` (4230 backend and 284 UI tests, `shell-lint`
   included), `make contract-drift`, `make test-e2e` (27 passed) and
   `make test-diagnostic-matrix` (222 passed).

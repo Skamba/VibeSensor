@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Sequence
 from copy import deepcopy
 from io import BytesIO
@@ -306,8 +307,14 @@ def test_diagram_labels_never_overlap(codes: tuple[str, ...]) -> None:
     assert _overlapping(boxes) == []
 
 
-def test_a_sensor_name_outside_latin_1_is_written_as_typed() -> None:
-    names = ("Датчик салона", "Łódź probe")
+@pytest.mark.parametrize(
+    "names",
+    [
+        pytest.param(("Датчик салона", "Łódź probe"), id="cyrillic-polish"),
+        pytest.param(("后座传感器", "運転席センサー", "뒷좌석 센서"), id="cjk"),
+    ],
+)
+def test_a_sensor_name_outside_latin_1_is_written_as_typed(names: tuple[str, ...]) -> None:
     summary = run_analysis(make_noise_samples(sensors=[*ALL_WHEEL_SENSORS, *names], n_samples=30))
 
     text = " ".join(" ".join(_pages(report_pdf_for(summary))).split())
@@ -316,13 +323,37 @@ def test_a_sensor_name_outside_latin_1_is_written_as_typed() -> None:
         assert name in text
 
 
-_LONG_NAME = "Achterbankmiddenzitplaatssensorbevestiging"
+def test_cjk_text_is_never_drawn_in_a_font_without_it() -> None:
+    # Each name shows twice: in the sensor positions and in the amplitude table.
+    names = ("后座传感器", "運転席センサー", "뒷좌석센서")
+    summary = run_analysis(
+        make_fault_samples(fault_sensor="front-left", sensors=[*ALL_WHEEL_SENSORS, *names])
+    )
+    drawn: list[tuple[str, str]] = []
+
+    def visit(text: str, _cm: Any, _tm: Any, font: Any, _size: float) -> None:
+        if font is not None and text.strip():
+            drawn.append((text, str(font["/BaseFont"])))
+
+    for page in PdfReader(BytesIO(report_pdf_for(summary))).pages:
+        page.extract_text(visitor_text=visit)
+
+    def is_cjk(char: str) -> bool:
+        return unicodedata.name(char, "").startswith(("CJK", "HIRAGANA", "KATAKANA", "HANGUL"))
+
+    cjk = [(text, font) for text, font in drawn if any(map(is_cjk, text))]
+    assert all("DejaVu" not in font for _, font in cjk), cjk
+    for name in names:
+        assert sum(name in text for text, _ in cjk) == 2, (name, cjk)
 
 
+@pytest.mark.parametrize(
+    "long_name", ["Achterbankmiddenzitplaatssensorbevestiging", "后排中间座椅下方的振动传感器"]
+)
 @pytest.mark.parametrize("lang", ["en", "nl"])
 @pytest.mark.parametrize("variant", sorted(_CASES))
 def test_every_table_line_fits_its_column(
-    monkeypatch: pytest.MonkeyPatch, variant: str, lang: str
+    monkeypatch: pytest.MonkeyPatch, variant: str, lang: str, long_name: str
 ) -> None:
     """A word wider than its column ran into the next one ("Aanwezig")."""
     tables: list[tuple[Any, ...]] = []
@@ -335,7 +366,7 @@ def test_every_table_line_fits_its_column(
     monkeypatch.setattr(report_pdf, "_table", recording_table)
     summary = deepcopy(_CASES[variant][0])
     for row in summary["diagnosis"].get("location_amplitudes") or []:
-        row["location"] = _LONG_NAME
+        row["location"] = long_name
         break
     report_pdf_for(summary, lang=lang)
 
@@ -345,8 +376,10 @@ def test_every_table_line_fits_its_column(
         for index, cells in enumerate([header, *rows]):
             for cell, column in zip(cells, columns, strict=True):
                 font = report_pdf.BOLD if index == 0 or column.bold else report_pdf.FONT
-                for line in report_pdf._lines(cell, font, size, column.width - 2 * pad):
-                    assert stringWidth(line, font, size) <= column.width - 2 * pad, (line, cell)
+                lines = report_pdf._lines(cell, font, size, column.width - 2 * pad)
+                assert "".join(lines).replace(" ", "") == cell.replace(" ", "")
+                for line in lines:
+                    assert report_pdf._text_width(line, font, size) <= column.width - 2 * pad, line
                 if index == 0:  # the report's own headings are never broken mid-word
                     for word in cell.split():
-                        assert stringWidth(word, font, size) <= column.width - 2 * pad, word
+                        assert report_pdf._text_width(word, font, size) <= column.width - 2 * pad

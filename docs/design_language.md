@@ -101,8 +101,11 @@ Rules:
   non-breaking space.
 - The text font is DejaVu Sans, bundled in `vibesensor/data/fonts` (regular
   and bold), so names the owner typed in Latin, Greek or Cyrillic script print
-  as typed; other scripts (such as CJK) still print as boxes. A table heading
-  must fit its column unbroken; a longer typed name is broken to fit.
+  as typed. Chinese, Japanese and Korean characters are drawn in the standard
+  Adobe CJK fonts, which PDF viewers supply (poppler needs `poppler-data`).
+  Scripts that need shaping or right-to-left layout (Arabic, Hebrew, Thai,
+  Indic) are not supported. A table heading must fit its column unbroken; a
+  longer typed name is broken to fit.
 - Colors are module constants in `report/pdf.py`. The accent is the same purple
   as the UI.
 
