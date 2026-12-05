@@ -64,15 +64,26 @@ def test_peaks_must_clear_the_floor_threshold_and_be_separated() -> None:
     assert [peak["hz"] for peak in metrics["top_peaks"]] == [60.0]
 
 
-def test_the_combined_strength_alone_matches_the_full_spectrum() -> None:
+@pytest.mark.parametrize(
+    ("fft_n", "min_hz", "max_hz"),
+    [
+        pytest.param(_N, 5.0, 200.0, id="analysis-band"),
+        # The DC and Nyquist bins are halved: in the batch too.
+        pytest.param(_N, 0.0, _FS / 2, id="dc-to-nyquist"),
+        pytest.param(_N - 1, 0.0, _FS / 2, id="odd-length-has-no-nyquist-bin"),
+    ],
+)
+def test_the_combined_strength_alone_matches_the_full_spectrum(
+    fft_n: int, min_hz: float, max_hz: float
+) -> None:
     # Post-stop replay needs only the combined strength and spectrum, many
     # blocks at once; they must be the full (live) spectrum's, value for value.
     rng = np.random.default_rng(11)
-    computer = SpectralAnalysisComputer(fft_n=_N, spectrum_min_hz=5.0, spectrum_max_hz=200.0)
-    t = np.arange(_N) / _FS
+    computer = SpectralAnalysisComputer(fft_n=fft_n, spectrum_min_hz=min_hz, spectrum_max_hz=max_hz)
+    t = np.arange(fft_n) / _FS
     blocks, live = [], []
     for _ in range(5):
-        block = rng.normal(0.0, 0.01, size=(3, _N)).astype(np.float32)
+        block = rng.normal(0.0, 0.01, size=(3, fft_n)).astype(np.float32)
         block[rng.integers(3)] += np.float32(0.2) * np.sin(2 * np.pi * rng.uniform(5, 150) * t)
 
         full = computer.compute_fft_spectrum(block, _FS)
