@@ -183,3 +183,31 @@ def test_safe_extractall_allows_normal_entries(tmp_path: Path) -> None:
         safe_extractall(zf, dest)
     assert (dest / "firmware" / "main.bin").is_file()
     assert (dest / "flash.json").is_file()
+
+
+def test_a_pinned_tag_fetches_exactly_that_release_whatever_the_channel() -> None:
+    """Updates pin the firmware tag of the release they install, prerelease or not."""
+    pinned = _release_record(
+        tag_name="server-v2026.3.1-rc1",
+        draft=False,
+        prerelease=True,
+        assets=[_asset_record("vibesensor-fw-v2026.3.1-rc1.zip", "https://api.github.com/fw")],
+    )
+    requested: list[str] = []
+
+    class _GitHub(GitHubApiClient):
+        def get_typed_json(self, url: str, *, response_type: object) -> object:
+            requested.append(url)
+            return pinned
+
+    config = FirmwareCacheConfig(
+        firmware_repo="Skamba/VibeSensor", channel="stable", pinned_tag="server-v2026.3.1-rc1"
+    )
+    fetcher = GitHubReleaseFetcher(config, client=_GitHub(token="", context="firmware"))
+
+    release = fetcher.find_release()
+
+    assert requested == [
+        "https://api.github.com/repos/Skamba/VibeSensor/releases/tags/server-v2026.3.1-rc1"
+    ]
+    assert fetcher.find_firmware_asset(release).name == "vibesensor-fw-v2026.3.1-rc1.zip"
