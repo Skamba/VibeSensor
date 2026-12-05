@@ -109,7 +109,7 @@ ui-typecheck` and `make ui-test`.
   failed is still queued for analysis; the code leaves it to the next start's
   recovery (now tested). `JsonContract`'s HTTP-schema half had no users and
   was removed.
-- Verified with `make ci` (4355 backend and 284 UI tests, `shell-lint`
+- Verified with `make ci` (4360 backend and 284 UI tests, `shell-lint`
   included), `make coverage` (93.6%), `make test-e2e` (27 passed),
   `make test-e2e-browser`, `make release-smoke`, the UI smoke journeys
   (74 passed), the diagnosis accuracy benchmark and
