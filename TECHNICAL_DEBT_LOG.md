@@ -82,7 +82,10 @@ ui-typecheck` and `make ui-test`.
     With no ESP plugged in, flash auto-detect picked the Pi's own UART
     (`/dev/ttyAMA0`, which pyserial lists) as the sensor port. A cut-off or
     damaged firmware download escaped the refresh's error handling (a zip or
-    zlib error, not a bad-bundle error), so it ended in a traceback.
+    zlib error, not a bad-bundle error), so it ended in a traceback. An
+    SSID containing a backslash never matched nmcli's scan (terse mode
+    escapes `\` as well as `:`), so the password check for a secured network
+    was skipped.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
   - ESP flash: once the log passed its 2000-line cap, a polling client
     skipped lines, and a new job's log was appended to the previous one.

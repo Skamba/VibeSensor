@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -12,8 +11,28 @@ from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.transport.failures import UpdateTransportStepError
 from vibesensor.updates.wifi.wifi_config import UpdateWifiConfig
 
-_UNESCAPED_COLON_RE = re.compile(r"(?<!\\):")
 _PASSWD_FILE_DIR = "/dev/shm"
+
+
+def _terse_fields(line: str) -> list[str]:
+    """Split one ``nmcli -t`` line into its fields.
+
+    Terse mode escapes ``:`` and ``\\`` inside a value with ``\\``, so a colon ends a
+    field only when it is not escaped, and ``\\\\`` is one literal backslash.
+    """
+    fields: list[str] = []
+    current: list[str] = []
+    chars = iter(line)
+    for char in chars:
+        if char == "\\":
+            current.append(next(chars, "\\"))
+        elif char == ":":
+            fields.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    fields.append("".join(current))
+    return fields
 
 
 def ssid_security_modes(scan_output: str, ssid: str) -> set[str]:
@@ -24,13 +43,10 @@ def ssid_security_modes(scan_output: str, ssid: str) -> set[str]:
     if not target:
         return modes
     for line in scan_output.splitlines():
-        raw = line.strip()
-        if not raw or ":" not in raw:
+        fields = _terse_fields(line.strip())
+        if len(fields) != 2:
             continue
-        parts = _UNESCAPED_COLON_RE.split(raw, maxsplit=1)
-        if len(parts) != 2:
-            continue
-        candidate_ssid, security = parts[0].replace(r"\:", ":"), parts[1]
+        candidate_ssid, security = fields
         if candidate_ssid.strip() != target:
             continue
         sec = security.strip()
