@@ -141,6 +141,19 @@ def test_prune_keeps_only_the_named_slot(tmp_path: Path) -> None:
     assert sorted(p.name for p in (slots.root / "slots").iterdir()) == ["2.0"]
 
 
+@pytest.mark.parametrize("name", ["", ".", "..", "1.0/../..", "a/b"])
+def test_a_slot_name_that_is_not_one_directory_is_refused(tmp_path: Path, name: str) -> None:
+    slots = _adopted(tmp_path)
+
+    with pytest.raises(ValueError, match="slot name"):
+        slots.remove_slot(name)
+    with pytest.raises(ValueError, match="slot name"):
+        slots.slot_dir(name)
+
+    assert slots.active_slot() == "1.0"
+    assert slots.slot_python("1.0").exists()
+
+
 def test_take_reverted_returns_the_record_once(tmp_path: Path) -> None:
     slots = _adopted(tmp_path)
     (slots.root / REVERTED_FILE).write_text(

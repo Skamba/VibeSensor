@@ -65,6 +65,10 @@ class VenvSlots:
         self.root = root
 
     def slot_dir(self, name: str) -> Path:
+        # A name that is not one directory would put the slot, or its removal,
+        # on the slots directory itself and with it the live slot.
+        if name in {"", ".", ".."} or Path(name).name != name or "\\" in name:
+            raise ValueError(f"Invalid venv slot name {name!r}")
         return self.root / SLOTS_DIR / name
 
     def slot_python(self, name: str) -> Path:

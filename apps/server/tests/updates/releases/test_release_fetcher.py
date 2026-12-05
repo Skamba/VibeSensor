@@ -283,6 +283,31 @@ class TestServerReleaseFetcher:
 
         assert release.tag == "server-v2025.6.15"
 
+    @pytest.mark.parametrize("tag", ["server-v", "server-vnext", "server-v1.0/../2.0"])
+    def test_find_latest_skips_a_tag_that_names_no_version(self, tag: str) -> None:
+        """The version names the venv slot directory: an empty or path-like one
+        would build, and on failure delete, a directory holding the live slot."""
+        releases = [
+            _release_record(
+                tag_name=tag,
+                draft=False,
+                prerelease=False,
+                assets=[
+                    _asset_record(
+                        name="vibesensor-9.9.9-py3-none-any.whl",
+                        url="https://a",
+                        digest="sha256:" + "d" * 64,
+                    )
+                ],
+            ),
+            *MOCK_RELEASES,
+        ]
+        client = MagicMock(spec=GitHubApiClient)
+        client.get_typed_json.return_value = releases
+        fetcher = self._make_fetcher(client=client)
+
+        assert fetcher.find_latest_release().tag == "server-v2025.6.15"
+
     def test_find_latest_surfaces_typed_decode_failures(self) -> None:
         client = MagicMock(spec=GitHubApiClient)
         client.get_typed_json.side_effect = ValueError("Unexpected GitHub API response format")

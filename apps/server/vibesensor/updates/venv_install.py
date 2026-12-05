@@ -84,6 +84,10 @@ class ReleaseVenvInstaller:
         problem = wheel_artifact_problem(wheel_path)
         if problem is not None:
             raise UpdateReleaseError(problem[0], phase=_INSTALLING, detail=problem[1])
+        try:
+            self._slots.slot_dir(version)
+        except ValueError as exc:
+            raise UpdateReleaseError(str(exc), phase=_INSTALLING) from exc
         active = await self._active_slot()
         if version == active:
             raise UpdateReleaseError(f"Version {version} is already active", phase=_INSTALLING)
