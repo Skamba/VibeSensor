@@ -6,6 +6,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from tests._paths import SERVER_ROOT
 
 _WRAPPER = SERVER_ROOT / "root-helpers" / "vibesensor_update_allowlist.sh"
@@ -39,30 +41,13 @@ def _run_wrapper(
     )
 
 
-def test_update_allowlist_allows_expected_update_commands(tmp_path: Path) -> None:
-    allowed_commands = [
-        ["python3", "-c", "pass"],
-        ["nmcli", "connection", "up", "VibeSensor-uplink"],
-        ["nmcli", "--wait", "45", "connection", "up", "VibeSensor-uplink"]
-        + ["passwd-file", "/proc/1234/fd/7"],
-        ["nmcli", "--wait", "45", "device", "up", "usb0"],
-        ["systemctl", "restart", "vibesensor.service"],
-        [
-            "systemd-run",
-            "--unit",
-            "vibesensor-post-update-restart",
-            "--on-active=2s",
-            "systemctl",
-            "restart",
-            "vibesensor.service",
-        ],
-    ]
+# tests/updates/test_privileged_commands_allowlist.py runs every command the
+# updater sends through this wrapper; this is the one form it does not send.
+def test_a_connect_without_a_wait_passes(tmp_path: Path) -> None:
+    result = _run_wrapper(tmp_path, ["nmcli", "connection", "up", "VibeSensor-Uplink"])
 
-    for command in allowed_commands:
-        result = _run_wrapper(tmp_path, command)
-        assert result.returncode == 0, result.stderr
-        assert result.stderr == ""
-        assert result.stdout.strip().endswith(" ".join(command[1:]))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{tmp_path / 'bin' / 'nmcli'} connection up VibeSensor-Uplink\n"
 
 
 def test_update_allowlist_rejects_basename_spoofing(tmp_path: Path) -> None:
@@ -123,3 +108,55 @@ def test_passwd_file_must_be_a_descriptor_of_the_requesting_process(tmp_path: Pa
         assert refused.returncode == 126
         assert "is not allowed" in refused.stderr
         assert refused.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        # Root may run python3 only as the privilege probe, never other code.
+        ["python3", "-c", "import os; os.system('id')"],
+        ["python3", "-c", "pass", "extra"],
+        # systemctl and systemd-run only restart the server, never another unit.
+        ["systemctl", "stop", "vibesensor.service"],
+        ["systemctl", "restart", "ssh.service"],
+        ["systemctl", "restart", "vibesensor.service", "ssh.service"],
+        ["systemd-run", "--unit", "x", "--on-active=2s"]
+        + ["systemctl", "restart", "vibesensor.service"],
+        [
+            "systemd-run",
+            "--unit",
+            "vibesensor-post-update-restart",
+            "--on-active=2s",
+            "systemctl",
+            "restart",
+            "vibesensor.service",
+            "ssh.service",
+        ],
+        [
+            "systemd-run",
+            "--unit",
+            "vibesensor-post-update-restart",
+            "--on-active=2s",
+            "bash",
+            "-c",
+            "id",
+        ],
+        # nmcli: only the connection and device verbs the updater uses. export
+        # writes a file as root; import reads one through a VPN plugin.
+        ["nmcli", "connection", "export", "VibeSensor-AP", "/etc/cron.d/x"],
+        ["nmcli", "connection", "import", "type", "openvpn", "file", "/etc/shadow"],
+        ["nmcli", "connection", "reload"],
+        ["nmcli", "dev", "wifi", "connect", "Home", "password", "x"],
+        ["nmcli", "dev", "wifi", "hotspot", "ssid", "x"],
+        ["nmcli", "device", "down", "wlan0"],
+    ],
+    ids=" ".join,
+)
+def test_each_allowed_command_runs_only_as_the_updater_uses_it(
+    tmp_path: Path, args: list[str]
+) -> None:
+    result = _run_wrapper(tmp_path, args)
+
+    assert result.returncode == 126
+    assert "is not allowed" in result.stderr
+    assert result.stdout == ""

@@ -146,6 +146,11 @@ jobs:
 
       - uses: ./.github/actions/setup-backend
 
+      # The image snapshot test runs the build's real rsync where it exists
+      # (tests/hygiene/test_pi_image_static_guardrails.py).
+      - name: Install rsync
+        run: command -v rsync || { sudo apt-get update && sudo apt-get install -y rsync; }
+
       - name: Tests
         env:
           # Each shard records coverage; the coverage job combines them and

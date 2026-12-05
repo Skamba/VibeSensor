@@ -407,6 +407,7 @@ async def test_firmware_refresher_runs_the_cache_module_in_the_running_interpret
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The refresh fills the cache the ESP flasher reads: the configured one.
+    # tests/updates/firmware/test_firmware_refresh_command.py runs the command.
     monkeypatch.setenv("VIBESENSOR_FIRMWARE_CACHE_DIR", str(tmp_path / "firmware"))
     commands = RecordingCommands()
     refresher = FirmwareRefresher(
@@ -420,8 +421,9 @@ async def test_firmware_refresher_runs_the_cache_module_in_the_running_interpret
     assert commands.calls == [
         [
             sys.executable,
-            "-m",
-            "vibesensor.updates.firmware.firmware_cache",
+            "-c",
+            "from vibesensor.updates.firmware.firmware_cache import refresh_cache_cli; "
+            "refresh_cache_cli()",
             "--cache-dir",
             str(tmp_path / "firmware"),
             "--tag",

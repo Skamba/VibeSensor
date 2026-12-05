@@ -57,6 +57,8 @@ def test_update_request_runs_through_the_allowlist_wrapper() -> None:
         (b'{"helper": ["update"], "args": [], "timeout_s": 1}\n', "unknown helper"),
         (b'{"helper": "update", "args": "id", "timeout_s": 1}\n', "list of strings"),
         (b'{"helper": "update", "args": [1], "timeout_s": 1}\n', "list of strings"),
+        # A NUL cannot reach exec: refused here, not a crash without a response.
+        (b'{"helper": "update", "args": ["a\\u0000b"], "timeout_s": 1}\n', "list of strings"),
         (b'{"helper": "update", "args": [], "timeout_s": 0}\n', "timeout_s"),
         (b'{"helper": "update", "args": [], "timeout_s": 601}\n', "timeout_s"),
         (b'{"helper": "update", "args": [], "timeout_s": true}\n', "timeout_s"),
@@ -92,6 +94,27 @@ def test_run_request_enforces_the_timeout_and_keeps_output_tail(tmp_path: Path) 
         "returncode": 124,
         "stdout": "started\n",
         "stderr": "Command timed out after 0.5s",
+    }
+
+
+def test_run_request_keeps_only_the_tail_of_long_output(tmp_path: Path) -> None:
+    """The server's client reads at most 2 MiB; each stream is capped at 64 Ki characters."""
+    module = load_root_helper("vibesensor_privileged_helper.py")
+    chatty = tmp_path / "chatty.sh"
+    chatty.write_text(
+        "#!/bin/sh\nhead -c 100000 /dev/zero | tr '\\0' o; echo END\n"
+        "head -c 100000 /dev/zero | tr '\\0' e >&2; echo END >&2\n",
+        encoding="utf-8",
+    )
+    chatty.chmod(0o755)
+
+    response = module.run_request(chatty, [], 10)
+
+    limit = module.OUTPUT_LIMIT_CHARS
+    assert response == {
+        "returncode": 0,
+        "stdout": "o" * (limit - 4) + "END\n",
+        "stderr": "e" * (limit - 4) + "END\n",
     }
 
 
@@ -169,3 +192,51 @@ def test_without_a_socket_caller_no_passwd_file_is_accepted(
         "stdout": f"nmcli {' '.join(plain[1:])}\n",
         "stderr": "",
     }
+
+
+def test_a_caller_pid_in_the_helpers_own_environment_is_not_passed_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only SO_PEERCRED names the caller: with stdin not a socket there is none,
+    even if the helper's environment already holds one."""
+    _fake_nmcli_on_path(tmp_path, monkeypatch)
+    pid = os.getpid()
+    line = json.dumps(
+        {
+            "helper": "update",
+            "args": ["nmcli", "connection", "up", "x", "passwd-file", f"/proc/{pid}/fd/0"],
+            "timeout_s": 10,
+        }
+    ).encode()
+    completed = subprocess.run(
+        [sys.executable, "-I", str(HELPER_SCRIPT)],
+        input=line + b"\n",
+        capture_output=True,
+        check=True,
+        timeout=30,
+        env={**os.environ, "VIBESENSOR_PEER_PID": str(pid)},
+    )
+
+    response = json.loads(completed.stdout)
+    assert response["returncode"] == 126
+    assert "is not allowed" in response["stderr"]
+
+
+def test_peer_pid_is_known_only_for_a_unix_socket() -> None:
+    module = load_root_helper("vibesensor_privileged_helper.py")
+    read_end, write_end = os.pipe()
+    left, right = socket.socketpair(socket.AF_UNIX)
+    with left, right:
+        unix_pid = module.peer_pid(left.fileno())
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        with socket.create_connection(server.getsockname()) as client:
+            tcp_pid = module.peer_pid(client.fileno())
+    try:
+        pipe_pid = module.peer_pid(read_end)
+    finally:
+        os.close(read_end)
+        os.close(write_end)
+
+    assert unix_pid == os.getpid()
+    assert tcp_pid is None
+    assert pipe_pid is None

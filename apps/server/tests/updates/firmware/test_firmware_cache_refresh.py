@@ -283,3 +283,5 @@ def test_a_refresh_flushes_the_new_bundle_to_disk_before_activating_it(
     }
     assert "m5stack_atom/firmware.bin" in activated
     assert activated <= flushed_before
+    # Then the rename itself: the cache directory is flushed after it.
+    assert synced[len(synced_at_activation) :] == [str(cache.current_dir.parent)]

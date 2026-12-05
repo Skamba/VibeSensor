@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Callable
 
 import httpx
@@ -12,6 +13,7 @@ from test_support.httpx import add_httpx_exception, add_json_response, add_text_
 
 from vibesensor.simulator.server_http import (
     check_server_running,
+    local_server_command,
     set_server_speed_override_kmh,
 )
 
@@ -132,3 +134,22 @@ def test_set_server_speed_override_propagates_failures(
 
     with pytest.raises(OSError, match=message):
         set_server_speed_override_kmh("127.0.0.1", 8000, 55.0, 1.5)
+
+
+def test_the_auto_started_server_command_runs_the_server_cli(tmp_path) -> None:
+    """The simulator's auto-start runs the ``vibesensor-server`` entry point; a
+    package without ``__main__`` (``-m vibesensor.app``) exited 1 at once."""
+    command = local_server_command(tmp_path / "config.yaml")
+
+    completed = subprocess.run(
+        [*command[: command.index("--config")], "--help"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert command[command.index("--config") :] == ["--config", str(tmp_path / "config.yaml")]
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.startswith("usage: ")
+    assert "Run VibeSensor server" in completed.stdout
