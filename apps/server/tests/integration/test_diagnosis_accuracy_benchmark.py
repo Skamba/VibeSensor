@@ -3126,6 +3126,8 @@ def test_diagnosis_accuracy(case: Case, car_key: str, tmp_path: Path) -> None:
 
 
 @pytest.mark.diagnostic_matrix
+# The hang guard is per pipeline run (120 s); this test runs one per seed.
+@pytest.mark.timeout(120 * len(MATRIX_SEEDS))
 @pytest.mark.parametrize(("case", "car_key"), CASE_PARAMS)
 def test_diagnosis_accuracy_across_seeds(case: Case, car_key: str, tmp_path: Path) -> None:
     failures: list[str] = []

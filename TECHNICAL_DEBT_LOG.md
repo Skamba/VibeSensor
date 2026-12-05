@@ -108,11 +108,13 @@ ui-typecheck` and `make ui-test`.
 - Also corrected: `docs/run_lifecycle.md` said a run whose history finalize
   failed is still queued for analysis; the code leaves it to the next start's
   recovery (now tested). `JsonContract`'s HTTP-schema half had no users and
-  was removed.
-- Verified with `make ci` (4360 backend and 284 UI tests, `shell-lint`
+  was removed. The diagnostic matrix's five-seed test ran under the 120 s
+  timeout meant for one pipeline run and timed out on a loaded machine; its
+  hang guard now scales with the seed count.
+- Verified with `make ci` (4369 backend and 284 UI tests, `shell-lint`
   included), `make coverage` (93.6%), `make test-e2e` (27 passed),
   `make test-e2e-browser`, `make release-smoke`, the UI smoke journeys
-  (74 passed), the diagnosis accuracy benchmark and
+  (77 passed), the diagnosis accuracy benchmark and
   `make test-diagnostic-matrix` (222 passed). The keep-awake smoke journey
   had passed only in browsers that refuse a screen wake lock; it now hides
   the Wake Lock API to exercise the video path everywhere.
