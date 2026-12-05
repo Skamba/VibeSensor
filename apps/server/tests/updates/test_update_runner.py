@@ -41,14 +41,21 @@ class _BlockingStream:
 
 
 class _CancellableProcess:
-    def __init__(self, *, block_wait: bool = False) -> None:
+    def __init__(self, *, block_wait: bool = False, ignore_sigterm: bool = False) -> None:
         self.returncode: int | None = None
         self.block_wait = block_wait
+        self.ignore_sigterm = ignore_sigterm
+        self.terminated = False
         self.stdout = _BlockingStream()
         self.stderr = _BlockingStream()
         self.wait_called = asyncio.Event()
         self._exited = asyncio.Event()
         self.killed = False
+
+    def terminate(self) -> None:
+        self.terminated = True
+        if not self.ignore_sigterm:
+            self.kill()
 
     def kill(self) -> None:
         self.killed = True
@@ -219,6 +226,7 @@ async def test_command_runner_bounds_wait_after_timeout_kill(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     process = _CancellableProcess(block_wait=True)
+    monkeypatch.setattr("vibesensor.updates.runner.COMMAND_TERM_GRACE_S", 0.01)
 
     async def _fake_create_subprocess_exec(*args, **kwargs):  # type: ignore[no-untyped-def]
         del args, kwargs
@@ -236,8 +244,31 @@ async def test_command_runner_bounds_wait_after_timeout_kill(
     result = await CommandRunner().run(["sleep", "60"], timeout=0.01)
 
     assert result == (124, "", "Command timed out")
+    assert process.terminated is True
     assert process.killed is True
     assert process.wait_called.is_set()
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_ignores_sigterm_is_killed_after_the_grace_period(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = _CancellableProcess(ignore_sigterm=True)
+
+    async def _fake_create_subprocess_exec(*args, **kwargs):  # type: ignore[no-untyped-def]
+        del args, kwargs
+        return process
+
+    monkeypatch.setattr("vibesensor.updates.runner.COMMAND_TERM_GRACE_S", 0.01)
+    monkeypatch.setattr(
+        "vibesensor.updates.runner.asyncio.create_subprocess_exec",
+        _fake_create_subprocess_exec,
+    )
+
+    result = await CommandRunner().run(["sleep", "60"], timeout=0.01)
+
+    assert result == (124, "", "Command timed out")
+    assert (process.terminated, process.killed) == (True, True)
 
 
 @pytest.mark.asyncio
@@ -260,3 +291,76 @@ async def test_command_runner_bounds_stdout_and_stderr_capture(
     assert result[1] == "[output truncated to last 16 bytes]\n" + ("A" * 11) + "-tail"
     assert result[2] == "[output truncated to last 16 bytes]\n" + ("B" * 11) + "-tail"
     assert COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES == 64 * 1024
+
+
+_SMOKE_VALIDATOR_WITH_A_SLEEPING_SERVER = """
+import subprocess, sys
+from pathlib import Path
+from vibesensor.updates import isolated_server_runtime as runtime
+from vibesensor.updates.releases import release_validation as validation
+
+pid_file = Path(sys.argv[1])
+
+def start_server(config_path, **kwargs):
+    # Stands in for the release's server: never healthy, in its own session.
+    server = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(120)"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+    )
+    pid_file.write_text(str(server.pid))
+    return server
+
+runtime.start_server_subprocess = start_server
+validation.validate_packaged_static_assets = lambda: Path(".")
+validation.build_release_smoke_config = lambda *args, **kwargs: Path("unused.yaml")
+sys.exit(validation.main(
+    ["smoke-server", "--config", "unused.yaml", "--port", "9", "--timeout", "100"]
+))
+"""
+
+
+def _process_is_running(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return state != "Z"
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="reads process state from /proc")
+@pytest.mark.parametrize("ending", ["cancel", "timeout"])
+async def test_stopping_the_smoke_validator_stops_its_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """Cancelling an update, or the smoke test timing out, must not leave the
+    release's server running: it would hold the smoke port (failing every
+    later update) and run from a slot that is being deleted."""
+    monkeypatch.setattr("vibesensor.updates.runner.COMMAND_KILL_WAIT_S", 5.0)
+    pid_file = tmp_path / "server.pid"
+    command = [sys.executable, "-c", _SMOKE_VALIDATOR_WITH_A_SLEEPING_SERVER, str(pid_file)]
+    timeout = 60.0 if ending == "cancel" else 4.0
+    task = asyncio.create_task(CommandRunner().run(command, timeout=timeout))
+    for _ in range(300):
+        if pid_file.exists() and pid_file.read_text():
+            break
+        await asyncio.sleep(0.02)
+    server_pid = int(pid_file.read_text())
+    assert _process_is_running(server_pid)
+
+    if ending == "cancel":
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        assert (await task)[0] == 124
+
+    for _ in range(100):
+        if not _process_is_running(server_pid):
+            break
+        await asyncio.sleep(0.02)
+    try:
+        assert not _process_is_running(server_pid)
+    finally:
+        if _process_is_running(server_pid):
+            os.killpg(server_pid, 9)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import subprocess
 import sys
 import tempfile
@@ -305,7 +306,14 @@ def _cmd_validate_firmware_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _exit_on_sigterm(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
 def _cmd_smoke_server(args: argparse.Namespace) -> int:
+    # The updater stops a cancelled or timed-out smoke test with SIGTERM; as
+    # an exit, it runs the cleanup that stops the server (in its own session).
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
     run_server_smoke(args.config, host=args.host, port=args.port, startup_timeout_s=args.timeout)
     print(f"Validated release server boot path on http://{args.host}:{args.port}")
     return 0

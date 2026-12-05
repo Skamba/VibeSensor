@@ -20,11 +20,15 @@ LOGGER = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from vibesensor.updates.status.tracker import UpdateStatusTracker
 
+# A stopped command first gets SIGTERM, so it can clean up what it started
+# (the smoke validator stops its server, up to 15 s); SIGKILL after this.
+COMMAND_TERM_GRACE_S = 20.0
 COMMAND_KILL_WAIT_S = 5.0
 COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES = 64 * 1024
 
 __all__ = [
     "COMMAND_KILL_WAIT_S",
+    "COMMAND_TERM_GRACE_S",
     "COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES",
     "CommandExecutionResult",
     "CommandRunner",
@@ -65,6 +69,17 @@ async def _kill_process(
     *,
     wait_timeout_s: float | None = None,
 ) -> None:
+    with contextlib.suppress(ProcessLookupError, OSError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=COMMAND_TERM_GRACE_S)
+        return
+    except ProcessLookupError:
+        return
+    except TimeoutError:
+        LOGGER.warning(
+            "Command did not exit within %.1fs of SIGTERM; killing.", COMMAND_TERM_GRACE_S
+        )
     with contextlib.suppress(ProcessLookupError, OSError):
         proc.kill()
     kill_wait_s = COMMAND_KILL_WAIT_S if wait_timeout_s is None else wait_timeout_s
