@@ -132,6 +132,27 @@ def test_connect_failure_closes_the_socket_and_raises_a_transport_error(
         session.request("010D")
 
 
+def test_an_adapter_that_drops_the_link_right_after_connecting_leaves_no_socket_open(
+    link_factory: Callable[..., _AdapterLink],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The connect loop retries every few seconds; each failed try must free its socket."""
+    link = link_factory(_ok)
+
+    def _reset(_bufsize: int) -> bytes:
+        raise ConnectionResetError("Connection reset by peer")
+
+    monkeypatch.setattr(link, "recv", _reset)
+    session = Elm327Session(read_timeout_s=0.2)
+
+    with pytest.raises(ObdTransportError, match="Connection reset by peer"):
+        session.connect("aabbccddeeff", 1)
+
+    assert link.closed
+    with pytest.raises(ObdTransportError, match="not connected"):
+        session.request("010D")
+
+
 def test_initialize_resets_the_adapter_then_sets_the_protocol_options_in_order(
     link_factory: Callable[..., _AdapterLink],
     monkeypatch: pytest.MonkeyPatch,

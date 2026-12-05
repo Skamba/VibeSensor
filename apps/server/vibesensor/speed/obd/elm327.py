@@ -101,15 +101,19 @@ class Elm327Session:
         self._socket: socket.socket | None = None
 
     def connect(self, mac_address: str, channel: int) -> None:
+        address = (bluetooth_mac_address(mac_address), int(channel))
         sock = socket.socket(_AF_BLUETOOTH, socket.SOCK_STREAM, _BTPROTO_RFCOMM)
-        sock.settimeout(self._read_timeout_s)
         try:
-            sock.connect((bluetooth_mac_address(mac_address), int(channel)))
+            sock.settimeout(self._read_timeout_s)
+            sock.connect(address)
+            self._socket = sock
+            # An adapter can accept the link and drop it at once; the reconnect loop
+            # retries every few seconds, so a failed try must not keep its socket.
+            self._drain_input()
         except OSError as exc:
+            self._socket = None
             sock.close()
             raise ObdTransportError(f"RFCOMM connect failed: {exc}") from exc
-        self._socket = sock
-        self._drain_input()
 
     def close(self) -> None:
         sock = self._socket

@@ -88,6 +88,9 @@ ui-typecheck` and `make ui-test`.
     was skipped. A USB connection name with `:` or `\` was shown with
     nmcli's escapes.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
+  - OBD: an adapter that accepted the RFCOMM link and reset it at once left
+    the socket open on every reconnect try; a connection loop that crashed
+    (the supervisor restarts it) left the adapter's one RFCOMM link open.
   - ESP flash: once the log passed its 2000-line cap, a polling client
     skipped lines, and a new job's log was appended to the previous one.
   - Privileged helper: a command's long non-ASCII output, JSON-escaped,

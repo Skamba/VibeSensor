@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
@@ -182,3 +183,82 @@ async def test_executor_closes_session_and_backs_off_after_poll_connection_loss(
     assert next_state.session is None
     assert next_state.session_device_mac is None
     assert next_state.reconnect_delay_s == pytest.approx(8.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("adapter", "error"),
+    [
+        ({"paired": False}, "Configured OBD adapter is not paired"),
+        ({"trusted": False}, "Configured OBD adapter is not trusted"),
+        ({"rfcomm_channel": None}, "Bluetooth OBD adapter exposes no RFCOMM serial channel"),
+    ],
+    ids=["unpaired", "untrusted", "no-serial-channel"],
+)
+async def test_an_adapter_that_cannot_be_dialled_is_reported_and_retried_with_capped_back_off(
+    adapter: dict[str, object],
+    error: str,
+) -> None:
+    sleeps: list[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    parts = build_obd_runtime_parts(clock=FakeClock(), sleep=record_sleep)
+    parts.admin_client.device_info.return_value = replace(
+        parts.admin_client.device_info.return_value, **adapter
+    )
+    connect = ObdConnectionStep(
+        kind=ObdConnectionStepKind.CONNECT,
+        mac_address="02000000004d",
+        configured_name="OBDLink MX+",
+    )
+
+    state = ObdConnectionLoopState(reconnect_delay_s=20.0)
+    for _ in range(2):
+        state = await parts.executor.execute(state=state, step=connect)
+
+    status = parts.obd.status_snapshot()
+    assert status.connection_state == "disconnected"
+    assert status.last_error == error
+    assert sleeps == [20.0, 30.0]
+    assert state.reconnect_delay_s == 30.0
+    assert state.session is None
+    parts.session.connect.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_or_idle_adapter_waits_and_starts_the_next_connect_at_the_first_delay() -> (
+    None
+):
+    sleeps: list[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    parts = build_connected_obd_runtime_parts(clock=FakeClock(), sleep=record_sleep)
+
+    state = await parts.executor.execute(
+        state=ObdConnectionLoopState(
+            session=parts.session, session_device_mac="02000000004d", reconnect_delay_s=16.0
+        ),
+        step=ObdConnectionStep(
+            kind=ObdConnectionStepKind.MISSING_CONFIG,
+            close_session=True,
+            error="No configured Bluetooth OBD adapter",
+            sleep_s=5.0,
+        ),
+    )
+
+    status = parts.obd.status_snapshot()
+    parts.session.close.assert_called_once_with()
+    assert status.connection_state == "disconnected"
+    assert status.last_error == "No configured Bluetooth OBD adapter"
+    assert state == ObdConnectionLoopState()
+
+    state = await parts.executor.execute(
+        state=replace(state, reconnect_delay_s=8.0),
+        step=ObdConnectionStep(kind=ObdConnectionStepKind.IDLE, sleep_s=2.0),
+    )
+    assert state.reconnect_delay_s == 1.0
+    assert sleeps == [5.0, 2.0]

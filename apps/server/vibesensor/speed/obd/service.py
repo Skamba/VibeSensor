@@ -293,7 +293,9 @@ class ObdService:
                     state=state,
                     step=step,
                 )
-        except asyncio.CancelledError:
+        except BaseException:
+            # Cancelled at shutdown or crashed (the supervisor restarts it): either
+            # way hang up, since the adapter accepts one RFCOMM link at a time.
             await self._executor.close(state=state)
             raise
 

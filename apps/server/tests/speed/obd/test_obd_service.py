@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from unittest.mock import MagicMock
 
@@ -20,6 +21,7 @@ from vibesensor.speed.obd.connection_plan import ObdConnectionStep, ObdConnectio
 from vibesensor.speed.obd.elm327 import ObdTransportError
 from vibesensor.speed.obd.models import ObdDeviceSnapshot
 from vibesensor.speed.obd.polling import ObdPidFailureKind, ObdPidPollResult, ObdPollResult
+from vibesensor.speed.obd.service import ObdService
 from vibesensor.web.obd_status_presentation import obd_debug_hint
 
 
@@ -373,3 +375,49 @@ def test_a_sample_window_gets_the_obd_speed_of_its_own_time(
     else:
         assert context.resolved_speed_source == "obd2"
         assert context.resolved_speed_mps == pytest.approx(speed_kmh / 3.6)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["server-stop", "crash-in-a-poll"])
+async def test_the_connection_loop_hangs_up_the_adapter_however_it_ends(ending: str) -> None:
+    """The supervisor restarts a crashed loop; the adapter takes one RFCOMM link at a time."""
+    admin = MagicMock()
+    admin.device_info.return_value = ObdDeviceSnapshot(
+        mac_address="02000000004d",
+        name="OBDLink MX+",
+        paired=True,
+        trusted=True,
+        connected=False,
+        rfcomm_channel=1,
+    )
+    session = MagicMock()
+    polled = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def answer(command: str, *, timeout_s: float | None = None) -> str:
+        del timeout_s
+        loop.call_soon_threadsafe(polled.set)
+        if ending == "crash-in-a-poll":
+            raise RuntimeError("parser bug")
+        return "410D28" if command == "010D" else "410C1AF8"
+
+    session.request.side_effect = answer
+    obd = ObdService(admin_client=admin, session_factory=lambda: session, poll_interval_s=0.01)
+    obd.apply_speed_source_settings(
+        effective_speed_kmh=None,
+        manual_source_selected=False,
+        stale_timeout_s=5.0,
+        selected_source="obd2",
+        obd_device_mac="02000000004d",
+        obd_device_name="OBDLink MX+",
+    )
+
+    task = asyncio.create_task(obd.run())
+    await asyncio.wait_for(polled.wait(), timeout=5)
+    if ending == "server-stop":
+        task.cancel()
+    with pytest.raises(asyncio.CancelledError if ending == "server-stop" else RuntimeError):
+        await task
+
+    session.connect.assert_called_once_with("02000000004d", 1)
+    session.close.assert_called_once_with()
