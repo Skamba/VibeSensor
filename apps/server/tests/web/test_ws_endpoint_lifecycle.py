@@ -82,3 +82,38 @@ async def test_close_quietly_swallows_transport_errors() -> None:
     await _close_quietly(ws)
 
     assert ws.application_state is WebSocketState.DISCONNECTED
+
+
+class _SelectionRecorder:
+    """Keeps the connection and records the selections the endpoint applies."""
+
+    def __init__(self) -> None:
+        self.selected: list[str | None] = []
+        self.removed = 0
+
+    def add(
+        self, websocket: WebSocket, selected: str | None, *, on_drop: Callable[[], None]
+    ) -> None:
+        del websocket, selected, on_drop
+
+    def remove(self, websocket: WebSocket) -> None:
+        self.removed += 1
+
+    def select(self, websocket: WebSocket, sensor_id: str | None) -> None:
+        self.selected.append(sensor_id)
+
+
+def test_malformed_frames_are_ignored_and_the_connection_stays_open() -> None:
+    broadcaster = _SelectionRecorder()
+    app = FastAPI()
+    app.include_router(create_websocket_routes(broadcaster))  # type: ignore[arg-type]
+
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_bytes(b"\x00\x01")
+        ws.send_text("[" * 200_000 + "]" * 200_000)
+        ws.send_text('{"sensor_id": "aa:bb:cc:dd:ee:ff"}')
+        ws.send_text('{"sensor_id": null}')
+        ws.close()
+
+    assert broadcaster.selected == ["aabbccddeeff", None]
+    assert broadcaster.removed == 1

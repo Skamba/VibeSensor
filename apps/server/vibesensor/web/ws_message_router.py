@@ -18,6 +18,9 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 _WS_SENSOR_SELECTION_ADAPTER = TypeAdapter(WsSensorSelectionPayload)
+# A selection message is a few dozen characters; parsing a longer one only
+# costs time, and deep nesting can exhaust the parser's recursion.
+_MAX_MESSAGE_CHARS = 4096
 
 
 def route_ws_message(
@@ -27,9 +30,12 @@ def route_ws_message(
 ) -> None:
     """Parse one client message and apply supported websocket actions."""
 
+    if len(message) > _MAX_MESSAGE_CHARS:
+        LOGGER.debug("Ignoring WS message of %d characters", len(message))
+        return
     try:
         payload = json.loads(message)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         LOGGER.debug("Ignoring malformed WS message (not valid JSON)")
         return
     if not isinstance(payload, dict):

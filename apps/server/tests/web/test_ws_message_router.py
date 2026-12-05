@@ -20,6 +20,8 @@ from vibesensor.web.ws_message_router import route_ws_message
         json.dumps({"unknown": "field"}),
         json.dumps({"sensor_id": "x" * 4096}),
         json.dumps({"sensor_id": ["bad-type"]}),
+        "[" * 2000 + "]" * 2000,
+        json.dumps({"sensor_id": "aabbccddeeff", "pad": "x" * 5000}),
     ],
     ids=[
         "malformed-json",
@@ -27,6 +29,8 @@ from vibesensor.web.ws_message_router import route_ws_message
         "unknown-keys",
         "oversized-sensor-id",
         "wrong-sensor-id-type",
+        "nested-past-the-recursion-limit",
+        "longer-than-any-selection",
     ],
 )
 def test_route_ws_message_ignores_invalid_messages(message: str) -> None:
