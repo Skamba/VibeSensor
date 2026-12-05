@@ -45,7 +45,17 @@ ui-typecheck` and `make ui-test`.
     25-200 Hz never filled an FFT block; a rate learned by compute never
     resized the buffer.
   - Analysis: thinning a long run could keep one sensor (or each sensor for
-    one stretch) when the row step was near a multiple of the sensor count.
+    one stretch) when the row step was near a multiple of the sensor count;
+    a speed dropout inside one moving phase (an acceleration, a braking
+    spell) was always filled as cruise; an unplaced sensor named like a
+    location ("front-left") was analysed as at that location, against
+    `docs/user_journeys.md`. Such a sensor is now labelled by its id. A run
+    stored without location codes (the synthetic fixtures named wheels that
+    way; they now set the code, as placement does) loses its wheel locations
+    when analysed again.
+  - Report: the PDF printed names outside Latin-1 as boxes; it now embeds
+    the bundled DejaVu Sans. The findings table's "Present" heading overran
+    its column, and a long typed word overran any column.
   - Updates: a wall-clock step back made the finished status unloadable; a
     `server-v` tag gave an empty slot name whose cleanup removed every slot;
     the Wi-Fi password was redacted after lines were capped, leaking its start;
@@ -53,21 +63,19 @@ ui-typecheck` and `make ui-test`.
     (commands now get SIGTERM before SIGKILL); the firmware refresh ignored
     `VIBESENSOR_FIRMWARE_CACHE_DIR` and never recovered from a power cut.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
+  - ESP flash: once the log passed its 2000-line cap, a polling client
+    skipped lines, and a new job's log was appended to the previous one.
+  - Privileged helper: a command's long non-ASCII output, JSON-escaped,
+    outgrew the client's 512 KiB response limit and read as a broken helper.
   - `ROOT_SIDE_DIGEST` changed (the OBD admin helper's MAC check): devices
     need the root side reinstalled for this release.
 - Found and left open, with the reason:
-  - An unplaced sensor named like a wheel ("front-left") is located at that
-    wheel by the analysis, against `docs/user_journeys.md`. Start is blocked
-    while a live sensor is unplaced, so it needs a sensor joining or being
-    unplaced mid-run; the synthetic fixtures (and possibly older runs)
-    identify wheels by name only, so changing it needs an owner decision.
-  - The PDF uses built-in Helvetica (WinAnsi): sensor names outside Latin-1
-    render as boxes. Fixing it means bundling a Unicode font.
+  - Scripts DejaVu Sans lacks (such as CJK) still print as boxes in the PDF.
   - The 32-bit frame sequence wrap is not handled; it needs about 34 years
     of frames, and handling it risks misreading sensor restarts.
-- Verified with `make ci` (except `shell-lint`: no `shellcheck` in the
-  environment; no shell script changed), `make contract-drift` and
-  `make test-e2e` (27 passed).
+- Verified with `make ci` (4230 backend and 284 UI tests, `shell-lint`
+  included), `make contract-drift`, `make test-e2e` (27 passed) and
+  `make test-diagnostic-matrix` (222 passed).
 
 ## 2026-11-29
 
