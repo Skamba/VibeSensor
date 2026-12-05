@@ -110,7 +110,8 @@ ui-typecheck` and `make ui-test`.
   - The PDF does not support Thai or the Indic scripts: their letters change
     shape and order by context, which needs a shaping engine (HarfBuzz, a
     native dependency) and a font per script. The supported scripts are in
-    `docs/design_language.md`.
+    `docs/design_language.md`. The owner chose to keep this documented rather
+    than add the dependency; a test checks such a name never breaks the report.
 - Also corrected: `docs/run_lifecycle.md` said a run whose history finalize
   failed is still queued for analysis; the code leaves it to the next start's
   recovery (now tested). `JsonContract`'s HTTP-schema half had no users and
