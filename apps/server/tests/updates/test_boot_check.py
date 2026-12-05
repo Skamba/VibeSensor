@@ -98,6 +98,26 @@ def test_missing_previous_slot_keeps_the_candidate_without_a_check(tmp_path: Pat
     assert slots.active_slot() == "2.0"
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"starts": "1"}, id="starts-text"),
+        pytest.param({"starts": True}, id="starts-bool"),
+        pytest.param({"deadline_s": "150"}, id="deadline-text"),
+        pytest.param({"health_url": None}, id="health-url-null"),
+    ],
+)
+def test_a_marker_with_a_wrongly_typed_field_never_stops_the_server_starting(
+    tmp_path: Path, changes: dict[str, object]
+) -> None:
+    """A wrong type passed for a pending boot and crashed every start of the launcher."""
+    slots = _slots_with_candidate(tmp_path)
+    _write_pending(slots, **changes)
+
+    assert read_pending(slots.root) is None
+    assert prepare_boot(slots.root, "2.0") == ("2.0", None)
+
+
 class _Clock:
     def __init__(self) -> None:
         self.now = 0.0

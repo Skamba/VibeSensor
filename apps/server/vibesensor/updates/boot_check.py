@@ -99,9 +99,21 @@ def read_pending(root: Path) -> PendingBoot | None:
             and isinstance(data.get("previous"), str)
         ):
             return None
-        return PendingBoot(**data)
+        pending = PendingBoot(**data)
     except (OSError, ValueError, TypeError):
         return None
+    # A wrong type would crash every start (comparing starts, polling the URL).
+    if not (
+        _is_number(pending.starts, int)
+        and _is_number(pending.deadline_s, (int, float))
+        and isinstance(pending.health_url, str)
+    ):
+        return None
+    return pending
+
+
+def _is_number(value: object, kinds: type | tuple[type, ...]) -> bool:
+    return isinstance(value, kinds) and not isinstance(value, bool)
 
 
 def revert(root: Path, pending: PendingBoot, reason: str) -> None:
