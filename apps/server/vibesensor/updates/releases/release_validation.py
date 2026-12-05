@@ -118,12 +118,16 @@ def validate_firmware_dist(dist_dir: Path) -> list[str]:
             if not isinstance(file_name, str) or not file_name:
                 errors.append(f"{seg_prefix}.file must be a non-empty string")
                 continue
-            if not isinstance(offset, str) or not offset.startswith("0x"):
+            if not isinstance(offset, str) or not _is_hex_offset(offset):
                 errors.append(f"{seg_prefix}.offset must be a hex string")
             if not isinstance(sha256, str) or len(sha256) != 64:
                 errors.append(f"{seg_prefix}.sha256 must be a 64-character hex digest")
 
             artifact_path = dist_dir / file_name
+            # The Pi refuses a bundle whose segment points outside it.
+            if not artifact_path.resolve().is_relative_to(dist_dir.resolve()):
+                errors.append(f"{seg_prefix}.file must be inside the dist directory")
+                continue
             if not artifact_path.is_file():
                 errors.append(f"{seg_prefix} missing artifact file: {artifact_path}")
                 continue
@@ -147,6 +151,16 @@ def validate_firmware_dist(dist_dir: Path) -> list[str]:
             "which the Pi flasher writes to sensors"
         )
     return errors
+
+
+def _is_hex_offset(offset: str) -> bool:
+    if not offset.startswith("0x"):
+        return False
+    try:
+        int(offset, 16)
+    except ValueError:
+        return False
+    return True
 
 
 def validate_release_wheel_metadata(

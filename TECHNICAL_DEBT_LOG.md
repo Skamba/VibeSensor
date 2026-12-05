@@ -69,7 +69,10 @@ ui-typecheck` and `make ui-test`.
     `VIBESENSOR_FIRMWARE_CACHE_DIR` and never recovered from a power cut;
     a firmware bundle segment with no file or offset, a non-numeric offset,
     a wrongly typed field or a path outside the bundle was skipped, so the
-    sensor was flashed without that image. The bundle is now rejected.
+    sensor was flashed without that image. The bundle is now rejected, and
+    the release gate refuses the same segments. A wheel with damaged
+    compressed data or encrypted members crashed the install's wheel check
+    instead of reporting it corrupt.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
   - ESP flash: once the log passed its 2000-line cap, a polling client
     skipped lines, and a new job's log was appended to the previous one.

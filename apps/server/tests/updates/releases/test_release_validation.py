@@ -161,6 +161,35 @@ def test_validate_firmware_dist_reports_checksum_mismatch(tmp_path: Path) -> Non
     assert any("sha256 mismatch for m5stack_atom/firmware.bin" in error for error in errors)
 
 
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        pytest.param(
+            {"offset": "0xZZ"}, "environments[0].segments[0].offset must be a hex string", id="hex"
+        ),
+        pytest.param(
+            {"file": "../firmware.bin"},
+            "environments[0].segments[0].file must be inside the dist directory",
+            id="outside",
+        ),
+        pytest.param(
+            {"file": "/etc/hostname"},
+            "environments[0].segments[0].file must be inside the dist directory",
+            id="absolute",
+        ),
+    ],
+)
+def test_validate_firmware_dist_rejects_a_segment_the_pi_would_refuse(
+    tmp_path: Path, changes: dict[str, str], error: str
+) -> None:
+    """The release gate passed bundles the Pi's bundle check then rejects."""
+    segment = _firmware_segment() | changes
+    dist_dir = _write_firmware_dist(tmp_path, manifest=_firmware_manifest(segments=[segment]))
+    (tmp_path / "firmware.bin").write_bytes(b"firmware")
+
+    assert error in validate_firmware_dist(dist_dir)
+
+
 def _build_fake_release_wheel(
     path: Path,
     *,
