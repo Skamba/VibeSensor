@@ -97,11 +97,14 @@ class LiveWsPayloadProjector:
         )
         bands = rotational_speeds["order_bands"] or []
         now_s = time.monotonic()
+        # Every streaming sensor's spectrum, bands or not: at a stop there are
+        # none, and a sensor missing here loses the fixed tones placed over
+        # the drive so far, so a buzz would be heard as an order afterwards.
         self._order_hearing.update(
             now_s,
             None if speed_mps is None else speed_mps * MPS_TO_KMH,
             bands,
-            self._processor.latest_spectra(fresh_ids) if bands else {},
+            self._processor.latest_spectra(fresh_ids),
         )
         for band in bands:
             heard_at = self._order_hearing.heard_at(band["key"])
