@@ -590,3 +590,55 @@ async def test_esp_flash_start_returns_400_on_configuration_error() -> None:
     with pytest.raises(HTTPException) as exc_info:
         await start_endpoint(req)
     assert exc_info.value.status_code == 400
+
+
+class _VerboseRunner(_FakeRunner):
+    """esptool printing *line_count* lines per command, a batch at a time."""
+
+    def __init__(self, line_count: int) -> None:
+        super().__init__()
+        self.line_count = line_count
+
+    async def run(self, args, *, cwd, line_cb, cancel_event, timeout_s=None) -> int:  # type: ignore[no-untyped-def]
+        command = "erase" if "erase_flash" in args else "write"
+        for index in range(self.line_count):
+            line_cb(f"{command} {index}")
+            if index % 50 == 49:
+                await asyncio.sleep(0)
+        return await super().run(
+            args, cwd=cwd, line_cb=line_cb, cancel_event=cancel_event, timeout_s=timeout_s
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_client_polling_a_long_flash_log_gets_every_line_in_order(
+    tmp_path: Path,
+) -> None:
+    """The log keeps its newest lines only; a client polling from its last
+    next_index must still get each line once, in order, past that trim."""
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    mgr, _runner = _build_manager(cache_dir, runner=_VerboseRunner(line_count=2500))
+    received: list[str] = []
+    next_indices: list[int] = []
+
+    def poll() -> None:
+        page = mgr.logs_since(next_indices[-1] if next_indices else 0)
+        received.extend(page["lines"])
+        next_indices.append(page["next_index"])
+
+    mgr.start(port=None, auto_detect=True)
+    task = mgr.job_task
+    assert task is not None
+    while not task.done():
+        poll()
+        await asyncio.sleep(0)
+    poll()
+
+    assert mgr.status.state.value == "success"
+    erase_lines = [line for line in received if line.startswith("erase ")]
+    write_lines = [line for line in received if line.startswith("write ")]
+    assert erase_lines == [f"erase {index}" for index in range(2500)]
+    assert write_lines == [f"write {index}" for index in range(2500)]
+    assert next_indices == sorted(next_indices)
+    assert mgr.status.log_count == next_indices[-1]

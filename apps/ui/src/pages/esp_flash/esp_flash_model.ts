@@ -1,5 +1,6 @@
 import type {
   EspFlashHistoryAttemptPayload,
+  EspFlashLogsPayload,
   EspFlashStatusPayload,
   EspSerialPortPayload,
 } from "../../api/types";
@@ -404,4 +405,38 @@ export function historyItems(view: FlashView, t: Translate): AttemptItem[] {
         error: attempt.error,
       };
     });
+}
+
+/** The flash log fetched so far: whose job it is, its text, and the next line to ask for. */
+export interface FlashLog {
+  jobId: number | null;
+  text: string;
+  next: number;
+}
+
+export const EMPTY_FLASH_LOG: FlashLog = { jobId: null, text: "", next: 0 };
+
+/**
+ * The log to continue from for *status*'s job, with *page* appended when given.
+ * A new job (or a cleared log) starts again at line 0: the server numbers each
+ * job's lines from 0.
+ */
+export function continueFlashLog(
+  log: FlashLog,
+  status: EspFlashStatusPayload,
+  page?: EspFlashLogsPayload,
+): FlashLog {
+  const current =
+    status.log_count === 0 || (status.job_id ?? null) !== log.jobId
+      ? { jobId: status.job_id ?? null, text: "", next: 0 }
+      : log;
+  if (page === undefined) return current;
+  return {
+    jobId: current.jobId,
+    text:
+      page.lines.length > 0
+        ? `${current.text}${page.lines.join("\n")}\n`
+        : current.text,
+    next: page.next_index,
+  };
 }

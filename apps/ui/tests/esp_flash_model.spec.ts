@@ -8,6 +8,8 @@ import type {
 import {
   AUTO_PORT,
   canStart,
+  continueFlashLog,
+  EMPTY_FLASH_LOG,
   type FlashView,
   historyItems,
   journeyNote,
@@ -229,5 +231,41 @@ describe("esp flash model", () => {
     expect(
       nextJourneyPhase(phase, makeStatus({ phase: "idle", state: "idle" })),
     ).toBeNull();
+  });
+});
+
+describe("flash log", () => {
+  const page = (from: number, lines: string[]) => ({
+    from_index: from,
+    next_index: from + lines.length,
+    lines,
+  });
+
+  test("appends each page to the job's log", () => {
+    const running = makeStatus({ job_id: 1, log_count: 3, state: "running" });
+    const first = continueFlashLog(
+      EMPTY_FLASH_LOG,
+      running,
+      page(0, ["a", "b"]),
+    );
+    const second = continueFlashLog(first, running, page(2, ["c"]));
+
+    expect(second.text).toBe("a\nb\nc\n");
+    expect(second.next).toBe(3);
+  });
+
+  test("a new job starts a new log", () => {
+    const firstJob = continueFlashLog(
+      EMPTY_FLASH_LOG,
+      makeStatus({ job_id: 1, log_count: 300 }),
+      page(0, ["old"]),
+    );
+    const newJob = makeStatus({ job_id: 2, log_count: 50, state: "running" });
+
+    // The request for a new job starts at its first line, not at the old job's 300.
+    expect(continueFlashLog(firstJob, newJob).next).toBe(0);
+    const log = continueFlashLog(firstJob, newJob, page(0, ["new"]));
+    expect(log.text).toBe("new\n");
+    expect(log.next).toBe(1);
   });
 });

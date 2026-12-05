@@ -22,7 +22,14 @@ import {
 import { ESP_FLASH_POLL_ACTIVE_MS, ESP_FLASH_POLL_IDLE_MS } from "../../config";
 import { t } from "../../i18n";
 import { poll } from "../../poll";
-import { AUTO_PORT, type FlashView, nextJourneyPhase } from "./esp_flash_model";
+import {
+  AUTO_PORT,
+  continueFlashLog,
+  EMPTY_FLASH_LOG,
+  type FlashLog,
+  type FlashView,
+  nextJourneyPhase,
+} from "./esp_flash_model";
 
 const IDLE_STATUS: EspFlashStatusPayload = {
   auto_detect: true,
@@ -56,24 +63,18 @@ export const flashView = computed<FlashView>(() => ({
 interface Snapshot {
   status: EspFlashStatusPayload;
   attempts: readonly EspFlashHistoryAttemptPayload[];
-  log: { text: string; next: number };
+  log: FlashLog;
 }
 
 /** Log lines already fetched; each snapshot appends only the new ones. */
-let log = { text: "", next: 0 };
+let log = EMPTY_FLASH_LOG;
 
 async function loadSnapshot(): Promise<Snapshot> {
   const nextStatus = await getEspFlashStatus();
-  let nextLog = nextStatus.log_count === 0 ? { text: "", next: 0 } : log;
+  let nextLog = continueFlashLog(log, nextStatus);
   if (nextStatus.log_count > 0) {
     const page = await getEspFlashLogs(nextLog.next);
-    nextLog = {
-      text:
-        page.lines.length > 0
-          ? `${nextLog.text}${page.lines.join("\n")}\n`
-          : nextLog.text,
-      next: page.next_index,
-    };
+    nextLog = continueFlashLog(nextLog, nextStatus, page);
   }
   const history = await getEspFlashHistory();
   return { status: nextStatus, attempts: history.attempts ?? [], log: nextLog };
@@ -144,7 +145,7 @@ export async function startFlash(): Promise<void> {
   const port = selectedPort.value === AUTO_PORT ? null : selectedPort.value;
   try {
     await startEspFlash(port, port === null);
-    log = { text: "", next: 0 };
+    log = EMPTY_FLASH_LOG;
     logText.value = "";
     await snapshots.refresh();
   } catch (error) {
