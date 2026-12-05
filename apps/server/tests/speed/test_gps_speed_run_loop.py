@@ -461,3 +461,49 @@ async def test_run_accepts_three_consecutive_zero_speed_samples() -> None:
     ) as monitor:
         assert monitor.speed_mps == 0.0
         assert monitor._zero_speed_streak == 3
+
+
+@pytest.mark.asyncio
+async def test_an_oversized_gpsd_line_reconnects_instead_of_ending_gps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A line past the stream limit (64 KiB) is a broken session, not the end
+    of GPS: the monitor reconnects and reads speed from the next session."""
+    monkeypatch.setattr(
+        "vibesensor.speed.gps_transport_lifecycle.GPS_RECONNECT_DELAY_S",
+        0.05,
+    )
+    monitor = GPSSpeedMonitor(gps_enabled=True)
+    connection_count = 0
+
+    async def _handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal connection_count
+        connection_count += 1
+        await reader.readline()
+        if connection_count == 1:
+            writer.write(b'{"class":"SKY","satellites":[' + b" " * 70_000 + b"]}\n")
+        else:
+            writer.write(_tpv_line(17.5))
+        await writer.drain()
+        with suppress(ConnectionResetError):
+            await reader.read()
+        writer.close()
+        with suppress(ConnectionResetError, BrokenPipeError):
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(_handler, host="127.0.0.1", port=0)
+    host, port = server.sockets[0].getsockname()[:2]
+    task = asyncio.create_task(monitor.run(host=host, port=port))
+    try:
+        await _await_condition(
+            "GPS speed from the session after the oversized line",
+            lambda: monitor.speed_mps == 17.5 or task.done(),
+            timeout_s=5.0,
+        )
+        assert not task.done(), task.exception()
+        assert connection_count == 2
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        server.close()
+        await server.wait_closed()

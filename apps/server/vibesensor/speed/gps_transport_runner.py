@@ -170,6 +170,9 @@ class GPSTransportRunner:
                 return None
             try:
                 line = await asyncio.wait_for(reader.readline(), timeout=self._read_timeout_s)
+            except ValueError as exc:
+                # A line past the stream limit (64 KiB): the session is unusable.
+                raise ConnectionError("gpsd sent a line longer than the stream limit") from exc
             except TimeoutError:
                 if state.device_info is not None or probe_pending:
                     raise
