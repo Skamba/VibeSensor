@@ -150,7 +150,9 @@ def test_restart_recording_emits_stop_then_start_lifecycle_events(
     assert start_record.start_time_utc == second_snapshot.start_time_utc
 
 
-def test_start_recording_holds_lock_during_flush_and_finalize(make_logger) -> None:
+@pytest.mark.parametrize("action", ["start_recording", "stop_recording"])
+def test_run_transition_holds_lock_during_flush_and_finalize(make_logger, action: str) -> None:
+    """White-box: the final flush and finalize of the active run happen under the recorder lock."""
     logger = make_logger()
     logger.start_recording()
     active = logger.registry.get("aabbccddee01")
@@ -171,34 +173,7 @@ def test_start_recording_holds_lock_during_flush_and_finalize(make_logger) -> No
     logger._sample_flush.append_records = fake_append_records
     logger._persistence.finalize_run = fake_finalize_run
 
-    logger.start_recording()
-
-    assert flush_lock_owned == [True]
-    assert finalize_lock_owned == [True]
-
-
-def test_stop_recording_holds_lock_during_flush_and_finalize(make_logger) -> None:
-    logger = make_logger()
-    logger.start_recording()
-    active = logger.registry.get("aabbccddee01")
-    assert active is not None
-    active.frames_total = 1
-
-    flush_lock_owned: list[bool] = []
-    finalize_lock_owned: list[bool] = []
-
-    def fake_append_records(*args, **kwargs) -> None:
-        flush_lock_owned.append(logger._lock._is_owned())
-        return None
-
-    def fake_finalize_run(*args, **kwargs) -> bool:
-        finalize_lock_owned.append(logger._lock._is_owned())
-        return True
-
-    logger._sample_flush.append_records = fake_append_records
-    logger._persistence.finalize_run = fake_finalize_run
-
-    logger.stop_recording()
+    getattr(logger, action)()
 
     assert flush_lock_owned == [True]
     assert finalize_lock_owned == [True]

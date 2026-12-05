@@ -10,10 +10,11 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
 from vibesensor.ingest.protocol_validator import MAX_SAMPLE_COUNT
 from vibesensor.ingest.protocol_wire import DATA_ACK_STRUCT, DATA_HEADER_BYTES
-from vibesensor.ingest.registry import DataUpdateResult
+from vibesensor.ingest.registry import DataUpdateResult, SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 
 
@@ -76,31 +77,38 @@ async def test_datagram_received_rejects_malformed_or_oversized_packets(
 
 
 @pytest.mark.asyncio
-async def test_out_of_order_duplicate_packet_is_acked_but_not_ingested(
+async def test_duplicate_packet_is_acked_but_not_ingested(
     fake_transport,
     drain_queue,
 ) -> None:
-    registry = Mock()
-    registry.update_from_data.side_effect = [
-        DataUpdateResult(),
-        DataUpdateResult(is_duplicate=True),
-    ]
-    registry.get.return_value = SimpleNamespace(sample_rate_hz=800)
+    registry = SensorRegistry()
+    registry.update_from_hello(
+        HelloMessage(
+            sensor_id=bytes.fromhex("010203040506"),
+            control_port=9010,
+            sample_rate_hz=800,
+            name="node-1",
+            firmware_version="fw",
+        ),
+        ("127.0.0.1", 12345),
+        now=1.0,
+    )
     processor = Mock()
     proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=8)
     proto.connection_made(fake_transport)
 
-    newest = _valid_packet(seq=42)
-    older = _valid_packet(seq=41)
-    proto.datagram_received(newest, ("127.0.0.1", 12345))
-    proto.datagram_received(older, ("127.0.0.1", 12345))
+    # A retransmitted frame: the sensor sends seq 42 again after its ACK was lost.
+    proto.datagram_received(_valid_packet(seq=42), ("127.0.0.1", 12345))
+    proto.datagram_received(_valid_packet(seq=42), ("127.0.0.1", 12345))
 
     await drain_queue(proto)
 
     assert processor.ingest.call_count == 1
     acked_sequences = [DATA_ACK_STRUCT.unpack(data)[-1] for data, _addr in fake_transport.sent]
-    assert acked_sequences == [42, 41]
-    assert [call.args[0].seq for call in registry.update_from_data.call_args_list] == [42, 41]
+    assert acked_sequences == [42, 42]
+    record = registry.get("010203040506")
+    assert record is not None
+    assert (record.frames_total, record.duplicates_received) == (1, 1)
 
 
 @pytest.mark.asyncio

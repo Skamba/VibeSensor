@@ -312,26 +312,6 @@ def test_append_records_surfaces_create_run_failure_in_status(
     assert "create_run boom" in str(status.write_error)
 
 
-def test_append_records_clears_write_error_after_successful_retry(
-    make_logger,
-    failing_append_once_db,
-) -> None:
-    logger = make_logger(history_db=failing_append_once_db)
-
-    snapshot = _started_snapshot_with_sample(logger)
-    failed_status = logger.status()
-    assert failed_status.write_error is not None
-    assert "history append_samples failed" in str(failed_status.write_error)
-
-    logger._sample_flush.append_records(
-        snapshot.run_id,
-        snapshot.start_time_utc,
-        snapshot.start_mono_s,
-    )
-    recovered_status = logger.status()
-    assert recovered_status.write_error is None
-
-
 def test_append_records_reports_timeout_when_no_data_for_threshold(
     make_logger,
     no_active_registry,

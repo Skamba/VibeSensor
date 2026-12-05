@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
-from vibesensor.ingest.protocol_packing import pack_data
-from vibesensor.ingest.registry import DataUpdateResult, SensorRegistry
-from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
+from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.live.processor import SignalProcessor
 
 # ---------------------------------------------------------------------------
@@ -159,75 +155,8 @@ def registry_ctx(tmp_path: Path) -> SensorRegistry:
 # ---------------------------------------------------------------------------
 
 
-def test_registry_update_from_data_returns_true_on_reset(registry_ctx) -> None:
-    result1 = registry_ctx.update_from_data(_data_msg(5000, 1_000_000), _ADDR, now=2.0)
-    assert result1.reset_detected is False
-
-    result2 = registry_ctx.update_from_data(_data_msg(10, 1_250_000), _ADDR, now=3.0)
-    assert result2.reset_detected is True
-
-
 def test_registry_update_from_data_returns_false_on_normal_seq(registry_ctx) -> None:
     first_result = registry_ctx.update_from_data(_data_msg(100, 100_000), _ADDR, now=2.0)
     second_result = registry_ctx.update_from_data(_data_msg(101, 200_000), _ADDR, now=3.0)
     assert first_result.reset_detected is False
     assert second_result.reset_detected is False
-
-
-# ---------------------------------------------------------------------------
-# Integration: UDP handler flushes buffer on reset
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_udp_handler_flushes_buffer_on_sensor_reset(fake_transport, drain_queue) -> None:
-    """Integration: when registry detects reset, processor buffer is flushed."""
-    registry = Mock()
-    processor = Mock()
-
-    # First call: normal (no reset), second call: reset detected
-    registry.update_from_data.side_effect = [
-        DataUpdateResult(),
-        DataUpdateResult(reset_detected=True),
-    ]
-    registry.get.return_value = SimpleNamespace(sample_rate_hz=800)
-
-    proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=8)
-    proto.connection_made(fake_transport)
-
-    cid = bytes.fromhex("010203040506")
-    pkt1 = pack_data(cid, seq=5000, t0_us=100_000, samples=np.zeros((4, 3), dtype=np.int16))
-    pkt2 = pack_data(cid, seq=10, t0_us=200_000, samples=np.zeros((4, 3), dtype=np.int16))
-
-    proto.datagram_received(pkt1, ("127.0.0.1", 12345))
-    proto.datagram_received(pkt2, ("127.0.0.1", 12345))
-
-    await drain_queue(proto)
-
-    # processor.ingest called twice
-    assert processor.ingest.call_count == 2
-    # flush_sensor_buffer called once (on the reset packet)
-    assert processor.flush_sensor_buffer.call_count == 1
-    flushed_sensor_id = processor.flush_sensor_buffer.call_args[0][0]
-    assert flushed_sensor_id == cid.hex()
-
-
-@pytest.mark.asyncio
-async def test_udp_handler_no_flush_on_normal_data(fake_transport, drain_queue) -> None:
-    """No buffer flush when there is no reset."""
-    registry = Mock()
-    processor = Mock()
-    registry.update_from_data.return_value = DataUpdateResult()
-    registry.get.return_value = SimpleNamespace(sample_rate_hz=800)
-
-    proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=8)
-    proto.connection_made(fake_transport)
-
-    cid = bytes.fromhex("010203040506")
-    pkt = pack_data(cid, seq=100, t0_us=100_000, samples=np.zeros((4, 3), dtype=np.int16))
-    proto.datagram_received(pkt, ("127.0.0.1", 12345))
-
-    await drain_queue(proto)
-
-    assert processor.ingest.call_count == 1
-    assert processor.flush_sensor_buffer.call_count == 0

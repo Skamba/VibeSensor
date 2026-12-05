@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 from test_support.clock_sync import complete_clock_sync
 from test_support.history_db_lifecycle import create_recording_run
 
@@ -447,7 +448,9 @@ def test_raw_capture_writer_notifies_late_finalize_after_timeout() -> None:
     assert writer.shutdown(timeout_s=1.0) is True
 
 
-def test_raw_capture_writer_finalize_returns_enqueue_timeout_when_queue_stays_full() -> None:
+def test_raw_capture_writer_finalize_returns_enqueue_timeout_when_queue_stays_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     history_db = _FirstAppendBlocksHistoryDb()
     writer = RunRawCaptureWriter(
         history_db=history_db,
@@ -463,11 +466,16 @@ def test_raw_capture_writer_finalize_returns_enqueue_timeout_when_queue_stays_fu
     assert history_db.first_started.wait(timeout=2.0)
     _overfill_capture_queue(writer, sensor_id="sensor-b", start_t0_us=1100)
 
-    result = writer.finalize_run("run-enqueue-timeout")
+    with monkeypatch.context() as patch:
+        # Give up on the full queue after the shortest wait instead of the default second.
+        patch.setattr(
+            "vibesensor.recording.raw_capture_writer._CONTROL_REQUEST_ENQUEUE_TIMEOUT_S", 0.1
+        )
+        result = writer.finalize_run("run-enqueue-timeout")
 
     assert result.status == "enqueue_timeout"
     assert result.manifest is None
-    assert result.error is not None
+    assert result.error == "raw capture finalize enqueue timed out for run-enqueue-timeout"
     history_db.block_append.set()
     assert writer.shutdown(timeout_s=5.0) is True
 

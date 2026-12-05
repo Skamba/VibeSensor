@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -268,13 +269,13 @@ def test_append_samples_rolls_back_when_metadata_update_fails(
 
 
 def test_finalize_run_returns_false_when_already_analyzing(db: HistoryDB) -> None:
-    create_recording_run(db, "run-finalize")
+    create_recording_run(db, "run-finalize", tire_width_mm=245.0)
 
     assert (
         db.finalize_run(
             "run-finalize",
             "2026-01-01T00:05:00Z",
-            metadata=_metadata("run-finalize"),
+            metadata=_metadata("run-finalize", tire_width_mm=245.0),
         )
         is True
     )
@@ -282,19 +283,44 @@ def test_finalize_run_returns_false_when_already_analyzing(db: HistoryDB) -> Non
         db.finalize_run(
             "run-finalize",
             "2026-01-01T00:06:00Z",
-            metadata=_metadata("run-finalize"),
+            metadata=_metadata("run-finalize", tire_width_mm=285.0),
         )
         is False
     )
 
+    # The refused second finalize leaves the run, its end time and its metadata alone.
+    run = db.get_run("run-finalize")
+    assert run is not None
+    assert run.status.value == "analyzing"
+    assert run.end_time_utc == "2026-01-01T00:05:00Z"
+    assert run.metadata.analysis_settings.tire_width_mm == 245.0
+
 
 def test_analyzing_run_health_reports_oldest_age(db: HistoryDB) -> None:
+    idle = db.analyzing_run_health()
+    assert (idle.analyzing_run_count, idle.analyzing_oldest_age_s) == (0, None)
+
     create_analyzing_run(db, "run-an")
+    create_analyzing_run(db, "run-older")
+    now = datetime.now(UTC)
+    oldest_started_at = (now - timedelta(hours=1)).isoformat()
+    _execute_statements(
+        db,
+        (
+            "UPDATE runs SET analysis_started_at = ? WHERE run_id = ?",
+            ((now - timedelta(minutes=5)).isoformat(), "run-an"),
+        ),
+        (
+            "UPDATE runs SET analysis_started_at = ? WHERE run_id = ?",
+            (oldest_started_at, "run-older"),
+        ),
+    )
 
     health = db.analyzing_run_health()
 
-    assert health.analyzing_run_count == 1
-    assert isinstance(health.analyzing_oldest_age_s, float)
+    assert health.analyzing_run_count == 2
+    assert health.analyzing_oldest_started_at == oldest_started_at
+    assert health.analyzing_oldest_age_s == pytest.approx(3600.0, abs=60.0)
 
 
 def test_update_run_metadata_overwrites_stored_metadata(db: HistoryDB) -> None:
@@ -338,5 +364,7 @@ def test_a_closed_database_can_be_closed_again_and_refuses_work(db: HistoryDB) -
     db.close()
     db.close()
 
+    with pytest.raises(RuntimeError, match="closed"):
+        db.list_runs()
     with pytest.raises(RuntimeError, match="closed"):
         create_recording_run(db, "run-x")

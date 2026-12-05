@@ -30,19 +30,14 @@ class TestFlattenForCSV:
 
     def test_unknown_keys_are_dropped(self) -> None:
         row = {"accel_x_g": 1.0, "custom_field": "hello", "another": 42}
-        flat = _flatten_for_csv(row)
-        assert "custom_field" not in flat
-        assert "another" not in flat
-        assert "extras" not in flat
+        assert _flatten_for_csv(row) == {"accel_x_g": 1.0}
 
-    def test_no_extras_when_all_known(self) -> None:
+    def test_known_scalar_keys_pass_through_unchanged(self) -> None:
         row = {"accel_x_g": 1.0, "speed_kmh": 80.0}
-        flat = _flatten_for_csv(row)
-        assert "extras" not in flat or flat.get("extras") is None
+        assert _flatten_for_csv(row) == row
 
     def test_empty_row(self) -> None:
-        flat = _flatten_for_csv({})
-        assert isinstance(flat, dict)
+        assert _flatten_for_csv({}) == {}
 
 
 def test_serialize_run_details_json_returns_pretty_sorted_text() -> None:
@@ -52,7 +47,6 @@ def test_serialize_run_details_json_returns_pretty_sorted_text() -> None:
         run_id="run-1",
     )
 
-    assert isinstance(result, str)
     assert result.splitlines()[1].strip() == '"analysis": {'
     assert json.loads(result) == {
         "analysis": {"score": None},

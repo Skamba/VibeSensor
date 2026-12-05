@@ -142,25 +142,34 @@ class TestLoggingStatusEnrichment:
 
 
 class TestHealthSnapshotEnrichment:
-    def test_drops_reflected_after_append_failure(
-        self, make_logger, failing_append_once_db
+    def test_append_failure_shows_in_health_and_status_until_a_retry_succeeds(
+        self, make_logger, failing_append_once_db, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """After a failed append, health and status both show the drop count."""
+        """A failed append counts its dropped row in health and status; a good retry clears it."""
+        # The recorder waits between append retries; skip the real delays.
+        monkeypatch.setattr("vibesensor.recording.recorder.time.sleep", lambda _s: None)
         logger = make_logger(history_db=failing_append_once_db)
 
         logger.start_recording()
         snapshot = logger._lifecycle.snapshot()
         assert snapshot is not None
 
-        logger._sample_flush.append_records(
-            snapshot.run_id,
-            snapshot.start_time_utc,
-            snapshot.start_mono_s,
-        )
+        def append() -> None:
+            logger._sample_flush.append_records(
+                snapshot.run_id,
+                snapshot.start_time_utc,
+                snapshot.start_mono_s,
+            )
+
+        append()
 
         health = logger.health_snapshot()
         status = logger.status()
+        # The fake registry has one active sensor, so the failed append dropped one row.
+        assert health["samples_dropped"] == 1
+        assert status.samples_dropped == 1
+        assert "history append_samples failed" in str(status.write_error)
 
-        # First append fails → drops counted
-        assert health["samples_dropped"] > 0
-        assert status.samples_dropped > 0
+        append()
+
+        assert logger.status().write_error is None

@@ -51,6 +51,84 @@ class TestExtractStrengthData:
             }
         ]
 
+    @pytest.mark.parametrize(
+        ("top_peaks", "expected"),
+        [
+            pytest.param(
+                [
+                    {"hz": float("nan"), "amp": 0.01},
+                    {"hz": 50.0, "amp": float("inf")},
+                    {"hz": -1.0, "amp": 0.01},
+                    {"hz": 50.0, "amp": 0.01},
+                    "not_a_dict",
+                ],
+                [{"hz": 50.0, "amp": 0.01}],
+                id="non-finite-negative-and-non-mapping",
+            ),
+            pytest.param(
+                [
+                    {"hz": 100.0, "amp": 0.0},
+                    {"hz": 200.0, "amp": -1.0},
+                    {"hz": 300.0, "amp": 0.5},
+                ],
+                [{"hz": 300.0, "amp": 0.5}],
+                id="zero-and-negative-amp",
+            ),
+        ],
+    )
+    def test_invalid_peaks_are_filtered(
+        self, top_peaks: list[object], expected: list[dict[str, float]]
+    ) -> None:
+        metrics: SensorMetrics = {"combined": {"strength_metrics": {"top_peaks": top_peaks}}}
+        result = extract_strength_data(metrics)
+        assert strength_peak_payloads(result.top_peaks, max_items=8) == expected
+
+    def test_empty_bucket_treated_as_none(self) -> None:
+        metrics: SensorMetrics = {
+            "combined": {
+                "strength_metrics": {
+                    "vibration_strength_db": 5.0,
+                    "strength_bucket": "",
+                    "top_peaks": [],
+                },
+            },
+        }
+        result = extract_strength_data(metrics)
+        assert result.strength_bucket is None
+        assert result.vibration_strength_db == pytest.approx(5.0)
+
+    def test_invalid_scalar_fields_degrade_to_none(self) -> None:
+        result = extract_strength_data(
+            {
+                "combined": {
+                    "strength_metrics": {
+                        "vibration_strength_db": "bad",
+                        "peak_amp_g": float("nan"),
+                        "noise_floor_amp_g": "invalid",
+                        "top_peaks": [{"hz": 50.0, "amp": 0.2}],
+                    },
+                },
+            },
+        )
+        assert result.vibration_strength_db is None
+        assert result.peak_amp_g is None
+        assert result.noise_floor_amp_g is None
+        assert result.dominant_hz == 50.0
+        assert strength_peak_payloads(result.top_peaks, max_items=8) == [{"hz": 50.0, "amp": 0.2}]
+
+    def test_to_peak_payloads_respects_max_items(self) -> None:
+        metrics: SensorMetrics = {
+            "combined": {
+                "strength_metrics": {
+                    "top_peaks": [{"hz": float(i), "amp": 0.01} for i in range(1, 12)],
+                },
+            },
+        }
+        result = extract_strength_data(metrics)
+        assert len(result.top_peaks) == 11
+        payloads = strength_peak_payloads(result.top_peaks, max_items=8)
+        assert [payload["hz"] for payload in payloads] == [float(i) for i in range(1, 9)]
+
 
 class TestDominantHzFromStrength:
     def test_returns_first_peak_hz(self) -> None:

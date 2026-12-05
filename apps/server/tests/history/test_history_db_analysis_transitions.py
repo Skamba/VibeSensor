@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from test_support.history_db_lifecycle import create_recording_run
-from test_support.history_db_lifecycle import make_run_metadata as _metadata
 from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
@@ -46,7 +45,10 @@ class TestHistoryDBAnalysisIdempotency:
 
 
 class TestHistoryDBFinalizeNoOp:
-    """Cover finalize_run no-op behavior for complete, missing, and non-recording runs."""
+    """Cover finalize_run no-op behavior for complete and missing runs.
+
+    A second finalize of an analyzing run is covered in test_history_db_lifecycle.py.
+    """
 
     def test_finalize_run_noop_on_already_complete(self, db: HistoryDB) -> None:
         create_recording_run(db, "r1")
@@ -58,19 +60,5 @@ class TestHistoryDBFinalizeNoOp:
         assert run.status.value == "complete"
 
     def test_finalize_run_noop_on_missing_run(self, db: HistoryDB) -> None:
-        db.finalize_run("nonexistent", "2026-01-01T00:00:00Z")
-        assert db.get_run("nonexistent") is None
-
-    def test_finalize_run_with_metadata_noop_when_not_recording(
-        self,
-        db: HistoryDB,
-    ) -> None:
-        create_recording_run(db, "r1", v=1)
-        db.finalize_run("r1", "2026-01-01T00:05:00Z")
-        db.finalize_run("r1", "2026-01-01T00:10:00Z", metadata=_metadata("r1", v=2))
-        run = db.get_run("r1")
-        assert run is not None
-        assert run.status.value == "analyzing"
-
-    def test_get_run_missing_returns_none(self, db: HistoryDB) -> None:
+        assert db.finalize_run("nonexistent", "2026-01-01T00:00:00Z") is False
         assert db.get_run("nonexistent") is None

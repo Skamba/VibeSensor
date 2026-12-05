@@ -71,8 +71,10 @@ def test_parse_reports_explicit_version_mismatch(
     mismatched = bytearray(packet)
     mismatched[1] = 2
 
-    with pytest.raises(ProtocolVersionMismatch, match=message):
+    with pytest.raises(ProtocolVersionMismatch, match=message) as exc_info:
         parser(bytes(mismatched))
+
+    assert (exc_info.value.expected_version, exc_info.value.actual_version) == (1, 2)
 
 
 def test_control_datagram_version_mismatch_logs_warning(
