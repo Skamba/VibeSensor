@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from vibesensor.updates.nmcli_output import nmcli_terse_fields
 from vibesensor.updates.runner import CommandRunner
 
 DEFAULT_SYS_CLASS_NET = Path("/sys/class/net")
@@ -106,7 +107,7 @@ def parse_nmcli_device_status(stdout: str) -> dict[str, NmcliDeviceStatus]:
         line = raw_line.strip()
         if not line:
             continue
-        parts = line.split(":", 3)
+        parts = nmcli_terse_fields(line)
         if len(parts) != 4:
             continue
         interface_name, device_type, state, connection_name = parts

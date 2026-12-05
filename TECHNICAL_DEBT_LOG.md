@@ -85,7 +85,8 @@ ui-typecheck` and `make ui-test`.
     zlib error, not a bad-bundle error), so it ended in a traceback. An
     SSID containing a backslash never matched nmcli's scan (terse mode
     escapes `\` as well as `:`), so the password check for a secured network
-    was skipped.
+    was skipped. A USB connection name with `:` or `\` was shown with
+    nmcli's escapes.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
   - ESP flash: once the log passed its 2000-line cap, a polling client
     skipped lines, and a new job's log was appended to the previous one.

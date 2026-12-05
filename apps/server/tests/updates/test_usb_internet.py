@@ -133,6 +133,17 @@ def test_parse_nmcli_device_status_normalizes_missing_connection_name() -> None:
     assert statuses["usb0"].connection_name is None
 
 
+def test_a_usb_connection_name_is_read_as_nmcli_escaped_it() -> None:
+    """nmcli -t escapes ``:`` and ``\\``; the name is shown to the user unescaped."""
+    statuses = parse_nmcli_device_status(
+        "usb0:ethernet:connected:Pim\\:s phone \\\\ USB\nusb1:ethernet:connecting:Lab\\\\\n"
+    )
+
+    assert statuses["usb0"].connection_name == "Pim:s phone \\ USB"
+    assert statuses["usb0"].state == "connected"
+    assert statuses["usb1"].connection_name == "Lab\\"
+
+
 @pytest.mark.asyncio
 async def test_usb_internet_lifecycle_noops_preserve_existing_status_state(tmp_path: Path) -> None:
     session, status_service, runner, tracker = _build_usb_session(tmp_path)

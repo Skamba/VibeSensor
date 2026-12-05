@@ -80,6 +80,28 @@ async def test_prepare_uplink_connection_requires_password_for_secured_network(
     assert not [args for args, _ in runner.calls if "connect" in args or "add" in args]
 
 
+@pytest.mark.asyncio
+async def test_only_stale_uplink_profiles_are_deleted_before_a_new_one_is_made(
+    tmp_path: Path,
+) -> None:
+    provisioner, runner, _status = _build_uplink_provisioner(tmp_path)
+    # nmcli -t -f UUID,NAME: a profile name's ":" is escaped as "\\:".
+    runner.set_response(
+        "UUID,NAME",
+        0,
+        "u-1:VibeSensor-Uplink\nu-2:VibeSensor-AP\nu-3:VibeSensor-Uplink\\:old\nu-4:VibeSensor-Uplink\n",
+    )
+
+    await provisioner.prepare_uplink_connection("OpenNet", "")
+
+    deleted = [
+        args[-1]
+        for args, _ in runner.calls
+        if args[:4] == ["nmcli", "connection", "delete", "uuid"]
+    ]
+    assert deleted == ["u-1", "u-4"]
+
+
 def test_psk_passwd_file_escapes_what_nmcli_would_unescape_or_strip() -> None:
     assert psk_passwd_file("example-psk") == "802-11-wireless-security.psk:example-psk\n"
     assert psk_passwd_file(" a\\b:c ") == "802-11-wireless-security.psk:\\040a\\134b:c\\040\n"
