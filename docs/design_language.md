@@ -76,7 +76,7 @@ Automatic on touch/coarse-pointer tablet-ish viewports (`pointer: coarse` + `max
 
 ## PDF Report Layout
 
-A4 portrait, built-in Helvetica, light/print-friendly, drawn by
+A4 portrait, DejaVu Sans, light/print-friendly, drawn by
 `apps/server/vibesensor/report/pdf.py` from the `ReportView` built in
 `report/view_model.py` (see `docs/report_pipeline.md`):
 
@@ -99,8 +99,10 @@ Rules:
 - Never show a confidence percentage.
 - Speeds use an en dash (`50–118 km/h`). Units are kept with their number by a
   non-breaking space.
-- Built-in Helvetica covers Latin-1 only. Avoid glyphs such as `≤`, `→`, and
-  `≈` in report strings.
+- The text font is DejaVu Sans, bundled in `vibesensor/data/fonts` (regular
+  and bold), so names the owner typed in Latin, Greek or Cyrillic script print
+  as typed; other scripts (such as CJK) still print as boxes. A table heading
+  must fit its column unbroken; a longer typed name is broken to fit.
 - Colors are module constants in `report/pdf.py`. The accent is the same purple
   as the UI.
 

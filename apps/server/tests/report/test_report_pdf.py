@@ -267,7 +267,9 @@ def _diagram_label_boxes(codes: Sequence[str]) -> list[tuple[str, float, float, 
     def visit(text: str, cm: list[float], tm: list[float], font: Any, size: float) -> None:
         if not text.strip().endswith("mg"):
             return
-        name = str(font["/BaseFont"]).lstrip("/")
+        # An embedded subset is named "ABCDEF+DejaVuSans-Bold".
+        face = str(font["/BaseFont"]).lstrip("/").partition("+")[2]
+        name = {"DejaVuSans": report_pdf.FONT, "DejaVuSans-Bold": report_pdf.BOLD}[face]
         x, y = tm[4] * cm[0] + cm[4], tm[5] * cm[3] + cm[5]
         width = stringWidth(text.strip(), name, size)
         # Digits reach from the baseline to the cap height.
@@ -302,3 +304,49 @@ def test_diagram_labels_never_overlap(codes: tuple[str, ...]) -> None:
     boxes = _diagram_label_boxes(codes)
     assert len(boxes) == len(codes)
     assert _overlapping(boxes) == []
+
+
+def test_a_sensor_name_outside_latin_1_is_written_as_typed() -> None:
+    names = ("Датчик салона", "Łódź probe")
+    summary = run_analysis(make_noise_samples(sensors=[*ALL_WHEEL_SENSORS, *names], n_samples=30))
+
+    text = " ".join(" ".join(_pages(report_pdf_for(summary))).split())
+
+    for name in names:
+        assert name in text
+
+
+_LONG_NAME = "Achterbankmiddenzitplaatssensorbevestiging"
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+@pytest.mark.parametrize("variant", sorted(_CASES))
+def test_every_table_line_fits_its_column(
+    monkeypatch: pytest.MonkeyPatch, variant: str, lang: str
+) -> None:
+    """A word wider than its column ran into the next one ("Aanwezig")."""
+    tables: list[tuple[Any, ...]] = []
+    draw_table = report_pdf._table
+
+    def recording_table(canvas, header, rows, x, y, columns, **kwargs):  # type: ignore[no-untyped-def]
+        tables.append((header, rows, columns, kwargs.get("size", 8)))
+        return draw_table(canvas, header, rows, x, y, columns, **kwargs)
+
+    monkeypatch.setattr(report_pdf, "_table", recording_table)
+    summary = deepcopy(_CASES[variant][0])
+    for row in summary["diagnosis"].get("location_amplitudes") or []:
+        row["location"] = _LONG_NAME
+        break
+    report_pdf_for(summary, lang=lang)
+
+    assert tables
+    pad = 1.6 * report_pdf.MM
+    for header, rows, columns, size in tables:
+        for index, cells in enumerate([header, *rows]):
+            for cell, column in zip(cells, columns, strict=True):
+                font = report_pdf.BOLD if index == 0 or column.bold else report_pdf.FONT
+                for line in report_pdf._lines(cell, font, size, column.width - 2 * pad):
+                    assert stringWidth(line, font, size) <= column.width - 2 * pad, (line, cell)
+                if index == 0:  # the report's own headings are never broken mid-word
+                    for word in cell.split():
+                        assert stringWidth(word, font, size) <= column.width - 2 * pad, word

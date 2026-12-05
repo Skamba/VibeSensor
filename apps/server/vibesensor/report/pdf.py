@@ -1,4 +1,4 @@
-"""ReportLab renderer: one function per page, drawing a ``ReportView`` with built-in Helvetica.
+"""ReportLab renderer: one function per page, drawing a ``ReportView`` in the bundled DejaVu Sans.
 
 Layout only. Every string and number comes from ``report/view_model.py``.
 """
@@ -9,11 +9,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from io import BytesIO
 from math import ceil, floor, inf, log10
+from pathlib import Path
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm as _mm
 from reportlab.lib.utils import simpleSplit
+from reportlab.pdfbase.pdfmetrics import registerFont, stringWidth
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from vibesensor.report.car_diagram import DiagramBox, car_diagram_layout
@@ -35,8 +38,14 @@ MM: float = float(_mm)
 PAGE_W, PAGE_H = float(A4[0]), float(A4[1])
 MARGIN = 14 * MM
 CONTENT_W = PAGE_W - 2 * MARGIN
-FONT = "Helvetica"
-BOLD = "Helvetica-Bold"
+# Names and labels the owner typed can be in any script; the PDF base fonts
+# only cover Latin-1, so other letters drew as boxes. DejaVu Sans covers Latin,
+# Greek and Cyrillic, and only the glyphs a report uses are embedded.
+_FONT_DIR = Path(__file__).resolve().parent.parent / "data" / "fonts"
+FONT = "VibeSensorSans"
+BOLD = "VibeSensorSans-Bold"
+registerFont(TTFont(FONT, str(_FONT_DIR / "DejaVuSans.ttf")))
+registerFont(TTFont(BOLD, str(_FONT_DIR / "DejaVuSans-Bold.ttf")))
 GAP = 4 * MM
 _CONTENT_BOTTOM = MARGIN + 4 * MM  # keeps clear of the footer line
 _CHART_H = 52 * MM
@@ -98,7 +107,17 @@ def render_report_pdf(view: ReportView) -> bytes:
 
 
 def _lines(text: str, font: str, size: float, width: float) -> list[str]:
-    return simpleSplit(text, font, size, width) or [""]
+    """*text* wrapped at spaces to *width*; a word wider than that is broken."""
+    lines: list[str] = []
+    for line in simpleSplit(text, font, size, width):
+        while stringWidth(line, font, size) > width and len(line) > 1:
+            cut = len(line) - 1
+            while cut > 1 and stringWidth(line[:cut], font, size) > width:
+                cut -= 1
+            lines.append(line[:cut])
+            line = line[cut:]
+        lines.append(line)
+    return lines or [""]
 
 
 def _paragraph(
@@ -502,7 +521,7 @@ def _mechanic_tables(canvas: Canvas, page: MechanicPage) -> float:
 
     y = _section_title(canvas, page.worksheet_title, MARGIN, y - 1 * MM)
     if page.worksheet:
-        widths = (0.24, 0.15, 0.13, 0.17, 0.08, 0.13, 0.10)
+        widths = (0.23, 0.15, 0.13, 0.15, 0.10, 0.13, 0.11)
         y = _table(
             canvas,
             page.worksheet_header,
