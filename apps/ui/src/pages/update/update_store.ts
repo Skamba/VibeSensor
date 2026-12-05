@@ -1,5 +1,6 @@
 import { batch, computed, effect, signal } from "@preact/signals";
 
+import { ApiError } from "../../api/http";
 import { getHealthStatus } from "../../api/system";
 import {
   cancelUpdate as cancelUpdateApi,
@@ -129,11 +130,10 @@ export async function startUpdate(): Promise<void> {
     password.value = "";
     await snapshots.refresh();
   } catch (error) {
-    const message = errorMessage(error, String(error));
     showError(
-      message.includes("409")
+      error instanceof ApiError && error.status === 409
         ? t("settings.update.already_running")
-        : `${t("settings.update.start_failed")}\n${message}`,
+        : `${t("settings.update.start_failed")}\n${errorMessage(error, String(error))}`,
     );
   } finally {
     startInFlight = false;

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { HistoryEntry, HistoryInsightsPayload } from "../src/api/types";
-import { type Lang, translate } from "../src/i18n";
+import { type Lang, setLanguage, translate } from "../src/i18n";
 import {
   buildDetails,
   buildHeatmap,
@@ -394,6 +394,23 @@ test("explains degraded raw capture", () => {
     detail:
       'history.raw_capture_degraded_timeout_detail:{"queueDepth":3,"errorSummary":"raw capture finalize timed out"}',
   });
+});
+
+test("a degraded raw capture without a queue depth says so in Dutch", async () => {
+  await setLanguage("nl");
+  try {
+    const run = historyListRun("run-005", "degraded");
+    run.raw_capture_finalize = { status: "enqueue_timeout" };
+    const details = buildDetails(run, loaded(populatedInsights("run-005")), {
+      ...f,
+      t: (key, vars) => translate("nl", key, vars),
+    });
+    expect(details.warnings[0]?.detail).toBe(
+      "De ruwe-opnamefinalisatie kon niet meer in de wachtrij worden gezet voordat stoppen was voltooid. Wachtrijdiepte bij falen: niet gemeld. Fout: niet gemeld.",
+    );
+  } finally {
+    await setLanguage("en");
+  }
 });
 
 test("the same wheel's twice-per-turn order is part of the diagnosed finding, not another candidate", () => {

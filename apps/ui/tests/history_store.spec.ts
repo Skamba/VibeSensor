@@ -1,0 +1,121 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+import type { HistoryEntry } from "../src/api/types";
+import { createDeferred } from "./deferred_test_helpers";
+import { json, route, stubFetch } from "./fetch_stub";
+import { makeHistoryInsightsPayload } from "./history_payload_test_support";
+
+type HistoryStore = typeof import("../src/pages/history/history_store");
+type I18n = typeof import("../src/i18n");
+
+const server = stubFetch();
+
+function run(runId: string): HistoryEntry {
+  return {
+    run_id: runId,
+    status: "complete",
+    start_time_utc: "2026-01-01T00:00:00Z",
+    start_time_unverified: false,
+    interrupted: false,
+    created_at: "2026-01-01T00:00:00Z",
+  };
+}
+
+/** Fresh store and i18n modules: both keep their state at module level. */
+async function loadStore(): Promise<{ store: HistoryStore; i18n: I18n }> {
+  vi.resetModules();
+  const i18n = await import("../src/i18n");
+  const store = await import("../src/pages/history/history_store");
+  return { store, i18n };
+}
+
+/**
+ * Answers each run's diagnosis in the language it was asked in; a Dutch one
+ * only once `dutch` resolves.
+ */
+function serveInsights(
+  runIds: readonly string[],
+  dutch: Promise<void> = Promise.resolve(),
+): string[] {
+  const asked: string[] = [];
+  for (const runId of runIds) {
+    server.use(
+      route(`GET /api/history/${runId}/insights`, async (request) => {
+        const lang = new URL(request.url).searchParams.get("lang") ?? "en";
+        asked.push(`${runId}:${lang}`);
+        if (lang === "nl") {
+          await dutch;
+        }
+        return json(makeHistoryInsightsPayload({ run_id: runId, lang }));
+      }),
+    );
+  }
+  return asked;
+}
+
+describe("history store", () => {
+  afterEach(async () => {
+    const { setLanguage } = await import("../src/i18n");
+    await setLanguage("en");
+  });
+
+  test("an older run list that answers last never brings back a deleted run", async () => {
+    serveInsights(["run-1", "run-2"]);
+    const lists = [
+      createDeferred<Response>(),
+      createDeferred<Response>(),
+      createDeferred<Response>(),
+    ];
+    let listLoads = 0;
+    server.use(
+      route("GET /api/history", () => lists[listLoads++].promise),
+      route("DELETE /api/history/run-2", () =>
+        json({ run_id: "run-2", status: "deleted" }),
+      ),
+    );
+    const { store } = await loadStore();
+    const first = store.refreshHistory();
+    lists[0].resolve(json({ runs: [run("run-1"), run("run-2")] }));
+    await first;
+    expect(store.runs.value.map((entry) => entry.run_id)).toEqual([
+      "run-1",
+      "run-2",
+    ]);
+
+    // Refresh is tapped, then run-2 is deleted before that list arrives.
+    const refresh = store.refreshHistory();
+    const app = await import("../src/app_store");
+    const deleting = store.deleteRun("run-2", "Run 2");
+    app.settleConfirmation(true);
+    await vi.waitFor(() => expect(listLoads).toBe(3));
+    lists[2].resolve(json({ runs: [run("run-1")] }));
+    await deleting;
+    lists[1].resolve(json({ runs: [run("run-1"), run("run-2")] }));
+    await refresh;
+
+    expect(store.runs.value.map((entry) => entry.run_id)).toEqual(["run-1"]);
+  });
+
+  test("a list reload during a language switch still rewords every diagnosis", async () => {
+    const ids = ["run-1", "run-2", "run-3", "run-4", "run-5", "run-6"];
+    const dutch = createDeferred<void>();
+    const asked = serveInsights(ids, dutch.promise);
+    server.use(route("GET /api/history", () => json({ runs: ids.map(run) })));
+    const { store, i18n } = await loadStore();
+    await store.refreshHistory();
+    await vi.waitFor(() => expect(asked).toHaveLength(6));
+
+    // The switch rewords three diagnoses at a time; while the first three
+    // load, a run finishes analysing (or Refresh is tapped).
+    await i18n.setLanguage("nl");
+    await vi.waitFor(() => expect(asked).toHaveLength(9));
+    await store.refreshHistory();
+    dutch.resolve();
+
+    await vi.waitFor(() =>
+      expect(
+        ids.map((id) => store.details.value[id]?.summary?.lang ?? null),
+      ).toEqual(ids.map(() => "nl")),
+    );
+  });
+});

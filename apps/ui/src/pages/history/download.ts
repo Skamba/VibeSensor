@@ -1,3 +1,5 @@
+import { ApiError } from "../../api/http";
+
 const REVOKE_DELAY_MS = 1000;
 
 /** The file name from a Content-Disposition header, else `fallback`. */
@@ -32,7 +34,7 @@ export async function downloadFile(
     } catch {
       // Keep the status text.
     }
-    throw new Error(detail);
+    throw new ApiError(response.status, detail);
   }
   const objectUrl = URL.createObjectURL(await response.blob());
   const anchor = document.createElement("a");

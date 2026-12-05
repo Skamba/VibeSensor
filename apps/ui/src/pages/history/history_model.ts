@@ -392,7 +392,7 @@ function rawCaptureWarnings(
       severity: "warn",
       title: t("history.raw_capture_degraded_title"),
       detail: t(`history.raw_capture_degraded_${status}_detail`, {
-        queueDepth: finalize.queue_depth ?? "unknown",
+        queueDepth: finalize.queue_depth ?? t("history.not_reported"),
         errorSummary: finalize.error_summary ?? t("history.not_reported"),
       }),
     },

@@ -367,6 +367,47 @@ test("journey: a failed start shows the server's reason and a retry records", as
   expect(startCalls).toBe(2);
 });
 
+test("journey: Start stays disabled until the server answers, even if a status poll fails meanwhile", async ({
+  page,
+}) => {
+  let status = idleStatus();
+  let startCalls = 0;
+  let pollsDuringStart = 0;
+  let releaseStart: () => void = () => {};
+  const startAnswered = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  await bootWithStatus(page, async (route) => {
+    if (startCalls > 0 && !status.enabled) {
+      pollsDuringStart += 1;
+      // The Pi is busy starting: the first poll meanwhile fails.
+      if (pollsDuringStart === 1) {
+        await route.fulfill({ status: 503, body: "busy" });
+        return;
+      }
+    }
+    await fulfillJson(route, status);
+  });
+  await page.route("**/api/recording/start", async (route) => {
+    startCalls += 1;
+    await startAnswered;
+    status = idleStatus({ enabled: true, run_id: "run-1", elapsed_s: 1 });
+    await fulfillJson(route, status);
+  });
+
+  const start = page.locator("#startLoggingBtn");
+  await expect(start).toBeEnabled();
+  await start.dblclick();
+  // A failed poll, then one that still reads idle, while Start is on its way.
+  await expect.poll(() => pollsDuringStart, { timeout: 10_000 }).toBe(2);
+  await expect(start).toBeDisabled();
+  expect(startCalls).toBe(1);
+
+  releaseStart();
+  await expect(page.locator("#stopLoggingBtn")).toBeVisible();
+  expect(startCalls).toBe(1);
+});
+
 test("journey: a run recorded before the Pi clock was set gets its time once it stops", async ({
   page,
 }) => {

@@ -272,25 +272,35 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
       sentLive: unknown[];
     };
     live.sentLive = [];
+    // CONNECTING until it opens a task later, like a real socket.
     class ControlledWebSocket {
+      static CONNECTING = 0;
       static OPEN = 1;
-      readyState = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      readyState = ControlledWebSocket.CONNECTING;
       onopen: ((event: Event) => void) | null = null;
       onmessage: ((event: MessageEvent<string>) => void) | null = null;
       onclose: ((event: CloseEvent) => void) | null = null;
       onerror: ((event: Event) => void) | null = null;
       constructor() {
-        queueMicrotask(() => this.onopen?.(new Event("open")));
+        setTimeout(() => {
+          this.readyState = ControlledWebSocket.OPEN;
+          this.onopen?.(new Event("open"));
+        }, 0);
         live.emitLive = (payload) =>
           this.onmessage?.(
             new MessageEvent("message", { data: JSON.stringify(payload) }),
           );
       }
       send(data: string) {
+        if (this.readyState !== ControlledWebSocket.OPEN) {
+          throw new DOMException("Still in CONNECTING state.");
+        }
         live.sentLive.push(JSON.parse(data));
       }
       close() {
-        this.readyState = 3;
+        this.readyState = ControlledWebSocket.CLOSED;
       }
     }
     window.WebSocket = ControlledWebSocket as unknown as typeof WebSocket;

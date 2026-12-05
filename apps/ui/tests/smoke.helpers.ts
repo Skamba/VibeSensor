@@ -151,29 +151,54 @@ export async function installFakeWebSocket(
             ...payload,
           }
         : null;
+      // Live-feed sockets opened so far (the dev server's own HMR socket aside).
+      const live = window as unknown as { liveSocketCount: number };
+      live.liveSocketCount = 0;
+      // Like a real socket: CONNECTING until it opens a task later, then
+      // OPEN; closing it fires onclose a task later, CLOSED.
       class FakeWebSocket {
+        static CONNECTING = 0;
         static OPEN = 1;
-        readyState = 1;
+        static CLOSING = 2;
+        static CLOSED = 3;
+        readyState = FakeWebSocket.CONNECTING;
         onopen: ((event: Event) => void) | null = null;
         onmessage: ((event: MessageEvent<string>) => void) | null = null;
         onclose: ((event: CloseEvent) => void) | null = null;
         onerror: ((event: Event) => void) | null = null;
-        constructor() {
-          queueMicrotask(() => this.onopen?.(new Event("open")));
-          if (mergedPayload) {
-            queueMicrotask(() =>
+        constructor(url: string) {
+          if (new URL(url, location.href).pathname === "/ws") {
+            live.liveSocketCount += 1;
+          }
+          setTimeout(() => {
+            if (this.readyState !== FakeWebSocket.CONNECTING) {
+              return;
+            }
+            this.readyState = FakeWebSocket.OPEN;
+            this.onopen?.(new Event("open"));
+            if (mergedPayload) {
               this.onmessage?.(
                 new MessageEvent("message", {
                   data: JSON.stringify(mergedPayload),
                 }),
-              ),
-            );
+              );
+            }
+          }, 0);
+        }
+        send() {
+          if (this.readyState !== FakeWebSocket.OPEN) {
+            throw new DOMException("Still in CONNECTING state.");
           }
         }
-        send() {}
         close() {
-          this.readyState = 3;
-          this.onclose?.(new CloseEvent("close"));
+          if (this.readyState >= FakeWebSocket.CLOSING) {
+            return;
+          }
+          this.readyState = FakeWebSocket.CLOSING;
+          setTimeout(() => {
+            this.readyState = FakeWebSocket.CLOSED;
+            this.onclose?.(new CloseEvent("close"));
+          }, 0);
         }
       }
       window.WebSocket = FakeWebSocket as unknown as typeof WebSocket;

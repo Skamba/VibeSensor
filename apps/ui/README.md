@@ -116,6 +116,10 @@ The build is one JS bundle plus the lazily loaded Dutch catalog.
   or finishes so History reloads). Pure helpers sit beside them
   (`vehicle_settings.ts`, `car_selection.ts`, `speed_source.ts`,
   `sensor_locations.ts`, `live_sync.ts`).
+- **Modals** — the confirmation and the add-car wizard are native `<dialog>`s
+  shown through `useModalDialog()` (`src/modal_dialog.ts`): `showModal()`
+  makes the page behind inert, Escape arrives as the dialog's `cancel` event,
+  and focus returns to the element that opened it.
 - **Text** — `src/i18n.ts` owns the single `t()` and the `lang` signal; the
   English catalog ships in the bundle and the Dutch one loads on demand.
   Components call `t()` while rendering, so a language switch re-renders them.
@@ -127,7 +131,9 @@ wrappers directly. Polling goes through `src/poll.ts`: `poll({ active,
 intervalMs, load, onData, onError })` loads when `active` turns true and the
 page is visible, re-polls after each result, and only delivers the latest
 request's result, so a slow older response never overwrites newer data. Call
-`refresh()` after a mutation instead of patching a cache.
+`refresh()` after a mutation instead of patching a cache. A failed request
+throws `ApiError` (`src/api/http.ts`): `message` is the server's detail and
+`status` the HTTP status, so callers branch on the status, not on the text.
 
 ### Live transport
 

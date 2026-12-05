@@ -1,12 +1,18 @@
+import type { Page } from "@playwright/test";
+
 import type {
+  AnalysisSettingsPayload,
   CarsPayload,
   LanguagePayload,
   SpeedSourcePayload,
 } from "../src/api/types";
+import { defaultAnalysisSettings } from "../src/constants";
 import {
+  ACTIVE_CAR_SETTINGS,
   bootLiveDashboard,
   expect,
   fulfillJson,
+  openAnalysisTab,
   requestPath,
   test,
 } from "./smoke.helpers";
@@ -129,6 +135,92 @@ test("journey: a view that fails to load keeps the current view and shows the er
   await expect(page.locator("#settingsView")).toBeVisible();
 });
 
+/** Where keyboard focus is: inside the open dialog, on the page behind it, or nowhere. */
+function focusPlace(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const element = document.activeElement;
+    if (!element || element === document.body) {
+      return "none";
+    }
+    return element.closest('[aria-modal="true"]')
+      ? "dialog"
+      : `page:${element.id || element.tagName}`;
+  });
+}
+
+test("journey: a confirmation keeps the keyboard inside it and hands focus back", async ({
+  page,
+}) => {
+  await bootLiveDashboard(page, {
+    settingsHandler: async (route) => {
+      const path = requestPath(route);
+      if (path.startsWith("/api/settings/cars")) {
+        await fulfillJson<CarsPayload>(route, ACTIVE_CAR_SETTINGS);
+        return;
+      }
+      if (path === "/api/settings/analysis") {
+        await fulfillJson<AnalysisSettingsPayload>(route, {
+          ...defaultAnalysisSettings,
+          default_axle_for_speed: "average",
+        });
+        return;
+      }
+      await route.fallback();
+    },
+  });
+  await openAnalysisTab(page);
+  const reset = page.locator("#resetAnalysisBtn");
+  await reset.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("button", { name: "Confirm" })).toBeFocused();
+
+  // Tabbing either way never reaches the page behind the dialog.
+  const places: string[] = [];
+  for (const key of ["Shift+Tab", "Shift+Tab", "Shift+Tab", "Tab", "Tab"]) {
+    await page.keyboard.press(key);
+    places.push(await focusPlace(page));
+  }
+  expect(places.filter((place) => place.startsWith("page:"))).toEqual([]);
+
+  // Escape cancels, and focus returns to the button that asked.
+  await dialog.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(reset).toBeFocused();
+
+  // So does a choice made with the keyboard.
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Confirm" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(reset).toBeFocused();
+});
+
+test("journey: back on the page, a quiet live link reconnects once, not again while connecting", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await bootLiveDashboard(page, {
+    fakeWebSocket: { payload: { sensors: [], spectra: { sensors: {} } } },
+  });
+  const link = page.locator("#linkState");
+  await expect(link).toHaveText("Connected");
+
+  // The phone slept: no message for a while, the socket may be dead. Coming
+  // back reconnects at once; a second visibility event while that new socket
+  // is still connecting keeps it.
+  await page.clock.fastForward(5_000);
+  const sockets = await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    return (window as unknown as { liveSocketCount: number }).liveSocketCount;
+  });
+  expect(sockets).toBe(2);
+  await expect(link).toHaveText("Connected");
+});
+
 test("journey: the first-load hotspot hint stays dismissed after a reload", async ({
   page,
 }) => {
@@ -174,6 +266,10 @@ test.describe("on a phone in Dutch", () => {
       },
     });
     await expect(page.locator("#tab-history")).toHaveText("Geschiedenis");
+    // The tab row's accessible name is Dutch as well.
+    await expect(page.getByRole("tablist", { name: "Hoofdmenu" })).toHaveCount(
+      1,
+    );
     const overflow = () =>
       page.evaluate(() => {
         const width = document.documentElement.clientWidth;

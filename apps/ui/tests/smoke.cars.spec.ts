@@ -9,6 +9,7 @@ import type {
   CarRecord,
   CarsPayload,
   CarUpsertRequest,
+  LanguagePayload,
 } from "../src/api/types";
 import {
   bootLiveDashboard,
@@ -35,6 +36,8 @@ type CarsServer = {
   failLibrary: Set<string>;
   /** Every car-library path requested, to prove a fetch was skipped. */
   libraryPaths: string[];
+  /** The saved UI language (English unless a journey sets it). */
+  language?: LanguagePayload["language"];
 };
 
 const GEARBOX: CarLibraryGearbox = {
@@ -192,6 +195,12 @@ async function bootWithCars(page: Page, server: CarsServer) {
     settingsHandler: async (route: Route) => {
       const path = requestPath(route);
       const method = route.request().method();
+      if (path === "/api/settings/language" && server.language) {
+        await fulfillJson<LanguagePayload>(route, {
+          language: server.language,
+        });
+        return;
+      }
       if (path === "/api/settings/cars" && method === "POST") {
         const body = route.request().postDataJSON() as CarUpsertRequest;
         server.posts.push(body);
@@ -1020,6 +1029,63 @@ test("journey: a custom brand skips the library; ratios stay optional", async ({
       selection_source_status: "manual_entry",
     },
   });
+});
+
+test("journey: in Dutch the wizard's example brand and model are Dutch too", async ({
+  page,
+}) => {
+  const server = createServer({ language: "nl" });
+  await bootWithCars(page, server);
+  await openCarsTab(page);
+  await page.locator("#addCarBtn").click();
+  const brand = page.locator("#wizardCustomBrand");
+  await expect(brand).toHaveAttribute("placeholder", "bijv. Mercedes-Benz");
+  await brand.fill("Track");
+  await page.locator("#wizardCustomBrandBtn").click();
+  await expect(page.locator("#wizardCustomModel")).toHaveAttribute(
+    "placeholder",
+    "bijv. C-Klasse W205",
+  );
+});
+
+test("journey: the add-car wizard keeps the keyboard inside it and hands focus back", async ({
+  page,
+}) => {
+  const server = createServer();
+  await bootWithCars(page, server);
+  await openCarsTab(page);
+  const add = page.locator("#addCarBtn");
+  await add.click();
+  const wizard = page.locator("#addCarWizard");
+  await expect(
+    wizard.locator('#wizardBrandList [data-value="VW"]'),
+  ).toBeVisible();
+
+  // However far the keyboard goes, either way, it stays in the wizard.
+  const outside: string[] = [];
+  for (const key of [
+    ...Array(12).fill("Tab"),
+    ...Array(14).fill("Shift+Tab"),
+  ]) {
+    await page.keyboard.press(key);
+    const place = await page.evaluate(() => {
+      const element = document.activeElement;
+      if (!element || element === document.body) {
+        return null;
+      }
+      return element.closest("#addCarWizard")
+        ? null
+        : element.id || element.tagName;
+    });
+    if (place) {
+      outside.push(place);
+    }
+  }
+  expect(outside).toEqual([]);
+
+  await page.keyboard.press("Escape");
+  await expect(wizard).toBeHidden();
+  await expect(add).toBeFocused();
 });
 
 test("journey: a custom car asks its drive layout; not sure leaves it unset", async ({

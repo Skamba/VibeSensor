@@ -6,6 +6,7 @@ import { carCapabilities, type FuelType } from "../../capabilities";
 import { engineLabel, provenanceTier } from "../../car_references";
 import { fmt } from "../../format";
 import { t } from "../../i18n";
+import { useModalDialog } from "../../modal_dialog";
 import { CapabilityList, ProvenanceChip } from "./CapabilityList";
 import { formatCarLibraryTireOption } from "./tires";
 import {
@@ -604,7 +605,7 @@ function Steps() {
           kind="brand"
           labelKey="settings.car.or_custom_brand"
           maxLength={32}
-          placeholder="e.g. Mercedes-Benz"
+          placeholder={t("settings.car.custom_brand_placeholder")}
         />
       </div>
       <div id="wizardStep1" class="wizard-step" hidden={current !== 1}>
@@ -626,7 +627,7 @@ function Steps() {
               : "settings.car.or_custom_model"
           }
           maxLength={64}
-          placeholder="e.g. C-Class W205"
+          placeholder={t("settings.car.custom_model_placeholder")}
           intro={
             state.libraryMiss ? null : (
               <>
@@ -707,27 +708,9 @@ export function CarWizard() {
   const editing = state.editing;
   const card = useRef<HTMLDivElement | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
-  const wasOpen = useRef(open);
+  const layer = useRef<HTMLDialogElement | null>(null);
   const request = focusRequest.value;
-
-  useLayoutEffect(() => {
-    if (open && !wasOpen.current) {
-      const active = document.activeElement;
-      returnFocus.current =
-        active instanceof HTMLElement && active !== document.body
-          ? active
-          : null;
-    }
-    if (!open && wasOpen.current) {
-      const target = returnFocus.current?.isConnected
-        ? returnFocus.current
-        : document.getElementById("addCarBtn");
-      returnFocus.current = null;
-      target?.focus();
-    }
-    wasOpen.current = open;
-  }, [open]);
+  useModalDialog(layer, open, () => document.getElementById("addCarBtn"));
 
   // Each step starts at its top, not at the previous step's scroll offset.
   useLayoutEffect(() => {
@@ -760,7 +743,17 @@ export function CarWizard() {
       ? carCapabilities(specProvenance(state, inputs), wizardFuelType(state))
       : null;
   return (
-    <div class="wizard-modal-layer" hidden={!open}>
+    <dialog
+      class="wizard-modal-layer"
+      aria-modal="true"
+      aria-labelledby="wizardTitle"
+      ref={layer}
+      onCancel={(event) => {
+        // Escape: close through the store, which owns whether it is open.
+        event.preventDefault();
+        closeWizard();
+      }}
+    >
       {/* biome-ignore lint/a11y/noStaticElementInteractions: clicking outside closes the dialog; Escape and the close button are the keyboard paths. */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: see above. */}
       <div
@@ -773,17 +766,8 @@ export function CarWizard() {
         id="addCarWizard"
         class="panel card add-car-wizard"
         hidden={!open}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="wizardTitle"
         data-mode={editing ? "edit" : "add"}
         tabIndex={-1}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            closeWizard();
-          }
-        }}
         ref={card}
       >
         <div class="wizard-header">
@@ -942,6 +926,6 @@ export function CarWizard() {
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
