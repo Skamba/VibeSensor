@@ -3135,7 +3135,8 @@ def test_diagnosis_accuracy_across_seeds(case: Case, car_key: str, tmp_path: Pat
         try:
             _run_case(case, car_key, seed, tmp_path / f"seed-{seed}")
         except AssertionError as exc:
-            failures.append(f"seed {seed}: {str(exc).splitlines()[0]}")
+            # A helper's bare assert can carry no message: name the error then.
+            failures.append(f"seed {seed}: {(str(exc).splitlines() or [repr(exc)])[0]}")
     passes = len(MATRIX_SEEDS) - len(failures)
     assert passes >= MATRIX_MIN_PASSES, "\n".join(failures)
 
@@ -3963,7 +3964,8 @@ def test_clean_drive_report_passes_every_data_check(tmp_path: Path) -> None:
     )
     try:
         quality = result.report.quality
-        assert all(check.passed for check in quality.checks)
+        assert quality.checks
+        assert [check.label for check in quality.checks if not check.passed] == []
         assert quality.all_passed, quality.warnings
     finally:
         result.history_db.close()
@@ -4108,7 +4110,9 @@ def test_a_live_speed_dropout_is_recorded_as_unknown_not_as_the_fallback_speed(
         rows = _rows(result)
         assert {row.speed_source for row in rows} == {speed_source, f"{speed_source}_unaligned"}
         lost = [row for row in rows if 26.0 <= row.t_s <= 31.0]
-        assert lost and all(row.speed_kmh is None for row in lost), lost[0]
+        assert lost and all(row.speed_kmh is None for row in lost), [
+            (row.t_s, row.speed_kmh) for row in lost
+        ]
         assert all(row.speed_source == f"{speed_source}_unaligned" for row in lost)
         diagnosis = result.diagnosis
         assert (diagnosis["verdict"], diagnosis["source"], diagnosis["zone"]) == (
@@ -4146,7 +4150,9 @@ def test_a_drive_started_before_the_gps_has_a_fix_records_no_speed_until_it_has(
     try:
         rows = _rows(result)
         early = [row for row in rows if row.t_s <= 8.0]
-        assert early and all(row.speed_kmh is None for row in early), early[0]
+        assert early and all(row.speed_kmh is None for row in early), [
+            (row.t_s, row.speed_kmh) for row in early
+        ]
         assert all(row.speed_source == "gps_unaligned" for row in early)
         assert all(row.speed_kmh is not None for row in rows if row.t_s >= 10.0)
     finally:

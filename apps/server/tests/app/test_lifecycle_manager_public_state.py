@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
+from test_support.polling import async_wait_until
 from test_support.runtime_lifecycle import (
     build_runtime as _make_runtime,
 )
@@ -32,17 +32,13 @@ async def _park_forever(*args, **kwargs) -> None:
     await asyncio.Event().wait()
 
 
-async def _wait_until(predicate, *, timeout_s: float = 10.0) -> None:
+async def _wait_until(predicate) -> None:
     """Yield to the loop until *predicate* holds; bounded by time, not loop turns.
 
     Startup hands work to threads, so a fixed number of loop turns is not enough
     on a loaded machine.
     """
-    deadline = time.monotonic() + timeout_s
-    while not predicate():
-        if time.monotonic() > deadline:
-            raise AssertionError("condition not met")
-        await asyncio.sleep(0.001)
+    assert await async_wait_until(predicate, timeout_s=10.0, step_s=0.001), "condition not met"
 
 
 def _build_lifecycle(*, start_udp_receiver, exit_process=fail_on_process_exit, **overrides):

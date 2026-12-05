@@ -14,9 +14,14 @@ import socket
 from collections.abc import Iterator
 
 import pytest
-from test_support.web_state import FakeState
 
-from vibesensor.history.history_db import HistoryDB
+# Rewrite the shared helpers' asserts as pytest does a test's, before any of them is
+# imported: a bare assert in a helper then says what failed instead of nothing.
+pytest.register_assert_rewrite("test_support")
+
+from test_support.web_state import FakeState  # noqa: E402
+
+from vibesensor.history.history_db import HistoryDB  # noqa: E402
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

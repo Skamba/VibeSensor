@@ -8,30 +8,31 @@ health projection must stay observable under a bounded multi-sensor burst.
 from __future__ import annotations
 
 import asyncio
-import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path
-from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
 
-import numpy as np
 import pytest
 from test_support.clock_sync import complete_clock_sync
-from test_support.core import TEST_CAR_ASPECTS
+from test_support.core import wheel_hz
+from test_support.ingest_pipeline import (
+    FRAME_N,
+    SAMPLE_RATE_HZ,
+    build_processor,
+    build_recorder,
+    ready_health_state,
+    wheel_fault_packet,
+)
 from test_support.polling import async_wait_until
 from test_support.power import unknown_power
-from test_support.speed import observed_speed
 from test_support.udp_transports import DiscardTransport
+from test_support.ws_hub import build_broadcaster, sent_json
 
-from vibesensor.common.units import KMH_TO_MPS
-from vibesensor.domain.tire_spec import TireSpec
-from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.ingest.protocol_packing import pack_data, pack_hello
+from vibesensor.ingest.protocol_packing import pack_hello
 from vibesensor.ingest.protocol_parsing import parse_hello
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
@@ -39,19 +40,19 @@ from vibesensor.live.broadcaster import LiveBroadcaster
 from vibesensor.live.payload_types import LiveWsPayload
 from vibesensor.live.processing_loop import ProcessingLoopState
 from vibesensor.live.processor import SignalProcessor
-from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
+from vibesensor.recording.recorder import RunRecorder
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.web.health_snapshot import build_system_health_snapshot
 
-_FRAME_N = 256
-_SAMPLE_RATE_HZ = 800
-_ACCEL_SCALE = 0.0005
 # Product-risk ceilings: high enough to avoid normal CI scheduler noise, low
 # enough to catch stuck ingest, ACK, or publish paths before they become visible.
 _MAX_QUEUE_AGE_MS = 500.0
 _MAX_ACK_LATENCY_MS = 500.0
 _MAX_WS_PUBLISH_MS = 500.0
 _LOCATIONS = ("front-left", "front-right", "rear-left", "rear-right", "body")
+_STEPS = 18
+# The lead sensor skips one frame at step 6 and sends it late at step 10.
+_LATE_STEP, _LATE_ARRIVAL_STEP = 6, 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,13 +72,7 @@ class _IngestSmokeContext:
     recorder: RunRecorder
     proto: DataDatagramProtocol
     ws_broadcaster: LiveBroadcaster
-
-
-@pytest.fixture
-def history_db(tmp_path: Path) -> Iterator[HistoryDB]:
-    db = HistoryDB(tmp_path / "history.db")
-    yield db
-    db.close()
+    websocket: AsyncMock
 
 
 def _sensor_specs(count: int) -> list[_SensorSpec]:
@@ -98,40 +93,14 @@ def _register_sensors(registry: SensorRegistry, sensors: list[_SensorSpec]) -> N
             pack_hello(
                 sensor.sensor_id,
                 control_port=9000 + index,
-                sample_rate_hz=_SAMPLE_RATE_HZ,
+                sample_rate_hz=SAMPLE_RATE_HZ,
                 name=f"{sensor.location}-node",
-                frame_samples=_FRAME_N,
+                frame_samples=FRAME_N,
                 firmware_version="fw-test",
             ),
         )
         registry.update_from_hello(hello, ("127.0.0.1", 9000 + index))
         complete_clock_sync(registry, sensor.sensor_id.hex())
-
-
-def _build_sensor_packet(
-    sensor_id: bytes,
-    amplitude: float,
-    step: int,
-    seq: int,
-    wheel_hz: float,
-    run_start_mono_s: float,
-) -> bytes:
-    time_axis = (np.arange(_FRAME_N) + step * _FRAME_N) / _SAMPLE_RATE_HZ
-    rng = np.random.default_rng(seed=(step << 8) + int.from_bytes(sensor_id, "big"))
-    signal = (
-        amplitude * 0.45 * np.sin(2 * math.pi * wheel_hz * time_axis)
-        + amplitude * 0.20 * np.sin(2 * math.pi * (2.0 * wheel_hz) * time_axis + 0.4)
-        + 0.04 * rng.normal(size=_FRAME_N)
-    )
-    raw_x = np.clip(np.round(signal / _ACCEL_SCALE), -32768, 32767).astype(np.int16)
-    samples_i16 = np.stack([raw_x, np.zeros_like(raw_x), np.zeros_like(raw_x)], axis=1)
-    return pack_data(
-        sensor_id,
-        seq=seq,
-        # Synced sensor clocks count server-monotonic microseconds.
-        t0_us=int((run_start_mono_s + step * _FRAME_N / _SAMPLE_RATE_HZ) * 1_000_000),
-        samples=samples_i16,
-    )
 
 
 def _sample_rates(registry: SensorRegistry) -> dict[str, int]:
@@ -141,12 +110,6 @@ def _sample_rates(registry: SensorRegistry) -> dict[str, int]:
         for sensor_id in active_ids
         if (record := registry.get(sensor_id)) is not None
     }
-
-
-def _ready_health_state() -> RuntimeHealthState:
-    health_state = RuntimeHealthState()
-    health_state.mark_ready()
-    return health_state
 
 
 class _IntakePayloadSource:
@@ -165,28 +128,13 @@ def _build_smoke_context(history_db: HistoryDB) -> _IngestSmokeContext:
     sensors = _sensor_specs(sensor_count)
     ingest_diagnostics = IngestDiagnosticsCollector()
     registry = SensorRegistry()
-    processor = SignalProcessor(
-        sample_rate_hz=_SAMPLE_RATE_HZ,
-        waveform_seconds=4,
-        waveform_display_hz=100,
-        fft_n=_FRAME_N,
-        spectrum_max_hz=200,
-        accel_scale_g_per_lsb=_ACCEL_SCALE,
-    )
+    processor = build_processor()
     gps_monitor = GPSSpeedMonitor(gps_enabled=False)
-    recorder = RunRecorder(
-        RunRecorderConfig(
-            metrics_log_hz=20,
-            sensor_model="ADXL345",
-            default_sample_rate_hz=_SAMPLE_RATE_HZ,
-            fft_window_size_samples=_FRAME_N,
-            persist_history_db=True,
-        ),
+    recorder = build_recorder(
         registry=registry,
-        gps_monitor=observed_speed(gps_monitor),
         processor=processor,
+        gps_monitor=gps_monitor,
         history_db=history_db,
-        ui_preferences=SimpleNamespace(language="en", time_zone=None),
         ingest_diagnostics=ingest_diagnostics,
     )
     proto = DataDatagramProtocol(
@@ -198,6 +146,14 @@ def _build_smoke_context(history_db: HistoryDB) -> _IngestSmokeContext:
     )
     proto.connection_made(DiscardTransport())
     _register_sensors(registry, sensors)
+    # One live page, on no sensor of its own.
+    ws_broadcaster, (websocket,) = build_broadcaster(
+        _IntakePayloadSource(processor),
+        None,
+        ingest_diagnostics=ingest_diagnostics,
+        push_hz=60,
+        heavy_push_hz=60,
+    )
     return _IngestSmokeContext(
         sensors=sensors,
         ingest_diagnostics=ingest_diagnostics,
@@ -206,12 +162,8 @@ def _build_smoke_context(history_db: HistoryDB) -> _IngestSmokeContext:
         gps_monitor=gps_monitor,
         recorder=recorder,
         proto=proto,
-        ws_broadcaster=LiveBroadcaster(
-            payload_source=_IntakePayloadSource(processor),
-            ingest_diagnostics=ingest_diagnostics,
-            push_hz=60,
-            heavy_push_hz=60,
-        ),
+        ws_broadcaster=ws_broadcaster,
+        websocket=websocket,
     )
 
 
@@ -242,12 +194,7 @@ async def _assert_async_wait_until(
     )
 
 
-async def _flush_smoke_records(
-    ctx: _IngestSmokeContext,
-    run_id: str,
-    start_utc: str,
-    start_mono: float,
-) -> None:
+async def _flush_smoke_records(ctx: _IngestSmokeContext) -> None:
     # Production runs compute_all off the event loop (processing_loop.py); doing it
     # inline here would stall the loop and charge that stall to the ingest metrics.
     await asyncio.to_thread(
@@ -255,66 +202,56 @@ async def _flush_smoke_records(
         ctx.registry.active_sensor_ids(),
         sample_rates_hz=_sample_rates(ctx.registry),
     )
-    await asyncio.to_thread(
-        ctx.recorder._sample_flush.append_records,
-        run_id,
-        start_utc,
-        start_mono,
-    )
+    await asyncio.to_thread(ctx.recorder.flush_tick)
 
 
-async def _drive_bounded_sensor_burst(
-    ctx: _IngestSmokeContext,
-    run_id: str,
-    start_utc: str,
-    start_mono: float,
-    tire_circumference_m: float,
-) -> int:
+async def _drive_bounded_sensor_burst(ctx: _IngestSmokeContext, start_mono: float) -> int:
     seq_by_sensor = {sensor.sensor_id.hex(): 1 for sensor in ctx.sensors}
     deferred_late_seq_by_sensor: dict[str, int] = {}
     expected_processed_datagrams = 0
-    for step in range(18):
+    for step in range(_STEPS):
         speed_kmh = 35.0 + (step % 9) * 4.0
         ctx.gps_monitor.apply_speed_source_settings(
             effective_speed_kmh=speed_kmh, manual_source_selected=True
         )
-        wheel_hz = speed_kmh * KMH_TO_MPS / tire_circumference_m
-        assert wheel_hz > 0.0
         for index, sensor in enumerate(ctx.sensors):
             sensor_id = sensor.sensor_id.hex()
-            if index == 0 and step == 6:
+            if index == 0 and step == _LATE_STEP:
                 deferred_late_seq_by_sensor[sensor_id] = seq_by_sensor[sensor_id]
                 seq_by_sensor[sensor_id] += 1
             current_seq = seq_by_sensor[sensor_id]
             ctx.proto.datagram_received(
-                _build_sensor_packet(
+                # Synced sensor clocks count server-monotonic microseconds.
+                wheel_fault_packet(
                     sensor.sensor_id,
                     sensor.amplitude,
-                    step,
-                    current_seq,
-                    wheel_hz,
-                    start_mono,
+                    step=step,
+                    seq=current_seq,
+                    wheel_hz=wheel_hz(speed_kmh),
+                    t0_offset_s=start_mono,
                 ),
                 ("127.0.0.1", 7000 + index),
             )
             expected_processed_datagrams += 1
             seq_by_sensor[sensor_id] = current_seq + 1
-            if index == 0 and step == 10 and sensor_id in deferred_late_seq_by_sensor:
+            if (
+                index == 0
+                and step == _LATE_ARRIVAL_STEP
+                and sensor_id in deferred_late_seq_by_sensor
+            ):
                 ctx.proto.datagram_received(
-                    _build_sensor_packet(
+                    wheel_fault_packet(
                         sensor.sensor_id,
                         sensor.amplitude * 0.95,
-                        step,
-                        deferred_late_seq_by_sensor.pop(sensor_id),
-                        wheel_hz,
-                        start_mono,
+                        step=step,
+                        seq=deferred_late_seq_by_sensor.pop(sensor_id),
+                        wheel_hz=wheel_hz(speed_kmh),
+                        t0_offset_s=start_mono,
                     ),
                     ("127.0.0.1", 7000 + index),
                 )
                 expected_processed_datagrams += 1
-        await _periodic_smoke_flush(
-            ctx, step, expected_processed_datagrams, run_id, start_utc, start_mono
-        )
+        await _periodic_smoke_flush(ctx, step, expected_processed_datagrams)
     return expected_processed_datagrams
 
 
@@ -322,9 +259,6 @@ async def _periodic_smoke_flush(
     ctx: _IngestSmokeContext,
     step: int,
     expected_processed_datagrams: int,
-    run_id: str,
-    start_utc: str,
-    start_mono: float,
 ) -> None:
     if step % 2 == 1:
         await _assert_async_wait_until(
@@ -334,7 +268,7 @@ async def _periodic_smoke_flush(
             ),
             state=lambda: _backpressure_wait_state(ctx.ingest_diagnostics),
         )
-        await _flush_smoke_records(ctx, run_id, start_utc, start_mono)
+        await _flush_smoke_records(ctx)
     if step % 6 == 5:
         await _assert_async_wait_until(
             "udp queue drain after the current burst",
@@ -343,13 +277,7 @@ async def _periodic_smoke_flush(
         )
 
 
-async def _finish_smoke_load(
-    ctx: _IngestSmokeContext,
-    expected_processed_datagrams: int,
-    run_id: str,
-    start_utc: str,
-    start_mono: float,
-) -> None:
+async def _finish_smoke_load(ctx: _IngestSmokeContext, expected_processed_datagrams: int) -> None:
     await _assert_async_wait_until(
         "udp queue drain after simulator load completes",
         lambda expected=expected_processed_datagrams: (
@@ -359,7 +287,7 @@ async def _finish_smoke_load(
         timeout_s=10.0,
         state=lambda: _backpressure_wait_state(ctx.ingest_diagnostics),
     )
-    await _flush_smoke_records(ctx, run_id, start_utc, start_mono)
+    await _flush_smoke_records(ctx)
     await _assert_async_wait_until(
         "raw-capture drain and websocket publish metrics",
         lambda: (
@@ -375,7 +303,7 @@ async def _build_smoke_health(ctx: _IngestSmokeContext) -> dict[str, object]:
     return await asyncio.to_thread(
         build_system_health_snapshot,
         ProcessingLoopState(),
-        _ready_health_state(),
+        ready_health_state(),
         ctx.processor,
         ctx.registry,
         ctx.recorder,
@@ -396,11 +324,10 @@ def _assert_smoke_health_contracts(
     raw_capture_metrics = ingest["raw_capture"]
     ws_metrics = ingest["ws_publish"]
     sensor_metrics = {row["sensor_id"]: row for row in ingest["sensors"]}
-    lead_sensor_metrics = sensor_metrics[sensors[0].sensor_id.hex()]
 
     assert udp_metrics["queue_max_depth"] > 0
     assert udp_metrics["dropped_datagrams"] == 0
-    assert udp_metrics["processed_datagrams"] >= expected_processed_datagrams
+    assert udp_metrics["processed_datagrams"] == expected_processed_datagrams
     assert 0.0 <= udp_metrics["max_packet_queue_age_ms"] <= _MAX_QUEUE_AGE_MS
     assert 0.0 <= udp_metrics["max_ack_latency_ms"] <= _MAX_ACK_LATENCY_MS
     assert raw_capture_metrics["queue_max_depth"] > 0
@@ -412,12 +339,19 @@ def _assert_smoke_health_contracts(
     assert health["intake_stats"]["last_ingest_duration_s"] > 0.0
     assert health["intake_stats"]["last_compute_duration_s"] > 0.0
     assert health["intake_stats"]["last_compute_all_duration_s"] > 0.0
-    assert set(sensor_metrics) == {sensor.sensor_id.hex() for sensor in sensors}
-    assert lead_sensor_metrics["frames_dropped"] > 0
-    assert lead_sensor_metrics["late_packets"] > 0
+    # The lead sensor's one skipped frame is a drop, then a late packet when it
+    # arrives; every sensor's other frames are processed, the late one is not.
+    lead_id = sensors[0].sensor_id.hex()
+    assert {
+        sensor_id: (row["frames_dropped"], row["late_packets"], row["processed_packets"])
+        for sensor_id, row in sensor_metrics.items()
+    } == {
+        sensor.sensor_id.hex(): ((1, 1) if sensor.sensor_id.hex() == lead_id else (0, 0))
+        + (_STEPS,)
+        for sensor in sensors
+    }
     for sensor in sensors:
         row = sensor_metrics[sensor.sensor_id.hex()]
-        assert row["processed_packets"] > 0
         assert row["processed_samples"] > 0
         assert row["estimated_ingest_hz"] > 0.0
 
@@ -427,50 +361,34 @@ async def test_ingest_metrics_report_backpressure_contracts_under_bounded_load(
     history_db: HistoryDB,
 ) -> None:
     ctx = _build_smoke_context(history_db)
-    websocket = AsyncMock()
-    websocket.send_text = AsyncMock()
-    ctx.ws_broadcaster.add(websocket, None, on_drop=lambda: None)
-
-    tire = TireSpec.from_aspects(
-        TEST_CAR_ASPECTS, deflection_factor=TEST_CAR_ASPECTS["tire_deflection_factor"]
-    )
-    assert tire is not None
-    tire_circumference_m = tire.circumference_m
 
     consumer_task = asyncio.create_task(ctx.proto.process_queue())
     ws_task = asyncio.create_task(ctx.ws_broadcaster.run())
     try:
         started = ctx.recorder.start_recording()
         run_id = started.run_id
-        start_utc = started.start_time_utc
         assert run_id is not None
-        assert start_utc is not None
         snapshot = ctx.recorder._lifecycle.snapshot()
         assert snapshot is not None
-        expected_processed_datagrams = await _drive_bounded_sensor_burst(
-            ctx,
-            run_id,
-            start_utc,
-            snapshot.start_mono_s,
-            tire_circumference_m,
-        )
-        await _finish_smoke_load(
-            ctx,
-            expected_processed_datagrams,
-            run_id,
-            start_utc,
-            snapshot.start_mono_s,
-        )
+        expected_processed_datagrams = await _drive_bounded_sensor_burst(ctx, snapshot.start_mono_s)
+        await _finish_smoke_load(ctx, expected_processed_datagrams)
         _assert_smoke_health_contracts(
             await _build_smoke_health(ctx),
             ctx.sensors,
             expected_processed_datagrams,
         )
+        assert sent_json(ctx.websocket)["total_ingested_samples"] > 0
+        ctx.websocket.on_drop.assert_not_called()
         await asyncio.to_thread(ctx.recorder.stop_recording)
         assert await asyncio.to_thread(ctx.recorder.post_analysis.wait, timeout_s=30.0)
         stored = await asyncio.to_thread(history_db.get_run, run_id)
         assert stored is not None
-        assert stored.raw_capture_manifest is not None
+        manifest = stored.raw_capture_manifest
+        assert manifest is not None
+        # Every datagram's frame is captured, the late one too, and counted late.
+        assert len(manifest.sensors) == len(ctx.sensors)
+        assert manifest.total_samples == expected_processed_datagrams * FRAME_N
+        assert manifest.losses.late_packet_chunk_count == 1
     finally:
         consumer_task.cancel()
         ws_task.cancel()

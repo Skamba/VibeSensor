@@ -6,30 +6,6 @@ from copy import deepcopy
 from typing import Any
 
 from test_support.findings import NO_FAULT_DIAGNOSIS
-from test_support.report_record_builders import (
-    RUN_END as RUN_END,
-)
-from test_support.report_record_builders import (
-    analysis_metadata as analysis_metadata,
-)
-from test_support.report_record_builders import (
-    analysis_sample as analysis_sample,
-)
-from test_support.report_record_builders import (
-    analysis_sample_with_peaks as analysis_sample_with_peaks,
-)
-from test_support.report_record_builders import (
-    diagnostics_context as diagnostics_context,
-)
-from test_support.report_record_builders import (
-    make_order_finding_samples as make_order_finding_samples,
-)
-from test_support.report_record_builders import (
-    report_run_metadata as report_run_metadata,
-)
-from test_support.report_record_builders import (
-    report_sample as report_sample,
-)
 
 
 def suitability_by_key(summary: dict) -> dict[str, dict]:
@@ -75,8 +51,3 @@ def minimal_summary(**overrides: Any) -> dict:
         metadata.setdefault("run_id", raw_run_id)
         base["metadata"] = metadata
     return base
-
-
-# ---------------------------------------------------------------------------
-# Order-analysis integration helpers (merged from report_analysis_integration.py)
-# ---------------------------------------------------------------------------

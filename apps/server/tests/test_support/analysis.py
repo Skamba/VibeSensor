@@ -1,4 +1,4 @@
-"""Analysis execution and top-cause extraction helpers for tests."""
+"""Analysis execution helpers for tests."""
 
 from __future__ import annotations
 
@@ -142,18 +142,6 @@ def run_analysis(
     """Run the full analysis pipeline on *samples* and return the summary."""
     meta = metadata or standard_metadata(**meta_overrides)
     return summarize_mappings(meta, samples, lang=meta.get("language", "en"))
-
-
-def extract_top(summary: dict[str, Any]) -> dict[str, Any] | None:
-    """Return the first top-cause dict from a summary, or None."""
-    causes = summary.get("top_causes") or []
-    return causes[0] if causes else None
-
-
-def top_confidence(summary: dict[str, Any]) -> float:
-    """Return the confidence (0–1) of the top cause, or 0.0 if none."""
-    top = extract_top(summary)
-    return float(top.get("confidence", 0.0)) if top else 0.0
 
 
 def matched_windows(

@@ -6,7 +6,6 @@ from typing import Any
 
 from test_support.analysis import summarize_sensor_frames
 from test_support.core import canonicalize_run_context_metadata
-from vibesensor.analysis._run_input import normalize_run_metadata
 from vibesensor.domain.locations import location_code_for_label
 from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
@@ -149,16 +148,6 @@ def analysis_metadata(**overrides: Any) -> dict[str, Any]:
     return metadata
 
 
-def diagnostics_context(
-    metadata: dict[str, object] | None = None,
-    **overrides: object,
-):
-    """Return canonical typed diagnostics metadata for tests."""
-    raw_metadata: dict[str, object] = dict(metadata or {})
-    raw_metadata.update(overrides)
-    return normalize_run_metadata(run_metadata_from_mapping(raw_metadata), file_name="test")
-
-
 def analysis_sample(
     t_s: float,
     speed_kmh: float,
@@ -241,28 +230,6 @@ def sample_log_records(n_samples: int = 20, speed: float = 85.0) -> list[dict[st
         "end_time_utc": "2025-01-01T00:10:00+00:00",
     }
     return [metadata, *samples, end]
-
-
-def make_order_finding_samples(
-    n: int,
-    speed_kmh: float,
-    wheel_hz: float,
-    *,
-    amp: float = 0.05,
-    floor_amp: float = 0.002,
-) -> list[dict]:
-    """Build minimal samples that produce a matched wheel-order peak."""
-    return [
-        {
-            "t_s": float(i),
-            "speed_kmh": speed_kmh,
-            "vibration_strength_db": 30.0,
-            "strength_floor_amp_g": floor_amp,
-            "top_peaks": [{"hz": wheel_hz, "amp": amp}],
-            "location": "front_left",
-        }
-        for i in range(n)
-    ]
 
 
 def summarize_records(

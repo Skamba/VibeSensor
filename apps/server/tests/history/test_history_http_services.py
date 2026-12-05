@@ -12,7 +12,8 @@ from typing import Any, cast
 import pytest
 from test_support.analysis import run_analysis
 from test_support.persisted_analysis import make_persisted_analysis
-from test_support.report_helpers import minimal_summary, report_sample
+from test_support.report_helpers import minimal_summary
+from test_support.report_record_builders import report_sample
 
 from vibesensor.common.exceptions import AnalysisNotReadyError
 from vibesensor.domain.car import CarSnapshot

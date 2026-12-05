@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import pytest
-from test_support.report_helpers import RUN_END, report_sample, suitability_by_key
-from test_support.report_helpers import analysis_metadata as make_metadata
-from test_support.report_helpers import analysis_sample as make_sample
-from test_support.report_helpers import report_run_metadata as run_metadata
-from test_support.report_record_builders import sample_log_records, summarize_records
+from test_support.report_helpers import suitability_by_key
+from test_support.report_record_builders import (
+    RUN_END,
+    report_sample,
+    sample_log_records,
+    summarize_records,
+)
+from test_support.report_record_builders import analysis_metadata as make_metadata
+from test_support.report_record_builders import analysis_sample as make_sample
+from test_support.report_record_builders import report_run_metadata as run_metadata
 
 
 def test_degraded_run_warns_on_every_data_check() -> None:

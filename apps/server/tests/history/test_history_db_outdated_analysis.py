@@ -9,7 +9,7 @@ from pathlib import Path
 from test_support.analysis import run_analysis
 from test_support.history_db_lifecycle import create_recording_run
 from test_support.persisted_analysis import make_persisted_analysis
-from test_support.report_helpers import report_sample
+from test_support.report_record_builders import report_sample
 
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.history_db import HistoryDB

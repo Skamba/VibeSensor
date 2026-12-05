@@ -13,8 +13,6 @@ import pytest
 from test_support.analysis import matched_windows, summarize_mappings
 from test_support.core import (
     ALL_WHEEL_SENSORS,
-    assert_summary_sections,
-    assert_top_cause_contract,
     standard_metadata,
     wheel_hz,
 )
@@ -113,12 +111,17 @@ def test_a_wheel_sensor_that_drops_out_and_rejoins_does_not_move_the_fault() -> 
         lang="en",
         file_name="rejoin_test",
     )
-    assert_summary_sections(summary, min_top_causes=1)
-    assert_top_cause_contract(
-        summary["top_causes"][0],
-        expected_source="wheel",
-        expected_location="front-right",
+    assert {"findings", "top_causes", "most_likely_origin", "phase_info", "run_suitability"} <= (
+        summary.keys()
     )
+    assert summary["top_causes"], summary["findings"]
+    top = summary["top_causes"][0]
+    assert (top["suspected_source"], top["strongest_location"]) == (
+        "wheel/tire",
+        "Front Right Wheel",
+    )
+    assert {"finding_id", "strongest_speed_band"} <= top.keys()
+    assert 0.0 <= top["confidence"] <= 1.0
 
 
 # Order-tracked levels (``SensorOrderLevel``): a sensor whose reads do not

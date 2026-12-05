@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from test_support.analysis import sample_columns_of, sample_peaks_of, sensor_frames_from_mappings
-from test_support.report_helpers import analysis_sample_with_peaks as sample
+from test_support.report_record_builders import analysis_sample_with_peaks as sample
 
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
 from vibesensor.analysis.peaks.classification import classify_peak_type
