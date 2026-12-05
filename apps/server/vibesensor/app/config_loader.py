@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 
 import yaml
@@ -40,9 +41,29 @@ def _resolve_path(path_text: str, base_dir: Path) -> Path:
 
 
 def _coerce_int(value: object, field_name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+    # A float must be a whole finite number: int() would truncate 8000.7 and
+    # raise OverflowError, not ValueError, for .inf.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float, str))
+        or (isinstance(value, float) and not value.is_integer())
+    ):
         raise ValueError(f"{field_name} must be an integer-like value, got {value!r}")
     return int(value)
+
+
+def _require_str(value: object, field_name: str) -> str:
+    # str() would turn an empty YAML value (null) into the text "None".
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string, got {value!r}")
+    return value
+
+
+def _require_bool(value: object, field_name: str) -> bool:
+    # bool("false") is True.
+    if not isinstance(value, bool):
+        raise ValueError(f"{field_name} must be true or false, got {value!r}")
+    return value
 
 
 def _coerce_port(value: object, field_name: str) -> int:
@@ -53,7 +74,12 @@ def _coerce_port(value: object, field_name: str) -> int:
 
 
 def _coerce_positive_float(value: object, field_name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float) or not value > 0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not value > 0
+        or not math.isfinite(value)
+    ):
         raise ValueError(f"{field_name} must be a positive number, got {value!r}")
     return float(value)
 
@@ -130,18 +156,23 @@ def load_config(config_path: Path | None = None) -> AppConfig:
 
     # The history DB path defines the data directory; a relative app log path
     # follows it, so a read-only config directory (/etc on the Pi) never hosts logs.
-    history_db_path = _resolve_path(str(storage_cfg["history_db_path"]), path.parent)
+    history_db_path = _resolve_path(
+        _require_str(storage_cfg["history_db_path"], "storage.history_db_path"), path.parent
+    )
     app_log_path_raw = storage_cfg.get("app_log_path")
     app_config = AppConfig(
-        ap=APConfig(ssid=str(ap_cfg["ssid"]), psk=str(ap_cfg["psk"])),
+        ap=APConfig(
+            ssid=_require_str(ap_cfg["ssid"], "ap.ssid"),
+            psk=_require_str(ap_cfg["psk"], "ap.psk"),
+        ),
         server=ServerConfig(
-            host=str(server_cfg["host"]),
+            host=_require_str(server_cfg["host"], "server.host"),
             port=_coerce_port(server_cfg["port"], "server.port"),
         ),
         udp=UDPConfig(
-            data_host=str(udp_cfg["data_host"]),
+            data_host=_require_str(udp_cfg["data_host"], "udp.data_host"),
             data_port=_coerce_port(udp_cfg["data_port"], "udp.data_port"),
-            control_host=str(udp_cfg["control_host"]),
+            control_host=_require_str(udp_cfg["control_host"], "udp.control_host"),
             control_port=_coerce_port(udp_cfg["control_port"], "udp.control_port"),
         ),
         storage=StorageConfig(
@@ -149,11 +180,14 @@ def load_config(config_path: Path | None = None) -> AppConfig:
             app_log_path=(
                 None
                 if app_log_path_raw is None
-                else _resolve_path(str(app_log_path_raw), history_db_path.parent)
+                else _resolve_path(
+                    _require_str(app_log_path_raw, "storage.app_log_path"),
+                    history_db_path.parent,
+                )
             ),
         ),
         gps=GPSConfig(
-            gps_enabled=bool(gps_cfg["gps_enabled"]),
+            gps_enabled=_require_bool(gps_cfg["gps_enabled"], "gps.gps_enabled"),
             gpsd_port=_coerce_port(gps_cfg["gpsd_port"], "gps.gpsd_port"),
         ),
         recording=RecordingConfig(

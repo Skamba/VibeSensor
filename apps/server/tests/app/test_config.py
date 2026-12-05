@@ -185,7 +185,7 @@ def test_recording_cap_override_must_be_positive(cfg_path: Path) -> None:
     assert _write_and_load(cfg_path, {"recording": {"max_duration_s": 20}}).recording == (
         RecordingConfig(max_duration_s=20.0)
     )
-    for invalid in (0, -5, "long", True):
+    for invalid in (0, -5, "long", True, float("inf"), float("nan")):
         _write_config(cfg_path, {"recording": {"max_duration_s": invalid}})
         with pytest.raises(ValueError, match="recording.max_duration_s must be a positive"):
             load_config(cfg_path)
@@ -204,4 +204,42 @@ def test_server_port_valid_values_accepted(cfg_path: Path, port: int) -> None:
 def test_server_port_invalid_values_rejected(cfg_path: Path, port: int) -> None:
     _write_config(cfg_path, {"server": {"port": port}})
     with pytest.raises(ValueError, match="server.port must be 1-65535"):
+        load_config(cfg_path)
+
+
+# --- values YAML can spell that must not change meaning ---
+
+
+@pytest.mark.parametrize(
+    ("section", "key"),
+    [
+        ("ap", "ssid"),
+        ("ap", "psk"),
+        ("server", "host"),
+        ("udp", "data_host"),
+        ("storage", "history_db_path"),
+    ],
+)
+def test_an_empty_string_setting_is_rejected_not_read_as_none(
+    cfg_path: Path, section: str, key: str
+) -> None:
+    # 'psk:' with nothing after it is YAML null; str() made it the 4-character
+    # hotspot password "None", which is also flashed to the sensors.
+    _write_config(cfg_path, {section: {key: None}})
+    with pytest.raises(ValueError, match=f"{section}.{key} must be a string"):
+        load_config(cfg_path)
+
+
+@pytest.mark.parametrize("flag", ["false", "off", "no", 0])
+def test_gps_enabled_must_be_a_yaml_boolean(cfg_path: Path, flag: object) -> None:
+    # bool("false") is True: a quoted 'false' would have kept GPS on.
+    _write_config(cfg_path, {"gps": {"gps_enabled": flag}})
+    with pytest.raises(ValueError, match="gps.gps_enabled must be true or false"):
+        load_config(cfg_path)
+
+
+@pytest.mark.parametrize("port", [float("inf"), float("nan"), 8000.5])
+def test_a_port_that_is_not_a_whole_number_is_rejected(cfg_path: Path, port: float) -> None:
+    _write_config(cfg_path, {"server": {"port": port}})
+    with pytest.raises(ValueError, match="server.port must be an integer-like value"):
         load_config(cfg_path)
