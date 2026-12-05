@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
+import pytest
 import yaml
 from _paths import SERVER_ROOT
 
@@ -11,6 +14,7 @@ from vibesensor.updates.isolated_server_runtime import (
     build_isolated_server_config,
     build_isolated_server_env,
     build_server_subprocess_cmd,
+    terminate_subprocess,
 )
 
 
@@ -112,3 +116,94 @@ def test_isolated_server_fails_on_a_device_config_the_release_rejects(tmp_path: 
 
     assert result.returncode != 0
     assert "config section 'logging' is now called 'storage'" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("config_text", "ports", "message"),
+    [
+        ("- a list\n", (19080, 19180), "Expected config mapping"),
+        ("server: 8000\n", (19080, 19180), "Expected config section 'server' to be a mapping"),
+        ("server: {}\n", (65536, 19180), "UDP ports exceed range"),
+    ],
+)
+def test_an_unusable_device_config_is_refused_before_the_smoke_server_starts(
+    tmp_path: Path, config_text: str, ports: tuple[int, int], message: str
+) -> None:
+    device_config = tmp_path / "device.yaml"
+    device_config.write_text(config_text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=message):
+        build_isolated_server_config(
+            device_config,
+            tmp_path / "runtime",
+            host="127.0.0.1",
+            port=18080,
+            udp_data_port=ports[0],
+            udp_control_port=ports[1],
+        )
+
+
+def test_a_missing_seed_data_dir_is_refused(tmp_path: Path) -> None:
+    device_config = tmp_path / "device.yaml"
+    device_config.write_text("server: {}\n", encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError, match="Seed data dir does not exist"):
+        build_isolated_server_config(
+            device_config,
+            tmp_path / "runtime",
+            host="127.0.0.1",
+            port=18080,
+            udp_data_port=19080,
+            udp_control_port=19180,
+            data_seed_dir=tmp_path / "missing",
+        )
+
+
+def _gone(pid: int, timeout_s: float = 5.0) -> bool:
+    """Whether *pid* has exited; a zombie nobody reaped has exited too."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        except FileNotFoundError:
+            return True
+        if stat.rsplit(")", 1)[1].split()[0] == "Z":
+            return True
+        time.sleep(0.05)
+    return False
+
+
+_STUBBORN_SERVER = """
+import signal, subprocess, sys
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = subprocess.Popen(
+    [sys.executable, "-c",
+     "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"],
+)
+print(child.pid, flush=True)
+child.wait()
+"""
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs /proc")
+def test_a_smoke_server_that_ignores_sigterm_is_killed_with_its_children() -> None:
+    """A hung release candidate must not keep its port, or a worker, after the smoke check."""
+    process = subprocess.Popen(
+        [sys.executable, "-c", _STUBBORN_SERVER],
+        stdout=subprocess.PIPE,
+        text=True,
+        # As start_server_subprocess starts it: its own process group.
+        start_new_session=True,
+    )
+    assert process.stdout is not None
+    with process.stdout:
+        child_pid = int(process.stdout.readline())
+
+        started = time.monotonic()
+        terminate_subprocess(process, timeout_s=0.5, kill_timeout_s=5.0)
+
+    assert process.returncode == -signal.SIGKILL
+    assert time.monotonic() - started < 5.0
+    assert _gone(child_pid), "the server's child outlived it"
+    # Terminating a server that has already exited is a no-op.
+    terminate_subprocess(process)

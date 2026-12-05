@@ -35,6 +35,8 @@ type HistoryServer = {
   failDeletes: Set<string>;
   pdfStatus: number;
   insights?: (runId: string, lang: string) => HistoryInsightsPayload;
+  /** Runs whose diagnosis request fails with a server error. */
+  failInsights?: Set<string>;
 };
 
 function run(
@@ -165,6 +167,14 @@ async function bootWithHistory(page: Page, server: HistoryServer) {
       if (path.endsWith("/insights")) {
         const lang = url.searchParams.get("lang") ?? "en";
         server.insightRequests.push(`${runId}:${lang}`);
+        if (server.failInsights?.has(runId)) {
+          await route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ detail: "analysis store is busy" }),
+          });
+          return;
+        }
         await fulfillJson<HistoryInsightsPayload>(
           route,
           (server.insights ?? insights)(runId, lang),
@@ -333,6 +343,40 @@ test("journey: history titles runs by date and result, opens on the report's pag
   await expect(details).toHaveCount(0);
   await expect(title).toContainText(" · Wiel linksvoor · Matig");
   await expect(title).not.toContainText("laden");
+});
+
+test("journey: a diagnosis that fails to load says so and a retry shows it", async ({
+  page,
+}) => {
+  const server = createServer();
+  server.failInsights = new Set(["run-001"]);
+  await bootWithHistory(page, server);
+  await openHistoryTab(page);
+  const firstRow = page.locator('[data-run-row="1"][data-run="run-001"]');
+  const title = firstRow.locator(".history-row__title");
+  await expect(title).toContainText("Diagnosis unavailable");
+  // The other run's diagnosis loads regardless.
+  await expect(
+    page.locator('[data-run="run-002"] .history-row__title'),
+  ).toContainText(" · Front-left wheel · Moderate");
+
+  await firstRow.locator('[data-run-toggle="details"]').click();
+  const details = page.locator(".history-details-card");
+  await expect(details.locator(".history-inline-error")).toContainText(
+    "analysis store is busy",
+  );
+  await expect(details.locator(".history-owner")).toHaveCount(0);
+  const retry = details.locator('[data-run-action="load-insights"]');
+  await expect(retry).toHaveText("Retry diagnosis");
+
+  server.failInsights.clear();
+  await retry.click();
+  await expect(details.locator(".history-owner__headline")).toHaveText(
+    "Likely cause: a wheel or tire problem at the front-left wheel",
+  );
+  await expect(details.locator(".history-inline-error")).toHaveCount(0);
+  await expect(title).toContainText(" · Front-left wheel · Moderate");
+  await expect(retry).toHaveText("Refresh diagnosis");
 });
 
 test("journey: history downloads the PDF report and shows a failed download", async ({

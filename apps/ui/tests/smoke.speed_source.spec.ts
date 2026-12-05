@@ -29,7 +29,20 @@ type SpeedSourceServer = {
   putDelayMs?: number;
   /** gpsd runs but has never seen a receiver. */
   noGpsReceiver?: boolean;
+  failNextScan?: boolean;
+  failNextPair?: boolean;
 };
+
+async function fulfillUnavailable(
+  route: Parameters<typeof fulfillJson>[0],
+  detail: string,
+): Promise<void> {
+  await route.fulfill({
+    status: 503,
+    contentType: "application/json",
+    body: JSON.stringify({ detail }),
+  });
+}
 
 function statusPayload(server: SpeedSourceServer): SpeedSourceStatusPayload {
   const source = server.saved.speed_source;
@@ -115,11 +128,7 @@ async function installSpeedSourceRoutes(
         );
         if (server.failNextPut) {
           server.failNextPut = false;
-          await route.fulfill({
-            status: 503,
-            contentType: "application/json",
-            body: JSON.stringify({ detail: "Settings store unavailable" }),
-          });
+          await fulfillUnavailable(route, "Settings store unavailable");
           return;
         }
         server.saved = {
@@ -145,6 +154,11 @@ async function installSpeedSourceRoutes(
       }
       if (path === "/api/settings/obd/scan") {
         server.scans += 1;
+        if (server.failNextScan) {
+          server.failNextScan = false;
+          await fulfillUnavailable(route, "Bluetooth adapter is powered off");
+          return;
+        }
         await fulfillJson<ObdScanPayload>(route, {
           devices: [
             {
@@ -170,6 +184,11 @@ async function installSpeedSourceRoutes(
       if (path === "/api/settings/obd/pair") {
         const body = route.request().postDataJSON() as { mac_address: string };
         server.pairs.push(body.mac_address);
+        if (server.failNextPair) {
+          server.failNextPair = false;
+          await fulfillUnavailable(route, "Adapter refused the PIN");
+          return;
+        }
         server.saved = {
           ...server.saved,
           obd_device_mac: body.mac_address,
@@ -395,4 +414,95 @@ test("journey: a double-clicked save sends one speed source update", async ({
   await page.locator("#saveSpeedSourceBtn").dblclick();
   await expect(page.locator("#speedSourceSelected")).toHaveText("Manual");
   expect(server.puts).toHaveLength(1);
+});
+
+test("journey: a failed scan or pairing says so, and a retry pairs the adapter", async ({
+  page,
+}) => {
+  const server: SpeedSourceServer = {
+    saved: { speed_source: "gps", manual_speed_kph: null, stale_timeout_s: 10 },
+    puts: [],
+    scans: 0,
+    pairs: [],
+    failNextPut: false,
+    failNextScan: true,
+    failNextPair: true,
+  };
+  await installSpeedSourceRoutes(page, server);
+  await openSpeedSourceTab(page);
+  await page.locator("#speedSourceChoiceObd").click();
+
+  const status = page.locator("#obdDeviceScanStatus");
+  const scan = page.locator("#scanObdDevicesBtn");
+  await scan.click();
+  await expect(status).toHaveText("Bluetooth OBD scan failed.");
+  await expect(page.locator("#appErrorBanner")).toContainText(
+    "Bluetooth adapter is powered off",
+  );
+  await expect(page.locator("#obdDeviceList .speed-source-device")).toHaveCount(
+    0,
+  );
+  await expect(scan).toBeEnabled();
+
+  await scan.click();
+  await expect(status).toHaveText("2 adapters found.");
+  const pair = page.locator('[data-obd-pair-mac="00:1D:A5:00:00:01"]');
+  await pair.click();
+  await expect(status).toHaveText("Bluetooth OBD pairing failed.");
+  await expect(page.locator("#appErrorBanner")).toContainText(
+    "Adapter refused the PIN",
+  );
+  // Nothing was paired, and the page is usable again.
+  await expect(page.locator("#obdConfiguredDevice")).toHaveText(
+    "No adapter configured",
+  );
+  await expect(pair).toBeEnabled();
+  await expect(scan).toBeEnabled();
+
+  await pair.click();
+  await expect(status).toHaveText("Adapter paired and saved.");
+  await expect(page.locator("#obdConfiguredDevice")).toContainText(
+    "OBDII Link",
+  );
+  // The paired adapter stays in the list, merged with what the scan found.
+  const devices = page.locator("#obdDeviceList .speed-source-device");
+  await expect(devices).toHaveCount(2);
+  await expect(devices.first()).toContainText("OBDII Link");
+  expect(server.pairs).toEqual(["00:1D:A5:00:00:01", "00:1D:A5:00:00:01"]);
+  expect(server.scans).toBe(2);
+});
+
+test("journey: a speed typed but not saved is dropped when the speed unit changes", async ({
+  page,
+}) => {
+  const server: SpeedSourceServer = {
+    saved: {
+      speed_source: "manual",
+      manual_speed_kph: 80,
+      stale_timeout_s: 10,
+    },
+    puts: [],
+    scans: 0,
+    pairs: [],
+    failNextPut: false,
+  };
+  await installSpeedSourceRoutes(page, server);
+  await openSpeedSourceTab(page);
+  const field = page.locator("#manualSpeedInput");
+  await expect(field).toHaveValue("80");
+
+  // "30" meant km/h; kept as is it would be saved as 30 m/s (108 km/h).
+  await field.fill("30");
+  await page.route("**/api/settings/speed-unit", async (route) => {
+    await fulfillJson<SpeedUnitPayload>(route, { speed_unit: "mps" });
+  });
+  await selectPreference(page, "#speedUnitSelect", "mps");
+  await expect(field).toHaveValue("22.22");
+
+  await page.locator("#saveSpeedSourceBtn").click();
+  await expect.poll(() => server.puts.length).toBe(1);
+  expect(server.puts[0]).toMatchObject({
+    speed_source: "manual",
+    manual_speed_kph: 80,
+  });
 });

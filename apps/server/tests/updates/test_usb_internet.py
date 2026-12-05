@@ -416,3 +416,81 @@ async def test_the_hotspot_radio_is_never_taken_for_usb_internet(tmp_path: Path)
     assert inspected == {"ncm0", "usb0"}
     assert activated and set(activated) <= {"ncm0", "usb0"}
     assert snapshot.interface_name in {"ncm0", "usb0"}
+
+
+_USB_CONNECTED = "usb0:ethernet:connected:Phone USB\n"
+_USB_ADDR = "4: usb0    inet 192.168.42.17/24 brd 192.168.42.255 scope global usb0\n"
+_USB_ROUTE = "default via 192.168.42.129 dev usb0 proto dhcp metric 100\n"
+
+
+@pytest.mark.parametrize(
+    ("failing", "expected"),
+    [
+        (
+            "nmcli",
+            "Could not query NetworkManager device status "
+            "(Error: NetworkManager is not running.). "
+            "Auto-activation failed (Error: NetworkManager is not running.).",
+        ),
+        (
+            "addr show dev usb0",
+            "USB interface 'usb0' is connected, but IPv4 status could not be read "
+            "(Error: NetworkManager is not running.).",
+        ),
+        (
+            "route show default dev usb0",
+            "USB interface 'usb0' is connected, but route status could not be read "
+            "(Error: NetworkManager is not running.).",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_failing_probe_is_named_and_the_link_is_not_called_usable(
+    tmp_path: Path, failing: str, expected: str
+) -> None:
+    sys_class_net = tmp_path / "sys" / "class" / "net"
+    sys_class_net.mkdir(parents=True)
+    _make_usb_interface(sys_class_net, interface_name="usb0", driver_name="rndis_host")
+    runner = FakeRunner()
+    # The first matching response wins: the failing probe is set first.
+    runner.set_response(failing, 8, "", "Error: NetworkManager is not running.\n")
+    runner.set_response("device status", 0, _USB_CONNECTED)
+    runner.set_response("addr show dev usb0", 0, _USB_ADDR)
+    runner.set_response("route show default dev usb0", 0, _USB_ROUTE)
+    service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
+
+    snapshot = await service.snapshot(activate=True)
+
+    assert snapshot.detected is True
+    assert snapshot.usable is False
+    assert snapshot.diagnostic == expected
+    # Only a link NetworkManager does not report as connected is brought up.
+    activated = any(args[-3:-1] == ["device", "up"] for args, _ in runner.calls)
+    assert activated is (failing == "nmcli")
+
+
+@pytest.mark.asyncio
+async def test_a_default_route_without_a_gateway_still_makes_the_link_usable(
+    tmp_path: Path,
+) -> None:
+    """Point-to-point tethering routes ``default dev usb0`` with no ``via``."""
+    sys_class_net = tmp_path / "sys" / "class" / "net"
+    sys_class_net.mkdir(parents=True)
+    _make_usb_interface(sys_class_net, interface_name="usb0", driver_name="cdc_ether")
+    (sys_class_net / "usb0" / "carrier").write_text("garbled\n", encoding="utf-8")
+    runner = FakeRunner()
+    runner.set_response("device status", 0, _USB_CONNECTED)
+    runner.set_response(
+        "addr show dev usb0",
+        0,
+        _USB_ADDR + "4: usb0    inet 10.0.0.5/8 scope global secondary usb0\n",
+    )
+    runner.set_response("route show default dev usb0", 0, "default dev usb0 scope link\n")
+    service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
+
+    snapshot = await service.snapshot()
+
+    assert snapshot.usable is True
+    assert snapshot.gateway is None
+    assert snapshot.ipv4_addresses == ("192.168.42.17/24", "10.0.0.5/8")
+    assert snapshot.diagnostic == "USB internet is ready on 'usb0'."

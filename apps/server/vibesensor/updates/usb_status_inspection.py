@@ -129,11 +129,7 @@ def _parse_ipv4_addresses(stdout: str) -> tuple[str, ...]:
         parts = raw_line.split()
         if "inet" not in parts:
             continue
-        try:
-            inet_index = parts.index("inet")
-        except ValueError:
-            continue
-        address_index = inet_index + 1
+        address_index = parts.index("inet") + 1
         if address_index < len(parts):
             addresses.append(parts[address_index])
     return tuple(addresses)
