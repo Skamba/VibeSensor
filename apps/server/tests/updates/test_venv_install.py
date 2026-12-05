@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -75,12 +76,18 @@ class RecordingCommands:
         return [" ".join(call) for call in self.calls]
 
 
-def _build_wheel(path: Path, *, version: str = NEW, requires_dist: tuple[str, ...] = ()) -> Path:
+def _build_wheel(
+    path: Path,
+    *,
+    version: str = NEW,
+    requires_dist: tuple[str, ...] = (),
+    compression: int = zipfile.ZIP_STORED,
+) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     metadata = ["Metadata-Version: 2.1", "Name: vibesensor", f"Version: {version}"]
     metadata.extend(f"Requires-Dist: {entry}" for entry in requires_dist)
-    with zipfile.ZipFile(path, "w") as wheel_zip:
-        wheel_zip.writestr("vibesensor/__init__.py", f"__version__ = '{version}'\n")
+    with zipfile.ZipFile(path, "w", compression) as wheel_zip:
+        wheel_zip.writestr("vibesensor/__init__.py", f"__version__ = '{version}'\n" * 64)
         wheel_zip.writestr(f"vibesensor-{version}.dist-info/METADATA", "\n".join(metadata) + "\n")
         wheel_zip.writestr(f"vibesensor-{version}.dist-info/WHEEL", "Wheel-Version: 1.0\n")
     return path
@@ -268,11 +275,44 @@ async def test_install_rejects_the_active_version(tmp_path: Path) -> None:
     assert commands.calls == []
 
 
+def _not_a_zip(path: Path) -> None:
+    path.write_text("not a wheel", encoding="utf-8")
+
+
+def _flip_compressed_bytes(path: Path) -> None:
+    """Damage a member's deflate stream (a bad download) without touching the headers."""
+    _build_wheel(path, compression=zipfile.ZIP_DEFLATED)
+    data = bytearray(path.read_bytes())
+    start = data.index(b"vibesensor/__init__.py") + len("vibesensor/__init__.py") + 5
+    for i in range(start, start + 20):
+        data[i] ^= 0xFF
+    path.write_bytes(bytes(data))
+
+
+def _mark_members_encrypted(path: Path) -> None:
+    _build_wheel(path)
+    data = bytearray(path.read_bytes())
+    for signature, flag_at in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        for match in re.finditer(re.escape(signature), bytes(data)):
+            data[match.start() + flag_at] |= 1
+    path.write_bytes(bytes(data))
+
+
 @pytest.mark.asyncio
-async def test_install_rejects_a_corrupt_wheel_before_touching_slots(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(_not_a_zip, id="not-a-zip"),
+        pytest.param(_flip_compressed_bytes, id="corrupt-compressed-data"),
+        pytest.param(_mark_members_encrypted, id="encrypted-members"),
+    ],
+)
+async def test_install_rejects_a_corrupt_wheel_before_touching_slots(
+    tmp_path: Path, damage: Callable[[Path], None]
+) -> None:
     installer, slots, commands, _tracker = _installer(tmp_path)
     broken = tmp_path / "broken.whl"
-    broken.write_text("not a wheel", encoding="utf-8")
+    damage(broken)
 
     with pytest.raises(UpdateReleaseError, match="Downloaded wheel is corrupt"):
         await installer.install(broken, WHEELHOUSE, NEW)
