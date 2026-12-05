@@ -80,7 +80,7 @@ def test_polling_cadence_backs_off_and_reports_snapshot() -> None:
     assert snapshot.timeout_count == 1
     assert snapshot.error_count == 0
     assert snapshot.rpm_target_interval_ms == 75
-    assert snapshot.request_rtt_ms is not None
+    assert snapshot.request_rtt_ms == 140.0  # RTT average: 0.12 s, then 0.2 s at weight 0.25
     assert snapshot.last_raw_response == "410C1AF8"
     assert plan.rpm_due is True
     assert plan.speed_due is False

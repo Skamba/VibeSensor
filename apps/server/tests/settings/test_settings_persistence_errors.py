@@ -25,6 +25,12 @@ from vibesensor.settings.settings_store import SettingsSnapshotStore
         ),
         pytest.param(TypeError("bad argument type"), TypeError, "bad argument", id="type-error"),
         pytest.param(AttributeError("no such method"), AttributeError, "no such", id="attr-error"),
+        pytest.param(
+            UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed"),
+            UnicodeEncodeError,
+            "surrogates",
+            id="encode-error",
+        ),
     ],
 )
 def test_failed_settings_write_keeps_the_previous_settings(

@@ -207,6 +207,21 @@ def test_server_port_invalid_values_rejected(cfg_path: Path, port: int) -> None:
         load_config(cfg_path)
 
 
+@pytest.mark.parametrize("key", ["data_port", "control_port"])
+@pytest.mark.parametrize("port", [1, 65535])
+def test_udp_port_valid_values_accepted(cfg_path: Path, key: str, port: int) -> None:
+    cfg = _write_and_load(cfg_path, {"udp": {key: port}})
+    assert getattr(cfg.udp, key) == port
+
+
+@pytest.mark.parametrize("key", ["data_port", "control_port"])
+@pytest.mark.parametrize("port", [0, -1, 65536])
+def test_udp_port_invalid_values_rejected(cfg_path: Path, key: str, port: int) -> None:
+    _write_config(cfg_path, {"udp": {key: port}})
+    with pytest.raises(ValueError, match=f"udp.{key} must be 1-65535"):
+        load_config(cfg_path)
+
+
 # --- values YAML can spell that must not change meaning ---
 
 

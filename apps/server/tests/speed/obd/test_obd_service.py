@@ -156,7 +156,7 @@ async def test_obd_connection_state_backs_off_and_stays_in_rpm_only_mode_when_sp
     assert status.timeout_count == 1
     assert status.error_count == 0
     assert status.rpm_target_interval_ms == 75
-    assert status.request_rtt_ms is not None
+    assert status.request_rtt_ms == 120.0  # RTT average over 0.12, 0.2 and 0.06 s
 
 
 def test_obd_runtime_projection_resolves_stale_speed_to_manual_fallback() -> None:
@@ -330,6 +330,43 @@ def test_a_poll_finishing_after_obd_is_deselected_leaves_it_idle() -> None:
     status = parts.obd.status_snapshot()
     assert status.connection_state == "idle"
     assert status.connected is False
+
+
+async def _no_sleep(_seconds: float) -> None:
+    return None
+
+
+@pytest.mark.parametrize("connect_fails", [False, True], ids=["connected", "failed"])
+@pytest.mark.asyncio
+async def test_a_connect_finishing_after_obd_is_deselected_leaves_it_idle(
+    connect_fails: bool,
+) -> None:
+    """The connect runs in a worker thread for seconds; switching to GPS meanwhile
+    must not leave the status reporting an adapter the loop no longer uses."""
+    parts = _build_runtime_parts(clock=_FakeClock(now=100.0), sleep=_no_sleep)
+    _apply_obd_settings(parts, selected_source="obd2", obd_device_mac="02000000004d")
+
+    def initialize() -> None:
+        _apply_obd_settings(parts, selected_source="gps", obd_device_mac="02000000004d")
+        if connect_fails:
+            raise ObdTransportError("Adapter did not answer ATZ")
+
+    parts.session.initialize.side_effect = initialize
+    state = await parts.executor.execute(
+        state=ObdConnectionLoopState(),
+        step=ObdConnectionStep(kind=ObdConnectionStepKind.CONNECT, mac_address="02000000004d"),
+    )
+    step = parts.obd._plan_loop_step(
+        session=state.session, session_device_mac=state.session_device_mac
+    )
+    state = await parts.executor.execute(state=state, step=step)
+
+    assert step.kind is ObdConnectionStepKind.IDLE
+    assert state.session is None
+    assert parts.session.close.call_count == 1
+    status = parts.obd.status_snapshot()
+    assert (status.connection_state, status.connected, status.last_error) == ("idle", False, None)
+    assert status.reconnect_delay_s is None
 
 
 def _speed_reading(kmh: float, *, at_s: float) -> ObdPollResult:

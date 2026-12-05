@@ -52,12 +52,17 @@ class SpeedSourceSettingsService:
         return self.speed_source_config().to_dict()
 
     def update_speed_source(self, data: SpeedSourceUpdatePayload) -> SpeedSourcePayload:
-        persisted = self._persist(self.speed_source_config().updated(data))
-        self._apply(persisted)
+        # One lock from reading the stored config to the live push: two updates
+        # (an adapter pairing, a timeout edit) neither drop each other's change
+        # nor reach the live speed source in another order than they were saved.
+        with self._lock:
+            persisted = self._persist(data)
+            self._apply(persisted)
         return persisted.to_dict()
 
     def sync_all(self) -> None:
-        self._apply(self.speed_source_config())
+        with self._lock:
+            self._apply(self._state.config.copy())
 
     def _apply(self, config: SpeedSourceConfig) -> None:
         """Push *config* into the live speed source (none in settings-only tests)."""
@@ -72,10 +77,13 @@ class SpeedSourceSettingsService:
             obd_device_name=config.obd_device_name,
         )
 
-    def _persist(self, config: SpeedSourceConfig) -> SpeedSourceConfig:
-        next_config = config.copy()
+    def _persist(self, data: SpeedSourceUpdatePayload) -> SpeedSourceConfig:
+        next_config = SpeedSourceConfig.default()
 
         def _apply(_previous: SpeedSourcePayload) -> bool:
+            nonlocal next_config
+            # Built from the stored config under the settings lock.
+            next_config = self._state.config.updated(data)
             self._state.config = next_config.copy()
             return True
 

@@ -418,7 +418,7 @@ async def test_run_rejects_invalid_tpv_speed(tpv_kwargs: dict[str, object]) -> N
 
 
 @pytest.mark.asyncio
-async def test_run_ignores_tpv_speed_with_zero_coordinates_and_keeps_last_update_ts() -> None:
+async def test_run_accepts_tpv_speed_with_zero_coordinates() -> None:
     """mode=3 TPV with zero coordinates still updates speed."""
     async with _gps_server_scenario(
         _tpv_line(8.0, lat=54.6872, lon=25.2797),
@@ -433,7 +433,7 @@ async def test_run_ignores_tpv_speed_with_zero_coordinates_and_keeps_last_update
     ("eph", "eps"),
     [(-0.1, 0.1), (0.1, -0.1)],
 )
-async def test_run_ignores_tpv_speed_with_negative_uncertainty(eph: float, eps: float) -> None:
+async def test_run_accepts_tpv_speed_with_negative_uncertainty(eph: float, eps: float) -> None:
     """mode=3 TPV with negative eph/eps still updates speed."""
     async with _gps_server_scenario(_tpv_line(8.8, mode=3, eph=eph, eps=eps)) as monitor:
         assert monitor.speed_mps == 8.8

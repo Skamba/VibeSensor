@@ -7,6 +7,7 @@ from math import inf, nan
 import pytest
 from test_support.core import TEST_CAR_ASPECTS
 
+from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.car import Car
 from vibesensor.domain.order_reference import OrderReferenceSpec, order_reference_spec_from_mapping
 from vibesensor.domain.tire_spec import AxleTireSetup, TireSpec
@@ -64,3 +65,34 @@ def test_engine_hz_returns_none_without_gear() -> None:
         gear_uncertainty_pct=0.2,
     )
     assert spec.engine_hz(10.0) is None
+
+
+def test_wheel_hz_is_speed_over_the_tire_circumference() -> None:
+    spec = _default_spec()
+    circumference_m = spec.tire_circumference_m
+
+    assert spec.wheel_hz(27.78) == pytest.approx(27.78 / circumference_m, abs=1e-9)
+    assert spec.wheel_hz_from_speed_kmh(100.0) == pytest.approx(
+        100.0 * KMH_TO_MPS / circumference_m, abs=1e-9
+    )
+
+
+@pytest.mark.parametrize(
+    ("speed", "unit"),
+    [(0.0, "kmh"), (-10.0, "kmh"), (0.0, "mps")],
+    ids=["kmh-zero-speed", "kmh-neg-speed", "mps-zero-speed"],
+)
+def test_wheel_hz_returns_none_for_a_car_not_moving_forward(speed: float, unit: str) -> None:
+    spec = _default_spec()
+    wheel_hz = spec.wheel_hz_from_speed_kmh(speed) if unit == "kmh" else spec.wheel_hz(speed)
+    assert wheel_hz is None
+
+
+def test_engine_rpm_turns_the_wheel_through_final_drive_and_gear() -> None:
+    spec = _default_spec()
+    wheel_hz = spec.wheel_hz_from_speed_kmh(36.0)
+    assert wheel_hz is not None
+
+    assert spec.engine_rpm_from_speed_kmh(36.0) == pytest.approx(
+        wheel_hz * spec.final_drive_ratio * spec.current_gear_ratio * 60.0
+    )

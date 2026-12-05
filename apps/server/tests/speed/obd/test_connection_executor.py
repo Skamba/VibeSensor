@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from test_support.obd_runtime import (
     FakeClock,
+    ObdRuntimeParts,
     build_connected_obd_runtime_parts,
     build_obd_runtime_parts,
 )
@@ -13,6 +15,19 @@ from test_support.obd_runtime import (
 from vibesensor.speed.obd.connection_executor import ObdConnectionLoopState
 from vibesensor.speed.obd.connection_plan import ObdConnectionStep, ObdConnectionStepKind
 from vibesensor.speed.obd.elm327 import ObdTransportError
+
+
+def _obd_selected_parts(**kwargs: Any) -> ObdRuntimeParts:
+    """Runtime parts with OBD selected: the loop plans a connect only then."""
+    parts = build_obd_runtime_parts(**kwargs)
+    parts.obd.apply_speed_source_settings(
+        effective_speed_kmh=None,
+        manual_source_selected=False,
+        selected_source="obd2",
+        obd_device_mac="02000000004d",
+        obd_device_name="OBDLink MX+",
+    )
+    return parts
 
 
 @pytest.mark.asyncio
@@ -49,7 +64,7 @@ async def test_executor_marks_disconnected_and_backs_off_after_connect_failure()
     async def record_sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
-    parts = build_obd_runtime_parts(
+    parts = _obd_selected_parts(
         clock=clock,
         admin_client=admin_client,
         sleep=record_sleep,
@@ -75,7 +90,7 @@ async def test_executor_marks_disconnected_and_backs_off_after_connect_failure()
 @pytest.mark.asyncio
 async def test_executor_connect_step_marks_connected_without_closing_initialized_session() -> None:
     clock = FakeClock()
-    parts = build_obd_runtime_parts(clock=clock)
+    parts = _obd_selected_parts(clock=clock)
 
     next_state = await parts.executor.execute(
         state=ObdConnectionLoopState(),
@@ -92,7 +107,8 @@ async def test_executor_connect_step_marks_connected_without_closing_initialized
     assert next_state.reconnect_delay_s == pytest.approx(1.0)
     parts.session.initialize.assert_called_once_with()
     parts.session.close.assert_not_called()
-    assert status.connection_state == "connected"
+    # Shown as stale until the first speed reading arrives.
+    assert parts.obd._state.connection_state == "connected"
     assert status.device_mac == "02000000004d"
     assert status.connected is True
 
@@ -107,7 +123,7 @@ async def test_executor_connect_step_backs_off_after_initialize_transport_error(
     async def record_sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
-    parts = build_obd_runtime_parts(clock=clock, session=session, sleep=record_sleep)
+    parts = _obd_selected_parts(clock=clock, session=session, sleep=record_sleep)
 
     next_state = await parts.executor.execute(
         state=ObdConnectionLoopState(reconnect_delay_s=2.0),
@@ -135,7 +151,7 @@ async def test_executor_connect_step_closes_session_and_propagates_unexpected_ru
     clock = FakeClock()
     session = MagicMock()
     session.initialize.side_effect = RuntimeError("session bug")
-    parts = build_obd_runtime_parts(clock=clock, session=session)
+    parts = _obd_selected_parts(clock=clock, session=session)
 
     with pytest.raises(RuntimeError, match="session bug"):
         await parts.executor.execute(
@@ -204,7 +220,7 @@ async def test_an_adapter_that_cannot_be_dialled_is_reported_and_retried_with_ca
     async def record_sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
-    parts = build_obd_runtime_parts(clock=FakeClock(), sleep=record_sleep)
+    parts = _obd_selected_parts(clock=FakeClock(), sleep=record_sleep)
     parts.admin_client.device_info.return_value = replace(
         parts.admin_client.device_info.return_value, **adapter
     )

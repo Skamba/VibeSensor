@@ -141,3 +141,26 @@ def test_off_a_pi_nothing_is_read_or_flagged(tmp_path: Path) -> None:
         "hottest_state_seen": "unknown",
     }
     assert monitor.issues_since(0.0) == ()
+
+
+def test_what_this_boot_has_seen_is_saved_once_a_failed_save_can_succeed(
+    sysfs: FakePiSysfs, tmp_path: Path
+) -> None:
+    # The state was saved only when it changed, so one failed save (a full or
+    # read-only data directory) was never retried and a restart forgot the dip.
+    state_path = tmp_path / "power_state.json"
+    blocked_tmp = tmp_path / f".{state_path.name}.tmp"
+    clock = _Clock()
+    monitor = _monitor(sysfs, clock, state_path=state_path)
+    sysfs.set(undervoltage=False, celsius=40.0)
+    monitor.poll()
+
+    blocked_tmp.mkdir()  # the save's temporary file cannot be written
+    sysfs.set(undervoltage=True, celsius=40.0)
+    monitor.poll()
+    blocked_tmp.rmdir()
+    sysfs.set(undervoltage=False, celsius=40.0)
+    monitor.poll()
+
+    restarted = _monitor(sysfs, clock, state_path=state_path)
+    assert restarted.snapshot()["undervoltage_seen"] is True

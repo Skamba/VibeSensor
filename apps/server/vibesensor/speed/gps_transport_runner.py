@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -65,6 +66,17 @@ class _OutageLog:
         self._last_error = None
 
 
+async def _close_writer(writer: asyncio.StreamWriter) -> None:
+    """Close a gpsd session; one the peer reset re-raises the reset from ``wait_closed``.
+
+    That error was already handled (or the session ended for another reason), so
+    it must not end the GPS loop.
+    """
+    writer.close()
+    with contextlib.suppress(OSError):
+        await writer.wait_closed()
+
+
 class GPSTransportRunner:
     """Own async connect/read/reconnect orchestration for the GPS transport."""
 
@@ -118,9 +130,8 @@ class GPSTransportRunner:
                 retry_delay = await self._read_session(state, reader, writer, lifecycle, outage)
             except asyncio.CancelledError:
                 if writer is not None:
-                    writer.close()
-                    await writer.wait_closed()
                     writer_closed = True
+                    await _close_writer(writer)
                 state.speed_mps = None
                 raise
             except (
@@ -141,8 +152,7 @@ class GPSTransportRunner:
                 await asyncio.sleep(delay_s)
             finally:
                 if writer is not None and not writer_closed:
-                    writer.close()
-                    await writer.wait_closed()
+                    await _close_writer(writer)
             if retry_delay is not None:
                 await asyncio.sleep(retry_delay)
 

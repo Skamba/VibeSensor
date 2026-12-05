@@ -358,12 +358,18 @@ class ObdService:
         with self._lock:
             self._state.set_connection_state("connecting", error=None)
 
-    def mark_connected(self, snapshot: ObdDeviceSnapshot | None = None) -> None:
+    def mark_connected(self, snapshot: ObdDeviceSnapshot | None = None) -> bool:
+        """Record a finished connect; ``False`` when OBD was deselected meanwhile."""
         with self._lock:
+            if not self._policy.obd_selected:
+                # A connect that finished after OBD was deselected (it runs in a
+                # worker thread): as for a late poll, nothing would set it back to idle.
+                return False
             if snapshot is not None:
                 self._state.apply_device_snapshot(snapshot)
             self._polling.reset(now=self._monotonic())
             self._state.set_connection_state("connected", error=None)
+            return True
 
     def mark_disconnected(
         self,
@@ -372,6 +378,9 @@ class ObdService:
         reconnect_delay_s: float | None = None,
     ) -> None:
         with self._lock:
+            if not self._policy.obd_selected:
+                # A connect that failed after OBD was deselected: it stays idle.
+                return
             self._state.set_connection_state(
                 "disconnected",
                 error=error,
