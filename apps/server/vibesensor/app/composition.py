@@ -187,6 +187,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         bind_port=config.udp.control_port,
     )
     processing_loop_state = ProcessingLoopState()
+    ingest_diagnostics = IngestDiagnosticsCollector()
     processing_loop = ProcessingLoop(
         state=processing_loop_state,
         fft_update_hz=FFT_UPDATE_HZ,
@@ -195,8 +196,8 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         registry=registry,
         processor=processor,
         control_plane=control_plane,
+        ingest_diagnostics=ingest_diagnostics,
     )
-    ingest_diagnostics = IngestDiagnosticsCollector()
     esp_flash_manager = EspFlashManager(wifi_ssid=config.ap.ssid, wifi_psk=config.ap.psk)
     ws_broadcaster = LiveBroadcaster(
         payload_source=LiveWsPayloadProjector(

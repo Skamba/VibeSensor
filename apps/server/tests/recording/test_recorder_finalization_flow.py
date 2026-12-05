@@ -327,3 +327,45 @@ def test_a_run_whose_history_finalize_fails_is_recovered_for_analysis_on_the_nex
     assert recovered.metadata.interrupted is True
     assert recovered.metadata.finalization_stages == stored.metadata.finalization_stages
     history_db.close()
+
+
+def test_a_raw_finalize_done_just_as_stop_stops_waiting_counts_as_finished(
+    make_logger, history_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker finishes in the window between Stop's timed-out wait and its
+    check of the request: Stop takes the result as its own, so analysis is
+    scheduled once, after the run left "recording", with the finalize completed."""
+    from vibesensor.recording import raw_capture_writer
+
+    class _DoneJustAfterTheWaitTimesOut(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            # Return once the worker has set the event, reporting a timeout.
+            super().wait(2.0)
+            return False
+
+    class _Request(raw_capture_writer._FinalizeRequest):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            super().__init__(*args, **kwargs)
+            self.done = _DoneJustAfterTheWaitTimesOut()
+
+    monkeypatch.setattr(raw_capture_writer, "_FinalizeRequest", _Request)
+    logger = make_logger(history_db=history_db)
+    run_id = _started_snapshot_with_sample(logger).run_id
+    scheduled: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        logger.post_analysis,
+        "schedule",
+        lambda scheduled_id: scheduled.append(
+            (scheduled_id, history_db.get_run(scheduled_id).status)
+        ),
+    )
+
+    logger.stop_recording()
+
+    assert len(scheduled) == 1
+    assert scheduled[0][0] == run_id
+    assert scheduled[0][1] != "recording"
+    stored_metadata = history_db.get_run_metadata(run_id)
+    assert stored_metadata is not None
+    assert stored_metadata.raw_capture_finalize is not None
+    assert stored_metadata.raw_capture_finalize.status == "completed"

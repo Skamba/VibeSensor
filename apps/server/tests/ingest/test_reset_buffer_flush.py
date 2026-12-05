@@ -63,8 +63,9 @@ def test_fft_waits_for_new_samples_after_flush() -> None:
     samples = rng.standard_normal((fft_n, 3)).astype(np.float32)
     proc.ingest("c1", samples, sample_rate_hz=800)
     metrics = proc.compute_metrics("c1", sample_rate_hz=800)
-    # Should have spectrum data
-    assert metrics.get("combined", {}).get("peaks") is not None
+    # A full window yields the spectrum and strength the flush must then withhold.
+    assert "strength_metrics" in metrics["combined"]
+    assert list(proc.multi_spectrum_payload(["c1"])["sensors"]) == ["c1"]
 
     # Flush
     proc.flush_sensor_buffer("c1")

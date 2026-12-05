@@ -57,7 +57,7 @@ more than 2 s larger, which only a reboot explains, so the registry starts a new
 session and sends the fresh offset at once, before the sensor's first frame. The 2 s broadcast interval leaves room under the two age limits that depend on it: the registry's 8 s
 slow-exchange hold (about three slow exchanges in a row are skipped before an
 old estimate is replaced) and the 15 s sync-age limit of the raw-capture proof
-(several lost exchanges in a row still leave a sensor `verified` at finalize).
+(several lost exchanges in a row still leave a sensor `verified` at its latest chunk).
 Only the server schedules exchanges; firmware and simulator just answer them,
 so the interval changes without re-flashing sensors. The loop used to count
 ticks for a nominal ≈5 s, which the 10 Hz low-load fast path (up to 8 sensors)
@@ -129,7 +129,8 @@ from its first fix:
 Post-stop raw replay now uses the persisted raw chunk timeline instead
 of assuming that summary-sample `t_s` starts at raw sample index zero.
 Raw-capture manifests store the run anchor plus **per-sensor clock-sync
-proof** captured at finalize time:
+proof** as it stood when each sensor's latest chunk arrived (silence
+between a sensor's last chunk and Stop, or its eviction, does not count):
 
 - whether the sensor `t0_us` was proven to be in the server monotonic
   clock domain,

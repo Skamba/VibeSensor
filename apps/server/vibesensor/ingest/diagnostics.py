@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from threading import RLock
 from typing import Literal
@@ -172,6 +173,12 @@ class IngestDiagnosticsCollector:
                 sensor.last_processed_mono_s = processed_at_mono_s
                 sensor.processed_packets += 1
                 sensor.processed_samples += max(0, int(sample_count))
+
+    def forget_sensors(self, sensor_ids: Iterable[str]) -> None:
+        """Drop the per-sensor counters of sensors the registry evicted."""
+        with self._lock:
+            for sensor_id in sensor_ids:
+                self._sensors.pop(sensor_id, None)
 
     def note_late_packet(self, *, sensor_id: str) -> None:
         with self._lock:

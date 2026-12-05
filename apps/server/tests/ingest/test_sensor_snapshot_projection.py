@@ -36,7 +36,6 @@ class TestProjectSensorSnapshots:
         rec = _make_record(last_seen=1000.0, last_seen_mono=100.0)
         snaps = project_sensor_snapshots(
             {rec.sensor_id: rec},
-            now_wall=1002.5,
             now_mono=102.5,
             policy=_POLICY,
         )
@@ -51,7 +50,6 @@ class TestProjectSensorSnapshots:
         sensors = {rec.sensor_id: rec}
         snaps = project_sensor_snapshots(
             sensors,
-            now_wall=1100.0,
             now_mono=200.0,
             policy=_POLICY,
         )

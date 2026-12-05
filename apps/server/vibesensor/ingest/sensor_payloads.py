@@ -83,7 +83,6 @@ def build_sensor_api_row(
 
 def snapshot_for_api(
     registry: SensorRegistry,
-    now: float | None = None,
     *,
     bundled_firmware_version: str = "",
     now_mono: float | None = None,
@@ -97,7 +96,7 @@ def snapshot_for_api(
     """
 
     sensors_by_mac = sensor_metadata_reader.get_sensors() if sensor_metadata_reader else {}
-    snapshots = registry.sensor_snapshots(now=now, now_mono=now_mono)
+    snapshots = registry.sensor_snapshots(now_mono=now_mono)
     held = {normalize_sensor_id(snapshot.sensor_id) for snapshot in snapshots}
     snapshots.extend(
         SensorSnapshot(

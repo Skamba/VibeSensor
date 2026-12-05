@@ -56,10 +56,7 @@ def test_sensor_snapshots_use_given_clocks() -> None:
     hello = make_hello_message("aabbccddeeff")
     registry.update_from_hello(hello, _ADDR, now=1000.0, now_mono=100.0)
 
-    snapshots = registry.sensor_snapshots(
-        now=1002.5,
-        now_mono=102.5,
-    )
+    snapshots = registry.sensor_snapshots(now_mono=102.5)
 
     assert len(snapshots) == 1
     assert snapshots[0].sensor_id == "aabbccddeeff"

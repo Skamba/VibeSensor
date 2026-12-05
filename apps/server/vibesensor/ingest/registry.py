@@ -191,6 +191,8 @@ class SensorRecord:
     firmware_version: str = ""
     sample_rate_hz: int = 0
     frame_samples: int = 0
+    # When the sensor was last heard, on the wall clock (diagnostics); its age and
+    # liveness count on ``last_seen_mono``.
     last_seen: float = 0.0
     last_seen_mono: float = 0.0
     # When a parse error or server queue drop was last counted for it: such a
@@ -209,6 +211,10 @@ class SensorRecord:
     server_queue_drops: int = 0
     parse_errors: int = 0
     last_seq: int | None = None
+    # A reboot that a sync acknowledgement revealed (``_stamps_with_previous_boot_offset``)
+    # before any frame of the new boot: the next accepted frame reports it as
+    # ``reset_detected``, so ingest flushes the previous boot's samples.
+    reboot_pending: bool = False
     pending_sync_cmd_seq: int | None = None
     pending_sync_send_us: int | None = None
     pending_sync_applies_offset: bool = False
@@ -429,7 +435,8 @@ def apply_data_message_update(
     record.recent_frames.add(1, mono)
     if record.last_seq is None:
         record.stream_start_mono = mono
-    reset_detected = rebooted
+    reset_detected = rebooted or record.reboot_pending
+    record.reboot_pending = False
     missed_frames = 0
     if record.last_seq is not None:
         # Counted modulo 2**32: a counter wrapping to 0 is the next frame.
@@ -700,14 +707,21 @@ def _continues_device_timeline(
 def project_sensor_snapshots(
     sensors: dict[str, SensorRecord],
     *,
-    now_wall: float,
     now_mono: float,
     policy: SensorLivenessPolicy,
 ) -> list[SensorSnapshot]:
-    """Build transport-facing ``SensorSnapshot`` rows from registry state."""
+    """Build transport-facing ``SensorSnapshot`` rows from registry state.
+
+    Ages count on the monotonic clock: the Pi has no RTC, so its wall clock can
+    step by hours (NTP, or a browser setting it) between two frames.
+    """
     snapshots: list[SensorSnapshot] = []
     for _sensor_id, record in sorted(sensors.items()):
-        age_ms = int(max(0.0, now_wall - record.last_seen) * 1000) if record.last_seen else None
+        age_ms = (
+            round(max(0.0, now_mono - record.last_seen_mono) * 1000)
+            if record.last_seen_mono
+            else None
+        )
         connected = policy.is_live(record, now_mono)
         snapshots.append(
             SensorSnapshot(
@@ -903,6 +917,7 @@ class SensorRegistry:
                     ) // 2
                     if _stamps_with_previous_boot_offset(record, estimate_us=estimate_us):
                         _restart_session(record)
+                        record.reboot_pending = True
                     record.sync_offset_us = _disciplined_sync_offset(
                         record,
                         estimate_us=estimate_us,
@@ -1042,17 +1057,11 @@ class SensorRegistry:
             record.pending_sync_send_us = sync_send_us
             record.pending_sync_applies_offset = sync_applies_offset
 
-    def sensor_snapshots(
-        self,
-        now: float | None = None,
-        *,
-        now_mono: float | None = None,
-    ) -> list[SensorSnapshot]:
+    def sensor_snapshots(self, *, now_mono: float | None = None) -> list[SensorSnapshot]:
         """Return raw per-sensor snapshots for transport presenters."""
         with self._lock:
             return project_sensor_snapshots(
                 self._sensors,
-                now_wall=_resolve_now_wall(now),
                 now_mono=_resolve_now_mono(now_mono),
                 policy=self._liveness_policy,
             )

@@ -110,6 +110,8 @@ def test_ingest_not_blocked_during_compute() -> None:
 
     Before the snapshot-based refactor, compute_metrics held the processor
     lock for the entire FFT computation, blocking ingest on the event loop.
+    The FFT is parked mid-compute here, so an ingest that waits on it never
+    returns while it is parked, however fast the host.
     """
     sample_rate_hz = 800
     fft_n = 2048
@@ -120,54 +122,40 @@ def test_ingest_not_blocked_during_compute() -> None:
         fft_n=fft_n,
         spectrum_max_hz=200,
     )
-    # Seed buffer with enough data for FFT
     seed = np.random.default_rng(42).standard_normal((fft_n * 2, 3)).astype(np.float32)
     processor.ingest("c1", seed, sample_rate_hz=sample_rate_hz)
 
-    compute_started = Event()
-    compute_done = Event()
-    ingest_latencies: list[float] = []
+    computing = Event()
+    release_compute = Event()
+    compute_fft = processor._metrics.compute
 
-    def _compute_loop() -> None:
-        compute_started.set()
-        for _ in range(5):
-            processor.compute_metrics("c1", sample_rate_hz=sample_rate_hz)
-            # Bump ingest generation so compute doesn't fast-path skip
-            processor.ingest(
-                "c1",
-                np.random.default_rng(0).standard_normal((100, 3)).astype(np.float32),
-                sample_rate_hz=sample_rate_hz,
+    def _parked_compute(snapshot):
+        computing.set()
+        release_compute.wait(2.0)
+        return compute_fft(snapshot)
+
+    with patch.object(processor._metrics, "compute", _parked_compute):
+        worker = Thread(
+            target=processor.compute_metrics, args=("c1",), kwargs={"sample_rate_hz": 800}
+        )
+        worker.start()
+        try:
+            assert computing.wait(2.0)
+            ingest = Thread(
+                target=processor.ingest,
+                args=("c2", np.zeros((50, 3), dtype=np.float32)),
+                kwargs={"sample_rate_hz": sample_rate_hz},
             )
-        compute_done.set()
+            ingest.start()
+            ingest.join(timeout=0.5)
+            ingested_during_compute = not ingest.is_alive()
+        finally:
+            release_compute.set()
+            worker.join(timeout=2.0)
+            ingest.join(timeout=2.0)
 
-    worker = Thread(target=_compute_loop)
-    worker.start()
-    compute_started.wait(timeout=2.0)
-
-    # Repeatedly ingest while compute runs and measure latency. Measure at least
-    # once: on a fast host the worker can finish before this loop first checks.
-    chunk = np.zeros((50, 3), dtype=np.float32)
-    while True:
-        t0 = time.monotonic()
-        processor.ingest("c2", chunk, sample_rate_hz=sample_rate_hz)
-        ingest_latencies.append(time.monotonic() - t0)
-        if compute_done.is_set():
-            break
-
-    worker.join(timeout=5.0)
-    assert compute_done.is_set()
-    assert ingest_latencies, "Should have measured at least some ingest calls"
-    max_latency_ms = max(ingest_latencies) * 1000
-    # With snapshot-based compute, ingest should never be blocked for more
-    # than a few milliseconds (lock is held only briefly for snapshot/store).
-    # 2000ms threshold chosen to stay resilient under heavy parallel test
-    # load while still catching the original regression, where ingest would
-    # block for the full FFT duration across multiple compute iterations
-    # (measured in multiple seconds, not milliseconds).
-    assert max_latency_ms < 2000, (
-        f"Ingest latency spike {max_latency_ms:.1f}ms during compute; "
-        "expected < 2000ms with snapshot-based locking"
-    )
+    assert ingested_during_compute, "ingest waited for the FFT computation"
+    assert processor.latest_metrics("c1"), "the parked compute still completed"
 
 
 def test_intake_stats_tracks_samples_and_compute() -> None:

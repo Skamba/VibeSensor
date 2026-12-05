@@ -227,12 +227,13 @@ class RunRecorder:
         session = self._recording_session
         finalize_registry = self._raw_capture_finalize_registry
         run_context = session.run_context_snapshot(run_id)
+        run_sensors = session.run_sensor_snapshots_for_run(run_id)
         return build_run_metadata(
             run_id=run_id,
             start_time_utc=start_time_utc,
             analysis_settings_snapshot=run_context.analysis_settings,
             sensor_model=self.sensor_model,
-            firmware_version=firmware_version_for_run(self.registry),
+            firmware_version=firmware_version_for_run(self.registry, run_sensors),
             default_sample_rate_hz=self.default_sample_rate_hz,
             metrics_log_hz=self.metrics_log_hz,
             fft_window_size_samples=self.fft_window_size_samples,
@@ -241,7 +242,7 @@ class RunRecorder:
             raw_capture_manifest=finalize_registry.manifest_for_run(run_id),
             raw_capture_finalize=finalize_registry.finalize_for_run(run_id),
             ui_preferences=self._ui_preferences,
-            sensor_snapshots=session.run_sensor_snapshots_for_run(run_id),
+            sensor_snapshots=run_sensors,
             guided_phases=session.guided_phases_for_run(run_id),
             start_time_unverified=session.start_time_unverified(run_id),
             start_clock=session.unverified_start_clock(run_id),

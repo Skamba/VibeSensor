@@ -37,14 +37,14 @@ def test_frame_loss_warning_clears_a_minute_after_the_loss() -> None:
     # Ten frames lost out of about forty, well after the stream started.
     mono = _feed(registry, sensor_id, [*range(30), *range(40, 50)], start_mono=10.0)
 
-    row = snapshot_for_api(registry, now=mono, now_mono=mono)[0]
+    row = snapshot_for_api(registry, now_mono=mono)[0]
     assert (row["dropped_frames"], row["frame_loss_recent"]) == (10, True)
     recent = registry.recent_data_loss_snapshot(now_mono=mono)
     assert (recent["frame_loss_sensors"], recent["frames_dropped"]) == (1, 10)
 
     # A clean minute later the warning is gone but the total remains.
     mono = _feed(registry, sensor_id, range(50, 50 + 250), start_mono=mono)
-    row = snapshot_for_api(registry, now=mono, now_mono=mono)[0]
+    row = snapshot_for_api(registry, now_mono=mono)[0]
     assert (row["dropped_frames"], row["frame_loss_recent"]) == (10, False)
     assert registry.recent_data_loss_snapshot(now_mono=mono)["frames_dropped"] == 0
     assert registry.data_loss_snapshot()["frames_dropped"] == 10
@@ -55,7 +55,7 @@ def test_an_occasional_lost_frame_is_not_a_warning() -> None:
     # One frame lost among a minute of frames: well under 1 %.
     mono = _feed(registry, sensor_id, [*range(120), *range(121, 240)], start_mono=10.0)
 
-    row = snapshot_for_api(registry, now=mono, now_mono=mono)[0]
+    row = snapshot_for_api(registry, now_mono=mono)[0]
     assert (row["dropped_frames"], row["frame_loss_recent"]) == (1, False)
     assert registry.recent_data_loss_snapshot(now_mono=mono)["frames_dropped"] == 1
 
@@ -117,7 +117,7 @@ def test_frames_lost_as_a_stream_starts_are_kept_but_not_a_recent_warning() -> N
     assert 3 * _FRAME_S < STREAM_START_GRACE_S
     mono = _feed(registry, sensor_id, [0, 1, 2, *range(6, 40)], start_mono=10.0)
 
-    row = snapshot_for_api(registry, now=mono, now_mono=mono)[0]
+    row = snapshot_for_api(registry, now_mono=mono)[0]
     assert (row["dropped_frames"], row["frame_loss_recent"]) == (3, False)
     recent = registry.recent_data_loss_snapshot(now_mono=mono)
     assert (recent["frames_dropped"], recent["expected_frames_dropped"]) == (0, 3)

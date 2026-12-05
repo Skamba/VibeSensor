@@ -52,7 +52,7 @@ def test_registry_hello_uses_advertised_control_port() -> None:
     assert record is not None
     assert record.control_addr == ("10.4.0.2", 9010)
 
-    row = snapshot_for_api(registry, now=1.0)[0]
+    row = snapshot_for_api(registry)[0]
     assert row["frame_samples"] == 200
 
 
@@ -62,7 +62,7 @@ def test_registry_remove_sensor_forgets_the_record() -> None:
 
     assert registry.remove_sensor("aabbccddeeff") is True
     assert registry.remove_sensor("aabbccddeeff") is False
-    assert snapshot_for_api(registry, now=1.0) == []
+    assert snapshot_for_api(registry) == []
 
 
 def test_registry_name_is_the_advertised_name_or_a_default() -> None:
@@ -72,7 +72,7 @@ def test_registry_name_is_the_advertised_name_or_a_default() -> None:
         _make_hello_message("001122334455", name=""), ("10.4.0.3", 9010), now=1.0
     )
 
-    rows = {row["id"]: row for row in snapshot_for_api(registry, now=1.0)}
+    rows = {row["id"]: row for row in snapshot_for_api(registry)}
 
     assert rows["aabbccddeeff"]["name"] == "node-1"
     assert rows["001122334455"]["name"] == "sensor-4455"

@@ -50,7 +50,9 @@ def test_registry_staleness_uses_monotonic_clock_when_now_not_provided(
     assert registry.active_sensor_ids() == []
     stale_row = snapshot_for_api(registry)[0]
     assert stale_row["connected"] is False
-    assert stale_row["last_seen_age_ms"] is not None
+    # The age counts on the monotonic clock: the wall clock stepped 49,000 s
+    # forward meanwhile (an NTP or browser clock set on a Pi without an RTC).
+    assert stale_row["last_seen_age_ms"] == 20_100
 
 
 def test_registry_retains_stale_sensor_until_retention_ttl() -> None:
@@ -68,7 +70,7 @@ def test_registry_retains_stale_sensor_until_retention_ttl() -> None:
     registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0, now_mono=1.0)
 
     assert registry.active_sensor_ids(now_mono=4.0) == ["001122334455"]
-    stale_row = snapshot_for_api(registry, now=9.0, now_mono=9.0)[0]
+    stale_row = snapshot_for_api(registry, now_mono=9.0)[0]
     assert stale_row["connected"] is False
     assert stale_row["last_seen_age_ms"] == 8000
     assert registry.active_sensor_ids(now_mono=9.0) == []

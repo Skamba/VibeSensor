@@ -384,8 +384,11 @@ def test_a_sensor_that_applied_its_previous_boots_offset_is_resynced_at_once() -
     record = registry.get("aabbccddeeff")
     assert record is not None
     assert resync_now is True
-    assert stale.clock_synced is False
+    # The reboot the acknowledgement revealed reaches ingest with the first frame of
+    # the new boot, so its live FFT buffer is flushed of the previous boot's samples.
+    assert (stale.clock_synced, stale.reset_detected) == (False, True)
     assert (resynced.is_duplicate, resynced.is_late, resynced.clock_synced) == (False, False, True)
+    assert resynced.reset_detected is False
     assert _applied_offset(registry) == boot2_offset_us
 
 

@@ -283,7 +283,8 @@ class TestProcessingLoopFailureTracking:
         await _run_loop(loop, max_ticks=1)
 
         assert state.last_failure_message is not None
-        assert len(state.last_failure_message) <= 242  # 239 chars + "..."
+        # Cut to _MAX_FAILURE_MESSAGE_LEN (240) with the ellipsis included.
+        assert state.last_failure_message == "x" * 237 + "..."
 
 
 # ---------------------------------------------------------------------------
@@ -562,3 +563,44 @@ class TestProcessingLoopCleanup:
             )
         ]
         assert processor.evict_calls == [{"stay", "gone"}]
+
+
+@pytest.mark.asyncio
+async def test_an_evicted_sensor_leaves_the_ingest_diagnostics_too() -> None:
+    """A sensor the registry evicts must not stay in the ingest diagnostics (and /api/health)
+    for the life of the server: forged or one-off sensor ids would accumulate forever."""
+    import time
+
+    import numpy as np
+
+    from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
+    from vibesensor.ingest.protocol_packing import pack_data
+    from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
+
+    registry = SensorRegistry()
+    processor = SignalProcessor(
+        sample_rate_hz=800, waveform_seconds=8, waveform_display_hz=100, fft_n=1024
+    )
+    diagnostics = IngestDiagnosticsCollector()
+    proto = DataDatagramProtocol(registry, processor, ingest_diagnostics=diagnostics)
+    long_ago_s = time.monotonic() - 1_000.0  # past the registry's 120 s retention
+    recent_s = time.monotonic()
+    for sensor_id, received_s in (("0000000000aa", long_ago_s), ("0000000000bb", recent_s)):
+        proto._process_datagram(
+            pack_data(bytes.fromhex(sensor_id), 1, 1, np.zeros((1, 3), np.int16)),
+            ("10.4.0.9", 1),
+            received_mono_s=received_s,
+        )
+    runner = ProcessingTickRunner(
+        state=ProcessingLoopState(),
+        sample_rate_hz=800,
+        fft_n=1024,
+        registry=registry,
+        processor=processor,
+        ingest_diagnostics=diagnostics,
+    )
+
+    await runner.run(sync_clock=False)
+
+    assert [snapshot.sensor_id for snapshot in registry.sensor_snapshots()] == ["0000000000bb"]
+    assert sorted(diagnostics.sensor_snapshots()) == ["0000000000bb"]
