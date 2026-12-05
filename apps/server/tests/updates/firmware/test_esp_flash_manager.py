@@ -753,3 +753,81 @@ async def test_pyserial_ports_keep_the_usb_ids_auto_detect_relies_on(
         ),
     ]
     assert resolve_selected_port(None, ports) == "/dev/ttyACM0"
+
+
+async def _flash(mgr: EspFlashManager) -> None:
+    mgr.start(port=None, auto_detect=True)
+    task = mgr.job_task
+    assert task is not None
+    await task
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_failed_firmware_write_fails_the_flash_after_the_erase(tmp_path: Path) -> None:
+    mgr, runner = _build_manager(
+        _make_cache(tmp_path, with_current=True), runner=_FakeRunner(fail_write=True)
+    )
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "failed"
+    assert (mgr.status.exit_code, mgr.status.error) == (1, "Firmware flash failed")
+    assert [step for call in runner.calls for step in call if step.endswith("_flash")] == [
+        "erase_flash",
+        "write_flash",
+    ]
+    assert mgr.history()[0].error == "Firmware flash failed"
+
+
+@pytest.mark.asyncio
+async def test_without_esptool_the_flash_fails_before_touching_the_board(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    monkeypatch.setattr("importlib.util.find_spec", lambda _name: None)
+    mgr, runner = _build_manager(_make_cache(tmp_path, with_current=True))
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "failed"
+    assert (mgr.status.exit_code, mgr.status.error) == (127, "esptool is not installed")
+    assert runner.calls == []
+    assert "Install esptool" in " ".join(mgr.logs_since(after=0)["lines"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_server_shutdown_mid_flash_records_the_flash_as_cancelled(tmp_path: Path) -> None:
+    mgr, runner = _build_manager(
+        _make_cache(tmp_path, with_current=True), runner=_FakeRunner(hang=True)
+    )
+    mgr.start(port=None, auto_detect=True)
+    task = mgr.job_task
+    assert task is not None
+    while not runner.calls:
+        await asyncio.sleep(0.01)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert mgr.status.state.value == "cancelled"
+    assert (mgr.status.exit_code, mgr.status.error) == (130, "Flash cancelled (server shutdown)")
+    assert mgr.history()[0].state == "cancelled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_flash_history_keeps_the_ten_latest_attempts_newest_first(tmp_path: Path) -> None:
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    mgr, runner = _build_manager(cache_dir)
+    for attempt in range(12):
+        runner.fail_write = attempt % 2 == 1
+        await _flash(mgr)
+
+    history = mgr.history()
+    assert len(history) == 10
+    # Attempt 11 (failed) is newest; attempts 0 and 1 have dropped off.
+    assert [entry.state for entry in history[:2]] == ["failed", "success"]
+    assert [entry.state for entry in history].count("failed") == 5

@@ -235,3 +235,37 @@ def test_a_draft_release_is_never_selected_and_none_eligible_is_an_error() -> No
         select_firmware_release([draft, no_bundle], channel="stable", firmware_repo="o/r")
     with pytest.raises(ValueError, match="No firmware bundle asset found in release 'server-v2'"):
         find_firmware_asset(no_bundle)
+
+
+def test_a_firmware_asset_is_downloaded_as_the_binary_with_the_token_and_a_size_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without ``Accept: application/octet-stream`` GitHub's asset URL answers JSON."""
+    from vibesensor.updates.firmware import firmware_release_fetcher
+    from vibesensor.updates.releases.github_api import GitHubApiAssetRecord
+
+    requests: list[dict[str, object]] = []
+
+    def fake_download(**kwargs: object) -> None:
+        requests.append(kwargs)
+        Path(str(kwargs["dest"])).write_bytes(b"PK")
+
+    monkeypatch.setattr(firmware_release_fetcher, "download_release_asset", fake_download)
+    fetcher = GitHubReleaseFetcher(
+        FirmwareCacheConfig(cache_dir=str(tmp_path), github_token="ghp_test")
+    )
+    dest = tmp_path / "downloads" / "bundle.zip"
+
+    path = fetcher.download_asset(
+        GitHubApiAssetRecord(name="vibesensor-fw.zip", url="https://api.github.com/assets/9"),
+        dest,
+    )
+
+    assert path == dest and dest.read_bytes() == b"PK"
+    [request] = requests
+    headers = request["headers"]
+    assert isinstance(headers, dict)
+    assert headers["Accept"] == "application/octet-stream"
+    assert headers["Authorization"].endswith("ghp_test")
+    assert request["url"] == "https://api.github.com/assets/9"
+    assert isinstance(request["max_bytes"], int) and request["max_bytes"] > 0
