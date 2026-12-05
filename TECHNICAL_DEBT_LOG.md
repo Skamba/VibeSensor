@@ -617,6 +617,56 @@ ui-typecheck` and `make ui-test`.
     proof of a held chunk (overwritten by the next chunk's once the rate is
     known; it differs only for a sensor that stored no chunk).
 
+### Review loop round 3
+
+- UI, firmware, Pi image and workflows (each fix has a test that failed
+  first; each gap's test kills a mutant that survived before):
+  - The Pi image build synced the UI bundle into the wheel without the UI
+    build record (`static/.vibesensor-ui-build.json`) that only
+    `tools/build_ui_static.py` wrote, so every freshly flashed device showed
+    "Asset verification: Mismatch" until its first update. `build_ui_bundle`
+    now writes the record with `build_ui_static.py --record-only`, and image
+    validation checks it against the packaged assets (`--verify`) and that
+    the installed app finds both.
+  - The health card on Settings showed most server codes raw: degradation
+    reasons such as `analyzing_runs_present`, every subsystem reason code,
+    the processing state and English subsystem names, in Dutch too. `make
+    sync-contracts` now writes every code `evaluate_health` can send to
+    `apps/ui/src/generated/health_codes.ts` (by running it with every
+    condition active), and a test fails for a code without English and Dutch
+    catalog text.
+  - Starting a run asked for a Screen Wake Lock twice in one tick (the tap,
+    then the keep-screen-on effect), and stop released only the second lock,
+    so on https or localhost the screen never locked again. A request in
+    flight now blocks a second one.
+  - A maintenance status the boundary validators refused showed their
+    English detail ("Invalid update status response: /state ...") in the
+    banner in Dutch too. The banner shows catalog text and the detail goes
+    to the log, as for live payloads.
+  - The weekly Pi image published `main` as it was, with no check that CI
+    passed on it. It now requires a successful CI push run for the commit
+    before replacing the release, through the same composite action
+    (`.github/actions/require-green-ci`) the server release uses.
+  - The firmware acknowledged DATA frames from a DATA_ACK on the control
+    socket, which the server never sends there. That branch is gone; such a
+    packet now counts as an invalid control packet.
+- Tests:
+  - The smoke journeys did not fail on an uncaught error, an unhandled
+    rejection or an app console error (a journey passed with all three
+    injected). The shared fixture now fails on them; it ignores only the
+    browser's log line for an error status a journey stubs and Vite's dev
+    client failing to forward a console message past a fake WebSocket.
+  - The health validation spec built its payload by hand without `ingest`,
+    so it was invalid, and nothing checked that a valid one is accepted. It
+    uses the shared `createHealthyUpdateStatus()` and has that check now.
+  - New tests: the firmware holding DATA after a Wi-Fi drop shorter than the
+    HELLO interval until the next HELLO_ACK, the Update form following a
+    running job's transport, the SSID prefilled once (a cleared field stays
+    empty), the History PDF double-click guard, the health badge turning bad
+    on a write error, and a deep link opening its tab at the top.
+  - `Poll.stop()` was called only by tests; it is gone, and the poll tests
+    end by deactivating their poll.
+
 ## 2026-11-29
 
 ### Five-reviewer audit and six fix workstreams

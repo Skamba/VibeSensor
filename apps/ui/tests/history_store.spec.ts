@@ -152,4 +152,34 @@ describe("history store", () => {
       ).toEqual(ids.map(() => "nl")),
     );
   });
+
+  test("a double-clicked PDF download sends one request until it ends", async () => {
+    const pdf = createDeferred<Response>();
+    let requests = 0;
+    server.use(
+      route("GET /api/history/run-1/report.pdf", () => {
+        requests += 1;
+        return requests === 1
+          ? pdf.promise
+          : json({ detail: "busy" }, { status: 503 });
+      }),
+    );
+    const { store } = await loadStore();
+
+    const first = store.downloadReport("run-1");
+    const second = store.downloadReport("run-1");
+    await second;
+    expect(store.details.value["run-1"]?.pdfLoading).toBe(true);
+    pdf.resolve(json({ detail: "report not ready" }, { status: 409 }));
+    await first;
+    expect(requests).toBe(1);
+    expect(store.details.value["run-1"]).toMatchObject({
+      pdfLoading: false,
+      pdfError: "report not ready",
+    });
+
+    // Once it ended, the button works again.
+    await store.downloadReport("run-1");
+    expect(requests).toBe(2);
+  });
 });

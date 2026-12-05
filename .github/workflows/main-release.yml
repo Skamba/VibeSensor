@@ -54,21 +54,11 @@ jobs:
 
       - name: Require a green full CI run on the release commit
         # A manual run does not come from a CI run, so check here: the exact
-        # commit being built must have a successful CI push run, which runs
-        # every job unfiltered.
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ steps.release_source.outputs.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          green_runs="$(gh api \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${RELEASE_SHA}&event=push&status=success" \
-            --jq '.total_count')"
-          if [ "${green_runs}" -lt 1 ]; then
-            echo "No successful CI push run for ${RELEASE_SHA}; not releasing an untested commit." >&2
-            exit 1
-          fi
+        # commit being built must have a successful CI push run.
+        uses: ./.github/actions/require-green-ci
+        with:
+          sha: ${{ steps.release_source.outputs.sha }}
+          what: a release
 
       - name: Set up configured Python runtime
         id: setup-python

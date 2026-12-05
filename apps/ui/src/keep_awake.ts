@@ -22,6 +22,8 @@ export const keepAwakeMode = signal<KeepAwakeMode>("off");
 let wanted = false;
 let video: HTMLVideoElement | null = null;
 let wakeLock: WakeLockSentinel | null = null;
+/** A request in flight: a second one would get a second lock that stop never releases. */
+let requestingWakeLock = false;
 
 /**
  * Starts keeping the screen on. Call it straight from the tap that starts a
@@ -104,11 +106,13 @@ function createVideo(): HTMLVideoElement | null {
 
 function requestWakeLock(): void {
   const api = typeof navigator === "undefined" ? undefined : navigator.wakeLock;
-  if (!api || wakeLock) {
+  if (!api || wakeLock || requestingWakeLock) {
     return;
   }
+  requestingWakeLock = true;
   api.request("screen").then(
     (lock) => {
+      requestingWakeLock = false;
       if (!wanted) {
         void lock.release().catch(() => undefined);
         return;
@@ -123,7 +127,9 @@ function requestWakeLock(): void {
         }
       });
     },
-    () => undefined,
+    () => {
+      requestingWakeLock = false;
+    },
   );
 }
 

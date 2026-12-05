@@ -160,7 +160,7 @@ cd apps/ui && npm run test:smoke
 
 - `make ui-typecheck` runs format/lint/type gates. UI commands need only Node; the generated contract TypeScript is committed (regenerate with `make sync-contracts`). Its output depends on the installed Pydantic version, and `apps/server/constraints.txt` pins that version for `make setup`, CI, Docker and the Pi wheelhouse alike. A new Pydantic arrives with `make update-constraints`; regenerate the contracts in the same change. CI's cached venv is keyed on `pyproject.toml`, the constraints file and the ISO week, so it rebuilds weekly to pick up new releases of the unpinned dev tools (the UI's npm caches follow `package-lock.json` and need no such refresh). If `make sync-contracts` rewrites files on a clean checkout, rerun `make setup`.
 - UI unit tests cover pure logic (each page's model, poll/ws/live helpers, the spectrum renderer) and the `api/*` wrappers; the latter use `apps/ui/tests/fetch_stub.ts`, which fails unrouted requests loudly.
-- Rendered behaviour belongs in the per-page Playwright journeys, which mock HTTP with `page.route` and the WebSocket with the fake socket in `tests/smoke.helpers.ts`.
+- Rendered behaviour belongs in the per-page Playwright journeys, which mock HTTP with `page.route` and the WebSocket with the fake socket in `tests/smoke.helpers.ts`. The shared fixture there fails a journey on an `/api` call no route answers, an uncaught error or unhandled rejection, and an app console error.
 
 ## Firmware and Pi image validation
 

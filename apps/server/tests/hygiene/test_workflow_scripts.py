@@ -128,3 +128,42 @@ def test_release_notes_keep_commit_subjects_literal(tmp_path: Path) -> None:
     assert notes.startswith("## Changes\n\n")
     assert notes.splitlines()[2].endswith(f" {subject}")
     assert not marker.exists()
+
+
+def _workflow_jobs() -> list[tuple[str, str, dict[str, object], dict[str, object]]]:
+    """(file, job name, job, the permissions the job runs with)."""
+    jobs = []
+    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_name, job in (document.get("jobs") or {}).items():
+            permissions = job.get("permissions", document.get("permissions")) or {}
+            jobs.append((path.name, job_name, job, permissions))
+    return jobs
+
+
+def test_every_job_that_publishes_a_release_first_requires_green_ci() -> None:
+    """A GitHub Release (a server release or the weekly Pi image) ships only a commit CI passed."""
+    publishing = []
+    ungated = []
+    for file, job_name, job, permissions in _workflow_jobs():
+        steps = job.get("steps", [])
+        publish_at = [
+            index
+            for index, step in enumerate(steps)
+            if "gh release create" in str(step.get("run", ""))
+        ]
+        if not publish_at:
+            continue
+        publishing.append(file)
+        gate_at = [
+            index
+            for index, step in enumerate(steps)
+            if step.get("uses") == "./.github/actions/require-green-ci"
+        ]
+        if not gate_at or gate_at[0] > publish_at[0]:
+            ungated.append(f"{file} [{job_name}]: no gate before the release")
+        elif permissions.get("actions") not in ("read", "write"):
+            ungated.append(f"{file} [{job_name}]: the gate needs actions: read")
+
+    assert {"main-release.yml", "weekly-pi-image.yml"} <= set(publishing)
+    assert ungated == [], "Publish only after .github/actions/require-green-ci"

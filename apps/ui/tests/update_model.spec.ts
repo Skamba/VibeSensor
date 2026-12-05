@@ -10,6 +10,7 @@ import {
   currentStatusRows,
   failureSummary,
   formatDuration,
+  healthBadge,
   healthRows,
   internetBadge,
   internetRows,
@@ -21,6 +22,13 @@ import {
   type UpdateView,
   usbSummary,
 } from "../src/pages/update/update_model";
+import {
+  healthDegradationReasons,
+  healthProcessingStates,
+  healthSubsystemNames,
+  healthSubsystemReasonCodes,
+} from "../src/generated/health_codes";
+import { setLanguage, t as activeT } from "../src/i18n";
 import {
   createHealthyUpdateStatus,
   createIdleUpdateStatus,
@@ -77,7 +85,7 @@ function degradedHealth(): HealthStatusPayload {
     status: "degraded",
     degradation_reasons: [
       "persistence_write_error",
-      "processing_state:stalled",
+      "processing_state:degraded",
     ],
     persistence: { ...healthy.persistence, write_error: "disk full" },
   };
@@ -259,24 +267,107 @@ describe("update status", () => {
     const health = degradedHealth();
     health.subsystems = {
       ...health.subsystems,
-      database: { reason_codes: ["locked"], status: "unhealthy" },
+      database: {
+        reason_codes: ["db_corruption_detected"],
+        status: "unhealthy",
+      },
       recorder: { reason_codes: [], status: "degraded" },
     };
     const rows = healthRows(health, t);
     expect(rows).toContainEqual({
       label: "settings.update.health.reasons",
       value:
-        "settings.update.health.reason.persistence_write_error, settings.update.health.reason.processing_state stalled",
+        "settings.update.health.reason.persistence_write_error, settings.update.health.reason.processing_state.degraded",
     });
     expect(rows).toContainEqual({
       label: "settings.update.health.subsystems",
       value:
-        "database: settings.update.health.subsystem_state.unhealthy (locked); recorder: settings.update.health.subsystem_state.degraded",
+        "settings.update.health.subsystem.database: settings.update.health.subsystem_state.unhealthy (settings.update.health.reason.db_corruption_detected); settings.update.health.subsystem.recorder: settings.update.health.subsystem_state.degraded",
     });
     expect(rows).toContainEqual({
       label: "settings.update.health.persistence",
       value: "disk full",
     });
+  });
+
+  test.each(["en", "nl"] as const)(
+    "every health code the server sends reads as %s text",
+    async (language) => {
+      // generated/health_codes.ts lists what evaluate_health can send; the
+      // real catalogs must word each one, not echo the code or fall back.
+      await setLanguage(language);
+      try {
+        const catalog = (
+          language === "en"
+            ? await import("../src/i18n/catalogs/en.json")
+            : await import("../src/i18n/catalogs/nl.json")
+        ).default as Record<string, string>;
+        const texts = new Set(Object.values(catalog));
+        const healthy = createHealthyUpdateStatus();
+        const row = (health: HealthStatusPayload, label: string) =>
+          healthRows(health, activeT).find(
+            (entry) => entry.label === activeT(label),
+          )?.value ?? "";
+        const untranslated: string[] = [];
+        const check = (code: string, text: string) => {
+          if (!texts.has(text)) untranslated.push(`${code} -> ${text}`);
+        };
+        for (const reason of healthDegradationReasons) {
+          const health = { ...healthy, degradation_reasons: [reason] };
+          check(reason, row(health, "settings.update.health.reasons"));
+        }
+        const state = activeT(
+          "settings.update.health.subsystem_state.degraded",
+        );
+        for (const name of healthSubsystemNames) {
+          const health = {
+            ...healthy,
+            subsystems: { [name]: { status: "degraded", reason_codes: [] } },
+          } satisfies HealthStatusPayload;
+          const value = row(health, "settings.update.health.subsystems");
+          check(name, value.slice(0, -`: ${state}`.length));
+        }
+        for (const code of healthSubsystemReasonCodes) {
+          const health = {
+            ...healthy,
+            subsystems: {
+              runtime: { status: "degraded", reason_codes: [code] },
+            },
+          } satisfies HealthStatusPayload;
+          const value = row(health, "settings.update.health.subsystems");
+          check(code, value.slice(value.indexOf(" (") + 2, -1));
+        }
+        for (const processing of healthProcessingStates) {
+          const health = { ...healthy, processing_state: processing };
+          check(
+            processing,
+            row(health, "settings.update.health.processing_state"),
+          );
+        }
+        expect(untranslated).toEqual([]);
+      } finally {
+        await setLanguage("en");
+      }
+    },
+  );
+
+  test("a persistence write error marks the health badge bad, whatever the status", () => {
+    const healthy = createHealthyUpdateStatus();
+    const warn = { ...healthy, status: "warn" as const };
+    expect(healthBadge(warn, t)).toEqual({
+      text: "settings.update.health.state.warn",
+      variant: "warn",
+    });
+    expect(
+      healthBadge(
+        {
+          ...warn,
+          persistence: { ...warn.persistence, write_error: "disk full" },
+        },
+        t,
+      ),
+    ).toEqual({ text: "settings.update.health.state.warn", variant: "bad" });
+    expect(healthBadge(healthy, t).variant).toBe("ok");
   });
 
   test("formats durations compactly", () => {
@@ -332,7 +423,7 @@ describe("root-side helpers", () => {
     expect(healthRows(view.health, t)).toContainEqual({
       label: "settings.update.health.subsystems",
       value:
-        "root side: settings.update.health.subsystem_state.degraded (root_side_outdated)",
+        "settings.update.health.subsystem.root_side: settings.update.health.subsystem_state.degraded (settings.update.health.reason.root_side_outdated)",
     });
   });
 

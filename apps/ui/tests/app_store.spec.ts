@@ -44,6 +44,29 @@ describe("app store", () => {
     expect(app.activeView.value).toBe("settingsView");
   });
 
+  test("a deep link to a tab opens it at the top; a plain view switch keeps the scroll", async () => {
+    const app = await loadStore();
+    const scrollTo = vi
+      .spyOn(window, "scrollTo")
+      .mockImplementation(() => undefined);
+    try {
+      app.onViewEnter("settingsView", async () => {});
+
+      app.navigate("dashboardView");
+      expect(app.activeView.value).toBe("dashboardView");
+      app.navigate("settingsView");
+      await vi.waitFor(() => expect(app.activeView.value).toBe("settingsView"));
+      expect(scrollTo).not.toHaveBeenCalled();
+
+      app.navigate("dashboardView");
+      app.navigate("settingsView", "sensorsTab");
+      await vi.waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 0 }));
+      expect(app.settingsTab.value).toBe("sensorsTab");
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
+
   test("the last speed unit picked stays when an earlier save answers last", async () => {
     const { answers, bodies } = heldPuts("/api/settings/speed-unit");
     const app = await loadStore();

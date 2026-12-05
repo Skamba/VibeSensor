@@ -41,13 +41,37 @@ function isApiPath(prefix: string): (url: URL) => boolean {
 }
 
 /**
+ * Console errors that are not the app's: the browser's log line for each
+ * error status a journey stubs on purpose, and Vite's dev client failing to
+ * forward a console message (it forwards when it detects a coding agent, and a
+ * journey's fake WebSocket has replaced its HMR socket).
+ */
+const HARNESS_CONSOLE_ERRORS = [
+  /^Failed to load resource: the server responded with a status of \d+/,
+  /^Failed to send error to Vite server:/,
+];
+
+/**
  * Every journey imports `test` from here. An `/api` call that no journey or
  * common route answers gets a 501 and fails the journey that made it, so no
- * request ever falls through to the dev server's backend proxy.
+ * request ever falls through to the dev server's backend proxy. An uncaught
+ * error, an unhandled rejection or a console error from the app fails the
+ * journey too, as in the real-server journey.
  */
 export const test = base.extend<{ unstubbedApiGuard: undefined }>({
   unstubbedApiGuard: [
     async ({ page }, use) => {
+      const pageErrors: string[] = [];
+      page.on("pageerror", (error) => pageErrors.push(error.message));
+      page.on("console", (message) => {
+        const text = message.text();
+        if (
+          message.type() === "error" &&
+          !HARNESS_CONSOLE_ERRORS.some((pattern) => pattern.test(text))
+        ) {
+          pageErrors.push(`console.error: ${text}`);
+        }
+      });
       const unstubbed: string[] = [];
       // Registered first, so every other route is tried before this one.
       await page.route(isApiPath("/api"), async (route) => {
@@ -60,6 +84,7 @@ export const test = base.extend<{ unstubbedApiGuard: undefined }>({
       });
       await use(undefined);
       expect(unstubbed, "API calls without a smoke stub").toEqual([]);
+      expect(pageErrors, "errors in the page").toEqual([]);
     },
     { auto: true },
   ],

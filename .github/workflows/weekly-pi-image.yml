@@ -12,6 +12,8 @@ on:
 
 permissions:
   contents: write
+  # Read the CI runs of the commit being published.
+  actions: read
 
 concurrency:
   group: weekly-pi-image
@@ -34,6 +36,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Require a green full CI run on the published commit
+        # The schedule builds main as it is; a red or untested main keeps last
+        # week's image instead of replacing it.
+        if: ${{ env.PUBLISH == 'true' }}
+        uses: ./.github/actions/require-green-ci
+        with:
+          sha: ${{ github.sha }}
+          what: the weekly Pi image
 
       - uses: actions/setup-node@v7
         with:

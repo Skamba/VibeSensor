@@ -4,6 +4,7 @@ import { getHealthStatus } from "../src/api/system";
 import { getUpdateInternetStatus, getUpdateStatus } from "../src/api/update";
 import { installWindowGlobal } from "./async_test_helpers";
 import { json, route, stubFetch } from "./fetch_stub";
+import { createHealthyUpdateStatus } from "./maintenance_payload_test_support";
 
 const server = stubFetch();
 
@@ -50,85 +51,6 @@ function makeUsbInternetStatusPayload() {
   };
 }
 
-function makeHealthPayload() {
-  return {
-    status: "ok",
-    startup_state: "ready",
-    startup_phase: "idle",
-    startup_error: null,
-    startup_warnings: [],
-    background_task_failures: {},
-    db_corruption_detected: false,
-    history_db_quarantined: [],
-    processing_state: "idle",
-    processing_failures: 0,
-    processing_failure_categories: {},
-    processing_last_failure: null,
-    sample_rate_mismatch_count: 0,
-    frame_size_mismatch_count: 0,
-    degradation_reasons: [],
-    data_loss: {
-      tracked_sensors: 0,
-      affected_sensors: 0,
-      frames_dropped: 0,
-      buffer_overflow_drops: 0,
-      queue_overflow_drops: 0,
-      server_queue_drops: 0,
-      parse_errors: 0,
-    },
-    recent_data_loss: {
-      window_s: 60,
-      frame_loss_sensors: 0,
-      frames_dropped: 0,
-      expected_frames_dropped: 0,
-      buffer_overflow_drops: 0,
-      queue_overflow_drops: 0,
-      server_queue_drops: 0,
-      parse_errors: 0,
-    },
-    persistence: {
-      write_error: null,
-      analysis_in_progress: false,
-      analysis_queue_depth: 0,
-      analysis_queue_max_depth: 0,
-      analysis_active_run_id: null,
-      analysis_started_at: null,
-      analysis_elapsed_s: null,
-      analysis_queue_oldest_age_s: null,
-      analyzing_run_count: 0,
-      analyzing_oldest_age_s: null,
-      samples_written: 0,
-      samples_dropped: 0,
-      last_completed_run_id: null,
-      last_completed_run_error: null,
-    },
-    intake_stats: {
-      total_ingested_samples: 0,
-      total_compute_calls: 0,
-      last_compute_duration_s: 0,
-      last_compute_all_duration_s: 0,
-      last_ingest_duration_s: 0,
-    },
-    root_side: {
-      state: "not_installed",
-      installed_digest: null,
-      expected_digest: "a".repeat(64),
-    },
-    power: {
-      undervoltage_now: null,
-      undervoltage_seen: false,
-      temperature_c: null,
-      temperature_state: "unknown",
-      hottest_state_seen: "unknown",
-    },
-    tick_duration_s: 0,
-    max_tick_duration_s: 0,
-    tick_count: 0,
-    db_last_write_duration_s: 0,
-    db_max_write_duration_s: 0,
-  };
-}
-
 describe("update HTTP runtime boundary validation", () => {
   beforeEach(() => {
     installWindowGlobal();
@@ -157,15 +79,24 @@ describe("update HTTP runtime boundary validation", () => {
     );
   });
 
+  test("accepts a schema-valid health response", async () => {
+    server.use(
+      route("GET /api/health", () => json(createHealthyUpdateStatus())),
+    );
+
+    await expect(getHealthStatus()).resolves.toEqual(
+      createHealthyUpdateStatus(),
+    );
+  });
+
   test("rejects malformed health payloads at the API boundary", async () => {
+    // One bad field in an otherwise valid payload, so the field named is the cause.
+    const healthy = createHealthyUpdateStatus();
     server.use(
       route("GET /api/health", () =>
         json({
-          ...makeHealthPayload(),
-          data_loss: {
-            ...makeHealthPayload().data_loss,
-            parse_errors: "bad",
-          },
+          ...healthy,
+          data_loss: { ...healthy.data_loss, parse_errors: "bad" },
         }),
       ),
     );

@@ -190,9 +190,10 @@ Actions:
 
 - workflow: [`.github/workflows/weekly-pi-image.yml`](../../../.github/workflows/weekly-pi-image.yml)
 - runner: GitHub-hosted `ubuntu-24.04-arm` (native ARM, no x64 emulation)
-- triggers: weekly schedule (always publishes) plus manual `workflow_dispatch`;
+- triggers: weekly schedule (publishes) plus manual `workflow_dispatch`;
   manual runs only upload a workflow artifact unless the `publish` input is set
-  (publishing requires `main`)
+  (publishing requires `main`, and a commit with a successful CI push run, as
+  releases do; otherwise last week's image stays published)
 - assets: compressed Pi image, checksum, and version metadata, uploaded as a
   workflow artifact on every run
 - release retention: publishing deletes the previous weekly Pi-image release

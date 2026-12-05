@@ -257,9 +257,12 @@ test("journey: an invalid updater status is reported instead of shown", async ({
   };
   await bootWithUpdateServer(page, server);
   await openUpdateTab(page);
-  await expect(page.locator("#appErrorBanner")).toContainText(
-    "Invalid update status response",
+  // Catalog text for the driver; the validator's English detail goes to the console.
+  const banner = page.locator("#appErrorBanner");
+  await expect(banner).toHaveText(
+    "The server sent a status this page cannot read. Reload the page.",
   );
+  await expect(banner).not.toContainText("Invalid");
   await expect(page.locator("#updateOverviewPanel")).toBeEmpty();
 });
 
@@ -300,7 +303,7 @@ test("journey: an outdated root side explains the reinstall without blocking the
     /operational-runbooks\.md#installing-a-releases-root-side$/,
   );
   await expect(page.locator("#updateOverviewPanel")).toContainText(
-    "root side: degraded (root_side_outdated)",
+    "root side: degraded (Root helpers and services outdated)",
   );
   await page.locator("#updateSsidInput").fill("Workshop");
   await expect(page.locator("#updateStartBtn")).toBeEnabled();

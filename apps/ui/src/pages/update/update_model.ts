@@ -81,16 +81,6 @@ const HEALTH_VARIANTS: Record<HealthStatusPayload["status"], Variant> = {
   warn: "warn",
   degraded: "warn",
 };
-const HEALTH_REASON_KEYS = new Set([
-  "processing_failures",
-  "frames_dropped",
-  "queue_overflow_drops",
-  "server_queue_drops",
-  "parse_errors",
-  "persistence_write_error",
-  "sensor_timestamp_lag",
-  "sensor_rate_mismatch",
-]);
 const SUBSYSTEM_RANK = { ready: 0, degraded: 1, unhealthy: 2 } as const;
 
 export function offlineInternetStatus(t: Translate): UsbInternetStatusPayload {
@@ -545,14 +535,18 @@ export function healthSummary(
   return t(`settings.update.health_card_summary.${kind}`);
 }
 
-function healthReason(reason: string, t: Translate): string {
-  if (reason.startsWith("processing_state:")) {
-    const state = reason.slice("processing_state:".length);
-    return `${t("settings.update.health.reason.processing_state")} ${state}`;
-  }
-  return HEALTH_REASON_KEYS.has(reason)
-    ? t(`settings.update.health.reason.${reason}`)
-    : reason;
+/**
+ * Text for a health code the server sends, from `family.<code>` in the
+ * catalog, with a `name:value` code read as `family.name.value`.
+ * `generated/health_codes.ts` lists every code, and a test checks each has
+ * text in both catalogs.
+ */
+function healthCodeText(
+  family: "reason" | "subsystem" | "processing_state_value",
+  code: string,
+  t: Translate,
+): string {
+  return t(`settings.update.health.${family}.${code.replaceAll(":", ".")}`);
 }
 
 export function healthRows(
@@ -562,7 +556,10 @@ export function healthRows(
   const rows: StatusRow[] = [];
   const add = (key: string, value: string) =>
     rows.push({ label: t(key), value });
-  add("settings.update.health.processing_state", health.processing_state);
+  add(
+    "settings.update.health.processing_state",
+    healthCodeText("processing_state_value", health.processing_state, t),
+  );
   if (health.processing_failures > 0) {
     add(
       "settings.update.health.processing_failures",
@@ -573,7 +570,7 @@ export function healthRows(
     add(
       "settings.update.health.reasons",
       health.degradation_reasons
-        .map((reason) => healthReason(reason, t))
+        .map((reason) => healthCodeText("reason", reason, t))
         .join(", "),
     );
   }
@@ -593,9 +590,11 @@ export function healthRows(
             `settings.update.health.subsystem_state.${subsystem.status}`,
           );
           const reasons = subsystem.reason_codes.length
-            ? ` (${subsystem.reason_codes.join(", ")})`
+            ? ` (${subsystem.reason_codes
+                .map((reason) => healthCodeText("reason", reason, t))
+                .join(", ")})`
             : "";
-          return `${name.replaceAll("_", " ")}: ${state}${reasons}`;
+          return `${healthCodeText("subsystem", name, t)}: ${state}${reasons}`;
         })
         .join("; "),
     );

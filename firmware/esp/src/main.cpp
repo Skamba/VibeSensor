@@ -127,7 +127,7 @@ void loop() {
   using namespace vibesensor::runtime;
 
   service_data_rx(g_runtime.transport, g_runtime.queue, g_runtime.status);
-  service_control_rx(g_runtime.transport, g_runtime.queue, g_runtime.led, g_runtime.status);
+  service_control_rx(g_runtime.transport, g_runtime.led, g_runtime.status);
   service_sample_handoff(
       g_runtime.sampling, g_runtime.queue, g_runtime.status, g_runtime.transport.clock_offset_us);
   service_tx(g_runtime.transport, g_runtime.queue, g_runtime.status);

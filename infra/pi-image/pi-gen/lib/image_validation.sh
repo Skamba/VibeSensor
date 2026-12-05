@@ -324,6 +324,29 @@ assert_fast_boot_contract() {
   fi
 }
 
+# The server reports the packaged UI assets as verified only when the wheel's
+# static/.vibesensor-ui-build.json names their hashes (app_artifacts.sh writes
+# it with tools/build_ui_static.py, as the release build does).
+assert_packaged_ui_build_record() {
+  local root_mnt="$1"
+  local candidate="" static_dir=""
+
+  for candidate in "${root_mnt}"/opt/VibeSensor/apps/server/.venv/lib/python*/site-packages/vibesensor/static; do
+    if [ -d "${candidate}" ]; then
+      static_dir="${candidate}"
+      break
+    fi
+  done
+  if [ -z "${static_dir}" ]; then
+    echo "Validation failed: missing site-packages/vibesensor/static under ${root_mnt}/opt/VibeSensor/apps/server/.venv"
+    exit 1
+  fi
+  if ! "${VS_PYTHON_BIN:-python3}" "${REPO_ROOT}/tools/build_ui_static.py" --verify "${static_dir}"; then
+    echo "Validation failed: packaged UI assets in ${static_dir} do not match their build record"
+    exit 1
+  fi
+}
+
 # VibeSensor is headless (no HDMI, no camera): the minimum GPU split and no KMS
 # display driver leave the most RAM to Linux on a 512 MB Pi 3 A+. gpu_mem=16
 # boots the cut-down GPU firmware, so it must be on the boot partition.
@@ -615,6 +638,7 @@ validate_image_artifact() {
   fi
 
   assert_wheel_static_data_contract "${ROOT_MNT}"
+  assert_packaged_ui_build_record "${ROOT_MNT}"
 
   ROOTFS_PYPROJECT="${ROOT_MNT}/opt/VibeSensor/apps/server/pyproject.toml"
   if [ ! -f "${ROOTFS_PYPROJECT}" ]; then
@@ -734,6 +758,15 @@ import vibesensor.updates.firmware.firmware_cache
 print("FIRMWARE_CACHE_MODULE_OK")
 '; then
     echo "Validation failed: firmware_cache module not importable in target rootfs"
+    exit 1
+  fi
+
+  # The installed app must find its UI and build record where the release smoke expects them.
+  if ! run_qemu_chroot /opt/VibeSensor/apps/server/.venv/bin/python -c '
+from vibesensor.updates.releases.release_validation import validate_packaged_static_assets
+print(validate_packaged_static_assets())
+'; then
+    echo "Validation failed: the installed app does not find its packaged UI assets and build record"
     exit 1
   fi
 

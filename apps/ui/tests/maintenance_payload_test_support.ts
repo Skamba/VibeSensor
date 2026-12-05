@@ -50,7 +50,7 @@ export function createHealthyUpdateStatus(
     history_db_quarantined: [],
     db_last_write_duration_s: 0,
     db_max_write_duration_s: 0,
-    processing_state: "idle",
+    processing_state: "ok",
     processing_failures: 0,
     processing_failure_categories: {},
     processing_last_failure: null,

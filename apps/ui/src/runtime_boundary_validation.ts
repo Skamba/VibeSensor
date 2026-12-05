@@ -19,6 +19,15 @@ function formatIssuePath(
   return segments.length > 0 ? `/${segments.join("/")}` : "/";
 }
 
+/**
+ * A server payload a boundary validator refused. The message is developer
+ * detail (boundary, field path, valibot issue) in English: log it, and show
+ * the user catalog text instead.
+ */
+export class RuntimeBoundaryError extends Error {
+  override name = "RuntimeBoundaryError";
+}
+
 export function parseRuntimeBoundary<T>(options: {
   boundary: string;
   payload: unknown;
@@ -33,7 +42,7 @@ export function parseRuntimeBoundary<T>(options: {
     return options.payload as T;
   }
   const issue = result.issues[0];
-  throw new Error(
+  throw new RuntimeBoundaryError(
     `Invalid ${options.boundary}: ${formatIssuePath(issue?.path)} ${issue?.message ?? "is invalid"}`,
   );
 }

@@ -26,8 +26,8 @@ void service_hello(TransportState& state, RuntimeStatus& status);
 void service_tx(TransportState& state,
                 FrameQueueState& queue_state,
                 RuntimeStatus& status);
+/** HELLO_ACK and commands on the control socket; DATA_ACK arrives on the data socket only. */
 void service_control_rx(TransportState& state,
-                        FrameQueueState& queue_state,
                         LedState& led_state,
                         RuntimeStatus& status);
 void service_data_rx(TransportState& state,

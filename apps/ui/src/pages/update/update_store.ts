@@ -25,6 +25,8 @@ import {
 } from "../../config";
 import { t } from "../../i18n";
 import { poll } from "../../poll";
+import { RuntimeBoundaryError } from "../../runtime_boundary_validation";
+import { uiLogger } from "../../ui_logger";
 import {
   activeTransport,
   canStart,
@@ -90,7 +92,15 @@ const snapshots = poll({
       }
     });
   },
-  onError: (error) => showError(errorMessage(error, t("status.unavailable"))),
+  onError: (error) => {
+    if (error instanceof RuntimeBoundaryError) {
+      // The validator's detail is for developers; the driver gets catalog text.
+      uiLogger.warn("Rejected a maintenance status response", error);
+      showError(t("settings.update.invalid_response"));
+      return;
+    }
+    showError(errorMessage(error, t("status.unavailable")));
+  },
 });
 
 // While a job runs, the form follows the transport it actually uses.

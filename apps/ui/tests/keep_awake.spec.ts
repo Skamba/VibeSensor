@@ -108,6 +108,53 @@ describe("keep awake", () => {
     expect(keepAwake.keepAwakeMode.value).toBe("off");
   });
 
+  test("starting twice before the lock arrives holds one lock, released on stop", async () => {
+    // startRecording() calls start from the tap, and the keep-screen-on
+    // effect calls it again in the same tick when the run turns pending.
+    const locks: FakeWakeLock[] = [];
+    const request = vi.fn(async () => {
+      const lock = new FakeWakeLock();
+      locks.push(lock);
+      return lock;
+    });
+    Object.defineProperty(navigator, "wakeLock", {
+      configurable: true,
+      value: { request },
+    });
+    const keepAwake = await load();
+    keepAwake.startKeepAwake();
+    keepAwake.startKeepAwake();
+    await vi.waitFor(() =>
+      expect(keepAwake.keepAwakeMode.value).toBe("wake-lock"),
+    );
+    expect(request).toHaveBeenCalledTimes(1);
+
+    keepAwake.stopKeepAwake();
+    expect(locks.filter((lock) => !lock.released)).toEqual([]);
+  });
+
+  test("a refused wake lock can be asked for again", async () => {
+    const lock = new FakeWakeLock();
+    const request = vi
+      .fn<() => Promise<FakeWakeLock>>()
+      .mockRejectedValueOnce(new Error("NotAllowed"))
+      .mockResolvedValueOnce(lock);
+    Object.defineProperty(navigator, "wakeLock", {
+      configurable: true,
+      value: { request },
+    });
+    const keepAwake = await load();
+    keepAwake.startKeepAwake();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    showPage();
+    await vi.waitFor(() =>
+      expect(keepAwake.keepAwakeMode.value).toBe("wake-lock"),
+    );
+    expect(request).toHaveBeenCalledTimes(2);
+    keepAwake.stopKeepAwake();
+  });
+
   test("returning to the page mid-run takes the screen back", async () => {
     const keepAwake = await load();
     keepAwake.startKeepAwake();

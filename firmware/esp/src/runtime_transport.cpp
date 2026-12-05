@@ -213,7 +213,6 @@ void service_tx(TransportState& state,
 }
 
 void service_control_rx(TransportState& state,
-                        FrameQueueState& queue_state,
                         LedState& led_state,
                         RuntimeStatus& status) {
   int packet_size = state.control_udp.parsePacket();
@@ -233,16 +232,6 @@ void service_control_rx(TransportState& state,
       return;
     }
     state.handshake_complete = true;
-    return;
-  }
-
-  if (packet[0] == vibesensor::kMsgDataAck) {
-    uint32_t last_seq_received = 0;
-    bool ok_ack = vibesensor::parse_data_ack(
-        packet, read, state.sensor_id, &last_seq_received);
-    if (ok_ack) {
-      ack_data_frames(queue_state, last_seq_received);
-    }
     return;
   }
 
