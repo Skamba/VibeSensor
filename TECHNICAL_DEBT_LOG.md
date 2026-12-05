@@ -118,11 +118,11 @@ ui-typecheck` and `make ui-test`.
   was removed. The diagnostic matrix's five-seed test ran under the 120 s
   timeout meant for one pipeline run and timed out on a loaded machine; its
   hang guard now scales with the seed count.
-- Verified with `make ci` (4435 backend and 284 UI tests, `shell-lint`
-  included), `make coverage` (93.6%), `make test-e2e` (27 passed),
+- Verified with `make ci` (4436 backend and 284 UI tests, `shell-lint`
+  included), `make coverage` (94.1%), `make test-e2e` (27 passed),
   `make test-e2e-browser`, `make release-smoke`, the UI smoke journeys
   (77 passed), the diagnosis accuracy benchmark and
-  `make test-diagnostic-matrix` (222 passed). The keep-awake smoke journey
+  `make test-diagnostic-matrix` (222 passed), all on the final code. The keep-awake smoke journey
   had passed only in browsers that refuse a screen wake lock; it now hides
   the Wake Lock API to exercise the video path everywhere.
 

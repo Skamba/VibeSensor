@@ -862,3 +862,17 @@ async def test_a_bundle_that_cannot_be_flashed_whole_fails_before_the_board_is_e
     assert mgr.status.state.value == "failed"
     assert error in str(mgr.status.error)
     assert runner.calls == []
+
+
+@pytest.mark.asyncio
+async def test_esptool_installed_without_the_py_suffix_is_used(tmp_path: Path, monkeypatch) -> None:
+    """Some installs provide the command only as ``esptool``."""
+    monkeypatch.setattr(
+        "shutil.which", lambda name: "/usr/local/bin/esptool" if name == "esptool" else None
+    )
+    mgr, runner = _build_manager(_make_cache(tmp_path, with_current=True))
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "success"
+    assert runner.calls and all(call[0] == "/usr/local/bin/esptool" for call in runner.calls)
