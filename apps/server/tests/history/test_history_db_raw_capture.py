@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import shutil
+import sqlite3
 import zipfile
 from pathlib import Path
 
@@ -301,3 +302,28 @@ async def test_history_list_counts_raw_samples_and_export_carries_the_raw_captur
     assert manifest["total_samples"] == 5
     assert np.array_equal(np.frombuffer(raw_a, dtype="<i2").reshape(-1, 3), sensor_a)
     assert json.loads(index_b)["sample_count"] == 2
+
+
+def test_an_unreadable_raw_capture_manifest_is_not_offered_as_available(
+    tmp_path: Path,
+    db: HistoryDB,
+) -> None:
+    """The run said its raw capture was available while export and analysis went without it."""
+    create_completed_run(db, "run-raw-corrupt")
+    samples = np.asarray([[11, 12, 13]], dtype=np.int16)
+    _append_chunk(db, run_id="run-raw-corrupt", sensor_id="sensor-a", t0_us=1000, samples=samples)
+    assert db.finalize_raw_capture("run-raw-corrupt") is not None
+    with sqlite3.connect(db.db_path) as conn:
+        conn.execute(
+            "UPDATE runs SET raw_capture_manifest_json = ? WHERE run_id = ?",
+            (json.dumps({"run_id": "run-raw-corrupt"}), "run-raw-corrupt"),
+        )
+    conn.close()
+
+    stored = db.get_run("run-raw-corrupt")
+    listed = next(run for run in db.list_runs() if run.run_id == "run-raw-corrupt")
+
+    assert db.raw_capture_files("run-raw-corrupt") == ()
+    assert stored is not None
+    assert stored.lifecycle.raw_capture == "missing"
+    assert listed.lifecycle.raw_capture == "missing"

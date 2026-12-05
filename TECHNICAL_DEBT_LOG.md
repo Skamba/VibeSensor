@@ -33,7 +33,8 @@ ui-typecheck` and `make ui-test`.
   - History: quarantining a corrupt database could prune the one just moved
     aside; re-projecting a stored analysis rewrote the origin (English-only
     explanation, title-cased locations) and read peak strengths below 0 dB
-    back as 0.0.
+    back as 0.0; a run whose raw-capture manifest could not be read listed
+    its raw capture as available while export and analysis went without it.
   - Ingest: clock sync after a server restart and before the first HELLO;
     sensors known only from bad datagrams were never evicted; a frame counter
     wrapping past 32 bits read as a sensor restart (FFT buffer flushed, clock

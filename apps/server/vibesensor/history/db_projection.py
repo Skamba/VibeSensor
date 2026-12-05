@@ -173,15 +173,18 @@ def _run_lifecycle(
     run_id: str,
     status: RunStatus,
     has_raw_capture_manifest: bool,
+    raw_capture_manifest: RawCaptureManifest | None,
     raw_capture_finalize: RunRawCaptureFinalize | None,
     has_analysis: bool,
     analysis_corrupt: bool,
 ) -> RunArtifactLifecycle:
+    # A stored manifest that cannot be read leaves the capture as unusable as
+    # missing files: nothing can load or export it.
     return derive_run_artifact_lifecycle(
         status=status,
         has_raw_capture_manifest=has_raw_capture_manifest,
         raw_capture_artifacts_present=(
-            has_raw_capture_manifest and raw_capture_store.has_run_artifacts(run_id)
+            raw_capture_manifest is not None and raw_capture_store.has_run_artifacts(run_id)
         ),
         raw_capture_finalize=raw_capture_finalize,
         has_analysis=has_analysis,
@@ -225,21 +228,22 @@ def project_run_list_entry(
         analysis_json=str(analysis_json) if analysis_json is not None else None,
         source="list_runs",
     )
-    lifecycle = _run_lifecycle(
-        raw_capture_store=raw_capture_store,
-        run_id=normalized_run_id,
-        status=status,
-        has_raw_capture_manifest=raw_capture_manifest_json is not None,
-        raw_capture_finalize=raw_capture_finalize,
-        has_analysis=analysis is not None,
-        analysis_corrupt=analysis_corrupt,
-    )
     raw_capture_manifest = coerce_raw_capture_manifest(
         run_id=normalized_run_id,
         manifest_json=str(raw_capture_manifest_json)
         if raw_capture_manifest_json is not None
         else None,
         source="list_runs",
+    )
+    lifecycle = _run_lifecycle(
+        raw_capture_store=raw_capture_store,
+        run_id=normalized_run_id,
+        status=status,
+        has_raw_capture_manifest=raw_capture_manifest_json is not None,
+        raw_capture_manifest=raw_capture_manifest,
+        raw_capture_finalize=raw_capture_finalize,
+        has_analysis=analysis is not None,
+        analysis_corrupt=analysis_corrupt,
     )
     return HistoryRunListEntry(
         run_id=normalized_run_id,
@@ -309,6 +313,7 @@ def project_stored_run(
         run_id=normalized_run_id,
         status=status,
         has_raw_capture_manifest=has_raw_capture_manifest,
+        raw_capture_manifest=raw_capture_manifest,
         raw_capture_finalize=metadata.raw_capture_finalize,
         has_analysis=analysis is not None,
         analysis_corrupt=analysis_corrupt,
