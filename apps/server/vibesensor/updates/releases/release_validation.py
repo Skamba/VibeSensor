@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -245,21 +244,31 @@ def run_server_smoke(
             tmp_dir,
             extra_env=extra_env,
         )
+        # A file, not a pipe: nothing reads the output while the server runs (a
+        # full pipe would stall it), and reading a pipe on a timeout blocks
+        # until the still-running server exits.
+        log_path = tmp_dir / "server.log"
+        log_file = log_path.open("w", encoding="utf-8")
         process = start_server_subprocess(
             config_path,
             env=env,
-            stdout=subprocess.PIPE,
+            stdout=log_file,
             device_config=source_config,
         )
+
+        def _output() -> str:
+            log_file.flush()
+            return log_path.read_text(encoding="utf-8", errors="replace")
+
         try:
             health_url = f"http://{host}:{port}/api/health"
             index_url = f"http://{host}:{port}/index.html"
 
             def _probe_readiness() -> None:
                 if process.poll() is not None:
-                    output = process.stdout.read() if process.stdout is not None else ""
                     raise RuntimeError(
-                        f"Release smoke server exited before becoming healthy.\nOutput:\n{output}",
+                        "Release smoke server exited before becoming healthy.\n"
+                        f"Output:\n{_output()}",
                     )
                 status, content_type, body = _read_http(health_url)
                 if status != 200:
@@ -299,15 +308,15 @@ def run_server_smoke(
                     return
                 except (OSError, _RetryableReleaseSmokeReadinessError) as exc:
                     if time.monotonic() - started >= startup_timeout_s:
-                        output = process.stdout.read() if process.stdout is not None else ""
                         raise RuntimeError(
                             "Release smoke validation timed out waiting for server readiness.\n"
                             f"Last error: {exc}\n"
-                            f"Output:\n{output}",
+                            f"Output:\n{_output()}",
                         ) from exc
                 time.sleep(_RELEASE_SMOKE_RETRY_WAIT_S)
         finally:
             terminate_subprocess(process)
+            log_file.close()
 
 
 def _cmd_validate_firmware_manifest(args: argparse.Namespace) -> int:

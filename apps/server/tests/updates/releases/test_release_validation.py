@@ -7,8 +7,8 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -370,9 +370,6 @@ def _patch_release_smoke_process(
     monkeypatch.setattr(release_validation, "_RELEASE_SMOKE_RETRY_WAIT_S", 0.0)
 
     class FakeProcess:
-        def __init__(self) -> None:
-            self.stdout = SimpleNamespace(read=lambda: "")
-
         def poll(self):
             return None
 
@@ -467,7 +464,6 @@ def test_run_server_smoke_probes_health_and_static(monkeypatch, tmp_path: Path) 
     assert "VIBESENSOR_DISABLE_AUTO_APP" not in popen_kwargs["env"]
     assert popen_kwargs["env"]["VIBESENSOR_SERVE_STATIC"] == "0"
     assert popen_kwargs["env"]["VIBESENSOR_UPDATE_STATE_PATH"].endswith("update_status.json")
-    assert popen_kwargs["stdout"] == subprocess.PIPE
     assert popen_kwargs["device_config"] == SERVER_ROOT / "config.dev.yaml"
     assert recorded["config"][2:] == ("127.0.0.1", 18081)
     assert recorded["terminated"] is True
@@ -598,3 +594,34 @@ def test_validate_packaged_static_assets_requires_the_ui_build_record(
         validate_packaged_static_assets()
     (static_dir / ".vibesensor-ui-build.json").write_text("{}", encoding="utf-8")
     assert validate_packaged_static_assets() == static_dir / "index.html"
+
+
+def test_a_server_that_never_gets_ready_fails_the_smoke_test_at_its_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reading the output of a server still running blocked until it exited on its own."""
+    from vibesensor.updates import isolated_server_runtime
+
+    def start_unready_server(_config: Path, **kwargs: object) -> subprocess.Popen[str]:
+        script = "print('starting', flush=True); import time; time.sleep(20)"
+        return subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdout=kwargs["stdout"],  # type: ignore[arg-type]
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+
+    monkeypatch.setattr(isolated_server_runtime, "start_server_subprocess", start_unready_server)
+    started = time.monotonic()
+
+    with pytest.raises(RuntimeError, match=r"timed out(.|\n)*Output:\nstarting"):
+        run_server_smoke(
+            SERVER_ROOT / "config.dev.yaml",
+            host="127.0.0.1",
+            port=9,  # discard: nothing serves health here
+            startup_timeout_s=1.0,
+            require_packaged_static=False,
+        )
+
+    assert time.monotonic() - started < 10
