@@ -87,6 +87,9 @@ ui-typecheck` and `make ui-test`.
     escapes `\` as well as `:`), so the password check for a secured network
     was skipped. A USB connection name with `:` or `\` was shown with
     nmcli's escapes.
+  - Config preflight: a storage path running through a regular file (where
+    no one can create the missing directories) passed when its parent did not
+    exist yet.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
   - OBD: an adapter that accepted the RFCOMM link and reset it at once left
     the socket open on every reconnect try; a connection loop that crashed
