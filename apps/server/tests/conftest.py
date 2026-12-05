@@ -8,7 +8,9 @@ when sub-directory ``conftest.py`` files exist (which shadow this module in
 
 from __future__ import annotations
 
+import ipaddress
 import os
+import socket
 from collections.abc import Iterator
 
 import pytest
@@ -59,6 +61,73 @@ def _isolate_git_environment() -> Iterator[None]:
         for name in [key for key in os.environ if key.startswith("GIT_")]:
             mp.delenv(name)
         yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_inherited_proxy() -> Iterator[None]:
+    """Drop inherited proxy variables, so a request a test lets out goes direct.
+
+    A proxy on loopback would otherwise carry it past ``_refuse_outside_network``.
+    """
+    with pytest.MonkeyPatch.context() as mp:
+        for name in [key for key in os.environ if key.lower().endswith("_proxy")]:
+            mp.delenv(name)
+        yield
+
+
+def _is_local_host(host: object) -> bool:
+    if host is None or host in ("", b"", "localhost", b"localhost"):
+        return True
+    text = host.decode() if isinstance(host, bytes) else str(host)
+    try:
+        address = ipaddress.ip_address(text.split("%", 1)[0])
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
+
+
+@pytest.fixture(autouse=True)
+def _refuse_outside_network() -> Iterator[None]:
+    """Fail a test that resolves or connects to anything but this machine.
+
+    A unit test that reaches a real service (GitHub, DNS) is slow, flaky and
+    can pass for the wrong reason. Code under test may swallow the refusal, so
+    each attempt is also recorded and fails the test when it ends.
+    """
+    attempts: list[str] = []
+    original_connect = socket.socket.connect
+    original_connect_ex = socket.socket.connect_ex
+    original_getaddrinfo = socket.getaddrinfo
+
+    def _refuse(what: str) -> OSError:
+        attempts.append(what)
+        return OSError(f"test tried to reach the network: {what}")
+
+    def _checked_address(sock: socket.socket, address: object) -> None:
+        if sock.family in (socket.AF_INET, socket.AF_INET6) and isinstance(address, tuple):
+            if not _is_local_host(address[0]):
+                raise _refuse(f"connect {address[0]}:{address[1]}")
+
+    def _connect(self: socket.socket, address: object) -> None:
+        _checked_address(self, address)
+        return original_connect(self, address)  # type: ignore[arg-type]
+
+    def _connect_ex(self: socket.socket, address: object) -> int:
+        _checked_address(self, address)
+        return original_connect_ex(self, address)  # type: ignore[arg-type]
+
+    def _getaddrinfo(host: object, *args: object, **kwargs: object) -> object:
+        if not _is_local_host(host):
+            raise _refuse(f"resolve {host}")
+        return original_getaddrinfo(host, *args, **kwargs)  # type: ignore[arg-type]
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(socket.socket, "connect", _connect)
+        mp.setattr(socket.socket, "connect_ex", _connect_ex)
+        mp.setattr(socket, "getaddrinfo", _getaddrinfo)
+        yield
+    if attempts:
+        pytest.fail(f"test reached outside this machine: {', '.join(attempts)}", pytrace=False)
 
 
 @pytest.fixture(autouse=True)

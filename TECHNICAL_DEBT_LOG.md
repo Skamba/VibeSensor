@@ -123,6 +123,31 @@ ui-typecheck` and `make ui-test`.
   was removed. The diagnostic matrix's five-seed test ran under the 120 s
   timeout meant for one pipeline run and timed out on a loaded machine; its
   hang guard now scales with the seed count.
+- Test-quality pass (six reviewers, one per area, each finding re-checked
+  against the code before it was applied):
+  - A persistence test built an update manager without a release fetcher and
+    queried the live GitHub API, hiding the outcome behind a suppressed
+    timeout. Manager helpers now default to a fetcher that fails the test,
+    and the root `conftest.py` fails any test that resolves or connects
+    beyond loopback (proxy variables are dropped so a loopback proxy cannot
+    carry it out), even when the code under test swallows the error.
+  - Assertions that could not fail were made exact: a finalize no-op whose
+    two metadata payloads decoded equal, leak checks looping over an empty
+    list, `>= 8` peaks that white noise also produced, finite-only dB checks
+    (one hid a 135 dB reading, traced to a noiseless floor no production
+    caller can send), range checks on animation and tween timings.
+  - Fakes of internals were replaced by the real collaborator: FFTW plans,
+    the GPS transport state, the sensor registry for duplicate packets, the
+    UI preferences service for request-id audit logging. A rAF spec that
+    read the real clock (flaky on a slow runner) now uses a fixed one, and
+    fixed sleeps in retry and enqueue-timeout tests were removed.
+  - Tests that repeated a stronger test, or only restated constants,
+    dataclass defaults, mock return values or type hints, were folded into
+    tables or removed; each removal names the test that covers it. The
+    suite went from 4439 to 4350 backend and 284 to 274 UI tests, coverage
+    from 94.1% to 94.2%.
+  - Verified with `make ci`, `make coverage` and `make test-e2e` (27 passed)
+    on the final code.
 - Verified with `make ci` (4439 backend and 284 UI tests, `shell-lint`
   included), `make coverage` (94.1%), `make test-e2e` (27 passed),
   `make test-e2e-browser`, `make release-smoke`, the UI smoke journeys
