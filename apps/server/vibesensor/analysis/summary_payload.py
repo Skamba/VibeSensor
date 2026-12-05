@@ -12,23 +12,21 @@ from vibesensor.analysis.mount_tilt import loose_mount_warnings
 from vibesensor.analysis.phase_segmentation import PhaseSegment
 from vibesensor.common.json_types import JsonValue
 from vibesensor.common.json_utils import as_float_or_none as _as_float
-from vibesensor.common.json_utils import i18n_ref, payload_object_from_json, payload_value_from_json
+from vibesensor.common.json_utils import payload_object_from_json
 from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
 from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
-from vibesensor.domain.vibration_origin import VibrationOrigin
 from vibesensor.recording.run_metadata import run_metadata_to_json_object
 from vibesensor.summary.contracts import (
     AnalysisSummary,
     PhaseInfoResponse,
     PhaseSegmentSummaryResponse,
     SpeedStatsResponse,
-    SuspectedVibrationOriginPayload,
 )
 from vibesensor.summary.finding_fields import finding_payload_from_domain
 from vibesensor.summary.location_intensity_payload import serialize_location_intensity_rows
-from vibesensor.summary.origin_fields import build_origin_explanation
+from vibesensor.summary.origin_fields import origin_payload
 from vibesensor.summary.run_context_warning import build_summary_warnings
 from vibesensor.summary.run_suitability_codec import run_suitability_payload
 from vibesensor.summary.warning_fields import summary_warning_payloads
@@ -81,45 +79,6 @@ def _phase_info_payload(phase_info: DrivingPhaseSummary) -> PhaseInfoResponse:
         "cruise_pct": phase_info.cruise_pct,
         "idle_pct": phase_info.idle_pct,
         "speed_unknown_pct": phase_info.speed_unknown_pct,
-    }
-
-
-def _origin_payload(origin: VibrationOrigin | None) -> SuspectedVibrationOriginPayload:
-    if origin is None:
-        return {
-            "location": "unknown",
-            "alternative_locations": [],
-            "suspected_source": "unknown",
-            "dominance_ratio": None,
-            "weak_spatial_separation": True,
-            "explanation": payload_value_from_json(i18n_ref("ORIGIN_NO_RANKED_FINDING_AVAILABLE")),
-        }
-
-    location = origin.summary_location
-    source = str(origin.suspected_source)
-    speed_band = origin.speed_band or ""
-    dominant_phase = origin.dominant_phase or ""
-    dominance = origin.hotspot.dominance_ratio if origin.hotspot else origin.dominance_ratio
-    weak = origin.weak_spatial_separation
-
-    return {
-        "location": location,
-        "alternative_locations": list(origin.alternative_locations),
-        "suspected_source": source,
-        "dominance_ratio": dominance,
-        "weak_spatial_separation": weak,
-        "speed_band": speed_band or None,
-        "dominant_phase": dominant_phase or None,
-        "explanation": payload_value_from_json(
-            build_origin_explanation(
-                source=source,
-                speed_band=speed_band,
-                location=location,
-                dominance=dominance,
-                weak=weak,
-                dominant_phase=dominant_phase,
-            ),
-        ),
     }
 
 
@@ -193,7 +152,7 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
         "top_causes": [
             finding_payload_from_domain(finding) for finding in _serialized_top_causes(result)
         ],
-        "most_likely_origin": _origin_payload(result.most_likely_origin),
+        "most_likely_origin": origin_payload(result.most_likely_origin),
         "diagnosis": build_diagnosis(
             test_run=result.test_run,
             samples=result.samples,

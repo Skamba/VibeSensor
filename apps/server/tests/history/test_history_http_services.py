@@ -337,7 +337,12 @@ async def test_projected_run_service_drops_persisted_origin_without_primary_find
 
     analysis = run.analysis
     assert analysis is not None
-    assert analysis["most_likely_origin"] == {}
+    # The origin analysis writes when it ranked no finding, not the stale one.
+    assert analysis["most_likely_origin"]["location"] == "unknown"
+    assert analysis["most_likely_origin"]["suspected_source"] == "unknown"
+    assert analysis["most_likely_origin"]["explanation"] == {
+        "_i18n_key": "ORIGIN_NO_RANKED_FINDING_AVAILABLE"
+    }
     assert "_internal" not in analysis
 
 

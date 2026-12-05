@@ -246,7 +246,7 @@ class TestSummaryHelpers:
         assert primary is not None
         assert primary.location is not None
         assert primary.origin is not None
-        assert primary.origin.projected_location == "Rear Left / Front Right"
+        assert primary.origin.summary_location == "rear left / front right"
         assert primary.origin.has_sufficient_location is True
 
     def test_summary_origin_enrichment_skips_other_duplicate_f_peak_findings(self) -> None:
@@ -292,13 +292,13 @@ class TestSummaryHelpers:
         primary = test_run.primary_finding
         assert primary is not None
         assert primary.origin is not None
-        assert primary.origin.projected_location == "Rear Left / Front Right"
+        assert primary.origin.summary_location == "rear left / front right"
 
         findings_by_key = {finding.finding_key: finding for finding in test_run.findings}
         secondary = findings_by_key["peak_b"]
         assert secondary.origin is not None
         assert secondary.origin.has_sufficient_location is False
-        assert secondary.origin.projected_location == "Unknown"
+        assert secondary.origin.summary_location == "unknown"
         assert secondary.location is None
         assert secondary.strongest_location == "front right"
 

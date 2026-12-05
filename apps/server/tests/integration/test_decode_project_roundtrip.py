@@ -6,6 +6,7 @@ analysis -> persistence -> history-service reload projection.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -137,3 +138,21 @@ def test_persist_reload_project_preserves_domain_meaning(tmp_path: Path) -> None
     ).lower()
     assert direct_meaning["origin_source"] == reloaded_meaning["origin_source"]
     assert direct_meaning["suitability_states"] == reloaded_meaning["suitability_states"]
+
+
+def test_reprojecting_a_stored_analysis_changes_nothing(tmp_path: Path) -> None:
+    """History re-serializes a stored analysis through the domain. Findings,
+    top causes and the most likely origin must come back as analysis wrote
+    them: strengths below the floor stay negative, the origin keeps its
+    translatable explanation and its locations as the analysis named them."""
+    run = _persist_and_reload(tmp_path, analysis_result_to_summary(_run_analysis()))
+    assert run.analysis is not None
+    stored = json.loads(json.dumps(dict(run.analysis.payload)))
+    assert any(finding["amplitude_metric"]["value"] < 0 for finding in stored["findings"]), (
+        "the scenario no longer has a finding below the floor"
+    )
+
+    projected = json.loads(json.dumps(_reproject(stored)))
+
+    for key in ("findings", "top_causes", "most_likely_origin", "run_suitability"):
+        assert projected[key] == stored[key], key

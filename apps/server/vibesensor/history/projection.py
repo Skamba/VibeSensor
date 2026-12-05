@@ -9,6 +9,7 @@ from vibesensor.common.json_types import JsonObject
 from vibesensor.domain.locations import location_code_for_label
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.domain.test_run import TestRun
+from vibesensor.domain.vibration_origin import VibrationOrigin
 from vibesensor.history.exports import serialize_run_details_json
 from vibesensor.history.helpers import strip_internal_fields
 from vibesensor.history.records import StoredHistoryRun
@@ -28,7 +29,7 @@ from vibesensor.summary.fallback_reasons import (
     finalization_stage_fallback_reasons,
 )
 from vibesensor.summary.finding_fields import finding_payload_from_domain
-from vibesensor.summary.origin_fields import origin_payload_from_finding
+from vibesensor.summary.origin_fields import origin_payload
 from vibesensor.summary.persisted_analysis import PersistedAnalysis
 from vibesensor.summary.reconstruction import (
     test_run_from_persisted_analysis,
@@ -229,9 +230,11 @@ def _project_analysis_payload(
     projected["top_causes"] = [
         finding_payload_from_domain(f) for f in test_run.effective_top_causes()
     ]
-    primary = test_run.primary_finding
-    projected["most_likely_origin"] = (
-        origin_payload_from_finding(primary) if primary is not None else {}
+    # The origin analysis wrote: from the ranked findings, not the primary alone.
+    projected["most_likely_origin"] = origin_payload(
+        VibrationOrigin.from_ranked_findings(
+            tuple(finding for finding in test_run.findings if not finding.is_reference)
+        )
     )
     projected["run_suitability"] = run_suitability_payload(test_run.suitability)
     return cast(JsonObject, projected)

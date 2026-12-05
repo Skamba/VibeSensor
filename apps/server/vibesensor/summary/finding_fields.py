@@ -209,6 +209,19 @@ def _signatures_from_payload(
     )
 
 
+def _finding_strength_db(
+    payload: Mapping[str, object], evidence: FindingEvidence | None
+) -> float | None:
+    # The amplitude metric carries the finding's own strength; analyses stored
+    # before peak evidence kept negative strengths have 0.0 in the evidence.
+    amplitude = payload.get("amplitude_metric")
+    if isinstance(amplitude, Mapping):
+        strength = optional_float(amplitude.get("value"))
+        if strength is not None:
+            return strength
+    return evidence.vibration_strength_db if evidence is not None else None
+
+
 def finding_from_payload(payload: Mapping[str, object]) -> Finding:
     """Create a domain Finding from the canonical finding payload shape."""
 
@@ -285,7 +298,7 @@ def finding_from_payload(payload: Mapping[str, object]) -> Finding:
         dominance_ratio=dominance_ratio,
         diffuse_excitation=bool(payload.get("diffuse_excitation", False)),
         weak_spatial_separation=weak_spatial_separation,
-        vibration_strength_db=(evidence.vibration_strength_db if evidence is not None else None),
+        vibration_strength_db=_finding_strength_db(payload, evidence),
         cruise_fraction=cruise_fraction,
         phases_detected=phases_detected,
         matched_points=matched_points,
