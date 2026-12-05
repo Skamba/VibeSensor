@@ -45,7 +45,7 @@ def as_float_or_none(value: object) -> float | None:
         return None
     try:
         out = coerce_float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(out):
         return None

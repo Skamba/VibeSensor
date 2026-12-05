@@ -338,6 +338,9 @@ class TestAsFloatOrNone:
             (float("nan"), None),
             (float("inf"), None),
             (float("-inf"), None),
+            # JSON integers have no size limit; past float range is non-finite.
+            (10**400, None),
+            (-(10**400), None),
             ("abc", None),
             (True, None),
             (False, None),
