@@ -671,3 +671,52 @@ def test_the_release_gate_refuses_every_manifest_the_pi_would_refuse(
     with pytest.raises(ValueError):
         validate_bundle(dist_dir)
     assert validate_firmware_dist(dist_dir) != []
+
+
+def test_the_smoke_probe_reads_real_http_answers_and_reports_an_unreachable_server() -> None:
+    """A 503 while the server starts must come back as a status the probe retries."""
+    import socket
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/index.html":
+                status, kind, body = 200, "text/html; charset=iso-8859-1", "Café VibeSensor"
+                data = body.encode("iso-8859-1")
+            else:
+                status, kind = 503, "application/json"
+                data = b'{"detail": "starting"}'
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_args: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert release_validation._read_http(f"{base}/index.html") == (
+            200,
+            "text/html; charset=iso-8859-1",
+            "Café VibeSensor",
+        )
+        assert release_validation._read_http(f"{base}/api/health") == (
+            503,
+            "application/json",
+            '{"detail": "starting"}',
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        closed_port = free.getsockname()[1]
+    with pytest.raises(OSError, match="release smoke network request failed"):
+        release_validation._read_http(f"http://127.0.0.1:{closed_port}/api/health")
