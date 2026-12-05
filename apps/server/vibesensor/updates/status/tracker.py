@@ -117,6 +117,12 @@ class UpdateStatusTracker:
             self._status.phase_started_at = now
         return now
 
+    def _finish_time(self, now: float) -> float:
+        # The wall clock can step back mid-update (NTP correcting a clock set
+        # from the browser); a finish before the start would not load again.
+        started_at = self._status.started_at
+        return now if started_at is None else max(now, started_at)
+
     # -- job lifecycle -----------------------------------------------------
 
     def start_job(self, request: UpdateRequest) -> None:
@@ -183,7 +189,7 @@ class UpdateStatusTracker:
     def mark_interrupted(self, message: str, detail: str = "") -> None:
         self.add_issue("startup", message, detail)
         self._status.state = UpdateState.failed
-        self._status.finished_at = time.time()
+        self._status.finished_at = self._finish_time(time.time())
         self._touch()
         self.persist()
 
@@ -210,7 +216,7 @@ class UpdateStatusTracker:
 
     def finish_cleanup(self) -> None:
         now = time.time()
-        self._status.finished_at = self._status.finished_at or now
+        self._status.finished_at = self._status.finished_at or self._finish_time(now)
         if self._status.state == UpdateState.running:
             self._status.state = UpdateState.failed
         if self._status.state != UpdateState.failed:

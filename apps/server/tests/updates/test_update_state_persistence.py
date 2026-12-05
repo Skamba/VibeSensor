@@ -459,6 +459,35 @@ class TestPersistenceDuringLifecycle:
         assert persisted.state == UpdateState.success
         assert persisted.phase == UpdatePhase.done
 
+    @pytest.mark.parametrize("ending", ["cleanup", "interrupted"])
+    def test_an_update_ending_after_the_clock_stepped_back_is_still_reported(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+    ) -> None:
+        """The Pi has no RTC: joining Wi-Fi lets NTP step a clock set from the
+        browser back. The finished update must still load after the restart."""
+        clock = [2_000_000_000.0]
+        monkeypatch.setattr("vibesensor.updates.status.tracker.time.time", lambda: clock[0])
+        tracker = UpdateStatusTracker(state_store=UpdateStateStore(tmp_path / "state.json"))
+        tracker.start_job(
+            UpdateRequest(transport=UpdateTransport.wifi, ssid="TestNet", password="")
+        )
+        clock[0] -= 3600.0
+
+        if ending == "cleanup":
+            message = "Download failed"
+            tracker.add_issue("downloading", message, "")
+            tracker.finish_cleanup()
+        else:
+            message = "Update interrupted by restart"
+            tracker.mark_interrupted(message)
+
+        persisted = UpdateStateStore(tmp_path / "state.json").load()
+        assert persisted is not None
+        assert persisted.state == UpdateState.failed
+        assert persisted.issues[-1].message == message
+        assert persisted.started_at is not None and persisted.finished_at is not None
+        assert persisted.finished_at >= persisted.started_at
+
     def test_invalid_phase_transition_raises(self, tmp_path: Path) -> None:
         tracker = UpdateStatusTracker(
             state_store=UpdateStateStore(tmp_path / "state.json"),
