@@ -364,3 +364,55 @@ async def test_usb_interface_is_found_by_its_usb_device_path_and_needs_a_default
     assert snapshot.interface_name == "eth1"
     assert snapshot.has_default_route is False
     assert snapshot.usable is False
+
+
+def _make_sysfs_interface(
+    sys_root: Path, interface_name: str, device_path: str | None, driver: str | None
+) -> None:
+    """``/sys/class/net/<name>`` as the kernel lays it out: a link into ``/sys/devices``."""
+    devices = sys_root / "devices"
+    if device_path is None:
+        net_dir = devices / "virtual" / "net" / interface_name
+        net_dir.mkdir(parents=True)
+    else:
+        device_dir = devices / device_path
+        net_dir = device_dir / "net" / interface_name
+        net_dir.mkdir(parents=True)
+        (net_dir / "device").symlink_to(device_dir)
+        if driver is not None:
+            driver_dir = sys_root / "bus" / "drivers" / driver
+            driver_dir.mkdir(parents=True, exist_ok=True)
+            (device_dir / "driver").symlink_to(driver_dir)
+    (sys_root / "class" / "net" / interface_name).symlink_to(net_dir)
+
+
+@pytest.mark.asyncio
+async def test_the_hotspot_radio_is_never_taken_for_usb_internet(tmp_path: Path) -> None:
+    """Activation runs ``nmcli device up`` on the candidate; on wlan0 it would end the hotspot."""
+    sys_root = tmp_path / "sys"
+    (sys_root / "class" / "net").mkdir(parents=True)
+    soc = "platform/soc"
+    _make_sysfs_interface(
+        sys_root, "wlan0", f"{soc}/3f300000.mmcnr/mmc_host/mmc1/mmc1:0001:1", "brcmfmac"
+    )
+    _make_sysfs_interface(sys_root, "lo", None, None)
+    _make_sysfs_interface(sys_root, "uap0", None, None)
+    _make_sysfs_interface(sys_root, "usb0", f"{soc}/3f980000.usb/usb1/1-1/1-1:1.0", "rndis_host")
+    # A tethering driver identifies it even where the device path names no USB bus.
+    _make_sysfs_interface(sys_root, "ncm0", f"{soc}/gadget.0/ncm", "cdc_ncm")
+    runner = FakeRunner()
+    runner.set_response(
+        "device status",
+        0,
+        "wlan0:wifi:connected:VibeSensor-AP\nncm0:ethernet:unavailable:--\n"
+        "usb0:ethernet:disconnected:--\nuap0:wifi:unmanaged:--\n",
+    )
+    service = UsbInternetStatusService(runner=runner, sys_class_net=sys_root / "class" / "net")
+
+    snapshot = await service.snapshot(activate=True)
+
+    inspected = {args[args.index("dev") + 1] for args, _ in runner.calls if args[0] == "ip"}
+    activated = [args[-1] for args, _ in runner.calls if args[-3:-1] == ["device", "up"]]
+    assert inspected == {"ncm0", "usb0"}
+    assert activated and set(activated) <= {"ncm0", "usb0"}
+    assert snapshot.interface_name in {"ncm0", "usb0"}
