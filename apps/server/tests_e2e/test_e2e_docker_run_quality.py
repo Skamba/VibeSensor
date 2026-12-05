@@ -13,14 +13,14 @@ from tests_e2e._docker_edge_helpers import (
 )
 from tests_e2e.e2e_helpers import (
     api_json,
+    fetch_export,
+    fetch_report_pdf,
     history_run_ids,
     parse_export_zip,
     pdf_text,
     recording_status,
     remove_all_sensors,
-    wait_export_ready,
     wait_for_stable,
-    wait_report_pdf_ready,
     wait_run_status,
 )
 
@@ -64,7 +64,8 @@ def test_no_data_stop_records_a_failed_history_run_with_the_reason_e2e(
     api_json(base, "/api/recording/stop", method="POST")
     try:
         # An empty run must not vanish: History shows it failed and why.
-        run = wait_run_status(base, run_empty, statuses=("error",), timeout_s=30.0)
+        run = wait_run_status(base, run_empty, statuses=("complete", "error"), timeout_s=30.0)
+        assert run["status"] == "error", _run_status_context(run)
         assert run["error_message"] == "No samples collected during run"
         assert history_run_ids(base) == before | {run_empty}
     finally:
@@ -79,19 +80,16 @@ def test_representative_report_pipeline_smoke_e2e(e2e_env: dict[str, str]) -> No
         # while still proving ingest -> diagnosis -> export -> PDF works end to end.
         _simulate(e2e_env, count=2, names="front-left,rear-left")
         api_json(base, "/api/recording/stop", method="POST")
-        run = _wait_complete(base, run_id)
-        assert run["status"] == "complete", (
-            f"reduced-sensor run not complete: {_run_status_context(run)}"
-        )
+        _wait_complete(base, run_id)
 
         insights = api_json(base, f"/api/history/{run_id}/insights")
         assert insights.get("findings"), "reduced-sensor run produced no findings"
 
-        export_resp = wait_export_ready(base, run_id)
+        export_resp = fetch_export(base, run_id)
         _, rows, _ = parse_export_zip(export_resp.body)
         assert rows, "reduced-sensor export has no rows"
 
-        pdf_resp = wait_report_pdf_ready(base, run_id)
+        pdf_resp = fetch_report_pdf(base, run_id)
         text = pdf_text(pdf_resp.body)
         assert "vibesensor vibration report" in text
         assert "for the workshop" in text

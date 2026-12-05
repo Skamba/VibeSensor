@@ -11,6 +11,10 @@ from tests_e2e.e2e_helpers import (
 
 FORBIDDEN_PLACEHOLDERS = (" null ", " none ", " nan ", " undefined ", "{{", "}}")
 
+# Well inside pytest's 120 s per-test timeout, so a run that never finishes fails
+# here with its state rather than being killed without it.
+_RUN_FINISH_TIMEOUT_S = 45.0
+
 
 def _simulate(
     e: dict[str, str],
@@ -21,11 +25,7 @@ def _simulate(
 ) -> None:
     """Run the simulator; the default duration is long enough for post-analysis."""
     run_simulator(
-        base_url=e["base_url"],
-        sim_host=e["sim_host"],
-        sim_data_port=e["sim_data_port"],
-        sim_control_port=e["sim_control_port"],
-        gps_port=e["sim_gps_port"],
+        e,
         duration_s=duration,
         count=count,
         names=names or "front-left,front-right,rear-left,rear-right",
@@ -36,8 +36,11 @@ def _cleanup_run(base_url: str, run_id: str) -> None:
     api_json(base_url, f"/api/history/{run_id}", method="DELETE", expected_status=(200, 404, 409))
 
 
-def _wait_complete(base_url: str, run_id: str) -> dict:
-    return wait_run_status(base_url, run_id, statuses=("complete",), timeout_s=120.0)
+def _wait_complete(base_url: str, run_id: str, *, timeout_s: float = _RUN_FINISH_TIMEOUT_S) -> dict:
+    """Wait until the run finishes; fail at once, with its state, if it ends in ``error``."""
+    run = wait_run_status(base_url, run_id, statuses=("complete", "error"), timeout_s=timeout_s)
+    assert run["status"] == "complete", _run_status_context(run)
+    return run
 
 
 def _assert_no_placeholders(text: str) -> None:

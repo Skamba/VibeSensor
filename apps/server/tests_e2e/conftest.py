@@ -16,7 +16,7 @@ import subprocess
 import time
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -43,6 +43,13 @@ _STARTUP_TIMEOUT_S = 60.0
 # ``_running_server``); a third collision in a row is not a race.
 _START_ATTEMPTS = 3
 _PR_SET_PDEATHSIG = 1
+# Settings the tests change on a shared server, by endpoint, and the fields of each
+# they change. Their start values are read once per server; ``restore_*`` fixtures
+# put them back.
+_RESTORABLE_SETTINGS: dict[str, tuple[str, ...]] = {
+    "/api/settings/speed-source": ("speed_source", "manual_speed_kph"),
+    "/api/settings/language": ("language",),
+}
 
 
 @dataclass(frozen=True)
@@ -53,6 +60,8 @@ class E2EServer:
     sim_control_port: int
     sim_gps_port: int
     log_path: Path
+    # The start values of ``_RESTORABLE_SETTINGS``, by endpoint.
+    settings_baseline: dict[str, dict[str, object]] = field(default_factory=dict)
 
 
 class _UdpPortTakenError(RuntimeError):
@@ -142,6 +151,20 @@ def _activate_simulator_car(base_url: str) -> None:
     api_json(base_url, "/api/settings/cars/active", method="PUT", body={"car_id": car_id})
 
 
+def _settings_baseline(base_url: str) -> dict[str, dict[str, object]]:
+    baseline: dict[str, dict[str, object]] = {}
+    for path, keys in _RESTORABLE_SETTINGS.items():
+        current = api_json(base_url, path)
+        baseline[path] = {key: current[key] for key in keys}
+    return baseline
+
+
+def _restore_setting(server: E2EServer, path: str) -> None:
+    # A null field is left as it is: the API cannot clear a stored manual speed,
+    # which only counts while the speed source is manual.
+    api_json(server.base_url, path, method="PUT", body=server.settings_baseline[path])
+
+
 def _tail(path: Path, lines: int = 80) -> str:
     if not path.exists():
         return "<missing>"
@@ -206,6 +229,7 @@ def _running_server(
         power = PowerCut(server, process)
         try:
             _activate_simulator_car(server.base_url)
+            power.server = replace(server, settings_baseline=_settings_baseline(server.base_url))
             yield power
         finally:
             terminate_subprocess(power.process)
@@ -287,6 +311,23 @@ def e2e_env(e2e_server: E2EServer) -> dict[str, str]:
 
 
 @pytest.fixture
+def restore_speed_source(e2e_server: E2EServer) -> Iterator[None]:
+    """Put the shared server's speed source back after a test that changes it.
+
+    A simulator run with a speed changes it too (see ``simulator_command``).
+    """
+    yield
+    _restore_setting(e2e_server, "/api/settings/speed-source")
+
+
+@pytest.fixture
+def restore_language(e2e_server: E2EServer) -> Iterator[None]:
+    """Put the shared server's language back after a test that changes it."""
+    yield
+    _restore_setting(e2e_server, "/api/settings/language")
+
+
+@pytest.fixture
 def capped_e2e_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[E2EServer]:
     """A dedicated server whose recordings auto-stop after ``CAPPED_RECORDING_S``."""
     with _running_server(
@@ -326,8 +367,10 @@ def pytest_runtest_makereport(
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     report = yield
     funcargs = getattr(item, "funcargs", {})
-    for name in ("e2e_server", "capped_e2e_server"):
+    for name in ("e2e_server", "capped_e2e_server", "ui_e2e_server", "power_cut"):
         server = funcargs.get(name)
+        if isinstance(server, PowerCut):
+            server = server.server
         if report.failed and isinstance(server, E2EServer):
             report.sections.append((f"{name} log tail", _tail(server.log_path)))
             report.sections.append(

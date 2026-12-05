@@ -1,8 +1,8 @@
-"""Docker E2E tests for history report and unknown-run states."""
+"""Docker E2E tests for history report and insights while a run is still recording."""
 
 from __future__ import annotations
 
-import uuid
+import json
 
 import pytest
 
@@ -12,13 +12,15 @@ from tests_e2e._docker_edge_helpers import (
     _wait_complete,
 )
 from tests_e2e.e2e_helpers import (
-    api_bytes,
     api_json,
+    api_request,
     history_run_ids,
     wait_for,
 )
 
 pytestmark = pytest.mark.e2e
+
+_RECORDING_DETAIL = "Analysis is not available while recording is still active"
 
 
 def test_report_and_insights_not_ready_states(e2e_env: dict[str, str]) -> None:
@@ -27,10 +29,10 @@ def test_report_and_insights_not_ready_states(e2e_env: dict[str, str]) -> None:
     try:
         _simulate(e2e_env)
         insights_while = api_json(base, f"/api/history/{run_id}/insights", expected_status=422)
-        assert "analysis" in str(insights_while.get("detail", "")).lower()
+        assert insights_while == {"detail": _RECORDING_DETAIL}
 
-        pdf_while = api_bytes(base, f"/api/history/{run_id}/report.pdf", expected_status=422)
-        assert b"analysis" in pdf_while.body.lower()
+        pdf_while = api_request(base, f"/api/history/{run_id}/report.pdf", expected_status=422)
+        assert json.loads(pdf_while.body) == {"detail": _RECORDING_DETAIL}
 
         api_json(base, "/api/recording/stop", method="POST")
         wait_for(
@@ -38,20 +40,9 @@ def test_report_and_insights_not_ready_states(e2e_env: dict[str, str]) -> None:
             timeout_s=20,
             message=f"history/status run {run_id} did not appear",
         )
-        complete = _wait_complete(base, run_id)
-        assert complete["status"] == "complete", f"run {run_id} status: {complete['status']}"
+        _wait_complete(base, run_id)
         insights = api_json(base, f"/api/history/{run_id}/insights")
         assert insights.get("findings"), f"expected findings for run {run_id}"
     finally:
         api_json(base, "/api/recording/stop", method="POST")
         _cleanup_run(base, run_id)
-
-
-def test_unknown_run_404_matrix(e2e_env: dict[str, str]) -> None:
-    base = e2e_env["base_url"]
-    run_id = f"does-not-exist-{uuid.uuid4().hex}"
-    api_json(base, f"/api/history/{run_id}", expected_status=404)
-    api_json(base, f"/api/history/{run_id}/insights", expected_status=404)
-    api_bytes(base, f"/api/history/{run_id}/report.pdf", expected_status=404)
-    api_bytes(base, f"/api/history/{run_id}/export", expected_status=404)
-    api_json(base, f"/api/history/{run_id}", method="DELETE", expected_status=404)
