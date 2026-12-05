@@ -6,6 +6,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from vibesensor.common.exceptions import (
@@ -16,6 +18,7 @@ from vibesensor.common.exceptions import (
     UpdateError,
     VibeSensorError,
 )
+from vibesensor.common.json_utils import sanitize_for_json
 from vibesensor.common.operational_errors import OperationalError, ServiceUnavailableError
 
 __all__ = [
@@ -108,8 +111,20 @@ def install_http_exception_handlers(app: FastAPI) -> None:
             raise TypeError(f"Expected VibeSensorError handler input, got {type(exc).__name__}")
         return _json_response_for_http_exception(http_exception_for_vibesensor_error(exc))
 
+    async def _request_validation_handler(
+        _request: Request,
+        exc: Exception,
+    ) -> JSONResponse:
+        if not isinstance(exc, RequestValidationError):
+            raise TypeError(f"Expected RequestValidationError input, got {type(exc).__name__}")
+        # FastAPI's own handler echoes each rejected input, and a NaN or
+        # Infinity there cannot be written as JSON: the client got a 500.
+        detail, _ = sanitize_for_json(jsonable_encoder(exc.errors()))
+        return JSONResponse(status_code=422, content={"detail": detail})
+
     app.add_exception_handler(OperationalError, _operational_handler)
     app.add_exception_handler(VibeSensorError, _domain_handler)
+    app.add_exception_handler(RequestValidationError, _request_validation_handler)
 
 
 @contextmanager

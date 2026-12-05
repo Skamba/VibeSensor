@@ -201,7 +201,9 @@ class AnalysisSettingsResponse(BaseModel):
 class BrowserClockRequest(FrozenBase):
     """The browser's clock and IANA time zone, reported when the UI connects."""
 
-    epoch_ms: int = Field(gt=0)
+    # Up to 2200-01-01: a later reading is no real clock, and setting the
+    # system clock past 2262 overflows.
+    epoch_ms: int = Field(gt=0, le=7_258_118_400_000)
     time_zone: str | None = Field(default=None, max_length=64)
 
 
