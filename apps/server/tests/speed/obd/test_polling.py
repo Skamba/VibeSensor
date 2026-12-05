@@ -85,3 +85,39 @@ def test_polling_cadence_backs_off_and_reports_snapshot() -> None:
     assert plan.rpm_due is True
     assert plan.speed_due is False
     assert plan.rpm_timeout_s == 0.3
+
+
+def _rpm_poll(*, started_at_s: float, duration_s: float) -> ObdPollResult:
+    return ObdPollResult(
+        rpm=ObdPidPollResult(
+            value=800.0,
+            raw_response="410C0C80",
+            error=None,
+            duration_s=duration_s,
+            executed=True,
+            started_at_s=started_at_s,
+        ),
+        speed=ObdPidPollResult.skipped(),
+    )
+
+
+def test_rpm_polling_slows_for_a_slow_adapter_and_recovers_when_it_is_fast_again() -> None:
+    """Backing off without recovering would leave RPM, which places engine orders, sparse."""
+    cadence = ObdPollingCadence(max_interval_s=0.75)
+    cadence.reset(now=0.0)
+    now = 0.0
+
+    def poll(duration_s: float) -> int:
+        nonlocal now
+        cadence.apply_result(_rpm_poll(started_at_s=now, duration_s=duration_s), now=now)
+        now += max(duration_s, cadence.snapshot().rpm_target_interval_ms / 1000.0)
+        return cadence.snapshot().rpm_target_interval_ms
+
+    slowed = [poll(0.4) for _ in range(10)]
+    recovered = [poll(0.02) for _ in range(200)]
+
+    assert slowed[0] == 75
+    assert slowed[-1] == 500  # the first step a 0.4 s response fits
+    assert cadence.snapshot().backoff_active is False
+    assert recovered[-1] == 50
+    assert recovered.index(50) < 100
