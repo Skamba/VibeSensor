@@ -53,6 +53,7 @@ _WS_ALIASES = {
     "WsRotationalSpeeds": "RotationalSpeedsPayload",
     "WsSensorInfo": "SensorApiRow",
     "LiveWsPayload": "LiveWsPayload",
+    "WsErrorPayload": "WsErrorPayload",
 }
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")

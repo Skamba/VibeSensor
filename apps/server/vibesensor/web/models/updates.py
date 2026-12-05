@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, model_validator
 
-from vibesensor.updates.models import UpdateTransport
+from vibesensor.updates.models import UpdatePhase, UpdateState, UpdateTransport
 from vibesensor.web.models.base import FrozenBase
 
 
@@ -66,9 +66,9 @@ class UpdateRuntimeResponse(BaseModel):
 class UpdateStatusResponse(BaseModel):
     """Response body for the full OTA update job status."""
 
-    state: str
-    phase: str
-    transport: str
+    state: UpdateState
+    phase: UpdatePhase
+    transport: UpdateTransport
     started_at: float | None = None
     finished_at: float | None = None
     last_success_at: float | None = None

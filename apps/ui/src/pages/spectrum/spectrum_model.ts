@@ -4,6 +4,7 @@ import { heardAtText } from "../../sensor_locations";
 import { spectrumDbToMg } from "../../spectrum";
 import { orderBandFills } from "../../theme";
 import type { RotationalSpeeds } from "../../transport/live_models";
+import type { LivePayloadProblem } from "../../live_store";
 import type { WsUiState } from "../../ws";
 
 /** Pure models for the live spectrum: bands, legend, inspector, overlay. */
@@ -481,7 +482,7 @@ export function legendModel(
 export interface OverlayInput {
   chartLoadError: string | null;
   prepareError: string | null;
-  payloadError: string | null;
+  payloadError: LivePayloadProblem | null;
   hasReceivedPayload: boolean;
   wsState: WsUiState;
   chartLoading: boolean;
@@ -500,8 +501,10 @@ export function overlayMessage(
     return t("spectrum.frame_prepare_error", { message: input.prepareError });
   }
   if (input.payloadError) {
-    // The validator's detail is technical English; live_transport logs it.
-    return t("ws.payload_error");
+    // The detail is technical English; live_transport logs it.
+    return input.payloadError.kind === "server_build_failed"
+      ? t("ws.payload_build_failed")
+      : t("ws.payload_error");
   }
   if (input.wsState === "connecting" && !input.hasReceivedPayload) {
     return t("spectrum.loading");

@@ -160,8 +160,16 @@ function Header() {
  * with its elapsed time, so the recording shows wherever the page is.
  */
 function StatusPills() {
-  const link = payloadError.value
-    ? { text: t("ws.payload_error_pill"), variant: "bad" }
+  const problem = payloadError.value;
+  const link = problem
+    ? {
+        text: t(
+          problem.kind === "server_build_failed"
+            ? "ws.payload_build_failed_pill"
+            : "ws.payload_error_pill",
+        ),
+        variant: "bad",
+      }
     : {
         text: t(WS_STATUS[wsState.value]?.key ?? "ws.connecting"),
         variant: WS_STATUS[wsState.value]?.variant ?? "muted",

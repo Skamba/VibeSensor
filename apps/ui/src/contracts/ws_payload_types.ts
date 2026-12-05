@@ -77,6 +77,9 @@ export interface components {
             top_peaks: components["schemas"]["StrengthPeak"][];
             vibration_strength_db: number;
         };
+        WsErrorPayload: {
+            error: "payload_build_failed";
+        };
     };
 }
 
@@ -92,3 +95,4 @@ export type WsRotationalSpeedValue = WsSchema<"RotationalSpeedValuePayload">;
 export type WsRotationalSpeeds = WsSchema<"RotationalSpeedsPayload">;
 export type WsSensorInfo = WsSchema<"SensorApiRow">;
 export type LiveWsPayload = WsSchema<"LiveWsPayload">;
+export type WsErrorPayload = WsSchema<"WsErrorPayload">;

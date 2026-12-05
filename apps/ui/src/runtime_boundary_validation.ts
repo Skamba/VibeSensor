@@ -37,3 +37,15 @@ export function parseRuntimeBoundary<T>(options: {
     `Invalid ${options.boundary}: ${formatIssuePath(issue?.path)} ${issue?.message ?? "is invalid"}`,
   );
 }
+
+/**
+ * `true` when *TSchema* accepts every value its contract type *TContract* allows.
+ * `schema satisfies v.GenericSchema<T>` proves only the converse (what the
+ * validator accepts fits `T`); together they keep a validator from refusing a
+ * value the server may send, such as a new enum member after `make sync-contracts`.
+ * Use as `void (true satisfies AcceptsEveryContractValue<typeof schema, T>)`.
+ */
+export type AcceptsEveryContractValue<
+  TSchema extends v.GenericSchema,
+  TContract,
+> = [TContract] extends [v.InferInput<TSchema>] ? true : false;

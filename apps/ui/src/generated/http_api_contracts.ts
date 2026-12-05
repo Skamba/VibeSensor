@@ -1513,6 +1513,8 @@ export interface components {
             message: string;
             phase: string;
         };
+        /** Granular phase within an OTA update job. */
+        UpdatePhase: "idle" | "validating" | "stopping_hotspot" | "connecting_wifi" | "connecting_usb_internet" | "checking" | "downloading" | "installing" | "restoring_hotspot" | "done";
         /** Response body for updater runtime/build verification details. */
         UpdateRuntimeResponse: {
             assets_verified: boolean;
@@ -1536,6 +1538,8 @@ export interface components {
             status: string;
             transport: string;
         };
+        /** Top-level state of an OTA software update job. */
+        UpdateState: "idle" | "running" | "success" | "failed";
         /** Response body for the full OTA update job status. */
         UpdateStatusResponse: {
             exit_code?: number | null;
@@ -1543,14 +1547,14 @@ export interface components {
             issues: components["schemas"]["UpdateIssueResponse"][];
             last_success_at?: number | null;
             log_tail: string[];
-            phase: string;
+            phase: components["schemas"]["UpdatePhase"];
             phase_elapsed_s?: number | null;
             phase_started_at?: number | null;
             runtime: components["schemas"]["UpdateRuntimeResponse"];
             ssid?: string | null;
             started_at?: number | null;
-            state: string;
-            transport: string;
+            state: components["schemas"]["UpdateState"];
+            transport: components["schemas"]["UpdateTransport"];
             updated_at?: number | null;
             uplink_interface?: string | null;
         };

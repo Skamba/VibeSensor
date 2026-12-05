@@ -345,6 +345,17 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
     "degraded",
   );
 
+  // The server's own error frame is its failure, not a malformed payload.
+  await emit({ error: "payload_build_failed" });
+  await expect(page.locator("#spectrumOverlay")).toHaveText(
+    "The server could not prepare live data. It tries again with the next update.",
+  );
+  await expect(page.getByText("Server error", { exact: true })).toBeVisible();
+  await expect(page.locator(".wrap")).toHaveAttribute(
+    "data-connection-state",
+    "degraded",
+  );
+
   await emit(valid([sensorA, sensorB]));
   await expect(page.locator("#spectrumOverlay")).toHaveText(
     "Connected, but no spectrum frames yet.",

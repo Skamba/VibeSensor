@@ -17,7 +17,10 @@ import {
   type WsSensorInfo,
 } from "../src/contracts/ws_payload_types";
 import type { components as HttpComponents } from "../src/generated/http_api_contracts";
-import { adaptServerPayload } from "../src/server_payload";
+import {
+  adaptServerPayload,
+  ServerPayloadBuildError,
+} from "../src/server_payload";
 
 // Compile-time guard: if `frame_samples` ever regresses to optional in either
 // generated contract, this file fails `tsc` before runtime tests run. Keeps
@@ -322,5 +325,32 @@ describe("shared freq optimization", () => {
 
     expect(spectra.sensors.sensor1.freq).toBe(sharedFreq);
     expect(spectra.sensors.sensor1.strength_metrics).toBe(strengthMetrics);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Server error frame
+// ---------------------------------------------------------------------------
+describe("server error frame", () => {
+  test("the server's build-failure frame is reported as such, not as invalid", () => {
+    const thrown = (() => {
+      try {
+        adaptServerPayload({ error: "payload_build_failed" });
+      } catch (error) {
+        return error;
+      }
+      return null;
+    })();
+
+    expect(thrown).toBeInstanceOf(ServerPayloadBuildError);
+    expect((thrown as ServerPayloadBuildError).code).toBe(
+      "payload_build_failed",
+    );
+  });
+
+  test("an unknown error code is still rejected as an invalid payload", () => {
+    expect(() => adaptServerPayload({ error: "something_else" })).toThrow(
+      expect.not.objectContaining({ name: "ServerPayloadBuildError" }),
+    );
   });
 });
