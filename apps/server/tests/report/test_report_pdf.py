@@ -324,6 +324,20 @@ def test_a_sensor_name_outside_latin_1_is_written_as_typed(names: tuple[str, ...
         assert name in text
 
 
+def test_a_name_in_a_script_the_report_cannot_shape_never_breaks_the_report() -> None:
+    """Thai and the Indic scripts are unsupported (no shaping engine); the rest still prints."""
+    unsupported = ("เซ็นเซอร์หลัง", "पीछे का सेंसर")
+    summary = run_analysis(
+        make_noise_samples(sensors=[*ALL_WHEEL_SENSORS, *unsupported, "Rear seat"], n_samples=30)
+    )
+
+    pages = _pages(report_pdf_for(summary))
+
+    text = " ".join(" ".join(pages).split())
+    assert "Rear seat" in text
+    assert len(pages) >= 2
+
+
 def test_cjk_text_is_never_drawn_in_a_font_without_it() -> None:
     # Each name shows twice: in the sensor positions and in the amplitude table.
     names = ("后座传感器", "運転席センサー", "뒷좌석센서")
