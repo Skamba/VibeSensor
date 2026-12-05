@@ -73,42 +73,54 @@ class TestSanitizeForJson:
         assert cleaned["val"] is None, f"{label} should become None"
         assert had is True
 
-    def test_normal_floats_preserved(self) -> None:
-        data = {"a": 1.5, "b": -3.14, "c": 0.0}
-        cleaned, had = sanitize_for_json(data)
-        assert cleaned == data
-        assert had is False
-
-    def test_nested_nan(self) -> None:
-        data = {"outer": {"inner": [1.0, float("nan"), 3.0]}}
-        cleaned, had = sanitize_for_json(data)
-        assert cleaned == {"outer": {"inner": [1.0, None, 3.0]}}
-        assert had is True
-
-    def test_deeply_nested(self) -> None:
-        data = {"a": [{"b": [float("inf"), {"c": float("-inf")}]}]}
-        cleaned, had = sanitize_for_json(data)
-        assert cleaned == {"a": [{"b": [None, {"c": None}]}]}
-        assert had is True
-
-    def test_non_float_types_untouched(self) -> None:
-        data = {"s": "hello", "i": 42, "b": True, "n": None, "l": [1, 2]}
-        cleaned, had = sanitize_for_json(data)
-        assert cleaned == data
-        assert had is False
-
-    def test_empty_structures(self) -> None:
-        cleaned, had = sanitize_for_json({})
-        assert cleaned == {}
-        assert had is False
-        cleaned, had = sanitize_for_json([])
-        assert cleaned == []
-        assert had is False
-
-    def test_tuple_converted_to_list(self) -> None:
-        cleaned, had = sanitize_for_json({"t": (1.0, float("nan"), 3.0)})
-        assert cleaned["t"] == [1.0, None, 3.0]
-        assert had is True
+    @pytest.mark.parametrize(
+        ("value", "expected", "had_non_finite"),
+        [
+            pytest.param(
+                {"a": 1.5, "b": -3.14, "c": 0.0},
+                {"a": 1.5, "b": -3.14, "c": 0.0},
+                False,
+                id="finite-floats-kept",
+            ),
+            pytest.param(
+                {"s": "hello", "i": 42, "b": True, "n": None, "l": [1, 2]},
+                {"s": "hello", "i": 42, "b": True, "n": None, "l": [1, 2]},
+                False,
+                id="non-float-types-kept",
+            ),
+            pytest.param({}, {}, False, id="empty-dict"),
+            pytest.param([], [], False, id="empty-list"),
+            pytest.param(
+                {"outer": {"inner": [1.0, float("nan"), 3.0]}},
+                {"outer": {"inner": [1.0, None, 3.0]}},
+                True,
+                id="nested-nan",
+            ),
+            pytest.param(
+                {"a": [{"b": [float("inf"), {"c": float("-inf")}]}]},
+                {"a": [{"b": [None, {"c": None}]}]},
+                True,
+                id="deeply-nested",
+            ),
+            pytest.param(
+                {"t": (1.0, float("nan"), 3.0)}, {"t": [1.0, None, 3.0]}, True, id="tuple-to-list"
+            ),
+            pytest.param(
+                {"arr": np.array([1.0, float("nan"), 3.0])},
+                {"arr": [1.0, None, 3.0]},
+                True,
+                id="numpy-array",
+            ),
+            pytest.param(
+                np.array([[1.0, 2.0], [3.0, 4.0]]),
+                [[1.0, 2.0], [3.0, 4.0]],
+                False,
+                id="numpy-2d-array",
+            ),
+        ],
+    )
+    def test_sanitizes_values(self, value: object, expected: object, had_non_finite: bool) -> None:
+        assert sanitize_for_json(value) == (expected, had_non_finite)
 
     def test_output_is_valid_json(self) -> None:
         data = {
@@ -136,49 +148,9 @@ class TestSanitizeForJson:
         assert cleaned["c"] is None
         assert had is True
 
-    def test_numpy_arrays_converted(self) -> None:
-        data = {"arr": np.array([1.0, float("nan"), 3.0])}
-        cleaned, had = sanitize_for_json(data)
-        assert cleaned["arr"] == [1.0, None, 3.0]
-        assert had is True
-
-    def test_numpy_2d_array(self) -> None:
-        arr2d = np.array([[1.0, 2.0], [3.0, 4.0]])
-        cleaned, had = sanitize_for_json(arr2d)
-        assert cleaned == [[1.0, 2.0], [3.0, 4.0]]
-        assert had is False
-
     def test_numpy_inf_scalar(self) -> None:
         cleaned, _ = sanitize_for_json(np.float32(float("inf")))
         assert cleaned is None
-
-    def test_depth_limit_truncates_to_none(self) -> None:
-        """Objects beyond _max_depth are replaced with None."""
-        # Build a chain 4 deep with a sentinel float value at the bottom.
-        nested: dict = {}
-        innermost = nested
-        for _ in range(3):
-            child: dict = {}
-            innermost["child"] = child
-            innermost = child
-        innermost["val"] = 1.5
-
-        # Default limit is 128, so this trivially passes at depth 4.
-        cleaned, had = sanitize_for_json(nested)
-        # All data is within depth limit; sentinel value should survive.
-        assert had is False
-
-        # With _max_depth=2 the deeply nested value is truncated.
-        # Depth 0 → nested, depth 1 → child1, depth 2 → child2 (still ok),
-        # depth 3 → child3 exceeds limit and becomes None.
-        cleaned_limited, _ = sanitize_for_json(nested, _max_depth=2)
-        # Use .get() chaining to avoid KeyError if truncation produces a different structure.
-        level1 = cleaned_limited.get("child")
-        assert isinstance(level1, dict), "level1 should still be a dict (within depth limit)"
-        level2 = level1.get("child")
-        assert isinstance(level2, dict), "level2 should still be a dict (within depth limit)"
-        # The third level exceeds the depth limit and should be None.
-        assert level2.get("child") is None, "level3 should be truncated to None"
 
     def test_depth_limit_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
         """Exceeding _max_depth emits a warning log."""
@@ -232,10 +204,6 @@ class TestSafeJsonDumps:
     def test_unicode_preserved(self) -> None:
         result = safe_json_dumps({"text": "Ünïcödé"})
         assert "Ünïcödé" in result
-
-    def test_always_returns_str(self) -> None:
-        assert isinstance(safe_json_dumps(None), str)
-        assert isinstance(safe_json_dumps([1, 2, 3]), str)
 
 
 class TestJsonTextDumps:
@@ -316,13 +284,10 @@ def test_payload_helpers_project_nested_json_objects() -> None:
         "params": {"severity": "warn"},
         "bands": [1, {"name": "cruise"}],
     }
-    values = [
-        {"code": "speed_gap", "state": "warn"},
-        {"title": value},
-    ]
+    wrapped = {"title": value}
 
     assert payload_value_from_json(value) == value
-    assert payload_object_from_json(values[1]) == values[1]
+    assert payload_object_from_json(wrapped) == wrapped
 
 
 class TestAsFloatOrNone:

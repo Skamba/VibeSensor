@@ -76,9 +76,14 @@ def _run_dev_docker_script(
     return result, commands
 
 
-def test_dev_docker_runs_npm_ci_and_marks_lock_hash_when_node_modules_missing(
+def test_dev_docker_bootstraps_ui_dependencies_then_starts_vite_with_its_arguments(
     tmp_path: Path,
 ) -> None:
+    """The wrapper only chains the shared bootstrap helper and ``npm run dev``.
+
+    The helper's install/skip/stale-hash decisions are covered in
+    ``test_ui_bootstrap_helper.py``.
+    """
     ui_dir, package_lock = _prepare_ui_workspace(
         tmp_path,
         create_node_modules=False,
@@ -96,41 +101,3 @@ def test_dev_docker_runs_npm_ci_and_marks_lock_hash_when_node_modules_missing(
     assert (ui_dir / ".npm-ci-lock.sha256").read_text(encoding="utf-8").strip() == hashlib.sha256(
         package_lock.read_bytes()
     ).hexdigest()
-
-
-def test_dev_docker_reinstalls_when_lock_hash_is_stale(tmp_path: Path) -> None:
-    ui_dir, package_lock = _prepare_ui_workspace(
-        tmp_path,
-        create_node_modules=True,
-        stored_lock_hash="stale-hash",
-    )
-
-    result, commands = _run_dev_docker_script(ui_dir, tmp_path)
-
-    assert result.returncode == 0
-    assert result.stderr == ""
-    assert commands == [
-        "ci",
-        "run dev -- --host 0.0.0.0 --port 5173",
-    ]
-    assert (ui_dir / ".npm-ci-lock.sha256").read_text(encoding="utf-8").strip() == hashlib.sha256(
-        package_lock.read_bytes()
-    ).hexdigest()
-
-
-def test_dev_docker_skips_npm_ci_when_lock_hash_is_current(tmp_path: Path) -> None:
-    ui_dir, package_lock = _prepare_ui_workspace(
-        tmp_path,
-        create_node_modules=True,
-        stored_lock_hash=hashlib.sha256(b'{"lockfileVersion": 3}\n').hexdigest(),
-    )
-    assert (
-        hashlib.sha256(package_lock.read_bytes()).hexdigest()
-        == hashlib.sha256(b'{"lockfileVersion": 3}\n').hexdigest()
-    )
-
-    result, commands = _run_dev_docker_script(ui_dir, tmp_path)
-
-    assert result.returncode == 0
-    assert result.stderr == ""
-    assert commands == ["run dev -- --host 0.0.0.0 --port 5173"]

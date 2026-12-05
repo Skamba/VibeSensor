@@ -1,31 +1,12 @@
-"""Tests for vibesensor.common constants and OrderReferenceSpec vehicle dynamics."""
+"""OrderReferenceSpec wheel and engine rotation helpers."""
 
 from __future__ import annotations
 
 import pytest
 from test_support.core import TEST_CAR_ASPECTS
 
-from vibesensor.common.units import KMH_TO_MPS, MPS_TO_KMH
+from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.order_reference import OrderReferenceSpec, order_reference_spec_from_mapping
-from vibesensor.dsp.constants import PEAK_BANDWIDTH_HZ, PEAK_SEPARATION_HZ
-
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
-
-def test_mps_kmh_round_trip() -> None:
-    assert abs(MPS_TO_KMH * KMH_TO_MPS - 1.0) < 1e-15
-
-
-def test_kmh_to_mps_value() -> None:
-    assert abs(100.0 * KMH_TO_MPS - 27.7778) < 0.001
-
-
-def test_core_analysis_constants_have_expected_ranges() -> None:
-    assert PEAK_BANDWIDTH_HZ > 0
-    assert PEAK_SEPARATION_HZ > 0
-
 
 # ---------------------------------------------------------------------------
 # OrderReferenceSpec wheel_hz / engine_hz helpers

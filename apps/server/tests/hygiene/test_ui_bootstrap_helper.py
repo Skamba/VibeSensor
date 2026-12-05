@@ -105,6 +105,36 @@ def test_ui_bootstrap_helper_skips_npm_ci_when_lock_hash_is_current(tmp_path: Pa
     )
 
 
+def test_ui_bootstrap_helper_reinstalls_when_lock_hash_is_stale(tmp_path: Path) -> None:
+    ui_dir = _prepare_ui_dir(tmp_path)
+    (ui_dir / "node_modules").mkdir()
+    (ui_dir / ".npm-ci-lock.sha256").write_text("stale-hash\n", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_npm(bin_dir)
+    log_path = tmp_path / "npm.log"
+
+    result = subprocess.run(
+        ["node", str(_UI_BOOTSTRAP_HELPER)],
+        cwd=ui_dir,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "FAKE_NPM_LOG": str(log_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert log_path.read_text(encoding="utf-8").splitlines() == ["ci"]
+    assert (ui_dir / ".npm-ci-lock.sha256").read_text(encoding="utf-8").strip() == hashlib.sha256(
+        (ui_dir / "package-lock.json").read_bytes()
+    ).hexdigest()
+
+
 def test_ui_bootstrap_helper_check_mode_reports_npm_ci_need(tmp_path: Path) -> None:
     ui_dir = _prepare_ui_dir(tmp_path)
 

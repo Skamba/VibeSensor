@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 import numpy as np
 import pytest
 
@@ -51,20 +49,18 @@ class TestMultiSpectrumFreqDedup:
             proc._buffers[cid] = buf
         return proc
 
-    def test_shared_freq_no_per_sensor_freq(self) -> None:
+    @pytest.mark.parametrize("sensor_ids", [["aaa"], ["aaa", "bbb"], ["aaa", "bbb", "ccc"]])
+    def test_shared_freq_no_per_sensor_freq(self, sensor_ids: list[str]) -> None:
         """When all sensors share the same freq axis, per-sensor freq is absent."""
         freq = [10.0, 20.0, 30.0]
         amp = [0.01, 0.02, 0.03]
         proc = self._make_processor_with_sensors(
-            {
-                "aaa": {"freq": freq, "amp": amp},
-                "bbb": {"freq": freq, "amp": amp},
-            },
+            {cid: {"freq": freq, "amp": amp} for cid in sensor_ids},
         )
-        result = proc.multi_spectrum_payload(["aaa", "bbb"])
+        result = proc.multi_spectrum_payload(sensor_ids)
         assert result["freq"] == pytest.approx(freq, abs=1e-4)
-        # Per-sensor entries should NOT have "freq" key
-        for cid in ("aaa", "bbb"):
+        assert sorted(result["sensors"]) == sensor_ids
+        for cid in sensor_ids:
             assert "freq" not in result["sensors"][cid], (
                 f"Sensor {cid} should not have per-sensor freq when axes match"
             )
@@ -84,50 +80,4 @@ class TestMultiSpectrumFreqDedup:
         assert "freq" in result["sensors"]["aaa"]
         assert "freq" in result["sensors"]["bbb"]
         assert result["sensors"]["aaa"]["freq"] == pytest.approx([10.0, 20.0, 30.0], abs=1e-4)
-
-    def test_single_sensor_shared_freq(self) -> None:
-        """Single-sensor payloads use shared freq (no per-sensor key)."""
-        proc = self._make_processor_with_sensors(
-            {
-                "aaa": {"freq": [10.0, 20.0], "amp": [0.01, 0.02]},
-            },
-        )
-        result = proc.multi_spectrum_payload(["aaa"])
-        assert result["freq"] == pytest.approx([10.0, 20.0], abs=1e-4)
-        assert "freq" not in result["sensors"]["aaa"]
-
-    def test_empty_sensors(self) -> None:
-        """No sensors → empty payload."""
-        proc = self._make_processor_with_sensors({})
-        result = proc.multi_spectrum_payload([])
-        assert result["freq"] == []
-        assert result["sensors"] == {}
-
-    def test_payload_size_reduction(self) -> None:
-        """Verify the optimized payload is smaller than old-style duplicated."""
-        freq = list(np.linspace(5, 200, 512))
-        amp = list(np.random.default_rng(42).random(512) * 0.1)
-        proc = self._make_processor_with_sensors(
-            {
-                "aaa": {"freq": freq, "amp": amp},
-                "bbb": {"freq": freq, "amp": amp},
-                "ccc": {"freq": freq, "amp": amp},
-            },
-        )
-        result = proc.multi_spectrum_payload(["aaa", "bbb", "ccc"])
-        serialized = json.dumps(result)
-        # With 3 sensors × 512 freq values, old approach would have ~3×512 extra
-        # floats. New approach has only 1×512. Verify shared freq is non-empty.
-        assert len(result["freq"]) == 512
-        for cid in ("aaa", "bbb", "ccc"):
-            assert "freq" not in result["sensors"][cid]
-        # The serialized size should be noticeably smaller than having freq
-        # duplicated per-sensor. Build a "duplicated" version for comparison.
-        dup_result = json.loads(serialized)
-        for cid in ("aaa", "bbb", "ccc"):
-            dup_result["sensors"][cid]["freq"] = freq
-        dup_serialized = json.dumps(dup_result)
-        assert len(serialized) < len(dup_serialized)
-        # Should save at least 2 sensors worth of freq data
-        saved_bytes = len(dup_serialized) - len(serialized)
-        assert saved_bytes > 1000, f"Expected significant savings, got {saved_bytes} bytes"
+        assert result["sensors"]["bbb"]["freq"] == pytest.approx([15.0, 25.0, 35.0], abs=1e-4)

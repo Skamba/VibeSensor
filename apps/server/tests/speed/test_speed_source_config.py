@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from vibesensor.speed.speed_source_config import SpeedSourceConfig
 
 
@@ -20,9 +22,24 @@ def test_invalid_speed_source_defaults_to_gps() -> None:
     assert SpeedSourceConfig.from_dict({"speedSource": "invalid"}).speed_source == "gps"
 
 
-def test_stale_timeout_clamped_to_3_120_s() -> None:
-    assert SpeedSourceConfig.from_dict({"staleTimeoutS": 0.5}).stale_timeout_s == 3.0
-    assert SpeedSourceConfig.from_dict({"staleTimeoutS": 9999}).stale_timeout_s == 120.0
+@pytest.mark.parametrize(
+    ("payload", "expected_timeout_s"),
+    [
+        pytest.param({}, 10.0, id="default"),
+        pytest.param({"speedSource": "gps", "staleTimeoutS": 30}, 30.0, id="camel-case"),
+        pytest.param({"staleTimeoutS": 0.1}, 3.0, id="clamped-low"),
+        pytest.param({"staleTimeoutS": 999}, 120.0, id="clamped-high"),
+    ],
+)
+def test_speed_source_config_stale_timeout_contract(
+    payload: dict[str, object],
+    expected_timeout_s: float,
+) -> None:
+    cfg = SpeedSourceConfig.from_dict(payload)
+    assert cfg.stale_timeout_s == expected_timeout_s
+
+    cfg.apply_update({"staleTimeoutS": 45})
+    assert cfg.to_dict()["staleTimeoutS"] == 45.0
 
 
 def test_roundtrip_normalizes_the_obd_device_mac() -> None:

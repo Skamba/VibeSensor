@@ -89,37 +89,13 @@ class TestSampleColumnAlignment:
         _assert_same_columns("DDL", ddl, "insert", insert)
         assert _insert_columns() == [column for column in _ddl_columns() if column not in _DDL_ONLY]
 
-    def test_domain_fields_cover_ddl(self) -> None:
-        ddl = _core_ddl_columns()
-        domain = set(_domain_fields())
-        missing_from_domain = ddl - domain
-        assert not missing_from_domain, (
-            f"DDL columns missing from SensorFrame: {missing_from_domain}"
-        )
+    def test_domain_fields_match_ddl(self) -> None:
+        domain = _domain_fields()
+        _assert_same_columns("DDL", _core_ddl_columns(), "SensorFrame", set(domain))
+        assert len(domain) == len(set(domain))
 
-    def test_export_columns_cover_ddl(self) -> None:
-        ddl = _core_ddl_columns()
-        export = _core_export_columns()
-        missing_from_export = ddl - export
-        assert not missing_from_export, (
-            f"DDL columns missing from EXPORT_CSV_COLUMNS: {missing_from_export}"
+    def test_export_columns_match_ddl(self) -> None:
+        _assert_same_columns(
+            "DDL", _core_ddl_columns(), "EXPORT_CSV_COLUMNS", _core_export_columns()
         )
         assert len(_export_columns()) == len(set(_export_columns()))
-
-    def test_no_unexpected_extras_in_domain(self) -> None:
-        ddl = _core_ddl_columns()
-        domain = set(_domain_fields())
-        unexpected = domain - ddl
-        assert not unexpected, (
-            f"SensorFrame has fields not in DDL (add to _DDL_ONLY or fix): {unexpected}"
-        )
-        assert len(_domain_fields()) == len(set(_domain_fields()))
-
-    def test_no_unexpected_extras_in_export(self) -> None:
-        ddl = _core_ddl_columns()
-        export = _core_export_columns()
-        unexpected = export - ddl
-        assert not unexpected, (
-            "EXPORT_CSV_COLUMNS has entries not in DDL"
-            f" (add to _EXPORT_ONLY if intentional): {unexpected}"
-        )

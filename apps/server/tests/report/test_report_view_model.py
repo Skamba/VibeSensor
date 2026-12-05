@@ -1329,6 +1329,9 @@ def test_an_unexplained_vibration_is_named_where_it_stood_out(
             id="unexplained",
         ),
         pytest.param(_weak_summary, "Not conclusive", "Niet doorslaggevend", "muted", id="weak"),
+        pytest.param(
+            _wheel_summary, "Front-left wheel", "Wiel linksvoor", "moderate", id="wheel-corner"
+        ),
         pytest.param(_engine_summary, "Engine", "Motor", "strong", id="engine"),
         pytest.param(
             lambda: _variant(zone="front_axle", confidence_level="moderate"),
@@ -1370,15 +1373,6 @@ def test_owner_page_names_the_result_for_history_and_the_verdict_color(
     assert report_view_for(analysis, lang="nl").owner.result == nl
     # History's page 1 is the PDF's page 1.
     assert build_owner_page(analysis, lang="en") == owner
-
-
-def test_a_clear_wheel_fault_names_its_corner_and_level() -> None:
-    summary = _wheel_summary()
-    owner = report_view_for(summary).owner
-
-    assert owner.result == "Front-left wheel"
-    assert owner.tone == summary["diagnosis"]["confidence_level"]
-    assert report_view_for(summary, lang="nl").owner.result == "Wiel linksvoor"
 
 
 def test_dutch_view_translates_and_uses_decimal_commas() -> None:

@@ -13,7 +13,6 @@ from vibesensor.speed.gps_speed import (
     MIN_STALE_TIMEOUT_S,
     GPSSpeedMonitor,
 )
-from vibesensor.speed.speed_source_config import SpeedSourceConfig
 
 
 @pytest.mark.parametrize(
@@ -224,23 +223,3 @@ def test_stale_timeout_settings_contract(
     )
 
     assert monitor.stale_timeout_s == expected_timeout_s
-
-
-@pytest.mark.parametrize(
-    ("payload", "expected_timeout_s"),
-    [
-        pytest.param({}, 10.0, id="default"),
-        pytest.param({"speedSource": "gps", "staleTimeoutS": 30}, 30.0, id="camel-case"),
-        pytest.param({"staleTimeoutS": 0.1}, 3.0, id="clamped-low"),
-        pytest.param({"staleTimeoutS": 999}, 120.0, id="clamped-high"),
-    ],
-)
-def test_speed_source_config_stale_timeout_contract(
-    payload: dict[str, object],
-    expected_timeout_s: float,
-) -> None:
-    cfg = SpeedSourceConfig.from_dict(payload)
-    assert cfg.stale_timeout_s == expected_timeout_s
-
-    cfg.apply_update({"staleTimeoutS": 45})
-    assert cfg.to_dict()["staleTimeoutS"] == 45.0

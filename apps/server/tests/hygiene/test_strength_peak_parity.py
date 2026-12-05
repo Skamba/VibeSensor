@@ -42,8 +42,6 @@ def _assert_parity(name: str, dataclass_type: type, typeddict_type: type) -> Non
         f"  dataclass-only: {dc_fields - td_fields}\n"
         f"  TypedDict-only: {td_fields - dc_fields}"
     )
-    assert typeddict_type.__required_keys__ <= dc_fields
-    assert typeddict_type.__optional_keys__ <= dc_fields
 
 
 class TestStrengthPeakFieldParity:

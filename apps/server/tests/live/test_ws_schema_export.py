@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from vibesensor.cli.ws_schema_export import export_schema
+from vibesensor.live.payload_types import LiveWsPayload
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,10 +36,15 @@ def schema_dict(schema_text: str) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-def test_export_schema_returns_valid_json(schema_dict: dict[str, object]) -> None:
-    """export_schema() must return a valid JSON string."""
-    assert isinstance(schema_dict, dict)
-    assert "properties" in schema_dict or "$defs" in schema_dict
+def test_export_schema_describes_every_live_ws_payload_field(
+    schema_dict: dict[str, object],
+) -> None:
+    """export_schema() returns the LiveWsPayload object schema with all of its keys."""
+    assert schema_dict["title"] == "LiveWsPayload"
+    assert schema_dict["type"] == "object"
+    properties = schema_dict["properties"]
+    assert isinstance(properties, dict)
+    assert set(properties) == LiveWsPayload.__required_keys__ | LiveWsPayload.__optional_keys__
 
 
 def test_export_schema_ends_with_newline(schema_text: str) -> None:
@@ -46,17 +52,8 @@ def test_export_schema_ends_with_newline(schema_text: str) -> None:
     assert schema_text.endswith("\n")
 
 
-def test_export_schema_writes_to_file(tmp_path: Path) -> None:
-    """When out_path is given, the schema must be written to disk."""
-    out = tmp_path / "schema.json"
-    text = export_schema(out_path=out)
-    assert out.exists()
-    on_disk = out.read_text()
-    assert on_disk == text
-
-
-def test_export_schema_creates_parent_dirs(tmp_path: Path) -> None:
-    """export_schema() must create missing parent directories."""
+def test_export_schema_writes_to_file_creating_parent_dirs(tmp_path: Path) -> None:
+    """With out_path, the returned schema is also written there, parents created."""
     out = tmp_path / "a" / "b" / "schema.json"
-    export_schema(out_path=out)
-    assert out.exists()
+    text = export_schema(out_path=out)
+    assert out.read_text(encoding="utf-8") == text

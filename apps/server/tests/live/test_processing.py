@@ -83,7 +83,7 @@ def test_processing_combined_strength_top_peaks_includes_eight_candidates() -> N
 
     metrics = processor.compute_metrics("c1", sample_rate_hz=sample_rate_hz)
     top_peaks = metrics["combined"]["strength_metrics"]["top_peaks"]
-    assert len(top_peaks) >= 8
+    assert sorted(float(peak["hz"]) for peak in top_peaks) == pytest.approx(freqs, abs=0.3)
 
 
 def test_sensors_with_recent_data_filters_stale() -> None:
