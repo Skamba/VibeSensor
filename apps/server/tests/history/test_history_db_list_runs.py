@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
-from test_support.history_db_lifecycle import create_recording_run
+from test_support.history_db_lifecycle import (
+    create_completed_run,
+    create_corrupted_history_db,
+    create_recording_run,
+)
 from test_support.history_db_lifecycle import make_run_metadata as _metadata
 from test_support.history_db_sql import execute_statements as _execute_statements
 from test_support.persisted_analysis import make_persisted_analysis
@@ -172,6 +177,51 @@ def test_after_startup_the_list_judges_an_analysis_as_opening_the_run_does(
 
     (listed,) = db.list_runs()
     opened = db.get_run("run-a")
+
+    assert opened is not None
+    assert listed.lifecycle == opened.lifecycle
+    assert listed.lifecycle is not None
+    assert listed.lifecycle.post_analysis == post_analysis
+
+
+@pytest.mark.parametrize(
+    ("analysis_json", "post_analysis"),
+    [
+        pytest.param(
+            json.dumps({**_CURRENT_ANALYSIS, "_schema_version": PERSISTED_ANALYSIS_SCHEMA_VERSION}),
+            "ready",
+            id="current-schema",
+        ),
+        pytest.param(
+            json.dumps(
+                {**_CURRENT_ANALYSIS, "_schema_version": PERSISTED_ANALYSIS_SCHEMA_VERSION - 1}
+            ),
+            "degraded",
+            id="older-schema",
+        ),
+        pytest.param("[1, 2]", "degraded", id="not-an-object"),
+        pytest.param('{"findings": [', "degraded", id="malformed"),
+        pytest.param("", "degraded", id="empty"),
+    ],
+)
+def test_a_write_disabled_db_lists_an_analysis_as_opening_the_run_does(
+    tmp_path: Path, analysis_json: str, post_analysis: str
+) -> None:
+    """Startup cannot re-queue an unusable analysis in a DB that failed quick_check."""
+
+    def store_damaged_analysis(db: HistoryDB) -> None:
+        create_completed_run(db, "run-a")
+        _execute_statements(
+            db, ("UPDATE runs SET analysis_json = ? WHERE run_id = 'run-a'", (analysis_json,))
+        )
+
+    db = HistoryDB(create_corrupted_history_db(tmp_path, prepare=store_damaged_analysis))
+    try:
+        assert db.corruption_detected
+        listed = next(run for run in db.list_runs() if run.run_id == "run-a")
+        opened = db.get_run("run-a")
+    finally:
+        db.close()
 
     assert opened is not None
     assert listed.lifecycle == opened.lifecycle

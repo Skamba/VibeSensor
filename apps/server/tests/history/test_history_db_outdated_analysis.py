@@ -69,6 +69,8 @@ def test_outdated_analyses_are_cleared_and_requeued(tmp_path: Path) -> None:
         assert old is not None
         assert old.status == RunStatus.ANALYZING
         assert old.analysis is None
+        # Analyzing again: no completion time until the new analysis is stored.
+        assert old.analysis_completed_at is None
 
         current = db.get_run(_CURRENT_RUN)
         assert current is not None
@@ -111,3 +113,22 @@ def test_an_unreadable_stored_analysis_is_requeued_and_does_not_stop_startup(
     assert (old.status, old.analysis, old.analysis_corrupt) == (RunStatus.ANALYZING, None, False)
     current = db.get_run(_CURRENT_RUN)
     assert current is not None and current.status == RunStatus.COMPLETE
+
+
+def test_every_requeued_run_is_queued_again_however_many(db: HistoryDB) -> None:
+    """Runs stay while the disk has room; an analysis schema bump re-analyses all of them."""
+    run_ids = [f"run-{index:04d}" for index in range(1005)]
+    with db._write() as cur:
+        cur.executemany(
+            "INSERT INTO runs (run_id, status, start_time_utc, metadata_json, created_at, "
+            "analysis_json, analysis_completed_at) VALUES (?, 'complete', "
+            "'2026-01-01T00:00:00Z', '{}', ?, '{\"_schema_version\": 1}', '2026-01-02T00:00:00Z')",
+            [
+                (run_id, f"2026-01-01T{index // 3600:02d}:{index // 60 % 60:02d}:{index % 60:02d}Z")
+                for index, run_id in enumerate(run_ids)
+            ],
+        )
+
+    assert db.requeue_outdated_analyses() == run_ids
+    # What startup schedules for analysis, oldest first.
+    assert db.stale_analyzing_run_ids() == run_ids

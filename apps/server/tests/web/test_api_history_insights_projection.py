@@ -11,6 +11,7 @@ from _history_endpoint_helpers import (
     make_metadata,
     make_status_app,
     sample,
+    stored_analysis,
 )
 from fastapi.testclient import TestClient
 from test_support.analysis import summarize_mappings
@@ -51,39 +52,40 @@ def test_history_insights_status_and_analysis_errors(
     assert response.json()["detail"] == expected_detail
 
 
-def test_history_insights_does_not_mutate_db_analysis() -> None:
-    app, state = make_app_and_state(language="en")
-    original_analysis = state.history_db.analysis
-    original_keys = set(original_analysis.keys())
+def test_history_insights_does_not_mutate_db_analysis(history_db: HistoryDB) -> None:
+    app, _ = make_app_and_state(history_db, language="en")
+    before = stored_analysis(history_db)
 
     with TestClient(app) as client:
         response = client.get("/api/history/run-1/insights")
 
     assert response.status_code == 200
-    assert set(state.history_db.analysis.keys()) == original_keys
+    assert stored_analysis(history_db) == before
 
 
-def test_history_insights_returns_persisted_analysis() -> None:
-    app, state = make_app_and_state(language="en")
+def test_history_insights_returns_persisted_analysis(history_db: HistoryDB) -> None:
+    app, _ = make_app_and_state(history_db, language="en")
     with TestClient(app) as client:
         response = client.get("/api/history/run-1/insights")
 
     assert response.status_code == 200
     result = response.json()
     assert result["lang"] == "en"
-    assert result["most_likely_origin"] == state.history_db.analysis["most_likely_origin"]
+    assert result["most_likely_origin"] == stored_analysis(history_db)["most_likely_origin"]
     check_keys = {str(item.get("check_key")) for item in result.get("run_suitability", [])}
     assert "SUITABILITY_CHECK_SPEED_VARIATION" in check_keys
 
 
-def test_history_insights_complete_response_includes_status_and_run_id() -> None:
+def test_history_insights_complete_response_includes_status_and_run_id(
+    history_db: HistoryDB,
+) -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     analysis.pop("status", None)
     analysis.pop("run_id", None)
     app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:
@@ -94,7 +96,7 @@ def test_history_insights_complete_response_includes_status_and_run_id() -> None
     assert payload["run_id"] == "run-1"
 
 
-def test_history_insights_give_each_intensity_row_its_location_code() -> None:
+def test_history_insights_give_each_intensity_row_its_location_code(history_db: HistoryDB) -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]
     analysis = summarize_mappings(metadata, samples, lang="en")
@@ -103,8 +105,8 @@ def test_history_insights_give_each_intensity_row_its_location_code() -> None:
         {**stored_row, "location": "Front Left Wheel"},
         {**stored_row, "location": "custom bracket"},
     ]
-    app, state = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+    app, _ = make_app_and_state(
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:
@@ -115,11 +117,11 @@ def test_history_insights_give_each_intensity_row_its_location_code() -> None:
         ("custom bracket", None),
     ]
     # The code is added to the response only, not to the stored analysis.
-    stored_rows = state.history_db.analysis["sensor_intensity_by_location"]
+    stored_rows = stored_analysis(history_db)["sensor_intensity_by_location"]
     assert all("location_code" not in row for row in stored_rows)
 
 
-def test_history_insights_localizes_and_adds_run_context_warnings() -> None:
+def test_history_insights_localizes_and_adds_run_context_warnings(history_db: HistoryDB) -> None:
     metadata = make_metadata(
         analysis_settings_snapshot={
             "tire_width_mm": 245.0,
@@ -145,6 +147,7 @@ def test_history_insights_localizes_and_adds_run_context_warnings() -> None:
     analysis = summarize_mappings(metadata, samples, lang="en")
 
     app, state = make_app_and_state(
+        history_db,
         language="en",
         metadata=metadata,
         analysis=analysis,
@@ -231,7 +234,7 @@ _PI_RUN_SUITABILITY = [
     ],
 )
 def test_history_insights_lead_with_the_pdfs_run_suitability_warnings(
-    lang: str, frame_integrity: str, summaries_clause: str
+    history_db: HistoryDB, lang: str, frame_integrity: str, summaries_clause: str
 ) -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]
@@ -239,7 +242,7 @@ def test_history_insights_lead_with_the_pdfs_run_suitability_warnings(
     analysis["run_suitability"] = _PI_RUN_SUITABILITY
     analysis["warnings"] = [_REPLAY_INCOMPLETE]
     app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:
@@ -261,14 +264,14 @@ def test_history_insights_lead_with_the_pdfs_run_suitability_warnings(
     assert text.count(summaries_clause) == 1
 
 
-def test_history_insights_word_an_evs_speed_check_for_its_motor() -> None:
+def test_history_insights_word_an_evs_speed_check_for_its_motor(history_db: HistoryDB) -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     analysis["run_suitability"] = _PI_RUN_SUITABILITY
     analysis["diagnosis"]["conditions"]["fuel_type"] = "EV"
     app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:
@@ -290,7 +293,7 @@ def test_history_insights_word_an_evs_speed_check_for_its_motor() -> None:
     ],
 )
 def test_history_insights_name_the_speed_to_record_above_in_the_users_unit(
-    lang: str, speed_unit: str, ending: str
+    history_db: HistoryDB, lang: str, speed_unit: str, ending: str
 ) -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]
@@ -302,9 +305,9 @@ def test_history_insights_name_the_speed_to_record_above_in_the_users_unit(
             "explanation": {"_i18n_key": "SUITABILITY_SPEED_VARIATION_WARN"},
         }
     ]
-    _, state = make_app_and_state(metadata=metadata, samples=samples, analysis=analysis)
+    _, state = make_app_and_state(history_db, metadata=metadata, samples=samples, analysis=analysis)
     state.run_service = ProjectedHistoryRunService(
-        HistoryRunService(state.history_db), speed_unit=lambda: speed_unit
+        HistoryRunService(history_db), speed_unit=lambda: speed_unit
     )
 
     with TestClient(make_app_from_state(state)) as client:
@@ -317,14 +320,16 @@ def test_history_insights_name_the_speed_to_record_above_in_the_users_unit(
 
 
 @pytest.mark.parametrize(("lang", "speed_unit"), [("en", "kmh"), ("nl", "mps")])
-def test_history_insights_open_with_the_pdfs_page_one(lang: str, speed_unit: str) -> None:
+def test_history_insights_open_with_the_pdfs_page_one(
+    history_db: HistoryDB, lang: str, speed_unit: str
+) -> None:
     """History shows the PDF's owner page as the server words it, never its own."""
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]
     analysis = summarize_mappings(metadata, samples, lang="en")
-    _, state = make_app_and_state(metadata=metadata, samples=samples, analysis=analysis)
+    _, state = make_app_and_state(history_db, metadata=metadata, samples=samples, analysis=analysis)
     state.run_service = ProjectedHistoryRunService(
-        HistoryRunService(state.history_db), speed_unit=lambda: speed_unit
+        HistoryRunService(history_db), speed_unit=lambda: speed_unit
     )
 
     with TestClient(make_app_from_state(state)) as client:

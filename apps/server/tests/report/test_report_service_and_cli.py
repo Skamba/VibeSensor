@@ -17,6 +17,7 @@ from test_support.synthetic_samples import make_fault_samples
 
 from vibesensor.cli.report import main
 from vibesensor.common.exceptions import AnalysisNotReadyError
+from vibesensor.report.i18n import tr
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView
@@ -35,30 +36,45 @@ def _stored_db(tmp_path: Path) -> Path:
 
 
 @pytest.mark.asyncio
-async def test_service_renders_requested_language_in_the_users_speed_unit_cached_per_both(
+async def test_service_renders_requested_language_unit_and_zone_cached_per_each(
     tmp_path: Path,
 ) -> None:
     db = build_history_db(_stored_db(tmp_path).parent)
-    rendered: list[str] = []
+    rendered: list[tuple[str, str]] = []
     speed_unit = ["kmh"]
+    time_zone: list[str | None] = [None]
 
     def renderer(view: ReportView) -> bytes:
-        rendered.append(view.lang)
+        date = next(
+            fact.value for fact in view.header if fact.label == tr(view.lang, "HEADER_DATE")
+        )
+        rendered.append((view.lang, date))
         return render_report_pdf(view)
 
-    service = HistoryReportService(db, pdf_renderer=renderer, speed_unit=lambda: speed_unit[0])
+    service = HistoryReportService(
+        db,
+        pdf_renderer=renderer,
+        speed_unit=lambda: speed_unit[0],
+        time_zone=lambda: time_zone[0],
+    )
     try:
         nl = await service.build_pdf("run-1", "nl")
         again = await service.build_pdf("run-1", "nl")
         en = await service.build_pdf("run-1", "en")
         speed_unit[0] = "mps"
         en_mps = await service.build_pdf("run-1", "en")
+        # The browser reports another zone: the run's times re-render in it.
+        time_zone[0] = "Asia/Tokyo"
+        en_tokyo = await service.build_pdf("run-1", "en")
         with pytest.raises(AnalysisNotReadyError):
             await service.build_pdf("run-busy", "en")
     finally:
         db.close()
 
-    assert rendered == ["nl", "en", "en"]
+    assert [lang for lang, _date in rendered] == ["nl", "en", "en", "en"]
+    # Started 2026-01-01 00:00 UTC (no zone stored with the run): 09:00 in Tokyo.
+    assert rendered[2][1].startswith("2026-01-01 00:00")
+    assert rendered[3][1].startswith("2026-01-01 09:00")
     assert nl.content == again.content
     assert nl.filename == "run-1_report.pdf"
     assert "Waarschijnlijke oorzaak" in extract_pdf_text(nl.content)
@@ -67,6 +83,7 @@ async def test_service_renders_requested_language_in_the_users_speed_unit_cached
     # Switching the unit setting re-renders the report with every speed in m/s.
     assert "m/s" in extract_pdf_text(en_mps.content)
     assert "km/h" not in extract_pdf_text(en_mps.content)
+    assert "2026-01-01 09:00" in extract_pdf_text(en_tokyo.content)
 
 
 def test_cli_renders_a_stored_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

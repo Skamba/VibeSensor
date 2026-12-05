@@ -1,4 +1,8 @@
-"""Focused edge-case tests for history report loading, caching, and exports."""
+"""Focused edge-case tests for history report loading, caching, and exports.
+
+Report loading and exports run on a real ``HistoryDB``; ``_stored_run`` builds
+record values only for the pure projection tests.
+"""
 
 from __future__ import annotations
 
@@ -7,24 +11,29 @@ import copy
 import csv
 import io
 import json
-import tempfile
 import threading
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Callable
 from typing import Any, cast
 
 import pytest
+from test_support.history_db_lifecycle import (
+    create_analyzing_run,
+    create_completed_run,
+    create_error_run,
+    create_recording_run,
+)
+from test_support.history_db_sql import execute_statements
 from test_support.persisted_analysis import make_persisted_analysis
 from test_support.report_helpers import minimal_summary
 
 from vibesensor.common.exceptions import AnalysisNotReadyError
 from vibesensor.domain.run_status import RunStatus
-from vibesensor.history.exports import HistoryExportService
+from vibesensor.history.exports import EXPORT_CSV_COLUMNS, HistoryExportService
+from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.projection import project_history_run_record
 from vibesensor.history.records import StoredHistoryRun
 from vibesensor.history.run_lifecycle import RunArtifactLifecycle
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
-from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.report.cache import (
     REPORT_PDF_CACHE_MAX_BYTES,
@@ -33,31 +42,6 @@ from vibesensor.report.cache import (
 )
 from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView
-
-
-@dataclass
-class _HistoryDbStub:
-    run: dict[str, Any] | None = None
-    samples: list[dict[str, Any]] | None = None
-
-    # Export spools land next to the database; these stubs keep no raw capture.
-    db_path: Path = Path(tempfile.gettempdir()) / "history.db"
-
-    def raw_capture_files(self, run_id: str) -> tuple[Path, ...]:
-        return ()
-
-    def get_run(self, run_id: str) -> StoredHistoryRun | None:
-        if self.run is None:
-            return None
-        return _stored_run(dict(self.run))
-
-    def iter_run_samples(self, run_id: str, batch_size: int = 1000, *, stride: int = 1):
-        rows = [
-            row if isinstance(row, SensorFrame) else sensor_frame_from_mapping(row)
-            for row in (self.samples or [])
-        ]
-        for start in range(0, len(rows), batch_size):
-            yield rows[start : start + batch_size]
 
 
 def _stored_run(run: dict[str, Any]) -> StoredHistoryRun:
@@ -143,69 +127,55 @@ def test_project_history_run_record_exposes_analysis_fallback_reasons() -> None:
     assert run.analysis.payload == stored
 
 
+def _store_damaged_analysis(db: HistoryDB, run_id: str, analysis_json: str | None) -> None:
+    create_completed_run(db, run_id)
+    execute_statements(
+        db, ("UPDATE runs SET analysis_json = ? WHERE run_id = ?", (analysis_json, run_id))
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("run_payload", "expected_status", "expected_message"),
+    ("store_run", "expected_status", "expected_message"),
     [
-        (
-            {
-                "status": "recording",
-                "analysis": None,
-            },
+        pytest.param(
+            create_recording_run,
             "unavailable",
             "Analysis is not available while recording is still active",
+            id="recording",
         ),
-        (
-            {
-                "status": "analyzing",
-                "analysis": {"lang": "en", "findings": []},
-            },
-            "in_progress",
-            "Analysis is still in progress",
+        pytest.param(
+            create_analyzing_run, "in_progress", "Analysis is still in progress", id="analyzing"
         ),
-        (
-            {
-                "status": "error",
-                "error_message": "Analyzer crashed",
-                "analysis": {"lang": "en", "findings": []},
-            },
+        pytest.param(
+            lambda db, run_id: create_error_run(db, run_id, error_message="Analyzer crashed"),
             "error",
             "Analyzer crashed",
+            id="error",
         ),
-        (
-            {
-                "status": "complete",
-                "analysis_corrupt": True,
-                "analysis": {"lang": "en", "findings": []},
-            },
+        pytest.param(
+            # A DB opened write-disabled keeps an analysis startup could not re-queue.
+            lambda db, run_id: _store_damaged_analysis(db, run_id, '{"findings": ['),
             "unavailable",
             "Report data unavailable for this run",
+            id="damaged-analysis",
         ),
-        (
-            {
-                "status": "complete",
-                "analysis": None,
-            },
+        pytest.param(
+            lambda db, run_id: _store_damaged_analysis(db, run_id, None),
             "unavailable",
             "No analysis available for this run",
+            id="no-analysis",
         ),
     ],
 )
 async def test_report_loader_rejects_unavailable_report_states(
-    run_payload: dict[str, object],
+    db: HistoryDB,
+    store_run: Callable[[HistoryDB, str], object],
     expected_status: str,
     expected_message: str,
 ) -> None:
-    service = HistoryReportService(
-        _HistoryDbStub(
-            run={
-                "run_id": "run-1",
-                "metadata": {"language": "en"},
-                **run_payload,
-            }
-        ),
-        pdf_renderer=lambda _view: b"%PDF",
-    )
+    store_run(db, "run-1")
+    service = HistoryReportService(db, pdf_renderer=lambda _view: b"%PDF")
 
     with pytest.raises(AnalysisNotReadyError, match=expected_message) as exc_info:
         await service.build_pdf("run-1", "en")
@@ -214,24 +184,15 @@ async def test_report_loader_rejects_unavailable_report_states(
 
 
 @pytest.mark.asyncio
-async def test_report_service_renders_in_the_requested_language() -> None:
+async def test_report_service_renders_in_the_requested_language(db: HistoryDB) -> None:
     views: list[ReportView] = []
 
     def renderer(view: ReportView) -> bytes:
         views.append(view)
         return b"%PDF"
 
-    service = HistoryReportService(
-        _HistoryDbStub(
-            run={
-                "run_id": "run/1 sample",
-                "status": "complete",
-                "metadata": {"language": "en"},
-                "analysis": minimal_summary(lang="en"),
-            }
-        ),
-        pdf_renderer=renderer,
-    )
+    create_completed_run(db, "run/1 sample", analysis=minimal_summary(lang="en"))
+    service = HistoryReportService(db, pdf_renderer=renderer)
 
     nl = await service.build_pdf("run/1 sample", " NL ")
     default = await service.build_pdf("run/1 sample", None)
@@ -374,28 +335,32 @@ async def test_report_pdf_cache_evicts_lru_entries_to_stay_within_byte_budget() 
 
 @pytest.mark.asyncio
 async def test_report_pdf_cache_skips_oversized_single_pdf() -> None:
+    """A PDF over the whole budget is served uncached and evicts nothing."""
     cache = HistoryReportPdfCache(max_entries=10, max_bytes=4)
-    cache_key = ("run-big", "en", None, None)
+    small_key = ("run-small", "en", None, None, "kmh")
+    cache_key = ("run-big", "en", None, None, "kmh")
+    assert await cache.get_or_build(small_key, lambda: b"12") == b"12"
 
     pdf = await cache.get_or_build(cache_key, lambda: b"12345")
 
     assert pdf == b"12345"
     assert cache.get(cache_key) is None
-    assert cache.stats().entry_count == 0
-    assert cache.stats().total_bytes == 0
-    assert cache._locks == {}
+    assert cache.get(small_key) == b"12"
+    assert cache.stats().entry_count == 1
+    assert cache.stats().total_bytes == 2
+    assert set(cache._locks) == {small_key}
     assert cache._lock_users == {}
 
 
 @pytest.mark.asyncio
-async def test_export_service_build_export_context_shapes_windows_csv_and_safe_name() -> None:
-    service = HistoryExportService(
-        _HistoryDbStub(
-            run={
-                "run_id": "run/1 sample",
-                "status": "complete",
-            },
-            samples=[
+async def test_export_service_build_export_context_shapes_windows_csv_and_safe_name(
+    db: HistoryDB,
+) -> None:
+    create_completed_run(
+        db,
+        "run/1 sample",
+        samples=[
+            sensor_frame_from_mapping(
                 {
                     "run_id": "run/1 sample",
                     "timestamp_utc": "2026-01-01T00:00:01Z",
@@ -403,8 +368,9 @@ async def test_export_service_build_export_context_shapes_windows_csv_and_safe_n
                     "sensor_id": "sensor-1",
                     "top_peaks": [{"hz": 30.0, "amp": 0.1}],
                     "vibration_strength_db": 21.5,
-                    "custom": "drop-me",
-                },
+                }
+            ),
+            sensor_frame_from_mapping(
                 {
                     "run_id": "run/1 sample",
                     "timestamp_utc": "2026-01-01T00:00:02Z",
@@ -412,22 +378,23 @@ async def test_export_service_build_export_context_shapes_windows_csv_and_safe_n
                     "sensor_id": "sensor-1",
                     "speed_kmh": 50.0,
                     "vibration_strength_db": 18.0,
-                },
-            ],
-        )
+                }
+            ),
+        ],
     )
 
-    export = await service.build_export_context("run/1 sample")
+    export = await HistoryExportService(db).build_export_context("run/1 sample")
     try:
-        csv_text = export.windows_csv_spool.read().decode("utf-8")
+        export.windows_csv_spool.seek(0)
+        reader = csv.DictReader(io.StringIO(export.windows_csv_spool.read().decode("utf-8")))
+        rows = list(reader)
     finally:
         export.windows_csv_spool.close()
 
-    rows = list(csv.DictReader(io.StringIO(csv_text)))
-
     assert export.safe_name == "run_1_sample"
     assert export.sample_count == 2
-    assert len(rows) == 2
+    assert tuple(reader.fieldnames or ()) == EXPORT_CSV_COLUMNS
+    assert [row["t_s"] for row in rows] == ["1.0", "2.0"]
     assert json.loads(rows[0]["top_peaks"]) == [{"hz": 30.0, "amp": 0.1}]
     assert rows[0]["vibration_strength_db"] == "21.5"
-    assert "custom" not in rows[0]
+    assert rows[1]["speed_kmh"] == "50.0"

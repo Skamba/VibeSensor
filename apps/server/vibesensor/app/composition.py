@@ -246,10 +246,18 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         power_issues_since=power_monitor.issues_since,
     )
     run_times.correct()
-    outdated = history.requeue_outdated_analyses()
-    if outdated:
-        LOGGER.info("Re-analysing %d run(s) stored under an older analysis schema", len(outdated))
-    stale_analyzing = history.stale_analyzing_run_ids()
+    if history.corruption_detected:
+        # Writes are disabled: neither a re-queue nor an analysis's result can be
+        # stored. History lists each analysis as opening it would.
+        LOGGER.error("History DB is write-disabled; not re-analysing any run at startup")
+        stale_analyzing: list[str] = []
+    else:
+        outdated = history.requeue_outdated_analyses()
+        if outdated:
+            LOGGER.info(
+                "Re-analysing %d run(s) stored under an older analysis schema", len(outdated)
+            )
+        stale_analyzing = history.stale_analyzing_run_ids()
     for stale_run_id in stale_analyzing:
         LOGGER.info("Re-queuing stuck analyzing run %s for re-analysis", stale_run_id)
         run_recorder.post_analysis.schedule(stale_run_id)

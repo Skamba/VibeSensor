@@ -1,32 +1,28 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
 from io import BytesIO
 from typing import Literal
 
 import pytest
 from _history_endpoint_helpers import (
-    FakeHistoryDB,
-    history_state,
     make_app_and_state,
-    make_metadata,
     make_status_app,
-    sample,
+    stored_analysis,
 )
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
-from test_support.analysis import summarize_mappings
+from test_support.history_db_sql import execute_statements
+from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.web.router import create_router
 
 
 def _pdf_text(body: bytes) -> str:
     return "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(body)).pages).lower()
 
 
-def test_report_pdf_respects_lang_query() -> None:
-    app, _ = make_app_and_state(language="en")
+def test_report_pdf_respects_lang_query(history_db: HistoryDB) -> None:
+    app, _ = make_app_and_state(history_db, language="en")
     with TestClient(app) as client:
         en = client.get("/api/history/run-1/report.pdf", params={"lang": "en"})
         nl = client.get("/api/history/run-1/report.pdf", params={"lang": "nl"})
@@ -37,7 +33,7 @@ def test_report_pdf_respects_lang_query() -> None:
     assert "vibesensor-trillingsrapport" in _pdf_text(nl.content)
 
 
-def test_report_pdf_reuses_cached_pdf_for_same_run_lang_and_analysis() -> None:
+def test_report_pdf_reuses_cached_pdf_for_same_run_lang_and_analysis(history_db: HistoryDB) -> None:
     call_count = 0
 
     def fake_renderer(_prepared: object) -> bytes:
@@ -45,7 +41,7 @@ def test_report_pdf_reuses_cached_pdf_for_same_run_lang_and_analysis() -> None:
         call_count += 1
         return b"%PDF-cached"
 
-    app, _ = make_app_and_state(language="en", pdf_renderer=fake_renderer)
+    app, _ = make_app_and_state(history_db, language="en", pdf_renderer=fake_renderer)
     with TestClient(app) as client:
         first = client.get("/api/history/run-1/report.pdf", params={"lang": "en"})
         second = client.get("/api/history/run-1/report.pdf", params={"lang": "en"})
@@ -54,43 +50,35 @@ def test_report_pdf_reuses_cached_pdf_for_same_run_lang_and_analysis() -> None:
     assert first.content == second.content == b"%PDF-cached"
 
 
-def test_report_pdf_cache_invalidates_when_analysis_completed_at_changes() -> None:
-    metadata = make_metadata()
-    samples = [sample(i) for i in range(20)]
-    analysis = summarize_mappings(metadata, samples, lang="en")
-
-    @dataclass
-    class TimestampFlipDB(FakeHistoryDB):
-        timestamps: list[str] = field(
-            default_factory=lambda: ["2026-01-01T00:01:00Z", "2026-01-01T00:02:00Z"]
-        )
-        idx: int = 0
-
-        def get_run(self, run_id: str):
-            result = super().get_run(run_id)
-            if result is None:
-                return None
-            ts = self.timestamps[min(self.idx, len(self.timestamps) - 1)]
-            self.idx += 1
-            return replace(result, analysis_completed_at=ts)
-
+def test_report_pdf_is_rendered_again_after_the_run_is_analysed_again(
+    history_db: HistoryDB,
+) -> None:
+    """A re-analysis (an analysis schema bump at startup) must not serve the old PDF."""
     call_count = 0
 
     def fake_renderer(_prepared: object) -> bytes:
         nonlocal call_count
         call_count += 1
-        return b"%PDF-versioned"
+        return f"%PDF-version-{call_count}".encode()
 
-    state = history_state(TimestampFlipDB(metadata, samples, analysis), pdf_renderer=fake_renderer)
-    from fastapi import FastAPI
-
-    app = FastAPI()
-    app.include_router(create_router(state))
+    app, _ = make_app_and_state(history_db, pdf_renderer=fake_renderer)
+    analysis = stored_analysis(history_db)
     with TestClient(app) as client:
-        client.get("/api/history/run-1/report.pdf", params={"lang": "en"})
-        client.get("/api/history/run-1/report.pdf", params={"lang": "en"})
+        first = client.get("/api/history/run-1/report.pdf", params={"lang": "en"})
+        execute_statements(
+            history_db,
+            (
+                "UPDATE runs SET analysis_json = json_set(analysis_json, '$._schema_version', 1) "
+                "WHERE run_id = 'run-1'",
+                (),
+            ),
+        )
+        assert history_db.requeue_outdated_analyses() == ["run-1"]
+        history_db.store_analysis("run-1", make_persisted_analysis(analysis))
+        second = client.get("/api/history/run-1/report.pdf", params={"lang": "en"})
 
     assert call_count == 2
+    assert (first.content, second.content) == (b"%PDF-version-1", b"%PDF-version-2")
 
 
 @pytest.mark.parametrize(

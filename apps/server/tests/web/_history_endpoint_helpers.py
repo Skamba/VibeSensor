@@ -3,10 +3,8 @@ from __future__ import annotations
 import csv
 import io
 import json
-import tempfile
 import zipfile
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Literal, cast
 
 from fastapi import FastAPI
@@ -20,14 +18,7 @@ from test_support.history_db_sql import execute_statements
 from test_support.persisted_analysis import make_persisted_analysis
 from test_support.web_state import FakeState
 
-from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.history.records import (
-    HistoryArtifactAvailability,
-    HistoryRunListEntry,
-    StoredHistoryRun,
-)
-from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
 from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
 )
@@ -115,102 +106,27 @@ def _coerce_analysis(
     return make_persisted_analysis(cast(AnalysisSummary, baseline))
 
 
-@dataclass
-class FakeHistoryDB:
-    metadata: dict[str, Any] | RunMetadata
-    samples: list[dict[str, Any] | SensorFrame]
-    analysis: dict[str, Any] | AnalysisSummary | PersistedAnalysis
-    analysis_completed_at: str | None = "2026-01-01T00:01:00Z"
-
-    # Export spools land next to the database; these stubs keep no raw capture.
-    db_path: Path = Path(tempfile.gettempdir()) / "history.db"
-
-    def raw_capture_files(self, run_id: str) -> tuple[Path, ...]:
-        return ()
-
-    @staticmethod
-    def _artifact_availability_from_lifecycle(
-        raw_capture: str,
-    ) -> HistoryArtifactAvailability:
-        return HistoryArtifactAvailability(
-            raw_capture="available" if raw_capture == "ready" else raw_capture,
-        )
-
-    def get_run(self, run_id: str) -> StoredHistoryRun | None:
-        if run_id != "run-1":
-            return None
-        metadata = _coerce_metadata(self.metadata)
-        lifecycle = derive_run_artifact_lifecycle(
-            status=RunStatus.COMPLETE,
-            has_raw_capture_manifest=False,
-            raw_capture_artifacts_present=False,
-            raw_capture_finalize=metadata.raw_capture_finalize,
-            has_analysis=True,
-            analysis_corrupt=False,
-        )
-        artifact_availability = self._artifact_availability_from_lifecycle(
-            lifecycle.raw_capture,
-        )
-        return StoredHistoryRun(
-            run_id=run_id,
-            status=RunStatus.COMPLETE,
-            start_time_utc=metadata.start_time_utc,
-            end_time_utc=metadata.end_time_utc,
-            metadata=metadata,
-            lifecycle=lifecycle,
-            raw_capture_finalize=metadata.raw_capture_finalize,
-            artifact_availability=artifact_availability,
-            analysis=_coerce_analysis(metadata, self.samples, self.analysis),
-            created_at=metadata.start_time_utc,
-            sample_count=len(self.samples),
-            analysis_completed_at=self.analysis_completed_at,
-        )
-
-    def iter_run_samples(self, run_id: str, batch_size: int = 1000, *, stride: int = 1):
-        if run_id != "run-1":
-            return
-        rows = [
+def store_run(
+    history_db: HistoryDB,
+    *,
+    metadata: dict[str, Any] | RunMetadata,
+    samples: list[dict[str, Any] | SensorFrame],
+    analysis: dict[str, Any] | AnalysisSummary | PersistedAnalysis,
+) -> None:
+    """Store ``run-1`` as a finished recording leaves it: samples, then its analysis."""
+    run_metadata = _coerce_metadata(metadata)
+    history_db.create_run("run-1", run_metadata.start_time_utc, run_metadata)
+    history_db.append_samples(
+        "run-1",
+        [
             row if isinstance(row, SensorFrame) else sensor_frame_from_mapping(row)
-            for row in self.samples
-        ]
-        for start in range(0, len(rows), batch_size):
-            yield rows[start : start + batch_size]
-
-    def get_run_samples(self, run_id: str) -> list[SensorFrame]:
-        if run_id != "run-1":
-            return []
-        return [
-            row if isinstance(row, SensorFrame) else sensor_frame_from_mapping(row)
-            for row in self.samples
-        ]
-
-    def list_runs(self) -> list[HistoryRunListEntry]:
-        metadata = _coerce_metadata(self.metadata)
-        lifecycle = derive_run_artifact_lifecycle(
-            status=RunStatus.COMPLETE,
-            has_raw_capture_manifest=False,
-            raw_capture_artifacts_present=False,
-            raw_capture_finalize=metadata.raw_capture_finalize,
-            has_analysis=True,
-            analysis_corrupt=False,
-        )
-        artifact_availability = self._artifact_availability_from_lifecycle(
-            lifecycle.raw_capture,
-        )
-        return [
-            HistoryRunListEntry(
-                run_id=metadata.run_id or "run-1",
-                status=RunStatus.COMPLETE,
-                start_time_utc=metadata.start_time_utc,
-                end_time_utc=metadata.end_time_utc,
-                created_at=metadata.start_time_utc,
-                sample_count=len(self.samples),
-                car_name=metadata.car_name,
-                lifecycle=lifecycle,
-                artifact_availability=artifact_availability,
-                raw_capture_finalize=metadata.raw_capture_finalize,
-            )
-        ]
+            for row in samples
+        ],
+    )
+    history_db.finalize_run(
+        "run-1", run_metadata.end_time_utc or run_metadata.start_time_utc, metadata=run_metadata
+    )
+    history_db.store_analysis("run-1", _coerce_analysis(run_metadata, samples, analysis))
 
 
 @dataclass
@@ -228,7 +144,7 @@ class FakeLiveWs:
 
 
 def history_state(
-    history_db: FakeHistoryDB | HistoryDB,
+    history_db: HistoryDB,
     ws_broadcaster: FakeLiveWs | None = None,
     *,
     pdf_renderer: PdfRendererFn = _real_pdf_renderer,
@@ -247,7 +163,8 @@ def make_app_from_state(state: FakeState) -> FastAPI:
     return app
 
 
-def _build_app_router_and_state(
+def make_app_and_state(
+    history_db: HistoryDB,
     language: str = "en",
     sample_count: int = 20,
     *,
@@ -255,39 +172,24 @@ def _build_app_router_and_state(
     samples: list[dict[str, Any]] | None = None,
     analysis: dict[str, Any] | None = None,
     pdf_renderer: PdfRendererFn = _real_pdf_renderer,
-):
+) -> tuple[FastAPI, FakeState]:
+    """The router over *history_db* holding ``run-1``, complete with *analysis*.
+
+    By default the run has *sample_count* rows and the analysis computed from them.
+    """
     metadata = metadata or make_metadata(language=language)
     samples = samples or [sample(i) for i in range(sample_count)]
-    analysis = analysis or summarize_mappings(
-        metadata,
-        samples,
-        lang=language,
-    )
-    state = history_state(FakeHistoryDB(metadata, samples, analysis), pdf_renderer=pdf_renderer)
-    app = FastAPI()
-    router = create_router(state)
-    app.include_router(router)
-    return app, router, state
+    analysis = analysis or summarize_mappings(metadata, samples, lang=language)
+    store_run(history_db, metadata=metadata, samples=samples, analysis=analysis)
+    state = history_state(history_db, pdf_renderer=pdf_renderer)
+    return make_app_from_state(state), state
 
 
-def make_app_and_state(
-    language: str = "en",
-    sample_count: int = 20,
-    *,
-    metadata: dict[str, Any] | None = None,
-    samples: list[dict[str, Any]] | None = None,
-    analysis: dict[str, Any] | None = None,
-    pdf_renderer: PdfRendererFn = _real_pdf_renderer,
-):
-    app, _router, state = _build_app_router_and_state(
-        language=language,
-        sample_count=sample_count,
-        metadata=metadata,
-        samples=samples,
-        analysis=analysis,
-        pdf_renderer=pdf_renderer,
-    )
-    return app, state
+def stored_analysis(history_db: HistoryDB, run_id: str = "run-1") -> dict[str, Any]:
+    """The analysis stored for *run_id*, as the database holds it."""
+    run = history_db.get_run(run_id)
+    assert run is not None and run.analysis is not None, f"no analysis stored for {run_id}"
+    return dict(run.analysis.payload)
 
 
 def make_status_app(

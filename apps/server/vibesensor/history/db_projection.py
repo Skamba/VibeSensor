@@ -208,6 +208,7 @@ def project_run_list_entry(
         car_name,
         metadata_json,
         has_analysis,
+        analysis_unusable,
         raw_capture_manifest_json,
     ) = row
     normalized_run_id = str(run_id)
@@ -238,9 +239,10 @@ def project_run_list_entry(
         raw_capture_manifest=raw_capture_manifest,
         raw_capture_finalize=raw_capture_finalize,
         # The list never loads an analysis: startup cleared every unusable one
-        # (``HistoryDB.requeue_outdated_analyses``).
+        # (``HistoryDB.requeue_outdated_analyses``), or, in a DB opened
+        # write-disabled, ``HistoryDB.list_runs`` checked it in SQL.
         has_analysis=bool(has_analysis),
-        analysis_corrupt=False,
+        analysis_corrupt=bool(analysis_unusable),
     )
     return HistoryRunListEntry(
         run_id=normalized_run_id,

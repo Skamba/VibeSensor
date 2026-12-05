@@ -102,13 +102,20 @@ _UNUSABLE_ANALYSIS_SQL = (
     f"!= {int(PERSISTED_ANALYSIS_SCHEMA_VERSION)} END"
 )
 # History's list reads only whether a run has an analysis: ``typeof`` comes from
-# the row header, never the text (a long drive's analysis is megabytes). Startup's
+# the row header, never the text (a long drive's analysis is megabytes, and
+# checking each one on every list costs seconds on the Pi). Startup's
 # ``requeue_outdated_analyses`` leaves no unusable analysis behind, so a stored
-# one is a usable one; ``get_run`` still decodes and checks it.
+# one is a usable one. A DB that failed quick_check opens write-disabled and
+# startup cannot re-queue: there the list checks each analysis (the bound
+# parameter, 1 for write-disabled), as ``get_run`` does. ``CASE`` evaluates only
+# the branch it takes, so a writable DB never reads the text.
 _RUN_LIST_COLUMNS = (
     "r.run_id, r.status, r.start_time_utc, r.end_time_utc, "
     "r.created_at, r.error_message, r.sample_count, r.car_name, "
-    "r.metadata_json, typeof(r.analysis_json) != 'null', r.raw_capture_manifest_json"
+    "r.metadata_json, typeof(r.analysis_json) != 'null', "
+    "CASE WHEN ? = 0 THEN 0 WHEN typeof(r.analysis_json) = 'null' THEN 0 "
+    f"ELSE {_UNUSABLE_ANALYSIS_SQL} END, "
+    "r.raw_capture_manifest_json"
 )
 _STORED_RUN_COLUMNS = (
     "run_id, status, start_time_utc, end_time_utc, "
@@ -653,7 +660,10 @@ class HistoryDB:
     def list_runs(self) -> list[HistoryRunListEntry]:
         """Every run, newest first: History has no paging, and runs stay while the disk has room."""
         with self._read() as cur:
-            cur.execute(f"SELECT {_RUN_LIST_COLUMNS} FROM runs r ORDER BY r.created_at DESC")
+            cur.execute(
+                f"SELECT {_RUN_LIST_COLUMNS} FROM runs r ORDER BY r.created_at DESC",
+                (int(self.corruption_detected),),
+            )
             rows = cur.fetchall()
         return [
             project_run_list_entry(
@@ -729,7 +739,8 @@ class HistoryDB:
         (damaged) cannot be read at all. It is cleared and the run returns to
         ``analyzing``; startup re-queues analyzing runs. Afterwards every stored
         analysis is a usable one, which ``list_runs`` relies on. Returns the
-        affected run ids.
+        affected run ids. Writes, so it raises on a DB opened write-disabled
+        (``corruption_detected``); ``list_runs`` checks each analysis there instead.
         """
         now = utc_now_iso()
         with self._write() as cur:
@@ -821,8 +832,7 @@ class HistoryDB:
     def stale_analyzing_run_ids(self) -> list[str]:
         with self._read() as cur:
             cur.execute(
-                "SELECT run_id FROM runs WHERE status = 'analyzing' "
-                "ORDER BY created_at ASC LIMIT 1000",
+                "SELECT run_id FROM runs WHERE status = 'analyzing' ORDER BY created_at ASC",
             )
             return [str(row[0]) for row in cur.fetchall()]
 
