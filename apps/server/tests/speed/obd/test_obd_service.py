@@ -301,3 +301,30 @@ def test_obd_settings_idle_runtime_when_source_is_not_obd() -> None:
 
     assert parts.obd._state.connection_state == "idle"
     assert parts.obd.status_snapshot().paired is False
+
+
+def test_a_poll_finishing_after_obd_is_deselected_leaves_it_idle() -> None:
+    """The poll runs in a worker thread; switching to GPS meanwhile must not
+    leave the status reporting a connected adapter the loop no longer uses."""
+    clock = _FakeClock()
+    parts = _connected_runtime_parts(clock=clock)
+    _apply_obd_settings(parts, selected_source="gps", obd_device_mac="02000000004d")
+
+    connection_lost = parts.obd.apply_poll_cycle(
+        ObdPollResult(
+            rpm=ObdPidPollResult.skipped(),
+            speed=ObdPidPollResult(
+                value=50.0,
+                raw_response="410D32",
+                error=None,
+                duration_s=0.05,
+                executed=True,
+                started_at_s=clock(),
+            ),
+        ),
+    )
+
+    assert connection_lost is False
+    status = parts.obd.status_snapshot()
+    assert status.connection_state == "idle"
+    assert status.connected is False

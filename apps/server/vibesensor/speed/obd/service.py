@@ -333,6 +333,11 @@ class ObdService:
     ) -> bool:
         now = self._monotonic()
         with self._lock:
+            if not self._policy.obd_selected:
+                # A poll that was in flight when OBD was deselected: its reading
+                # would mark an adapter connected that the loop has already
+                # stopped using, and nothing would set it back to idle.
+                return False
             self._state.apply_poll_result(
                 result,
                 now=now,
