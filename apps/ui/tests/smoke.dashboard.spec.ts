@@ -935,6 +935,13 @@ test.describe("on a phone", () => {
   test("journey: a solo drive keeps the screen on, flags a quiet sensor, and says why the run stopped", async ({
     page,
   }) => {
+    // The video path, as on iOS before the Wake Lock API: a browser that
+    // grants a wake lock pauses the video for it.
+    await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, "wakeLock", {
+        get: () => undefined,
+      });
+    });
     let status = idleStatus();
     await bootWithStatus(page, (route) => fulfillJson(route, status));
     await page.route("**/api/recording/start", async (route) => {
