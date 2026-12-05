@@ -232,8 +232,34 @@ class TestSegmentRunPhases:
 
 
 # ---------------------------------------------------------------------------
-# _interpolate_speed_unknown
+# Speed dropouts between two moving phases
 # ---------------------------------------------------------------------------
+
+
+def _with_dropout(speeds: list[float], start: int, stop: int) -> SampleColumns:
+    return _typed(
+        [
+            {"speed_kmh": None if start <= i < stop else kmh, "t_s": float(i)}
+            for i, kmh in enumerate(speeds)
+        ]
+    )
+
+
+def test_a_dropout_inside_an_acceleration_stays_acceleration() -> None:
+    # 2 km/h per second, 20 to 98 km/h, with the speed lost for 6 s midway.
+    phases, _ = segment_run_phases(_with_dropout([20.0 + 2.0 * i for i in range(40)], 17, 23))
+
+    assert phases[14] is phases[26] is DrivingPhase.ACCELERATION
+    assert set(phases[17:23]) == {DrivingPhase.ACCELERATION}
+
+
+def test_a_dropout_between_different_moving_phases_is_cruise() -> None:
+    speeds = [40.0 + 2.0 * i for i in range(20)] + [78.0 - 2.0 * i for i in range(20)]
+    phases, _ = segment_run_phases(_with_dropout(speeds, 17, 23))
+
+    assert phases[14] is DrivingPhase.ACCELERATION
+    assert phases[26] is DrivingPhase.DECELERATION
+    assert set(phases[17:23]) == {DrivingPhase.CRUISE}
 
 
 # ---------------------------------------------------------------------------

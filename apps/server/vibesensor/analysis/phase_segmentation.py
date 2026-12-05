@@ -253,8 +253,10 @@ def _interpolate_speed_unknown(phases: list[DrivingPhase]) -> None:
 
     For each contiguous run of SPEED_UNKNOWN samples, look at the nearest
     non-SPEED_UNKNOWN neighbour on each side:
-      * Both neighbours are moving phases → assign the gap to CRUISE (we
-        know the vehicle was moving but lack derivative info).
+      * Both neighbours are the same moving phase → assign the gap that
+        phase (a dropout inside an acceleration is still acceleration).
+      * Both neighbours are different moving phases → assign the gap to
+        CRUISE (we know the vehicle was moving but lack derivative info).
       * Exactly one neighbour is a moving phase (gap at run start/end) →
         assign the gap to that neighbour's phase.
       * Neither side is a moving phase (run boundary, IDLE, or another
@@ -282,7 +284,7 @@ def _interpolate_speed_unknown(phases: list[DrivingPhase]) -> None:
 
         fill: DrivingPhase | None
         if left_moving and right_moving:
-            fill = DrivingPhase.CRUISE
+            fill = left if left == right else DrivingPhase.CRUISE
         elif left_moving:
             fill = left
         elif right_moving:
@@ -331,12 +333,8 @@ def segment_run_phases(
         slope = slope_at.get(t_s) if t_s is not None else None
         per_sample.append(classify_sample_phase(speed, slope, braking=in_braking(t_s)))
 
-    # Interpolate SPEED_UNKNOWN gaps: if a contiguous block of SPEED_UNKNOWN
-    # samples is surrounded on both sides by the same moving phase (anything
-    # other than IDLE), assign them that phase.  If the surrounding phases
-    # differ but are both non-IDLE, fall back to CRUISE (the vehicle was
-    # moving but we don't know the derivative).  Gaps at the very start or
-    # end of the run that border a moving phase are assigned that phase.
+    # Fill SPEED_UNKNOWN gaps that border a moving phase (rules in
+    # ``_interpolate_speed_unknown``).
     _interpolate_speed_unknown(per_sample)
 
     # Build contiguous segments
