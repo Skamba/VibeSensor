@@ -211,3 +211,27 @@ def test_a_pinned_tag_fetches_exactly_that_release_whatever_the_channel() -> Non
         "https://api.github.com/repos/Skamba/VibeSensor/releases/tags/server-v2026.3.1-rc1"
     ]
     assert fetcher.find_firmware_asset(release).name == "vibesensor-fw-v2026.3.1-rc1.zip"
+
+
+def test_a_draft_release_is_never_selected_and_none_eligible_is_an_error() -> None:
+    from vibesensor.updates.firmware.firmware_release_selection import (
+        find_firmware_asset,
+        select_firmware_release,
+    )
+
+    fw = [_asset_record("vibesensor-fw-v1.zip", "https://api.github.com/fw")]
+    wheel_only = [_asset_record("vibesensor-1-py3-none-any.whl", "https://api.github.com/w")]
+    draft = _release_record(tag_name="server-v3", draft=True, prerelease=False, assets=fw)
+    no_bundle = _release_record(
+        tag_name="server-v2", draft=False, prerelease=False, assets=wheel_only
+    )
+    stable = _release_record(tag_name="server-v1", draft=False, prerelease=False, assets=fw)
+
+    assert (
+        select_firmware_release([draft, no_bundle, stable], channel="stable", firmware_repo="o/r")
+        is stable
+    )
+    with pytest.raises(ValueError, match="No eligible firmware release found for channel 'stable'"):
+        select_firmware_release([draft, no_bundle], channel="stable", firmware_repo="o/r")
+    with pytest.raises(ValueError, match="No firmware bundle asset found in release 'server-v2'"):
+        find_firmware_asset(no_bundle)
