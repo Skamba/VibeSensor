@@ -298,7 +298,9 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
         registry=registry, processor=MagicMock(), raw_capture_sink=writer
     )
     addr = ("10.4.0.2", 50123)
-    offset_us = 90_000_000
+    # The sensor ran on while the server restarted, so its clock is ahead of
+    # the server's (server minus device time is negative), whatever the host's uptime.
+    offset_us = -90_000_000
     # Synced frames are stamped on the server's monotonic clock, as the
     # registry sees it; the first frame is still on bare device time.
     server_base_us = int(time.monotonic() * 1_000_000)
