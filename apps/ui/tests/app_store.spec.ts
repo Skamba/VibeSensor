@@ -1,0 +1,108 @@
+import { describe, expect, test, vi } from "vitest";
+
+import { createDeferred } from "./deferred_test_helpers";
+import { json, route, stubFetch } from "./fetch_stub";
+
+const server = stubFetch();
+
+type AppStore = typeof import("../src/app_store");
+
+/** A fresh shell store: it keeps navigation and preferences at module level. */
+async function loadStore(): Promise<AppStore> {
+  vi.resetModules();
+  return await import("../src/app_store");
+}
+
+/** Holds each PUT to `path` until the test answers it; records the bodies. */
+function heldPuts(path: string) {
+  const answers: Array<ReturnType<typeof createDeferred<Response>>> = [];
+  const bodies: unknown[] = [];
+  server.use(
+    route(`PUT ${path}`, async (request) => {
+      bodies.push(await request.json());
+      const answer = createDeferred<Response>();
+      answers.push(answer);
+      return answer.promise;
+    }),
+  );
+  return { answers, bodies };
+}
+
+describe("app store", () => {
+  test("the latest navigation wins when an earlier view loads last", async () => {
+    const app = await loadStore();
+    const slow = createDeferred<void>();
+    app.onViewEnter("historyView", () => slow.promise);
+    app.onViewEnter("settingsView", async () => {});
+
+    app.navigate("historyView");
+    app.navigate("settingsView");
+    await vi.waitFor(() => expect(app.activeView.value).toBe("settingsView"));
+    slow.resolve();
+    await slow.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(app.activeView.value).toBe("settingsView");
+  });
+
+  test("the last speed unit picked stays when an earlier save answers last", async () => {
+    const { answers, bodies } = heldPuts("/api/settings/speed-unit");
+    const app = await loadStore();
+    const first = app.saveSpeedUnit("mps");
+    const second = app.saveSpeedUnit("kmh");
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+
+    answers[1].resolve(json({ speed_unit: "kmh" }));
+    await second;
+    answers[0].resolve(json({ speed_unit: "mps" }));
+    await first;
+    expect(bodies).toEqual([{ speed_unit: "mps" }, { speed_unit: "kmh" }]);
+    expect(app.speedUnit.value).toBe("kmh");
+    expect(app.selectedSpeedUnit.value).toBe("kmh");
+  });
+
+  test("an earlier speed-unit save failing late does not undo the later one", async () => {
+    const { answers, bodies } = heldPuts("/api/settings/speed-unit");
+    const app = await loadStore();
+    const first = app.saveSpeedUnit("mps");
+    const second = app.saveSpeedUnit("kmh");
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+
+    answers[1].resolve(json({ speed_unit: "kmh" }));
+    await second;
+    answers[0].resolve(json({ detail: "settings locked" }, { status: 500 }));
+    await first;
+    expect(app.selectedSpeedUnit.value).toBe("kmh");
+    expect(app.speedUnitFeedback.value).toBeNull();
+  });
+
+  test("the last language picked stays when an earlier save answers last", async () => {
+    const { answers, bodies } = heldPuts("/api/settings/language");
+    const app = await loadStore();
+    const { lang } = await import("../src/i18n");
+    const first = app.saveLanguage("nl");
+    const second = app.saveLanguage("en");
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+
+    answers[1].resolve(json({ language: "en" }));
+    await second;
+    answers[0].resolve(json({ language: "nl" }));
+    await first;
+    expect(lang.value).toBe("en");
+    expect(app.selectedLanguage.value).toBe("en");
+  });
+
+  test("the stored preferences loading after a save do not undo it", async () => {
+    const stored = createDeferred<Response>();
+    server.use(
+      route("GET /api/settings/speed-unit", () => stored.promise),
+      route("GET /api/settings/language", () => json({ language: "en" })),
+      route("PUT /api/settings/speed-unit", () => json({ speed_unit: "mps" })),
+    );
+    const app = await loadStore();
+    const loading = app.loadPreferences();
+    await app.saveSpeedUnit("mps");
+    stored.resolve(json({ speed_unit: "kmh" }));
+    await loading;
+    expect(app.speedUnit.value).toBe("mps");
+  });
+});

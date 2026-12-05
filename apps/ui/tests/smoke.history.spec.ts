@@ -39,6 +39,8 @@ type HistoryServer = {
   insights?: (runId: string, lang: string) => HistoryInsightsPayload;
   /** Runs whose diagnosis request fails with a server error. */
   failInsights?: Set<string>;
+  /** Run-list loads still to fail with a server error. */
+  failListLoads?: number;
 };
 
 function run(
@@ -162,6 +164,15 @@ async function bootWithHistory(page: Page, server: HistoryServer) {
       const path = requestPath(route);
       const url = new URL(route.request().url());
       if (path === "/api/history") {
+        if (server.failListLoads) {
+          server.failListLoads -= 1;
+          await route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ detail: "history database is busy" }),
+          });
+          return;
+        }
         await fulfillJson<HistoryListPayload>(route, { runs: server.runs });
         return;
       }
@@ -348,6 +359,25 @@ test("journey: history titles runs by date and result, opens on the report's pag
   await expect(details).toHaveCount(0);
   await expect(title).toContainText(" · Wiel linksvoor · Matig");
   await expect(title).not.toContainText("laden");
+});
+
+test("journey: a run list that fails to load says so, not that there are no runs, and loads on the next visit", async ({
+  page,
+}) => {
+  const server = createServer();
+  server.failListLoads = 1;
+  await bootWithHistory(page, server);
+  await openHistoryTab(page);
+  await expect(page.locator("#historyListError")).toHaveText(
+    "Could not load the recorded runs. history database is busy",
+  );
+  await expect(page.locator("#historyTableBody .empty-state")).toHaveCount(0);
+  await expect(page.locator("#historySummary")).toHaveText("");
+
+  await page.locator("#tab-dashboard").click();
+  await openHistoryTab(page);
+  await expect(page.locator('[data-run-row="1"]')).toHaveCount(2);
+  await expect(page.locator("#historyListError")).toHaveCount(0);
 });
 
 test("journey: a diagnosis that fails to load says so and a retry shows it", async ({

@@ -337,8 +337,8 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
   };
 
   await emit({ ...valid([sensorA]), sensors: "not a list" });
-  await expect(page.locator("#spectrumOverlay")).toContainText(
-    "Invalid websocket payload",
+  await expect(page.locator("#spectrumOverlay")).toHaveText(
+    "Invalid server payload.",
   );
   await expect(page.locator(".wrap")).toHaveAttribute(
     "data-connection-state",

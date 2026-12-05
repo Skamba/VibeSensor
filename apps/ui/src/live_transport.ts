@@ -18,6 +18,7 @@ import {
 import { createSelectionSender, mergeSpectra } from "./live_sync";
 import { adaptServerPayload } from "./server_payload";
 import { analysisTuning, applyCars } from "./settings_store";
+import { uiLogger } from "./ui_logger";
 import { createWsClient } from "./ws";
 
 /** Applies at most one payload per frame and every 100 ms. */
@@ -33,8 +34,13 @@ function apply(payload: unknown): void {
   try {
     adapted = adaptServerPayload(payload);
   } catch (error) {
-    payloadError.value =
+    const detail =
       error instanceof Error ? error.message : t("ws.payload_error");
+    // Once per distinct problem: a broken feed repeats it every frame.
+    if (detail !== payloadError.peek()) {
+      uiLogger.warn("Rejected a live payload", error);
+    }
+    payloadError.value = detail;
     return;
   }
   batch(() => {

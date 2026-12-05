@@ -65,11 +65,45 @@ function apply(payload: AnalysisSettingsPayload): void {
   resetDrafts();
 }
 
+/** Bumped by every load and car switch: only the latest load applies. */
+let analysisRequest = 0;
+/** Settings were asked for once, so a car switch must load them again. */
+let requested = false;
 let loaded = false;
+
+/** Loads the active car's tuning (the server words it per active car). */
+async function loadAnalysis(): Promise<void> {
+  requested = true;
+  const request = ++analysisRequest;
+  const payload = await getAnalysisSettings();
+  if (request === analysisRequest) {
+    apply(payload);
+  }
+}
+
 onViewEnter("settingsView", async () => {
   if (!loaded) {
-    apply(await getAnalysisSettings());
+    await loadAnalysis();
     loaded = true;
+  }
+});
+
+// Another active car has its own tuning: what is shown (and would be saved)
+// must be that car's, never the previous one's.
+let seenCarId = activeCarId.peek();
+effect(() => {
+  const carId = activeCarId.value;
+  if (carId === seenCarId) {
+    return;
+  }
+  seenCarId = carId;
+  analysisRequest += 1;
+  if (requested) {
+    loadAnalysis().catch((error: unknown) => {
+      // The next visit to Settings tries again.
+      loaded = false;
+      showError(errorMessage(error, t("status.view_load_failed")));
+    });
   }
 });
 

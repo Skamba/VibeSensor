@@ -29,6 +29,8 @@ export const runs = signal<HistoryEntry[]>([]);
 export const expandedRunId = signal<string | null>(null);
 export const details = signal<Record<string, RunDetail>>({});
 export const deleteAllInFlight = signal(false);
+/** Why the latest run-list load failed, until one succeeds. */
+export const listError = signal<string | null>(null);
 /** The latest diagnosis request per run: an older response is dropped. */
 const requestSeq = new Map<string, number>();
 /** The language and speed unit each run's latest diagnosis request was worded in. */
@@ -116,8 +118,9 @@ async function prefetchDiagnoses(): Promise<void> {
 let listRequest = 0;
 
 /**
- * Reloads the run list; failures keep the current list. Only the latest
- * request's list is shown, so an older one answering late never brings back
+ * Reloads the run list; a failure keeps the current list and sets
+ * `listError`, so an empty list never reads as "no runs yet". Only the latest
+ * request's answer applies, so an older one answering late never brings back
  * a run deleted since.
  */
 export async function refreshHistory(): Promise<void> {
@@ -125,21 +128,28 @@ export async function refreshHistory(): Promise<void> {
   let list: HistoryEntry[];
   try {
     list = (await getHistory()).runs ?? [];
-  } catch {
+  } catch (error) {
+    if (request === listRequest) {
+      listError.value = errorMessage(error, t("history.load_failed"));
+    }
     return;
   }
   if (request !== listRequest) {
     return;
   }
-  runs.value = list;
+  batch(() => {
+    runs.value = list;
+    listError.value = null;
+  });
   void prefetchDiagnoses();
 }
 
+// The first visit loads the list; a visit after a failed load tries again.
 let loaded = false;
 onViewEnter("historyView", async () => {
   if (!loaded) {
     await refreshHistory();
-    loaded = true;
+    loaded = listError.peek() === null;
   }
 });
 

@@ -108,9 +108,18 @@ const snapshots = poll({
 
 let portsRequest = 0;
 
+/** Re-lists the serial ports; a failed listing says so and keeps the list. */
 export async function refreshPorts(): Promise<void> {
   const request = ++portsRequest;
-  const payload = await getEspFlashPorts();
+  let payload: Awaited<ReturnType<typeof getEspFlashPorts>>;
+  try {
+    payload = await getEspFlashPorts();
+  } catch (error) {
+    if (request === portsRequest) {
+      showError(errorMessage(error, t("settings.esp_flash.ports_failed")));
+    }
+    return;
+  }
   if (request !== portsRequest) {
     return;
   }

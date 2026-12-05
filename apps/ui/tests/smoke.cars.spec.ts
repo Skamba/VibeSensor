@@ -1088,6 +1088,27 @@ test("journey: the add-car wizard keeps the keyboard inside it and hands focus b
   await expect(add).toBeFocused();
 });
 
+test("journey: the wizard opened from Live hands focus to Add Car, not the hidden Live button", async ({
+  page,
+}) => {
+  const server = createServer();
+  await bootWithCars(page, server);
+  await page
+    .locator("#liveActionBar")
+    .getByRole("button", { name: "Add a car" })
+    .click();
+  const wizard = page.locator("#addCarWizard");
+  await expect(
+    wizard.locator('#wizardBrandList [data-value="VW"]'),
+  ).toBeVisible();
+
+  // Live is hidden behind Settings > Car now; its button cannot take focus.
+  await page.keyboard.press("Escape");
+  await expect(wizard).toBeHidden();
+  await expect(page.locator("#settingsView")).toBeVisible();
+  await expect(page.locator("#addCarBtn")).toBeFocused();
+});
+
 test("journey: a custom car asks its drive layout; not sure leaves it unset", async ({
   page,
 }) => {

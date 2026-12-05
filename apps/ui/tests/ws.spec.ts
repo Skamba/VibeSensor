@@ -329,6 +329,64 @@ describe("createWsClient", () => {
     }
   });
 
+  test("a quiet socket that speaks again before its reconnect is kept", () => {
+    const originalDateNow = Date.now;
+    const timeouts = installTimeoutHarness();
+    let now = 1_000;
+    Date.now = () => now;
+    const client = createWsClient({
+      url: "ws://example.test/ws",
+      staleAfterMs: 10,
+    });
+    try {
+      client.connect();
+      const socket = FakeWebSocket.instances[0];
+      socket?.emitOpen();
+      socket?.emitMessage({ spectra: { sensors: { "sensor-1": {} } } });
+      now += 10;
+      timeouts.fireNext();
+      expect(client.uiState.value).toBe("stale");
+
+      // A message arrives while the reconnect waits: only the stale watch stays.
+      socket?.emitMessage({ spectra: { sensors: { "sensor-1": {} } } });
+      expect(client.uiState.value).toBe("connected");
+      expect(timeouts.pendingDelays()).toEqual([10]);
+      expect(socket?.closeCalls).toBe(0);
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    } finally {
+      client.dispose();
+      Date.now = originalDateNow;
+      timeouts.restore();
+    }
+  });
+
+  test("reconnects back off up to 15 s and start over once a socket delivers", () => {
+    const timeouts = installTimeoutHarness();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const client = createWsClient({ url: "ws://example.test/ws" });
+    try {
+      client.connect();
+      const delays: number[] = [];
+      for (let attempt = 0; attempt < 7; attempt += 1) {
+        FakeWebSocket.instances.at(-1)?.emitClose();
+        delays.push(...timeouts.pendingDelays());
+        timeouts.fireNext();
+      }
+      expect(delays).toEqual([1200, 2400, 4800, 9600, 15000, 15000, 15000]);
+
+      const socket = FakeWebSocket.instances.at(-1);
+      socket?.emitOpen();
+      socket?.emitMessage({ spectra: { sensors: { "sensor-1": {} } } });
+      // The link worked: the next drop retries at the first delay again.
+      socket?.emitClose();
+      expect(timeouts.pendingDelays()).toEqual([1200]);
+    } finally {
+      client.dispose();
+      vi.restoreAllMocks();
+      timeouts.restore();
+    }
+  });
+
   test("an open socket that never sends anything is reconnected too", () => {
     const originalDateNow = Date.now;
     const timeouts = installTimeoutHarness();

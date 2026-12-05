@@ -119,7 +119,8 @@ The build is one JS bundle plus the lazily loaded Dutch catalog.
 - **Modals** — the confirmation and the add-car wizard are native `<dialog>`s
   shown through `useModalDialog()` (`src/modal_dialog.ts`): `showModal()`
   makes the page behind inert, Escape arrives as the dialog's `cancel` event,
-  and focus returns to the element that opened it.
+  and focus returns to the element that opened it, or to a fallback when that
+  element is gone or hidden (the wizard opened from Live returns to Add Car).
 - **Text** — `src/i18n.ts` owns the single `t()` and the `lang` signal; the
   English catalog ships in the bundle and the Dutch one loads on demand.
   Components call `t()` while rendering, so a language switch re-renders them.

@@ -156,3 +156,60 @@ test("pauses while the page is hidden and loads again when it returns", async ()
   expect(calls).toBe(2);
   p.stop();
 });
+
+test("an older request failing after a newer one answered reports nothing", async () => {
+  const requests = [deferred<string>(), deferred<string>()];
+  let index = 0;
+  const seen: string[] = [];
+  const errors: unknown[] = [];
+  const p = poll({
+    active: signal(false),
+    intervalMs: 1000,
+    load: () => requests[index++].promise,
+    onData: (value) => seen.push(value),
+    onError: (error) => errors.push(error),
+  });
+  const first = p.refresh();
+  const second = p.refresh();
+  requests[1].resolve("new");
+  await second;
+  requests[0].reject(new Error("offline"));
+  await first;
+  expect(seen).toEqual(["new"]);
+  expect(errors).toEqual([]);
+  p.stop();
+});
+
+test("a load that answers while the page is hidden schedules no next one", async () => {
+  const setVisibility = (state: DocumentVisibilityState) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: state,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const pending = deferred<number>();
+  let calls = 0;
+  const p = poll({
+    active: signal(true),
+    intervalMs: 500,
+    load: () => {
+      calls += 1;
+      return calls === 1 ? pending.promise : Promise.resolve(calls);
+    },
+    onData: () => {},
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toBe(1);
+
+  // The phone locks while the first request is on its way.
+  setVisibility("hidden");
+  pending.resolve(1);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(calls).toBe(1);
+
+  setVisibility("visible");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toBe(2);
+  p.stop();
+});

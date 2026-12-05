@@ -466,7 +466,10 @@ describe("overlay", () => {
     expect(message({ prepareError: "y", payloadError: "bad" })).toBe(
       'spectrum.frame_prepare_error:{"message":"y"}',
     );
-    expect(message({ payloadError: "bad", wsState: "stale" })).toBe("bad");
+    // The validator's detail (English, technical) stays in the log.
+    expect(message({ payloadError: "bad", wsState: "stale" })).toBe(
+      "ws.payload_error",
+    );
     expect(message({ wsState: "connecting", hasReceivedPayload: false })).toBe(
       "spectrum.loading",
     );

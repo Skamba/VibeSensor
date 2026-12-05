@@ -96,6 +96,40 @@ describe("history store", () => {
     expect(store.runs.value.map((entry) => entry.run_id)).toEqual(["run-1"]);
   });
 
+  test("a run list that fails to load says so, and the next visit loads it again", async () => {
+    let listLoads = 0;
+    server.use(
+      route("GET /api/history", () => {
+        listLoads += 1;
+        return listLoads === 1
+          ? json({ detail: "database busy" }, { status: 503 })
+          : json({ runs: [run("run-1")] });
+      }),
+    );
+    serveInsights(["run-1"]);
+    const { store } = await loadStore();
+    const app = await import("../src/app_store");
+
+    app.navigate("historyView");
+    await vi.waitFor(() => expect(app.activeView.value).toBe("historyView"));
+    expect(store.listError.value).toBe("database busy");
+    expect(store.runs.value).toEqual([]);
+
+    app.navigate("dashboardView");
+    app.navigate("historyView");
+    await vi.waitFor(() =>
+      expect(store.runs.value.map((entry) => entry.run_id)).toEqual(["run-1"]),
+    );
+    expect(listLoads).toBe(2);
+    expect(store.listError.value).toBeNull();
+
+    // Once loaded, a visit does not reload.
+    app.navigate("dashboardView");
+    app.navigate("historyView");
+    await vi.waitFor(() => expect(app.activeView.value).toBe("historyView"));
+    expect(listLoads).toBe(2);
+  });
+
   test("a list reload during a language switch still rewords every diagnosis", async () => {
     const ids = ["run-1", "run-2", "run-3", "run-4", "run-5", "run-6"];
     const dutch = createDeferred<void>();

@@ -291,11 +291,20 @@ export async function pairDevice(macAddress: string): Promise<void> {
       ]);
       scanStatus.value = t("settings.speed.obd_pair_success");
     });
+  } catch (error) {
+    batch(() => {
+      scanStatus.value = t("settings.speed.obd_pair_failed");
+      pairingMac.value = null;
+    });
+    showError(errorMessage(error, t("settings.speed.obd_pair_failed")));
+    return;
+  }
+  // The adapter is paired whatever follows: a failed reload is its own error.
+  try {
     // Until a source is chosen, the server switches to the adapter just paired.
     await Promise.all([loadSpeedSource(), refreshSpeedStatus()]);
   } catch (error) {
-    scanStatus.value = t("settings.speed.obd_pair_failed");
-    showError(errorMessage(error, t("settings.speed.obd_pair_failed")));
+    showError(errorMessage(error, t("status.view_load_failed")));
   } finally {
     pairingMac.value = null;
   }

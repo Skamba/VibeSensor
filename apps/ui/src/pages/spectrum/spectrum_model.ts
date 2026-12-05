@@ -500,7 +500,8 @@ export function overlayMessage(
     return t("spectrum.frame_prepare_error", { message: input.prepareError });
   }
   if (input.payloadError) {
-    return input.payloadError;
+    // The validator's detail is technical English; live_transport logs it.
+    return t("ws.payload_error");
   }
   if (input.wsState === "connecting" && !input.hasReceivedPayload) {
     return t("spectrum.loading");
