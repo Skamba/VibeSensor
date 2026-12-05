@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from test_support.privileged_socket import HELPER_SCRIPT
+from test_support.privileged_socket import HELPER_SCRIPT, serve_privileged_helper
 from test_support.root_helpers import load_root_helper
 
 
@@ -100,3 +102,70 @@ def test_run_request_reports_an_unrunnable_wrapper(tmp_path: Path) -> None:
 
     assert response["returncode"] == 126
     assert "Cannot run missing.sh" in str(response["stderr"])
+
+
+def _fake_nmcli_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    nmcli = bin_dir / "nmcli"
+    nmcli.write_text('#!/bin/sh\necho "nmcli $*"\n', encoding="utf-8")
+    nmcli.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("VIBESENSOR_PEER_PID", raising=False)
+
+
+def _socket_request(socket_path: Path, args: list[str]) -> dict[str, object]:
+    request = json.dumps({"helper": "update", "args": args, "timeout_s": 10}).encode() + b"\n"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(30)
+        client.connect(str(socket_path))
+        client.sendall(request)
+        response = b""
+        while not response.endswith(b"\n"):
+            chunk = client.recv(65536)
+            if not chunk:
+                break
+            response += chunk
+    return json.loads(response)
+
+
+def test_a_passwd_file_is_accepted_only_from_the_process_that_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The helper tells the wrapper who is on the other end of the socket
+    (SO_PEERCRED), so root's nmcli reads only the caller's own descriptor."""
+    _fake_nmcli_on_path(tmp_path, monkeypatch)
+    up = ["nmcli", "connection", "up", "VibeSensor-Uplink", "passwd-file"]
+    own_fd = f"/proc/{os.getpid()}/fd/0"
+
+    with serve_privileged_helper() as socket_path:
+        own = _socket_request(socket_path, [*up, own_fd])
+        other = _socket_request(socket_path, [*up, "/proc/1/fd/0"])
+
+    assert own == {"returncode": 0, "stdout": f"nmcli {' '.join(up[1:])} {own_fd}\n", "stderr": ""}
+    assert other["returncode"] == 126
+    assert "is not allowed" in str(other["stderr"])
+
+
+def test_without_a_socket_caller_no_passwd_file_is_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_nmcli_on_path(tmp_path, monkeypatch)
+    plain = ["nmcli", "connection", "up", "VibeSensor-Uplink"]
+
+    with_file = _run_helper(
+        json.dumps(
+            {"helper": "update", "args": [*plain, "passwd-file", "/proc/1/fd/0"], "timeout_s": 10}
+        ).encode()
+        + b"\n"
+    )
+    without_file = _run_helper(
+        json.dumps({"helper": "update", "args": plain, "timeout_s": 10}).encode() + b"\n"
+    )
+
+    assert with_file["returncode"] == 126
+    assert without_file == {
+        "returncode": 0,
+        "stdout": f"nmcli {' '.join(plain[1:])}\n",
+        "stderr": "",
+    }

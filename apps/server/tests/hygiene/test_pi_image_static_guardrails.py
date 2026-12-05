@@ -760,3 +760,35 @@ def test_image_validation_requires_the_baseline_firmware_unless_opted_out(
 
     assert result.returncode == returncode, result.stdout
     assert message in result.stdout
+
+
+_STAGE_TEMPLATE = (
+    REPO_ROOT / "infra/pi-image/pi-gen/templates/stage-vibesensor/00-vibesensor/00-run.sh.template"
+)
+
+
+def _shell_commands(script: str) -> list[str]:
+    """The script's commands with backslash line continuations joined."""
+    return [" ".join(line.split()) for line in script.replace("\\\n", " ").splitlines()]
+
+
+def test_image_installs_the_dependency_versions_ci_tested() -> None:
+    """The image resolves the server's dependencies with ``constraints.txt``, the
+    pins CI and the release wheelhouse use, not the open ranges of the day.
+
+    The file reaches the chroot with the repository snapshot (stage_assembly.sh).
+    """
+    commands = _shell_commands(_STAGE_TEMPLATE.read_text(encoding="utf-8"))
+    app_installs = [
+        command
+        for command in commands
+        if re.search(r"/pip (?:wheel|install)\b", command)
+        and ("PREBUILT_WHEEL" in command or "VIBESENSOR_WHEEL" in command)
+    ]
+
+    assert 'CONSTRAINTS_FILE="/opt/VibeSensor/apps/server/constraints.txt"' in commands
+    assert len(app_installs) == 2, app_installs
+    for command in app_installs:
+        assert '--constraint "${CONSTRAINTS_FILE}"' in command, command
+    snapshot = (REPO_ROOT / "infra/pi-image/pi-gen/lib/stage_assembly.sh").read_text()
+    assert "constraints" not in snapshot

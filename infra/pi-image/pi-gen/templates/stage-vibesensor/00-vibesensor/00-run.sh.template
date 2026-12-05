@@ -19,6 +19,10 @@ PIP_TMP_CACHE=/tmp/vibesensor-pip-cache
 WHEELHOUSE=/tmp/vibesensor-wheelhouse
 PREBUILT_WHEEL="/opt/vibesensor-artifacts/wheels/__APP_WHEEL_FILE__"
 PYPROJECT_PATH="/opt/VibeSensor/apps/server/pyproject.toml"
+# The exact dependency versions CI tests and the release wheelhouse ships
+# (apps/server/constraints.txt, in the repository snapshot), so a new device
+# runs what the tests ran, not whatever the open ranges resolve to today.
+CONSTRAINTS_FILE="/opt/VibeSensor/apps/server/constraints.txt"
 VENV_PYTHON="/opt/VibeSensor/apps/server/.venv/bin/python"
 PYTHON_RUNTIME_INFO_FILE="/opt/VibeSensor/apps/server/.venv/.vibesensor-python-runtime.env"
 BUILD_DEPS=(python3-dev)
@@ -88,6 +92,7 @@ mkdir -p "${PIP_TMP_CACHE}"
 python3 -m venv /tmp/vibesensor-wheel-build
 /tmp/vibesensor-wheel-build/bin/pip install --upgrade pip --quiet
 /tmp/vibesensor-wheel-build/bin/pip wheel "${PIP_WHEEL_ARGS[@]}" \
+  --constraint "${CONSTRAINTS_FILE}" \
   "${PREBUILT_WHEEL}[esp]"
 /tmp/vibesensor-wheel-build/bin/pip wheel "${PIP_WHEEL_ARGS[@]}" \
   "setuptools>=68" \
@@ -113,6 +118,7 @@ fi
   --find-links "${WHEELHOUSE}" \
   --force-reinstall \
   --no-build-isolation \
+  --constraint "${CONSTRAINTS_FILE}" \
   "${VIBESENSOR_WHEEL}[esp]" \
   --quiet
 # Move the plain venv into an A/B slot (.venv/slots/<version>) with

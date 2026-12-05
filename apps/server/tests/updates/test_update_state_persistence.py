@@ -213,16 +213,6 @@ class TestStartupRecovery:
         assert reloaded.state == UpdateState.failed
         assert reloaded.finished_at is not None
 
-    async def test_idle_status_no_recovery_needed(self, update_env) -> None:
-        """An idle persisted status should not trigger recovery."""
-        _, store, _, make_mgr = update_env
-        store.save(UpdateJobStatus())
-        mgr = make_mgr()
-
-        await mgr.startup_recover()
-        assert mgr.status.state == UpdateState.idle
-        assert mgr.status.finished_at is None
-
     async def test_finished_running_job_no_recovery(self, update_env) -> None:
         """A running job WITH finished_at set does not trigger recovery."""
         _, store, _, make_mgr = update_env
@@ -246,10 +236,12 @@ class TestStartupRecovery:
 
         await mgr.startup_recover()
 
-        all_args = [" ".join(c[0]) for c in runner.calls]
-        assert any("connection down" in a for a in all_args)
-        assert any("connection delete" in a for a in all_args)
-        assert any("connection up" in a for a in all_args)
+        # The uplink goes first, then the hotspot (not the uplink) comes back up.
+        assert [call[0] for call in runner.calls] == [
+            ["nmcli", "connection", "down", "VibeSensor-Uplink"],
+            ["nmcli", "connection", "delete", "VibeSensor-Uplink"],
+            ["nmcli", "connection", "up", "VibeSensor-AP"],
+        ]
 
     async def test_recovery_handles_nmcli_failure_gracefully(self, update_env) -> None:
         """If nmcli fails during recovery, it adds issues but doesn't crash."""

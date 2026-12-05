@@ -170,3 +170,19 @@ def test_install_pi_reaches_venv_creation_with_supported_python(tmp_path: Path) 
     assert f"-m venv {server_root / '.venv'}" in python_calls
     assert pip_calls == ["install --upgrade pip"]
     assert (server_root / ".venv" / "bin" / "pip").is_file()
+
+
+def test_install_pi_installs_the_dependency_versions_ci_tested(tmp_path: Path) -> None:
+    """The venv gets the pinned versions of ``constraints.txt``, as CI and the
+    release wheelhouse do, not whatever the declared ranges resolve to today."""
+    result, _python_calls, pip_calls, server_root = _run_install_pi(
+        tmp_path,
+        python_version="3.13.4",
+        pip_exit_code=0,
+    )
+
+    assert result.returncode != 0  # stops at the venv's own python, which the fake lacks
+    assert pip_calls == [
+        "install --upgrade pip",
+        f"install --constraint {server_root / 'constraints.txt'} -e {server_root}",
+    ]

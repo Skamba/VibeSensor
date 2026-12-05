@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import signal
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -405,3 +407,46 @@ async def test_stopping_the_smoke_validator_stops_its_server(
     finally:
         if _process_is_running(server_pid):
             os.killpg(server_pid, 9)
+
+
+@pytest.mark.asyncio
+async def test_a_background_child_holding_the_output_open_cannot_outlast_the_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command exits at once, but a child it left behind keeps stdout open;
+    the timeout still bounds the call instead of the child's lifetime, and the
+    server does not keep that output's pipes open for as long as the child runs."""
+    real_exec = asyncio.create_subprocess_exec
+
+    async def _exec_that_exits_before_the_wait(*args, **kwargs):  # type: ignore[no-untyped-def]
+        # asyncio's wait() returns at once for a process whose exit it has already
+        # seen, and otherwise only once its pipes close: make the first case certain.
+        proc = await real_exec(*args, **kwargs)
+        while proc.returncode is None:
+            await asyncio.sleep(0.01)
+        return proc
+
+    monkeypatch.setattr(
+        "vibesensor.updates.runner.asyncio.create_subprocess_exec",
+        _exec_that_exits_before_the_wait,
+    )
+    pid_file = tmp_path / "child.pid"
+    script = f'sleep 30 & echo $! > "{pid_file}"; echo started; exit 0'
+    loop = asyncio.get_running_loop()
+    open_fds = len(os.listdir("/proc/self/fd"))
+    started = loop.time()
+    try:
+        result = await asyncio.wait_for(
+            CommandRunner().run(["sh", "-c", script], timeout=0.3), timeout=3
+        )
+        elapsed = loop.time() - started
+        await asyncio.sleep(0)  # a closed pipe releases its descriptor on the next loop turn
+        open_fds_after = len(os.listdir("/proc/self/fd"))
+    finally:
+        if pid_file.exists():
+            with contextlib.suppress(ProcessLookupError, ValueError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+    assert result == (124, "", "Command timed out")
+    assert elapsed < 1.5
+    assert open_fds_after == open_fds

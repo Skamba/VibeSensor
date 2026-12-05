@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -36,7 +37,7 @@ def _release(tag_name: str) -> GitHubApiReleaseRecord:
 
 
 def _write_current_bundle(cache: FirmwareCache, *, tag: str) -> None:
-    cache.current_dir.mkdir(parents=True, exist_ok=True)
+    write_firmware_bundle(cache.current_dir)
     (cache.current_dir / "marker.txt").write_text(tag, encoding="utf-8")
     write_meta(
         cache.current_dir,
@@ -226,3 +227,59 @@ def test_a_bad_release_leaves_the_current_bundle_in_place(
 
     assert read_meta(cache.current_dir).tag == "old-tag"  # type: ignore[union-attr]
     assert sorted(p.name for p in cache.current_dir.parent.iterdir()) == ["current"]
+
+
+def test_a_damaged_bundle_of_the_current_release_is_downloaded_again(tmp_path: Path) -> None:
+    """A bundle the flasher refuses (here an image emptied, as a power cut right
+    after activation can leave it) is not "already current": every later
+    refresh pins the same tag, so skipping it would leave it broken for good."""
+    cache = _make_cache(tmp_path)
+    server = _ReleaseServer("new-tag", _zipped_bundle(tmp_path))
+    cache.refresh(fetcher=server)  # type: ignore[arg-type]
+    (cache.current_dir / "m5stack_atom" / "firmware.bin").write_bytes(b"")
+    assert cache.active_bundle_dir() is None
+
+    meta = cache.refresh(fetcher=server)  # type: ignore[arg-type]
+
+    assert server.downloads == 2
+    assert meta.tag == "new-tag"
+    assert cache.active_bundle_dir() == cache.current_dir
+    assert sorted(p.name for p in cache.current_dir.parent.iterdir()) == ["current"]
+
+
+def test_a_refresh_flushes_the_new_bundle_to_disk_before_activating_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rename that activates the bundle must not reach the disk before the
+    files it names, or a power cut leaves an active bundle of empty images."""
+    cache = _make_cache(tmp_path)
+    synced: list[str] = []
+    real_fsync = os.fsync
+
+    def _recording_fsync(fd: int) -> None:
+        synced.append(os.readlink(f"/proc/self/fd/{fd}"))
+        real_fsync(fd)
+
+    real_rename = Path.rename
+    synced_at_activation: list[str] = []
+
+    def _recording_rename(self: Path, target: Path) -> Path:
+        if Path(target) == cache.current_dir:
+            synced_at_activation.extend(synced)
+        return real_rename(self, target)
+
+    monkeypatch.setattr(os, "fsync", _recording_fsync)
+    monkeypatch.setattr(Path, "rename", _recording_rename)
+
+    cache.refresh(fetcher=_ReleaseServer("new-tag", _zipped_bundle(tmp_path)))  # type: ignore[arg-type]
+
+    activated = {
+        path.relative_to(cache.current_dir).as_posix()
+        for path in cache.current_dir.rglob("*")
+        if path.is_file()
+    }
+    flushed_before = {
+        path.split("/extracted/", 1)[1] for path in synced_at_activation if "/extracted/" in path
+    }
+    assert "m5stack_atom/firmware.bin" in activated
+    assert activated <= flushed_before

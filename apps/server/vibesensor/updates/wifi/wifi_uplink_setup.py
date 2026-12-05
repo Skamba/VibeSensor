@@ -60,7 +60,8 @@ def in_memory_passwd_file(password: str) -> Iterator[str]:
     descriptor of this process; the path is that descriptor under /proc, which
     only this user and root can open. Older root-side helpers already allow
     ``nmcli connection up ... passwd-file <path>``, so this needs no new root
-    command.
+    command. The current allowlist accepts the path only when ``<pid>`` is the
+    process that sent the request (this one, which also talks to the helper).
     """
 
     fd = os.open(_PASSWD_FILE_DIR, os.O_TMPFILE | os.O_RDWR | os.O_CLOEXEC, 0o600)

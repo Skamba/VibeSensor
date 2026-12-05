@@ -103,7 +103,8 @@ else
 fi
 run_as_service_user "${PYTHON_BIN}" -m venv "${VENV_DIR}"
 run_as_service_user "${VENV_DIR}/bin/pip" install --upgrade pip
-run_as_service_user "${VENV_DIR}/bin/pip" install -e "${PI_DIR}"
+# constraints.txt: the dependency versions CI tests and releases ship.
+run_as_service_user "${VENV_DIR}/bin/pip" install --constraint "${PI_DIR}/constraints.txt" -e "${PI_DIR}"
 # Move the venv into an A/B slot so OTA updates can install beside it (no-op on reruns).
 run_as_service_user "${VENV_DIR}/bin/python" -m vibesensor.updates.venv_slots adopt "${VENV_DIR}"
 run_as_service_user "${VENV_DIR}/bin/vibesensor-config-preflight" "${PI_DIR}/config.pi.yaml" >/dev/null

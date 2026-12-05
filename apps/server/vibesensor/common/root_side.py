@@ -37,7 +37,7 @@ __all__ = [
     "root_side_manifest",
 ]
 
-ROOT_SIDE_DIGEST: Final = "ebc525a65ce40baf2569ab989edfb9bbe306d08266360209e1697aab02d18dd7"
+ROOT_SIDE_DIGEST: Final = "876717ea48a46261ff511e5711c6e1068aa6384870821b0f84dfb9a1b6c3960e"
 """Manifest digest of this release's root side.
 
 ``tests/hygiene/test_root_side.py`` fails with the new value whenever a

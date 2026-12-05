@@ -18,12 +18,18 @@ def _write_tool(bin_dir: Path, name: str) -> Path:
     return path
 
 
-def _run_wrapper(tmp_path: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+def _run_wrapper(
+    tmp_path: Path, args: list[str], *, peer_pid: str | None = "1234"
+) -> subprocess.CompletedProcess[str]:
+    """Run the wrapper as the privileged helper does for a caller with *peer_pid*."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     for name in ("nmcli", "python3", "systemctl", "systemd-run"):
         _write_tool(bin_dir, name)
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    env.pop("VIBESENSOR_PEER_PID", None)
+    if peer_pid is not None:
+        env["VIBESENSOR_PEER_PID"] = peer_pid
     return subprocess.run(
         ["bash", os.fspath(_WRAPPER), *args],
         check=False,
@@ -99,3 +105,21 @@ def test_update_allowlist_rejects_commands_outside_the_allowlist(tmp_path: Path)
     assert result.returncode == 126
     assert "is not allowed" in result.stderr
     assert result.stdout == ""
+
+
+def test_passwd_file_must_be_a_descriptor_of_the_requesting_process(tmp_path: Path) -> None:
+    """Root's nmcli reads the passwd-file: only the caller's own descriptor (the
+    server's in-memory file) qualifies, never another process's open files."""
+    up = ["nmcli", "--wait", "45", "connection", "up", "VibeSensor-Uplink", "passwd-file"]
+
+    own = _run_wrapper(tmp_path, [*up, "/proc/1234/fd/7"], peer_pid="1234")
+    other_process = _run_wrapper(tmp_path, [*up, "/proc/1/fd/0"], peer_pid="1234")
+    longer_pid = _run_wrapper(tmp_path, [*up, "/proc/12345/fd/7"], peer_pid="1234")
+    caller_unknown = _run_wrapper(tmp_path, [*up, "/proc/1234/fd/7"], peer_pid=None)
+    caller_garbage = _run_wrapper(tmp_path, [*up, "/proc/1234/fd/7"], peer_pid="1234|.*")
+
+    assert own.returncode == 0, own.stderr
+    for refused in (other_process, longer_pid, caller_unknown, caller_garbage):
+        assert refused.returncode == 126
+        assert "is not allowed" in refused.stderr
+        assert refused.stdout == ""

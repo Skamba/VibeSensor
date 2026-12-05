@@ -39,6 +39,9 @@ jobs:
               - 'tools/**'
               - 'infra/pi-image/**'
               - 'docs/protocol.md'
+              # Read by backend hygiene tests (tests/hygiene/test_ci_path_filters.py).
+              - 'hardware/**'
+              - '.gitattributes'
               - '**/*.sh'
               - '**/*.sh.template'
               - '.githooks/**'
@@ -46,7 +49,8 @@ jobs:
               - '.python-version'
               - 'docker-compose*.yml'
               - '.github/actions/**'
-              - '.github/workflows/ci.yml'
+              # tests/hygiene/test_workflow_scripts.py reads every workflow.
+              - '.github/workflows/**'
             frontend:
               - 'apps/ui/**'
               - 'tools/ui/**'

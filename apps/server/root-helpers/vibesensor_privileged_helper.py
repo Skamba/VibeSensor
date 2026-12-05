@@ -12,7 +12,9 @@ The script reads one JSON request line::
     {"helper": "update" | "obd", "args": ["nmcli", ...], "timeout_s": 30}
 
 It runs the allowlist wrapper that ``helper`` names, from this directory, with
-``args``. Then it writes one JSON response line::
+``args`` and, in ``VIBESENSOR_PEER_PID``, the process ID of the process on the
+other end of the socket (``SO_PEERCRED``; unset when stdin is not a socket).
+Then it writes one JSON response line::
 
     {"returncode": 0, "stdout": "...", "stderr": "..."}
 
@@ -28,6 +30,9 @@ or anything from the service user's venv. The server-side client is
 from __future__ import annotations
 
 import json
+import os
+import socket
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -40,6 +45,34 @@ HELPERS = {
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_TIMEOUT_S = 600
 OUTPUT_LIMIT_CHARS = 64 * 1024
+
+
+PEER_PID_ENV = "VIBESENSOR_PEER_PID"
+
+
+def peer_pid(fd: int = 0) -> int | None:
+    """Process ID of the process connected to the Unix socket *fd*, or None."""
+
+    try:
+        duplicate = os.dup(fd)
+    except OSError:
+        return None
+    try:
+        connection = socket.socket(fileno=duplicate)
+    except OSError:  # not a socket (a pipe, a terminal)
+        os.close(duplicate)
+        return None
+    with connection:
+        if connection.family != socket.AF_UNIX:
+            return None
+        try:
+            creds = connection.getsockopt(
+                socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+            )
+        except OSError:
+            return None
+    pid: int = struct.unpack("3i", creds)[0]
+    return pid if pid > 0 else None
 
 
 class RequestError(ValueError):
@@ -83,9 +116,18 @@ def _tail(data: bytes | str | None) -> str:
     return text[-OUTPUT_LIMIT_CHARS:]
 
 
-def run_request(wrapper: Path, args: list[str], timeout_s: float) -> dict[str, object]:
-    """Run *wrapper* with *args* and return the response object."""
+def run_request(
+    wrapper: Path, args: list[str], timeout_s: float, *, caller_pid: int | None = None
+) -> dict[str, object]:
+    """Run *wrapper* with *args* and return the response object.
 
+    The wrapper learns *caller_pid* (the requesting process) from the
+    environment, never from the request.
+    """
+
+    env = {key: value for key, value in os.environ.items() if key != PEER_PID_ENV}
+    if caller_pid is not None:
+        env[PEER_PID_ENV] = str(caller_pid)
     try:
         completed = subprocess.run(
             [str(wrapper), *args],
@@ -93,6 +135,7 @@ def run_request(wrapper: Path, args: list[str], timeout_s: float) -> dict[str, o
             capture_output=True,
             timeout=timeout_s,
             check=False,
+            env=env,
         )
     except subprocess.TimeoutExpired as exc:
         return {
@@ -120,7 +163,7 @@ def main() -> int:
             "stderr": f"vibesensor_privileged_helper: {exc}",
         }
     else:
-        response = run_request(wrapper, args, timeout_s)
+        response = run_request(wrapper, args, timeout_s, caller_pid=peer_pid())
     sys.stdout.write(json.dumps(response) + "\n")
     sys.stdout.flush()
     return 0
