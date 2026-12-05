@@ -37,7 +37,9 @@ __all__ = [
 UPDATE_HELPER = "update"
 OBD_HELPER = "obd"
 
-_RESPONSE_LIMIT_BYTES = 512 * 1024
+# The helper returns up to 64 Ki characters per stream as ASCII-escaped JSON, so
+# one astral character (a surrogate pair) takes 12 bytes: 2 * 64 Ki * 12 = 1.5 MiB.
+_RESPONSE_LIMIT_BYTES = 2 * 1024 * 1024
 # The root side enforces timeout_s on the command; the extra margin covers
 # systemd starting the helper instance and the response round trip.
 _CONNECTION_MARGIN_S = 10.0
