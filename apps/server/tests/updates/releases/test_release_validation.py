@@ -625,3 +625,49 @@ def test_a_server_that_never_gets_ready_fails_the_smoke_test_at_its_timeout(
         )
 
     assert time.monotonic() - started < 10
+
+
+def _set(path: tuple[str | int, ...], value: object):
+    def mutate(manifest: dict[str, object]) -> None:
+        target: object = manifest
+        for key in path[:-1]:
+            target = target[key]  # type: ignore[index]
+        target[path[-1]] = value  # type: ignore[index]
+
+    return mutate
+
+
+_SEGMENT = ("environments", 0, "segments", 0)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(_set(("generated_from",), 7), id="generated_from-number"),
+        pytest.param(_set(("generated_from",), None), id="generated_from-null"),
+        pytest.param(_set(("environments",), None), id="environments-null"),
+        pytest.param(_set(("environments", 0, "chip"), None), id="chip-null"),
+        pytest.param(_set(("environments", 0, "chip"), ""), id="chip-empty"),
+        pytest.param(_set(("environments", 0, "name"), 1), id="name-number"),
+        pytest.param(_set(("environments", 0, "segments"), {}), id="segments-object"),
+        pytest.param(_set((*_SEGMENT, "offset"), 65536), id="offset-number"),
+        pytest.param(_set((*_SEGMENT, "offset"), "0xZZ"), id="offset-not-hex"),
+        pytest.param(_set((*_SEGMENT, "file"), "../firmware.bin"), id="file-outside"),
+        pytest.param(_set((*_SEGMENT, "sha256"), "0" * 64), id="sha-mismatch"),
+        pytest.param(_set((*_SEGMENT, "sha256"), None), id="sha-null"),
+    ],
+)
+def test_the_release_gate_refuses_every_manifest_the_pi_would_refuse(
+    tmp_path: Path, mutate
+) -> None:
+    """A release must never ship a firmware bundle the Pi then cannot flash."""
+    from vibesensor.updates.firmware.firmware_bundle import validate_bundle
+
+    manifest = _firmware_manifest(segments=[_firmware_segment()])
+    mutate(manifest)
+    dist_dir = _write_firmware_dist(tmp_path, manifest=manifest)
+    (dist_dir.parent / "firmware.bin").write_bytes(b"firmware")
+
+    with pytest.raises(ValueError):
+        validate_bundle(dist_dir)
+    assert validate_firmware_dist(dist_dir) != []

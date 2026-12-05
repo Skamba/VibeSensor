@@ -66,6 +66,9 @@ def validate_firmware_dist(dist_dir: Path) -> list[str]:
 
     if not isinstance(manifest, dict):
         return ["Firmware manifest root must be a JSON object"]
+    # The Pi decodes every listed field by type and refuses the whole bundle on one mismatch.
+    if not isinstance(manifest.get("generated_from", ""), str):
+        errors.append("Firmware manifest generated_from must be a string")
 
     environments = manifest.get("environments", [])
     if not isinstance(environments, list):

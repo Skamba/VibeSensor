@@ -321,14 +321,84 @@ async def test_install_rejects_a_corrupt_wheel_before_touching_slots(
     assert not slots.is_adopted()
 
 
-def test_wheel_artifact_problem_flags_invalid_metadata(tmp_path: Path) -> None:
-    wheel = _build_wheel(tmp_path / "v.whl", requires_dist=("not a valid requirement ;;;",))
+def _wheel_with_metadata(path: Path, metadata: str) -> Path:
+    with zipfile.ZipFile(path, "w") as wheel_zip:
+        wheel_zip.writestr("vibesensor/__init__.py", "")
+        wheel_zip.writestr(f"vibesensor-{NEW}.dist-info/METADATA", metadata)
+    return path
+
+
+def _wheel_with_a_flipped_byte(path: Path) -> Path:
+    _build_wheel(path)
+    data = bytearray(path.read_bytes())
+    data[data.index(b"__version__") + 2] ^= 0xFF
+    path.write_bytes(bytes(data))
+    return path
+
+
+def _wheel_without_metadata(path: Path) -> Path:
+    with zipfile.ZipFile(path, "w") as wheel_zip:
+        wheel_zip.writestr("vibesensor/__init__.py", "")
+    return path
+
+
+_METADATA = f"Metadata-Version: 2.1\nName: vibesensor\nVersion: {NEW}\n"
+
+
+@pytest.mark.parametrize(
+    ("make", "message", "detail"),
+    [
+        (lambda p: p, "Downloaded wheel is missing", ""),
+        (
+            lambda p: _build_wheel(p.with_suffix(".zip")),
+            "Downloaded wheel is not a wheel",
+            "",
+        ),
+        (
+            lambda p: p.write_bytes(b"<html>proxy error</html>") and p,
+            "Downloaded wheel is corrupt",
+            "not a valid wheel archive",
+        ),
+        (_wheel_with_a_flipped_byte, "Downloaded wheel is corrupt", "CRC"),
+        (_wheel_without_metadata, "Downloaded wheel is incomplete", "no dist-info"),
+        (
+            lambda p: _wheel_with_metadata(p, _METADATA.replace("vibesensor", "evil")),
+            "Downloaded wheel metadata is invalid",
+            "Name 'evil' does not match expected 'vibesensor'",
+        ),
+        (
+            lambda p: _wheel_with_metadata(p, "Metadata-Version: 2.1\nName: vibesensor\n"),
+            "Downloaded wheel metadata is invalid",
+            "missing Version",
+        ),
+        (
+            lambda p: _wheel_with_metadata(p, _METADATA + "Requires-Python: >=three\n"),
+            "Downloaded wheel metadata is invalid",
+            "Requires-Python",
+        ),
+        (
+            lambda p: _build_wheel(p, requires_dist=("not a valid requirement ;;;",)),
+            "Downloaded wheel metadata is invalid",
+            "Requires-Dist",
+        ),
+    ],
+)
+def test_a_downloaded_wheel_that_cannot_be_installed_is_refused_with_the_reason(
+    tmp_path: Path, make: Callable[[Path], Path], message: str, detail: str
+) -> None:
+    wheel = make(tmp_path / f"vibesensor-{NEW}-py3-none-any.whl")
 
     problem = wheel_artifact_problem(wheel)
 
     assert problem is not None
-    assert problem[0] == "Downloaded wheel metadata is invalid"
-    assert wheel_artifact_problem(_build_wheel(tmp_path / "ok.whl")) is None
+    assert problem[0] == message
+    assert detail in problem[1]
+
+
+def test_a_sound_server_wheel_is_accepted(tmp_path: Path) -> None:
+    wheel = _build_wheel(tmp_path / "ok.whl", requires_dist=('numpy>=2; python_version>="3.11"',))
+
+    assert wheel_artifact_problem(wheel) is None
 
 
 @pytest.mark.asyncio

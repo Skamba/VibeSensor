@@ -91,6 +91,12 @@ ui-typecheck` and `make ui-test`.
     no one can create the missing directories) passed when its parent did not
     exist yet.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
+  - Release gate: `validate-firmware-manifest` passed a `flash.json` whose
+    `generated_from` was not a string, which the Pi's typed decode refuses
+    (no sensor could be flashed from that bundle).
+  - Car library: a row's own `notes_ref` or `evidence_refs_ref` after its
+    `setup_ref` was refused as a conflict with the setup's notes, while the
+    same keys in the other order worked (no shipped shard was affected).
   - OBD: an adapter that accepted the RFCOMM link and reset it at once left
     the socket open on every reconnect try; a connection loop that crashed
     (the supervisor restarts it) left the adapter's one RFCOMM link open.
@@ -111,7 +117,7 @@ ui-typecheck` and `make ui-test`.
   was removed. The diagnostic matrix's five-seed test ran under the 120 s
   timeout meant for one pipeline run and timed out on a loaded machine; its
   hang guard now scales with the seed count.
-- Verified with `make ci` (4369 backend and 284 UI tests, `shell-lint`
+- Verified with `make ci` (4414 backend and 284 UI tests, `shell-lint`
   included), `make coverage` (93.6%), `make test-e2e` (27 passed),
   `make test-e2e-browser`, `make release-smoke`, the UI smoke journeys
   (77 passed), the diagnosis accuracy benchmark and
