@@ -230,4 +230,6 @@ def test_export_schema_documents_key_endpoint_descriptions_and_error_responses(
 
     assert update_start["tags"] == ["updates"]
     assert "uplink Wi-Fi credentials" in update_start["description"]
-    assert update_start["responses"]["409"]["description"] == "An update job is already running."
+    assert update_start["responses"]["409"]["description"] == (
+        "An update or an ESP flash job is already running."
+    )

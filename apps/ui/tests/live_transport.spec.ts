@@ -96,6 +96,11 @@ afterEach(() => {
 test("a light push right after a heavy one keeps the heavy one's spectra", async () => {
   server.use(
     route("POST /api/system/browser-clock", () => json({ runs_corrected: 0 })),
+    // The dashboard's speed status poll is not part of this test.
+    route(
+      "GET /api/settings/speed-source/status",
+      () => new Promise<Response>(() => {}),
+    ),
   );
   const frames: Array<() => void> = [];
   vi.stubGlobal("WebSocket", FakeWebSocket);

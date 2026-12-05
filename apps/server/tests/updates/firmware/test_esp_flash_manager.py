@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -21,6 +23,10 @@ from vibesensor.updates.firmware.esp_flash_types import (
 )
 from vibesensor.updates.firmware.firmware_cache import FirmwareCache
 from vibesensor.updates.firmware.firmware_types import FirmwareCacheConfig
+from vibesensor.updates.manager import UpdateManager
+from vibesensor.updates.models import UpdateRequest
+from vibesensor.updates.status.payload_codec import UpdateStateStore
+from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.web.updates import create_update_routes
 
 # ── Constants ──
@@ -145,6 +151,7 @@ def _build_manager(
     ports: list[SerialPortInfo] | None = None,
     wifi_ssid: str = "VibeSensor",
     wifi_psk: str = "",
+    update_running: Callable[[], bool] = lambda: False,
 ) -> tuple[EspFlashManager, _FakeRunner]:
     """Build an ``EspFlashManager`` with sensible defaults for testing."""
     if runner is None:
@@ -155,6 +162,7 @@ def _build_manager(
         runner=runner,
         port_provider=_FakePorts(ports or [_DEFAULT_PORT]),
         firmware_cache=_firmware_cache(cache_dir),
+        update_running=update_running,
     )
     return mgr, runner
 
@@ -755,6 +763,25 @@ async def test_pyserial_ports_keep_the_usb_ids_auto_detect_relies_on(
     assert resolve_selected_port(None, ports) == "/dev/ttyACM0"
 
 
+_GPS_MOUSE = SerialPortInfo(
+    port="/dev/ttyUSB0", description="USB-Serial Controller", vid=0x067B, pid=0x2303
+)
+_ATOM_LITE = SerialPortInfo(
+    port="/dev/ttyUSB1", description="FT231X USB UART", vid=0x0403, pid=0x6015
+)
+
+
+def test_auto_detect_never_picks_the_usb_gps_receiver_gpsd_owns() -> None:
+    from vibesensor.updates.firmware.esp_serial import resolve_selected_port
+
+    with pytest.raises(ValueError, match="No ESP board detected") as only_gps:
+        resolve_selected_port(None, [_GPS_MOUSE])
+    assert "/dev/ttyUSB0" in str(only_gps.value)
+    assert resolve_selected_port(None, [_GPS_MOUSE, _ATOM_LITE]) == "/dev/ttyUSB1"
+    # Chosen explicitly, the GPS chip's port is still flashed.
+    assert resolve_selected_port("/dev/ttyUSB0", [_GPS_MOUSE]) == "/dev/ttyUSB0"
+
+
 async def _flash(mgr: EspFlashManager) -> None:
     mgr.start(port=None, auto_detect=True)
     task = mgr.job_task
@@ -918,3 +945,82 @@ def test_the_manager_reports_the_sensor_firmware_version_it_would_flash(tmp_path
 
     assert mgr.bundled_firmware_version() == "fw-20261201.0900+0123456789ab"
     assert _build_manager(tmp_path / "empty")[0].bundled_firmware_version() == ""
+
+
+# ── Update and flash exclusion ──
+
+
+def _update_and_flash(
+    tmp_path: Path, release_update: asyncio.Event
+) -> tuple[UpdateManager, EspFlashManager]:
+    """An update manager and a hanging flash manager, wired to each other as composition does."""
+
+    async def _update_until_released(*, request: UpdateRequest) -> None:
+        await release_update.wait()
+
+    flash, _ = _build_manager(
+        _make_cache(tmp_path, with_current=True),
+        runner=_FakeRunner(hang=True),
+        update_running=lambda: update.running,
+    )
+    update = UpdateManager(
+        status=UpdateStatusTracker(state_store=UpdateStateStore(tmp_path / "update.json")),
+        job=SimpleNamespace(run=_update_until_released, recover_interrupted=AsyncMock()),
+        usb_status_service=MagicMock(),
+        timeout_s=10.0,
+        flash_running=lambda: flash.running,
+    )
+    return update, flash
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_an_update_is_refused_while_a_flash_runs_and_starts_once_it_ends(
+    tmp_path: Path,
+) -> None:
+    release_update = asyncio.Event()
+    update, flash = _update_and_flash(tmp_path, release_update)
+    flash.start(port=None, auto_detect=True)
+
+    with pytest.raises(UpdateError, match="ESP flash is in progress") as refused:
+        update.start("TestNet", "pass1234")
+    assert refused.value.status == "conflict"
+    assert update.job_task is None
+
+    assert flash.cancel() is True
+    flash_task = flash.job_task
+    assert flash_task is not None
+    await flash_task
+    update.start("TestNet", "pass1234")
+    assert update.running
+    release_update.set()
+    update_task = update.job_task
+    assert update_task is not None
+    await update_task
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_flash_is_refused_while_an_update_runs_and_starts_once_it_ends(
+    tmp_path: Path,
+) -> None:
+    release_update = asyncio.Event()
+    update, flash = _update_and_flash(tmp_path, release_update)
+    update.start("TestNet", "pass1234")
+
+    with pytest.raises(UpdateError, match="system update is in progress") as refused:
+        flash.start(port=None, auto_detect=True)
+    assert refused.value.status == "conflict"
+    assert flash.job_task is None
+    assert flash.status.state.value == "idle"
+
+    release_update.set()
+    update_task = update.job_task
+    assert update_task is not None
+    await update_task
+    flash.start(port=None, auto_detect=True)
+    assert flash.running
+    assert flash.cancel() is True
+    flash_task = flash.job_task
+    assert flash_task is not None
+    await flash_task

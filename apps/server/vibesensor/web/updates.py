@@ -35,13 +35,13 @@ __all__ = ["create_update_routes"]
 
 _UPDATE_START_RESPONSES: OpenAPIResponses = {
     400: {"description": "Invalid Wi-Fi credentials or update request values."},
-    409: {"description": "An update job is already running."},
+    409: {"description": "An update or an ESP flash job is already running."},
     500: {"description": "The update process could not be started."},
 }
 
 _ESP_FLASH_START_RESPONSES: OpenAPIResponses = {
     400: {"description": "Invalid flash settings or port selection."},
-    409: {"description": "An ESP flash job is already running."},
+    409: {"description": "An ESP flash or an update job is already running."},
     500: {"description": "The flash job could not be started."},
 }
 

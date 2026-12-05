@@ -80,6 +80,28 @@ def test_a_late_check_means_the_process_was_paused_not_hung() -> None:
     assert watchdog.stalled_signal() is None
 
 
+def test_a_check_over_three_intervals_late_is_a_pause_even_when_shorter_than_the_timeout() -> None:
+    counters = {"loop": 0}
+    clock = _Clock()
+    watchdog = _watchdog(counters, clock, [])
+    assert watchdog.stalled_signal() is None
+
+    clock.now += 70.0  # past 3 check intervals (15 s) and the 60 s stall timeout
+    assert watchdog.stalled_signal() is None
+
+
+def test_a_check_under_three_intervals_late_still_judges_the_counter() -> None:
+    counters = {"loop": 0}
+    clock = _Clock()
+    watchdog = _watchdog(counters, clock, [])
+    for _ in range(12):  # t=0..55: still, but under the 60 s timeout
+        assert watchdog.stalled_signal() is None
+        clock.now += 5.0
+    clock.now += 9.0  # this check is 14 s after the last: late, not a pause
+
+    assert watchdog.stalled_signal() == "loop"
+
+
 def test_watchdog_thread_ends_the_process_when_a_counter_stalls() -> None:
     exited = threading.Event()
     reasons: list[str] = []

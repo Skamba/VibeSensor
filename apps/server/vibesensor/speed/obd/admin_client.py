@@ -10,7 +10,7 @@ from vibesensor.common.operational_errors import ExternalCommandError
 from vibesensor.common.privileged_helper import OBD_HELPER, PrivilegedResult, run_privileged
 from vibesensor.speed.obd.models import ObdDeviceSnapshot
 
-__all__ = ["ObdAdminClient"]
+__all__ = ["PAIR_TIMEOUT_S", "POWER_ON_WAIT_S", "ObdAdminClient"]
 
 _OBD_HELPER_LAUNCH_ERROR = (
     "Bluetooth OBD helper failed before returning structured output. "
@@ -24,6 +24,14 @@ CommandRunner = Callable[[list[str], int], PrivilegedResult]
 POWER_ON_WAIT_S = 10
 """How long the helper waits out a BlueZ "Busy" power-on (``POWER_ON_WAIT_S`` in
 ``root-helpers/vibesensor_obd_admin.py``); every request timeout includes it."""
+
+PAIR_TIMEOUT_S = 120
+"""Budget for the helper's ``pair``: its steps at their own timeouts take 114 s
+(103 s of commands plus a Busy power-on wait), so the helper always answers
+with its own result. ``tests/root_helpers`` runs that worst case against this."""
+
+_HELPER_TIMED_OUT = 124
+"""The privileged helper's return code for a request that outlived its timeout."""
 
 
 def _default_runner(args: list[str], timeout_s: int) -> PrivilegedResult:
@@ -42,6 +50,11 @@ class ObdAdminClient:
         result = self._runner(args, timeout_s)
         stdout = result.stdout.strip()
         stderr = result.stderr.strip()
+        if result.returncode == _HELPER_TIMED_OUT and not stdout:
+            raise ExternalCommandError(
+                f"Bluetooth OBD {args[0]} timed out after {timeout_s}s. "
+                "Check that the adapter is powered and in range, then retry."
+            )
         if result.returncode != 0 and not stdout and stderr and not stderr.startswith("{"):
             raise ExternalCommandError(f"{_OBD_HELPER_LAUNCH_ERROR} ({stderr})")
         raw_output = stdout or stderr
@@ -86,7 +99,7 @@ class ObdAdminClient:
         return [self._device_from_payload(item) for item in devices_raw]
 
     def pair_device(self, mac_address: str) -> ObdDeviceSnapshot:
-        payload = self._run_helper(["pair", mac_address], timeout_s=35 + POWER_ON_WAIT_S)
+        payload = self._run_helper(["pair", mac_address], timeout_s=PAIR_TIMEOUT_S)
         return self._device_from_payload(payload.get("device"))
 
     def device_info(self, mac_address: str) -> ObdDeviceSnapshot:

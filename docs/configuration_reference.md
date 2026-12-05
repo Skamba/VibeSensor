@@ -131,7 +131,10 @@ every few seconds, so a hot-plugged receiver shows up within about 3 s. Debian's
 `/etc/udev/rules.d` by `install_systemd_units.sh`) enables them. The ATOM
 Lite's FTDI chip stays excluded so gpsd never grabs a sensor being flashed; a
 CP210x-based ESP32 board plugged into the Pi would be grabbed, so flash those
-from another machine.
+from another machine. ESP flash auto-detect skips the chips this rule lists
+(`GPSD_USB_IDS` in `apps/server/vibesensor/updates/firmware/esp_serial.py`,
+kept equal to the rule by `tests/hygiene/test_root_side.py`), so it never
+erases a GPS receiver; an explicitly selected port is still flashed.
 
 ## `recording`
 

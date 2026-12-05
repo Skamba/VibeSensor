@@ -165,6 +165,8 @@ report strings by their key in `apps/server/vibesensor/data/report_i18n.json`.
 - **Know/do:**
   - Sensors (ATOM Lite + ADXL345) ship flashed. Re-flash over USB from
     *Settings → Advanced → ESP Flash* (`apps/ui/src/pages/esp_flash/EspFlash.tsx`).
+    Auto-detect skips the Pi's own UART and a USB GPS receiver's chip (the
+    ones `61-vibesensor-gps.rules` gives gpsd); select such a port to flash it.
   - Power the sensors and mount them.
   - In *Settings → Sensors* (`apps/ui/src/pages/sensors/Sensors.tsx`), place
     each sensor on a top-down car diagram: unplaced sensors are chips at the
@@ -780,6 +782,11 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
   fixed.
 - The updater installs into an A/B venv, smoke-tests it, and reverts
   automatically if the service is unhealthy after a restart.
+- An update and an ESP flash never run at once: the server refuses either
+  with 409 while the other runs (a flash also while a successful update's
+  restart is pending), because an update replaces the firmware
+  bundle a flash reads and its restart would cancel a flash mid-write
+  (`apps/server/vibesensor/app/composition.py` wires the two checks).
 - **Branch:** on the Pi 3 A+, the USB uplink and a USB GPS receiver compete for
   the single port; the BOM recommends a Bluetooth OBD-II adapter for that
   reason.

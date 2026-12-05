@@ -8,7 +8,21 @@ from vibesensor.updates.firmware.esp_flash_types import SerialPortInfo, SerialPo
 
 LOGGER = logging.getLogger(__name__)
 
-__all__ = ["PyserialPortProvider", "resolve_selected_port"]
+__all__ = ["GPSD_USB_IDS", "PyserialPortProvider", "resolve_selected_port"]
+
+GPSD_USB_IDS: frozenset[tuple[int, int]] = frozenset(
+    {
+        (0x067B, 0x2303),  # Prolific PL2303
+        (0x10C4, 0xEA60),  # Silicon Labs CP210x
+        (0x10C4, 0xEA71),  # Silicon Labs CP210x
+    }
+)
+"""USB ``(vid, pid)`` pairs ``systemd/61-vibesensor-gps.rules`` hands to gpsd.
+
+Auto-detect never picks such a port: it is a GPS receiver, and an esptool
+erase on it would only fail and disturb gpsd. Selecting the port explicitly
+still flashes it.
+"""
 
 
 class PyserialPortProvider(SerialPortProvider):
@@ -48,11 +62,21 @@ def resolve_selected_port(configured: str | None, ports: list[SerialPortInfo]) -
             f"Selected serial port {configured} not found. Check cable/permissions and retry.",
         )
     # An ESP board connects over USB. The Pi's own UART (pyserial lists
-    # /dev/ttyAMA*, without USB ids) is never a sensor, so it is never picked.
-    usb_like = [port for port in ports if port.vid is not None or "usb" in port.description.lower()]
+    # /dev/ttyAMA*, without USB ids) is never a sensor, so it is never picked,
+    # and neither is a USB chip gpsd owns.
+    usb = [port for port in ports if port.vid is not None or "usb" in port.description.lower()]
+    gps = [port for port in usb if (port.vid, port.pid) in GPSD_USB_IDS]
+    usb_like = [port for port in usb if (port.vid, port.pid) not in GPSD_USB_IDS]
     if not usb_like:
+        gps_note = (
+            f" Left to gpsd as a USB GPS receiver: {', '.join(port.port for port in gps)};"
+            " select the port explicitly to flash it anyway."
+            if gps
+            else ""
+        )
         raise ValueError(
-            "No ESP board detected on a USB serial port. Connect your ESP board and retry.",
+            "No ESP board detected on a USB serial port. Connect your ESP board and retry."
+            + gps_note,
         )
     if len(usb_like) == 1:
         return usb_like[0].port

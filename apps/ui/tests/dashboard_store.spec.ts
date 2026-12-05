@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { CarRecord, RecordingStatusPayload } from "../src/api/types";
+import type {
+  CarRecord,
+  RecordingStatusPayload,
+  SpeedSourceStatusPayload,
+} from "../src/api/types";
 import { IDLE_STATUS } from "../src/pages/dashboard/dashboard_model";
 import { createDeferred } from "./deferred_test_helpers";
 import { json, route, stubFetch } from "./fetch_stub";
@@ -33,6 +37,28 @@ const RECORDING: RecordingStatusPayload = {
 };
 
 const STATUS_POLL_MS = 2_000;
+
+/** The dashboard also polls the speed status; a GPS receiver with a 3D fix. */
+const GPS_FIX_STATUS: SpeedSourceStatusPayload = {
+  connection_state: "connected",
+  device: "/dev/ttyACM0",
+  effective_speed_kmh: null,
+  epv_m: null,
+  epx_m: null,
+  epy_m: null,
+  fallback_active: false,
+  fix_dimension: "3d",
+  fix_mode: 3,
+  fix_wait_s: null,
+  gps_enabled: true,
+  last_error: null,
+  last_update_age_s: 0.4,
+  raw_speed_kmh: null,
+  reconnect_delay_s: null,
+  speed_confidence: "high",
+  speed_source: "gps",
+  stale_timeout_s: 10,
+};
 
 /**
  * A fresh store per test (it polls and keeps its state at module level),
@@ -79,6 +105,9 @@ describe("dashboard store", () => {
           time_zone: null,
           runs_corrected: 0,
         }),
+      ),
+      route("GET /api/settings/speed-source/status", () =>
+        json(GPS_FIX_STATUS),
       ),
     );
   });

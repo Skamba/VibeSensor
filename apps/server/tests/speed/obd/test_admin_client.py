@@ -6,7 +6,7 @@ import pytest
 
 from vibesensor.common.operational_errors import ExternalCommandError
 from vibesensor.common.privileged_helper import PrivilegedResult
-from vibesensor.speed.obd.admin_client import ObdAdminClient
+from vibesensor.speed.obd.admin_client import PAIR_TIMEOUT_S, ObdAdminClient
 
 
 def test_scan_devices_sends_helper_args_and_parses_json() -> None:
@@ -91,3 +91,23 @@ def test_scan_devices_still_reports_invalid_json_when_stdout_is_malformed() -> N
 
     with pytest.raises(ExternalCommandError, match="Bluetooth OBD helper returned invalid JSON"):
         client.scan_devices()
+
+
+def test_a_helper_timeout_reads_as_a_timeout_not_as_missing_helpers() -> None:
+    calls: list[tuple[list[str], int]] = []
+
+    def runner(argv: list[str], timeout_s: int) -> PrivilegedResult:
+        calls.append((argv, timeout_s))
+        # The privileged helper's answer when the wrapper outlives its timeout.
+        return PrivilegedResult(124, "", f"Command timed out after {timeout_s}s")
+
+    client = ObdAdminClient(runner=runner)
+
+    with pytest.raises(ExternalCommandError) as timed_out:
+        client.pair_device("02000000004d")
+
+    message = str(timed_out.value)
+    assert message.startswith(f"Bluetooth OBD pair timed out after {PAIR_TIMEOUT_S}s.")
+    assert "in range" in message
+    assert "root-side helpers" not in message
+    assert calls == [(["pair", "02000000004d"], PAIR_TIMEOUT_S)]

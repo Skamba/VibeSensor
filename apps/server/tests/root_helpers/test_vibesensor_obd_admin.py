@@ -10,8 +10,8 @@ from test_support.root_helpers import load_root_helper
 
 from vibesensor.common.privileged_helper import PrivilegedResult
 from vibesensor.domain.sensor import normalize_sensor_id
+from vibesensor.speed.obd.admin_client import PAIR_TIMEOUT_S, ObdAdminClient
 from vibesensor.speed.obd.admin_client import POWER_ON_WAIT_S as CLIENT_POWER_ON_WAIT_S
-from vibesensor.speed.obd.admin_client import ObdAdminClient
 from vibesensor.speed.obd.models import ObdDeviceSnapshot
 
 obd_admin = load_root_helper("vibesensor_obd_admin.py")
@@ -212,6 +212,36 @@ def test_other_power_on_failures_are_not_waited_out() -> None:
 
     assert ("bluetoothctl", "show") not in bluez.calls
     assert bluez.now == 0.0
+
+
+def test_pair_answers_within_the_client_budget_even_when_every_step_runs_to_its_timeout() -> None:
+    """Each command takes its whole timeout; BlueZ answers Busy and powers on at the last poll."""
+    mac = "02:00:00:00:00:4D"
+    clock = {"now": 0.0, "busy_at": None}
+
+    def runner(argv: list[str], timeout_s: int, allow_timeout: bool) -> tuple[int, str, str]:
+        del allow_timeout
+        clock["now"] += timeout_s
+        if argv == ["bluetoothctl", "power", "on"]:
+            clock["busy_at"] = clock["now"]
+            return 1, "", _BUSY
+        if argv == ["bluetoothctl", "show"]:
+            powered = clock["now"] >= clock["busy_at"] + obd_admin.POWER_ON_WAIT_S - 1
+            return 0, f"Powered: {'yes' if powered else 'no'}\n", ""
+        if argv == ["bluetoothctl", "info", mac]:
+            return 0, "Paired: yes\nTrusted: yes\nConnected: yes\n", ""
+        return 0, "", ""
+
+    def sleep(seconds: float) -> None:
+        clock["now"] += seconds
+
+    admin = obd_admin.BluetoothAdmin(runner=runner, sleep=sleep, monotonic=lambda: clock["now"])
+
+    assert admin.pair_device("02000000004d").trusted
+    # The privileged helper kills a request at the client's timeout, before the
+    # wrapper prints its JSON: the worst case must finish inside the budget.
+    assert clock["now"] > 100
+    assert clock["now"] <= PAIR_TIMEOUT_S
 
 
 def test_main_output_round_trips_through_the_server_client(

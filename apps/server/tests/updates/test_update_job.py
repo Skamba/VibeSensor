@@ -465,6 +465,7 @@ async def test_success_schedules_a_delayed_restart_through_systemd_run(tmp_path:
         "Scheduled backend service restart",
     ]
     assert harness.status.status.issues == []
+    assert harness.job.restart_scheduled is True
 
 
 @pytest.mark.asyncio
@@ -499,6 +500,8 @@ async def test_success_records_an_issue_when_no_restart_could_be_scheduled(
             "Run 'sudo systemctl restart vibesensor.service' manually",
         ),
     ]
+    # The process stays up, so nothing needs to wait for a restart.
+    assert harness.job.restart_scheduled is False
 
 
 @pytest.mark.asyncio

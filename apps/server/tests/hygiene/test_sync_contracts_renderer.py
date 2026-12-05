@@ -1,8 +1,11 @@
-"""The contract TypeScript renderer must fail loudly on schema shapes it cannot translate."""
+"""The contract TypeScript renderer must fail loudly on schema shapes it cannot translate,
+and must give the UI a route key for every path and method the server serves."""
 
 from __future__ import annotations
 
 import importlib.util
+import json
+import re
 import sys
 
 import pytest
@@ -65,3 +68,37 @@ def test_rejects_unsupported_schema(schema: dict[str, object]) -> None:
         sync_contracts.render_schema_types(
             {"Broken": {"type": "object", "properties": {"field": schema}}}
         )
+
+
+def test_renders_one_route_key_per_method_with_sorted_query_names() -> None:
+    rendered = sync_contracts.render_route_types(
+        {
+            "/api/items/{item_id}": {
+                "post": {"parameters": [{"name": "item_id", "in": "path"}]},
+                "get": {
+                    "parameters": [
+                        {"name": "item_id", "in": "path"},
+                        {"name": "lang", "in": "query"},
+                        {"name": "after", "in": "query"},
+                    ]
+                },
+            },
+            "/api/health": {"get": {}},
+        }
+    )
+
+    assert '"GET /api/items/{item_id}": { query: "after" | "lang" };' in rendered
+    assert '"POST /api/items/{item_id}": { query: never };' in rendered
+    assert '"GET /api/health": { query: never };' in rendered
+
+
+def test_route_keys_cover_every_served_path_and_method() -> None:
+    from vibesensor.cli.http_api_schema_export import export_schema
+
+    paths = json.loads(export_schema())["paths"]
+    served = {f"{method.upper()} {path}" for path, ops in paths.items() for method in ops}
+    rendered = sync_contracts.render_route_types(paths)
+
+    keys = re.findall(r'^ +"([A-Z]+ /[^"]*)": \{ query: ', rendered, flags=re.MULTILINE)
+    assert len(keys) == len(set(keys))
+    assert set(keys) == served

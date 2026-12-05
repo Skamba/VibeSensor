@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 
 from vibesensor.common.exceptions import UpdateCleanupError, UpdateError
 from vibesensor.common.structured_logging import log_extra
@@ -32,8 +33,12 @@ class UpdateManager:
         usb_status_service: UsbInternetStatusService,
         timeout_s: float,
         task_name: str = "system-update",
+        flash_running: Callable[[], bool] = lambda: False,
     ) -> None:
         self._status = status
+        # An update refreshes the firmware cache a flash reads and restarts the
+        # server, which cancels a flash mid-write: the two never overlap.
+        self._flash_running = flash_running
         self._job = job
         self._usb_status_service = usb_status_service
         self._timeout_s = timeout_s
@@ -48,6 +53,20 @@ class UpdateManager:
     def job_task(self) -> asyncio.Task[None] | None:
         return self._task
 
+    @property
+    def running(self) -> bool:
+        """Whether an update job is in progress."""
+        return self._task is not None and not self._task.done()
+
+    @property
+    def holds_off_flash(self) -> bool:
+        """Whether an ESP flash must wait: an update runs, or its restart is scheduled.
+
+        The restart ends this process about 2 s after a successful update, which
+        would cancel a flash started in between mid-write.
+        """
+        return self.running or self._job.restart_scheduled
+
     async def get_usb_internet_status(self) -> UsbInternetStatus:
         return await self._usb_status_service.snapshot(activate=True)
 
@@ -59,8 +78,13 @@ class UpdateManager:
         transport: UpdateTransport = UpdateTransport.wifi,
     ) -> None:
         request = validate_update_request(ssid, password, transport=transport)
-        if self._task is not None and not self._task.done():
+        if self.running:
             raise UpdateError("Update already in progress", status="conflict")
+        if self._flash_running():
+            raise UpdateError(
+                "An ESP flash is in progress; start the update once it has finished",
+                status="conflict",
+            )
         self._status.start_job(request)
         self._status.track_secret(request.password)
         self._task = asyncio.get_running_loop().create_task(

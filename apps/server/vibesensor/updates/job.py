@@ -78,6 +78,7 @@ class UpdateJob:
         "_installer",
         "_release_fetcher",
         "_repo",
+        "_restart_scheduled",
         "_slots",
         "_stager",
         "_status",
@@ -109,6 +110,14 @@ class UpdateJob:
         self._slots = slots
         self._validation_config = validation_config
         self._repo = repo
+        # Set once a restart into the new release is scheduled: this process is
+        # about to end, so nothing that must outlive it may start.
+        self._restart_scheduled = False
+
+    @property
+    def restart_scheduled(self) -> bool:
+        """Whether this process has scheduled its own restart into a new release."""
+        return self._restart_scheduled
 
     # -- the update flow ---------------------------------------------------
 
@@ -227,6 +236,7 @@ class UpdateJob:
                 privileged=True,
             )
             if result.returncode == 0:
+                self._restart_scheduled = True
                 self._status.log("Scheduled backend service restart")
                 return True
         return False

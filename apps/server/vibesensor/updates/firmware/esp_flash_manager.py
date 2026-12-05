@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from vibesensor.common.exceptions import UpdateError
@@ -65,8 +66,12 @@ class EspFlashManager:
         runner: FlashCommandRunner | None = None,
         port_provider: SerialPortProvider | None = None,
         firmware_cache: FirmwareCache | None = None,
+        update_running: Callable[[], bool] = lambda: False,
     ) -> None:
         self._runner = runner or SubprocessFlashCommandRunner()
+        # An update swaps the firmware bundle a flash reads and restarts the
+        # server, which cancels a flash mid-write: the two never overlap.
+        self._update_running = update_running
         self._ports = port_provider or PyserialPortProvider()
         self._firmware_cache = firmware_cache or FirmwareCache()
         self._wifi_ssid = wifi_ssid
@@ -89,6 +94,11 @@ class EspFlashManager:
         """The background task for the currently running flash job, or None."""
         return self._task
 
+    @property
+    def running(self) -> bool:
+        """Whether a flash job is in progress."""
+        return self._task is not None and not self._task.done()
+
     def bundled_firmware_version(self) -> str:
         """Version of the sensor firmware this Pi flashes; "" when unknown."""
 
@@ -101,8 +111,14 @@ class EspFlashManager:
     def start(self, *, port: str | None, auto_detect: bool) -> int:
         """Start a new flash job and return its monotonically increasing job id."""
 
-        if self._task is not None and not self._task.done():
+        if self.running:
             raise UpdateError("Flash already in progress", status="conflict")
+        if self._update_running():
+            raise UpdateError(
+                "A system update is in progress or restarting the server; "
+                "flash once it has finished",
+                status="conflict",
+            )
         self._job_counter += 1
         self._logs = []
         self._logs_dropped = 0

@@ -53,6 +53,7 @@ def build_update_manager(
     state_store: UpdateStateStore | None = None,
     usb_internet_service: UsbInternetStatusService | None = None,
     server_release_fetcher: ServerReleaseFetcher | None = None,
+    flash_running: Callable[[], bool] = lambda: False,
 ) -> UpdateManager:
     active_runner = runner or CommandRunner()
     env_settings = load_update_env_settings()
@@ -133,4 +134,5 @@ def build_update_manager(
         job=job,
         usb_status_service=usb_status_service,
         timeout_s=UPDATE_TIMEOUT_S,
+        flash_running=flash_running,
     )

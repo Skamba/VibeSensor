@@ -839,6 +839,42 @@ ui-typecheck` and `make ui-test`.
     sync-contracts` now generates a `routes` interface from OpenAPI, and
     every API call names its route by one of its keys, with its path
     parameters and query names checked, so such a change fails both checks.
+  - No backend test covered the route generator, and no test covered the
+    spectrum store logging a frame prepare failure. Both have tests now,
+    including one that the generated route keys match every path and
+    method the server serves.
+- Backend (each fix has a test that failed first; each gap's test kills a
+  mutant that survived before):
+  - An OTA update and an ESP flash could run at once. The update swaps the
+    firmware bundle the flash reads, and its restart cancels a flash
+    mid-write, which can leave a sensor erased. Each manager's start now
+    refuses with 409 while the other runs, and a flash also while a
+    successful update's scheduled restart is pending (about 2 s before this
+    process ends). Composition wires the checks, and a test covers the real
+    wiring.
+  - ESP flash auto-detect treated a USB GPS receiver as the board and ran
+    esptool erase on gpsd's port. It now skips the USB chips that
+    `61-vibesensor-gps.rules` gives gpsd (`GPSD_USB_IDS`, which a hygiene
+    test keeps equal to the rules file). An explicitly selected port is
+    still flashed.
+  - The OBD pair request allowed 45 s, while the helper's pair steps take up
+    to 114 s at their timeouts, so a slow or out-of-range adapter got the
+    "install the root-side helpers" message. The budget is now 120 s,
+    checked by a test that runs the helper's worst case, and a helper
+    timeout reads as a pairing timeout. The UI waited only 60 s for a pair
+    and 10 s for an adapter status the server may take 25 s to answer; its
+    OBD timeouts now outlast the server's budgets, and a hygiene test
+    compares each UI timeout with the budget the real client passes.
+  - Tests: the liveness watchdog's pause threshold (3 check intervals) was
+    untested; mutants to 30 or 2 intervals survived. Two boundary tests kill
+    both. The clock watch test relied on 100 ms and 50 ms sleeps; it now
+    drives a fixed sequence of verdicts and waits on the poll count.
+  - Accepted: the OBD admin helper's `allow_timeout` path is never used, so
+    its rc 124 tolerance is dead code. Removing it changes
+    `ROOT_SIDE_DIGEST`, and the root side is reinstalled by hand over SSH,
+    so every device would need a manual reinstall for no change in
+    behaviour. It goes with the next root-side change that needs a
+    reinstall anyway.
 
 
 

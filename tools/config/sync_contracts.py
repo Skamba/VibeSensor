@@ -242,7 +242,9 @@ def render_route_types(paths: dict[str, dict[str, object]]) -> str:
             parameters = operation.get("parameters", [])
             assert isinstance(parameters, list)
             query = sorted(
-                parameter["name"] for parameter in parameters if parameter.get("in") == "query"
+                parameter["name"]
+                for parameter in parameters
+                if parameter.get("in") == "query"
             )
             names = _union([json.dumps(name) for name in query]) if query else "never"
             key = json.dumps(f"{method.upper()} {path}")
