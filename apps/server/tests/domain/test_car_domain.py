@@ -130,17 +130,11 @@ class TestOrderReferenceSpecFromSettings:
         ) / 2.0
         assert spec.tire_circumference_m == expected
 
-    def test_has_engine_reference(self) -> None:
-        settings = _order_settings(current_gear_ratio=0.64)
-        spec = order_reference_spec_from_mapping(settings)
+    @pytest.mark.parametrize(("gear_ratio", "expected"), [(0.64, True), (0.0, False)])
+    def test_engine_reference_needs_a_gear_ratio(self, gear_ratio: float, expected: bool) -> None:
+        spec = order_reference_spec_from_mapping(_order_settings(current_gear_ratio=gear_ratio))
         assert spec is not None
-        assert spec.has_engine_reference is True
-
-    def test_no_engine_reference_when_zero(self) -> None:
-        settings = _order_settings(current_gear_ratio=0.0)
-        spec = order_reference_spec_from_mapping(settings)
-        assert spec is not None
-        assert spec.has_engine_reference is False
+        assert spec.has_engine_reference is expected
 
     def test_driveshaft_reference_needs_final_drive(self) -> None:
         with_drive = order_reference_spec_from_mapping(_order_settings(final_drive_ratio=3.08))
@@ -231,13 +225,15 @@ class TestCarOrderReferenceSpec:
         assert car.order_reference_spec is not None
         assert car.order_reference_spec.final_drive_ratio == 3.08
 
-    def test_car_without_tire_aspects_has_none(self) -> None:
-        car = Car(aspects={"final_drive_ratio": 3.08})
-        assert car.order_reference_spec is None
-
-    def test_car_empty_aspects_has_none(self) -> None:
-        car = Car()
-        assert car.order_reference_spec is None
+    @pytest.mark.parametrize(
+        "aspects",
+        [
+            pytest.param({"final_drive_ratio": 3.08}, id="no-tire-aspects"),
+            pytest.param(None, id="no-aspects"),
+        ],
+    )
+    def test_car_without_tire_aspects_has_no_spec(self, aspects: dict[str, float] | None) -> None:
+        assert Car(aspects=aspects).order_reference_spec is None
 
     def test_car_with_deflection_factor(self) -> None:
         car = Car(

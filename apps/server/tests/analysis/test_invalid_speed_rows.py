@@ -29,7 +29,7 @@ def _make_speed_scenario_samples(
         speed = speed_fn(i)
         for sensor in sensors:
             if sensor == fault_sensor and speed > 0:
-                whz = wheel_hz(speed) if speed > 0 else 20.0
+                whz = wheel_hz(speed)
                 peaks: list[dict[str, float]] = [
                     {"hz": whz, "amp": fault_amp},
                     {"hz": whz * 2, "amp": fault_amp * 0.4},
@@ -81,9 +81,15 @@ _CORRUPTION_TYPES = [
     _CORRUPTION_TYPES,
     ids=[c[0] for c in _CORRUPTION_TYPES],
 )
-@pytest.mark.parametrize("fault_sensor", [SENSOR_FL, SENSOR_RR], ids=["FL", "RR"])
-def test_mixed_valid_invalid_speed(name: str, speed_fn: Any, fault_sensor: str) -> None:
-    """Run with partially corrupted speed should still complete analysis."""
+@pytest.mark.parametrize(
+    ("fault_sensor", "fault_location"),
+    [(SENSOR_FL, "Front Left Wheel"), (SENSOR_RR, "Rear Right Wheel")],
+    ids=["FL", "RR"],
+)
+def test_mixed_valid_invalid_speed(
+    name: str, speed_fn: Any, fault_sensor: str, fault_location: str
+) -> None:
+    """The valid half still finds the wheel fault at its corner; nothing turns NaN."""
     samples = _make_speed_scenario_samples(
         sensors=ALL_WHEEL_SENSORS,
         speed_fn=speed_fn,
@@ -91,5 +97,10 @@ def test_mixed_valid_invalid_speed(name: str, speed_fn: Any, fault_sensor: str) 
         fault_sensor=fault_sensor,
     )
     summary = run_analysis(samples)
-    assert "top_causes" in summary
+    assert summary["diagnosis"]["source"] == "wheel/tire"
+    top_cause = summary["top_causes"][0]
+    assert (top_cause["suspected_source"], top_cause["strongest_location"]) == (
+        "wheel/tire",
+        fault_location,
+    )
     _assert_no_nan_confidence(summary, msg=name)

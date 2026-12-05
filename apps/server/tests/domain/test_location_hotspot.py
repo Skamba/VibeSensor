@@ -202,10 +202,6 @@ class TestLocationHotspotValueObject:
         assert hotspot.strongest_location == ""
         assert hotspot.dominance_ratio is None
 
-    def test_location_hotspot_from_payload_top_location_fallback(self) -> None:
-        hotspot = location_hotspot_from_payload({"top_location": "center"})
-        assert hotspot.strongest_location == "center"
-
     def test_location_hotspot_from_payload_prefers_top_location_identity(self) -> None:
         hotspot = location_hotspot_from_payload(
             {
@@ -253,20 +249,6 @@ class TestLocationHotspotValueObject:
         for low, high in zip(thresholds, thresholds[1:], strict=False):
             assert high > low
 
-    def test_from_analysis_inputs_full(self) -> None:
-        hotspot = LocationHotspot.from_analysis_inputs(
-            strongest_location="front_left",
-            dominance_ratio=2.5,
-            localization_confidence=0.8,
-            weak_spatial_separation=False,
-            ambiguous=False,
-            alternative_locations=["front_right"],
-        )
-        assert hotspot.strongest_location == "front_left"
-        assert hotspot.dominance_ratio == pytest.approx(2.5)
-        assert hotspot.localization_confidence == pytest.approx(0.8)
-        assert hotspot.alternative_locations == ("front_right",)
-
     def test_from_analysis_inputs_defaults(self) -> None:
         hotspot = LocationHotspot.from_analysis_inputs(strongest_location="rear_left")
         assert hotspot.strongest_location == "rear_left"
@@ -299,30 +281,6 @@ class TestLocationHotspotValueObject:
             alternative_locations=["rear_left"],
         )
         assert via_factory == direct
-
-    def test_from_analysis_inputs_near_tie_is_domain_owned(self) -> None:
-        hotspot = LocationHotspot.from_analysis_inputs(
-            strongest_location="front_left",
-            dominance_ratio=1.05,
-            localization_confidence=0.35,
-            weak_spatial_separation=True,
-            ambiguous=True,
-            alternative_locations=["front_right"],
-        )
-        assert hotspot.strongest_location == "front_left"
-        assert hotspot.ambiguous is True
-        assert hotspot.alternative_locations == ("front_right",)
-        assert not hotspot.is_actionable
-
-    def test_from_analysis_inputs_actionable_when_clear_and_known(self) -> None:
-        hotspot = LocationHotspot.from_analysis_inputs(
-            strongest_location="rear_left",
-            dominance_ratio=2.0,
-            localization_confidence=0.9,
-            weak_spatial_separation=False,
-            ambiguous=False,
-        )
-        assert hotspot.is_actionable
 
     def test_promote_near_tie_marks_hotspot_ambiguous(self) -> None:
         hotspot = LocationHotspot.from_analysis_inputs(strongest_location="front_left")

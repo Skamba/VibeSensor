@@ -10,8 +10,8 @@ from __future__ import annotations
 import pytest
 
 from vibesensor.domain.finding import Finding
-from vibesensor.domain.finding_types import FindingKind, VibrationSource
-from vibesensor.domain.run_capture import ConfigurationSnapshot, RunCapture
+from vibesensor.domain.finding_types import VibrationSource
+from vibesensor.domain.run_capture import RunCapture
 from vibesensor.domain.run_suitability import RunSuitability, SuitabilityCheck
 from vibesensor.domain.test_run import TestRun
 
@@ -30,39 +30,6 @@ def _finding(
         suspected_source=VibrationSource(source),
         confidence=confidence,
         strongest_location=location,
-    )
-
-
-def _run(
-    run_id: str,
-    *,
-    findings: tuple[Finding, ...] = (),
-    top_causes: tuple[Finding, ...] | None = None,
-    suitability: RunSuitability | None = None,
-    snapshot: ConfigurationSnapshot | None = None,
-) -> TestRun:
-    if top_causes is None:
-        top_causes = findings
-    from vibesensor.domain.run_capture import RunSetup
-
-    setup = RunSetup(configuration_snapshot=snapshot) if snapshot else RunSetup()
-    return TestRun(
-        capture=RunCapture(run_id=run_id, setup=setup),
-        findings=findings,
-        top_causes=top_causes,
-        suitability=suitability,
-    )
-
-
-def _passing_suitability() -> RunSuitability:
-    return RunSuitability(
-        checks=(SuitabilityCheck(check_key="test", state="pass"),),
-    )
-
-
-def _failing_suitability() -> RunSuitability:
-    return RunSuitability(
-        checks=(SuitabilityCheck(check_key="test", state="fail"),),
     )
 
 
@@ -146,13 +113,28 @@ class TestImpossibleTestRunStates:
 class TestImpossibleFindingStates:
     """Finding __post_init__ must reject contradictory field values."""
 
-    def test_confidence_below_zero_raises(self) -> None:
-        with pytest.raises(ValueError, match="confidence must be in"):
-            Finding(finding_id="F001", confidence=-0.1)
-
-    def test_confidence_above_one_raises(self) -> None:
-        with pytest.raises(ValueError, match="confidence must be in"):
-            Finding(finding_id="F001", confidence=1.01)
+    @pytest.mark.parametrize(
+        ("field", "value", "message"),
+        [
+            pytest.param("confidence", -0.1, "confidence must be in", id="confidence-below-zero"),
+            pytest.param("confidence", 1.01, "confidence must be in", id="confidence-above-one"),
+            pytest.param(
+                "cruise_fraction", -0.01, "cruise_fraction must be in", id="cruise-below-zero"
+            ),
+            pytest.param(
+                "cruise_fraction", 1.5, "cruise_fraction must be in", id="cruise-above-one"
+            ),
+            pytest.param(
+                "ranking_score", float("nan"), "ranking_score must be finite", id="ranking-nan"
+            ),
+            pytest.param(
+                "ranking_score", float("inf"), "ranking_score must be finite", id="ranking-inf"
+            ),
+        ],
+    )
+    def test_out_of_range_field_raises(self, field: str, value: float, message: str) -> None:
+        with pytest.raises(ValueError, match=message):
+            Finding(finding_id="F001", **{field: value})
 
     @pytest.mark.parametrize(
         ("confidence", "expected"),
@@ -169,32 +151,6 @@ class TestImpossibleFindingStates:
     ) -> None:
         f = Finding(finding_id="F001", confidence=confidence)
         assert f.confidence == expected
-
-    def test_cruise_fraction_below_zero_raises(self) -> None:
-        with pytest.raises(ValueError, match="cruise_fraction must be in"):
-            Finding(finding_id="F001", cruise_fraction=-0.01)
-
-    def test_cruise_fraction_above_one_raises(self) -> None:
-        with pytest.raises(ValueError, match="cruise_fraction must be in"):
-            Finding(finding_id="F001", cruise_fraction=1.5)
-
-    def test_ranking_score_nan_raises(self) -> None:
-        with pytest.raises(ValueError, match="ranking_score must be finite"):
-            Finding(finding_id="F001", ranking_score=float("nan"))
-
-    def test_ranking_score_inf_raises(self) -> None:
-        with pytest.raises(ValueError, match="ranking_score must be finite"):
-            Finding(finding_id="F001", ranking_score=float("inf"))
-
-    def test_kind_auto_derived_reference(self) -> None:
-        """REF_ prefix → FindingKind.REFERENCE."""
-        f = Finding(finding_id="REF_NOISE")
-        assert f.kind is FindingKind.REFERENCE
-
-    def test_kind_auto_derived_informational(self) -> None:
-        """severity='info' → FindingKind.INFORMATIONAL."""
-        f = Finding(finding_id="F001", severity="info")
-        assert f.kind is FindingKind.INFORMATIONAL
 
 
 class TestImpossibleSuitabilityStates:

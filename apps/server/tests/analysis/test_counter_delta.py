@@ -2,35 +2,24 @@
 
 from __future__ import annotations
 
+import pytest
+
 from vibesensor.analysis._counters import counter_delta
 
-# ---------------------------------------------------------------------------
-# counter_delta shared helper
-# ---------------------------------------------------------------------------
 
-
-class TestCounterDelta:
-    """Test the shared counter_delta helper extracted from findings/summary."""
-
-    def test_empty_list(self) -> None:
-        assert counter_delta([]) == 0
-
-    def test_single_value(self) -> None:
-        assert counter_delta([5.0]) == 0
-
-    def test_monotonic_increase(self) -> None:
-        assert counter_delta([0.0, 1.0, 3.0, 6.0]) == 6
-
-    def test_reset_ignored(self) -> None:
-        # Counter resets (decreases) should be ignored, only increases counted
-        assert counter_delta([0.0, 5.0, 2.0, 7.0]) == 10  # 5 + 0 + 5
-
-    def test_all_same_value(self) -> None:
-        assert counter_delta([3.0, 3.0, 3.0]) == 0
-
-    def test_negative_values(self) -> None:
-        assert counter_delta([-2.0, 0.0, 3.0]) == 5  # 2 + 3
-
-    def test_float_precision(self) -> None:
-        result = counter_delta([0.0, 0.1, 0.3])
-        assert result == 0  # int truncation of 0.3
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        pytest.param([], 0, id="empty"),
+        pytest.param([5.0], 0, id="single-value"),
+        pytest.param([0.0, 1.0, 3.0, 6.0], 6, id="monotonic-increase"),
+        # A counter reset (a decrease) adds nothing: 5 + 0 + 5.
+        pytest.param([0.0, 5.0, 2.0, 7.0], 10, id="reset-ignored"),
+        pytest.param([3.0, 3.0, 3.0], 0, id="all-same-value"),
+        pytest.param([-2.0, 0.0, 3.0], 5, id="negative-values"),
+        # The total is truncated to whole counts: 0.3 is 0.
+        pytest.param([0.0, 0.1, 0.3], 0, id="float-truncated"),
+    ],
+)
+def test_counter_delta(values: list[float], expected: int) -> None:
+    assert counter_delta(values) == expected

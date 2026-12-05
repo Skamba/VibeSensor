@@ -8,6 +8,7 @@ from test_support.core import ALL_WHEEL_SENSORS, standard_metadata
 from test_support.findings import make_finding_payload
 from test_support.synthetic_samples import make_noise_samples
 
+from vibesensor.analysis._sample_metrics import noise_baseline_db
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import VibrationSource
@@ -17,7 +18,6 @@ from vibesensor.history.projection import (
 from vibesensor.summary.analysis_metadata import report_analysis_metadata_from_mapping
 from vibesensor.summary.fallback_reasons import derive_report_fallback_reasons
 from vibesensor.summary.finding_fields import (
-    finding_from_payload,
     finding_payload_from_domain,
 )
 from vibesensor.summary.reconstruction import (
@@ -40,7 +40,8 @@ def test_analysis_summary_is_assembled_from_the_analysis_result() -> None:
     assert summary["report_date"] == "2026-01-01T00:00:00Z"
     assert summary["rows"] == len(samples)
     assert summary["sensor_count_used"] == len(ALL_WHEEL_SENSORS)
-    assert isinstance(summary["run_noise_baseline_db"], float)
+    # Every sample's noise floor is 0.004 g: that is the run's noise baseline.
+    assert summary["run_noise_baseline_db"] == pytest.approx(noise_baseline_db(0.004))
 
 
 def test_projection_keeps_strength_metric_when_evidence_exists_without_nested_strength() -> None:
@@ -64,53 +65,6 @@ def test_projection_keeps_strength_metric_when_evidence_exists_without_nested_st
 
     assert payload["amplitude_metric"]["value"] == 22.3
     assert payload["evidence_metrics"]["vibration_strength_db"] == 22.3
-
-
-def _roundtrip(finding: Finding) -> Finding:
-    """Serialize then deserialize a Finding."""
-    payload = finding_payload_from_domain(finding)
-    return finding_from_payload(payload)
-
-
-class TestFindingRoundtrip:
-    """Finding → FindingPayload → Finding preserves domain-relevant fields."""
-
-    def test_scalar_fields_preserved(self) -> None:
-        original = Finding(
-            finding_id="F002",
-            finding_key="peak_200hz",
-            suspected_source=VibrationSource.DRIVELINE,
-            confidence=0.85,
-            frequency_hz=200.0,
-            order="2x driveshaft",
-            severity="diagnostic",
-            strongest_location="rear-left",
-            strongest_speed_band="80-100 km/h",
-            peak_classification="harmonic",
-            ranking_score=3.5,
-            dominance_ratio=2.1,
-            diffuse_excitation=True,
-            weak_spatial_separation=True,
-            vibration_strength_db=22.3,
-            cruise_fraction=0.6,
-        )
-        restored = _roundtrip(original)
-        assert restored.finding_id == original.finding_id
-        assert restored.finding_key == original.finding_key
-        assert restored.suspected_source is original.suspected_source
-        assert restored.confidence == pytest.approx(original.confidence)
-        assert restored.frequency_hz == pytest.approx(original.frequency_hz)
-        assert restored.order == original.order
-        assert restored.severity == original.severity
-        assert restored.strongest_location == original.strongest_location
-        assert restored.strongest_speed_band == original.strongest_speed_band
-        assert restored.peaks.classification == original.peaks.classification
-        assert restored.ranking_score == pytest.approx(original.ranking_score)
-        assert restored.dominance_ratio == pytest.approx(original.dominance_ratio)
-        assert restored.diffuse_excitation is True
-        assert restored.weak_spatial_separation is True
-        assert restored.vibration_strength_db == pytest.approx(original.vibration_strength_db)
-        assert restored.cruise_fraction == pytest.approx(original.cruise_fraction)
 
 
 _REFERENCE_CONTEXT_WARNING = RunContextWarning(

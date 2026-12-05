@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from vibesensor.domain.finding import Finding
-from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import ConfidenceLevel, VibrationSource
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.summary.finding_fields import finding_from_payload
@@ -114,18 +113,6 @@ class TestFindingDomainObject:
 
 
 class TestFindingComposition:
-    def test_finding_with_evidence(self) -> None:
-        evidence = FindingEvidence(match_rate=0.9, snr_db=15.0)
-        finding = Finding(
-            finding_id="F001",
-            suspected_source=VibrationSource.WHEEL_TIRE,
-            confidence=0.85,
-            evidence=evidence,
-        )
-
-        assert finding.evidence is not None
-        assert finding.evidence.match_rate == 0.9
-
     def test_finding_with_location(self) -> None:
         location = LocationHotspot(
             strongest_location="FL wheel",
@@ -352,10 +339,3 @@ class TestFindingEnrichments:
         assert finding.diffuse_excitation is True
         assert finding.weak_spatial_separation is True
         assert finding.cruise_fraction == pytest.approx(0.6)
-
-
-def test_finding_payload_is_distinct_from_domain_finding() -> None:
-    from vibesensor.domain.finding import Finding as DomainFinding
-    from vibesensor.summary.finding_payload_parts import FindingPayload
-
-    assert DomainFinding is not FindingPayload

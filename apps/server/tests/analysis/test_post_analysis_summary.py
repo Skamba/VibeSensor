@@ -9,8 +9,6 @@ strength.
 
 from __future__ import annotations
 
-import math
-
 import pytest
 from test_support.analysis import sample_columns_of, sensor_frames_from_mappings, stored_peaks_of
 from test_support.raw_capture_fixtures import (
@@ -23,6 +21,8 @@ from test_support.report_rendering import report_view_for
 from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput, build_post_analysis_input
 from vibesensor.analysis.post_analysis_loader import LoadedPostAnalysisRun
 from vibesensor.analysis.post_analysis_summary import build_post_analysis_summary
+from vibesensor.dsp.strength_bands import bucket_for_strength
+from vibesensor.dsp.vibration_strength import vibration_strength_db_scalar
 from vibesensor.recording.raw_capture import (
     RawCaptureChunkIndex,
     RawCaptureChunkTable,
@@ -304,8 +304,10 @@ def test_rows_without_stored_strength_get_it_from_peak_and_floor() -> None:
         ],
     )
 
-    assert not math.isnan(run.samples.vibration_strength_db[0])
-    assert run.samples.strength_bucket_of[0] >= 0
+    expected_db = vibration_strength_db_scalar(peak_band_rms_amp_g=0.12, floor_amp_g=0.003)
+    assert run.samples.vibration_strength_db[0] == pytest.approx(expected_db)
+    bucket = run.samples.strength_buckets[run.samples.strength_bucket_of[0]]
+    assert bucket == bucket_for_strength(expected_db)
 
 
 def test_raw_backed_rows_drive_the_per_location_intensity() -> None:
