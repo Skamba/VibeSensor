@@ -4060,7 +4060,13 @@ def test_recording_stops_at_the_configured_cap_and_is_still_analysed(tmp_path: P
     )
     try:
         assert result.stop_reason == "max_duration"
-        assert result.analysis.payload["duration_s"] == pytest.approx(20.0, abs=1.0)
+        payload = result.analysis.payload
+        assert payload["duration_s"] == pytest.approx(20.0, abs=1.0)
+        # The report is dated by the stop, not by when post-analysis ran.
+        run = result.history_db.get_run(result.run_id)
+        assert run is not None and run.end_time_utc is not None
+        assert payload["end_time_utc"] == run.end_time_utc
+        assert payload["report_date"] == run.end_time_utc
         diagnosis = result.diagnosis
         assert (diagnosis["verdict"], diagnosis["source"], diagnosis["zone"]) == (
             "fault",

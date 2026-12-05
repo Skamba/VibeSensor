@@ -392,7 +392,15 @@ class RunPersistenceWriter:
                 return False
         try:
             metadata = self._metadata_builder(run_id, start_time_utc)
-            updated = replace(metadata, finalization_stages=tuple(stage_results))
+            # The builder knows no end time; keep the one finalize_run stored,
+            # or this rewrite would erase it and post-analysis would date the
+            # run by its last sample and the report by the analysis time.
+            stored = history_db.get_run_metadata(run_id)
+            updated = replace(
+                metadata,
+                end_time_utc=stored.end_time_utc if stored is not None else None,
+                finalization_stages=tuple(stage_results),
+            )
             persisted = history_db.update_run_metadata(run_id, updated)
             if not persisted:
                 self.set_last_write_error(

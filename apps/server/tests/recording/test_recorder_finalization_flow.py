@@ -42,6 +42,9 @@ def test_stop_recording_continues_when_raw_capture_finalize_degrades(
     assert stored is not None
     assert stored.end_time_utc is not None
     metadata = stored.metadata
+    # The stage-results write that ends the stop must keep the end time
+    # finalize stored: post-analysis dates the run and its report from it.
+    assert metadata.end_time_utc == stored.end_time_utc
     assert metadata.raw_capture_finalize is not None
     assert metadata.raw_capture_finalize.status == "timeout"
     assert metadata.raw_capture_finalize.queue_depth == 3
