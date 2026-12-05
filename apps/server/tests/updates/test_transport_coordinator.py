@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 from test_support.update_status import build_update_status_harness
 
-from vibesensor.common.exceptions import UpdateTransportError
+from vibesensor.common.exceptions import UpdateCleanupError, UpdateTransportError
 from vibesensor.updates.models import UpdateRequest, UpdateState, UpdateTransport
 from vibesensor.updates.transport.coordinator import UpdateTransportCoordinator
 
@@ -142,3 +142,39 @@ async def test_cleanup_and_recovery_use_selected_transport_lifecycle(
     assert selected.recovered_state is UpdateState.running
     assert unselected.cleanup_count == 0
     assert unselected.recovered_state is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_rollback_never_hides_why_the_preparation_failed(tmp_path: Path) -> None:
+    class _RollbackFails(_RecordingTransportLifecycle):
+        async def abort_preparation(self) -> None:
+            raise OSError("nmcli: hotspot connection not found")
+
+    wifi = _RollbackFails(transport=UpdateTransport.wifi, fail_prepare=True)
+    coordinator, _status = _coordinator(tmp_path, wifi=wifi)
+
+    with pytest.raises(UpdateTransportError, match="wifi prepare failed") as caught:
+        await coordinator.prepare(_request(UpdateTransport.wifi))
+
+    assert caught.value.__notes__ == [
+        "Transport rollback after preparation failure also failed: "
+        "nmcli: hotspot connection not found"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_cleanup_is_reported_as_a_cleanup_failure(tmp_path: Path) -> None:
+    class _CleanupFails(_RecordingTransportLifecycle):
+        async def cleanup_after_update(self) -> None:
+            raise OSError("hotspot did not come back")
+
+    coordinator, _status = _coordinator(
+        tmp_path, wifi=_CleanupFails(transport=UpdateTransport.wifi)
+    )
+    prepared = await coordinator.prepare(_request(UpdateTransport.wifi))
+
+    with pytest.raises(UpdateCleanupError, match="Transport cleanup failed") as caught:
+        await coordinator.cleanup_after_update(prepared)
+
+    assert caught.value.detail == "hotspot did not come back"
+    assert caught.value.phase == "cleanup"

@@ -39,10 +39,7 @@ class UpdateTransportCoordinator:
         except BaseException as exc:
             # Any failure or a cancellation part-way through can leave the hotspot
             # stopped; roll back whatever preparation did, then re-raise.
-            await self._abort_preparation(
-                lifecycle,
-                prior_error=exc,
-            )
+            await self._abort_preparation(lifecycle, prior_error=exc)
             raise
 
     async def cleanup_after_update(
@@ -64,20 +61,16 @@ class UpdateTransportCoordinator:
     async def recover_interrupted(self, status: UpdateJobStatus) -> None:
         await self._lifecycles[status.transport].recover_interrupted_update(status)
 
+    @staticmethod
     async def _abort_preparation(
-        self,
         lifecycle: UpdateTransportLifecycle,
         *,
-        prior_error: BaseException | None,
+        prior_error: BaseException,
     ) -> None:
+        """Roll back a failed preparation; its own failure is a note on *prior_error*."""
         try:
             await lifecycle.abort_preparation()
         except (OSError, UpdateError) as exc:
-            if prior_error is not None:
-                prior_error.add_note(
-                    f"Transport rollback after preparation failure also failed: {exc}",
-                )
-                return
-            raise UpdateCleanupError(
-                f"Transport rollback after preparation failure failed: {exc}",
-            ) from exc
+            prior_error.add_note(
+                f"Transport rollback after preparation failure also failed: {exc}",
+            )
