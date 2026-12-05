@@ -328,3 +328,48 @@ def test_a_poll_finishing_after_obd_is_deselected_leaves_it_idle() -> None:
     status = parts.obd.status_snapshot()
     assert status.connection_state == "idle"
     assert status.connected is False
+
+
+def _speed_reading(kmh: float, *, at_s: float) -> ObdPollResult:
+    return ObdPollResult(
+        rpm=ObdPidPollResult.skipped(),
+        speed=ObdPidPollResult(
+            value=kmh,
+            raw_response="410D",
+            error=None,
+            duration_s=0.0,
+            executed=True,
+            started_at_s=at_s,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("target_s", "speed_kmh", "aligned"),
+    [
+        pytest.param(100.0, 36.0, True, id="at-a-reading"),
+        pytest.param(100.25, 40.5, True, id="between-readings-interpolated"),
+        pytest.param(101.5, 54.0, True, id="past-the-last-within-tolerance"),
+        pytest.param(103.0, None, False, id="beyond-tolerance"),
+    ],
+)
+def test_a_sample_window_gets_the_obd_speed_of_its_own_time(
+    target_s: float, speed_kmh: float | None, aligned: bool
+) -> None:
+    """Each window is labelled with the speed when it was measured, not the latest one."""
+    clock = _FakeClock(now=100.0)
+    parts = _connected_runtime_parts(clock=clock)
+    _apply_obd_settings(parts, selected_source="obd2", obd_device_mac="02000000004d")
+    for at_s, kmh in ((100.0, 36.0), (101.0, 54.0)):
+        clock.now = at_s
+        parts.obd.apply_poll_cycle(_speed_reading(kmh, at_s=at_s))
+    clock.now = 103.0
+
+    context = parts.obd.resolve_speed_context_at(target_s)
+
+    assert context.resolved_speed_aligned is aligned
+    if speed_kmh is None:
+        assert context.resolved_speed_source != "obd2"
+    else:
+        assert context.resolved_speed_source == "obd2"
+        assert context.resolved_speed_mps == pytest.approx(speed_kmh / 3.6)
