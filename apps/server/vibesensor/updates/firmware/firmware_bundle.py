@@ -11,15 +11,13 @@ from pathlib import Path
 
 import msgspec
 
-from vibesensor.common.json_types import is_json_array, is_json_object
+from vibesensor.common.json_types import is_json_object
 from vibesensor.updates.firmware.firmware_types import (
     BundleMeta,
     FlashManifest,
     FlashManifestRecord,
     ManifestEnvironment,
-    ManifestEnvironmentRecord,
     ManifestSegment,
-    ManifestSegmentRecord,
 )
 
 __all__ = [
@@ -43,13 +41,8 @@ MANIFEST_FILE = "flash.json"
 
 
 def flash_manifest_record_from_json(raw: bytes | str) -> FlashManifestRecord:
-    try:
-        return msgspec.json.decode(raw, type=FlashManifestRecord)
-    except msgspec.ValidationError as exc:
-        decoded = msgspec.json.decode(raw)
-        if not is_json_object(decoded):
-            raise ValueError("Firmware manifest root must be a JSON object") from exc
-        return _flash_manifest_record_from_object(decoded)
+    """Decode ``flash.json``; a field of the wrong type is an error, never blanked."""
+    return msgspec.json.decode(raw, type=FlashManifestRecord)
 
 
 def bundle_meta_from_json(raw: bytes | str) -> BundleMeta:
@@ -87,10 +80,8 @@ def extract_bundle_archive(zip_path: Path, dest_dir: Path) -> Path:
     return dest_dir
 
 
-def parse_manifest(data: FlashManifestRecord | object) -> FlashManifest:
-    """Parse a flash.json manifest record or JSON-like object into a FlashManifest."""
-
-    record = _coerce_flash_manifest_record(data)
+def parse_manifest(record: FlashManifestRecord) -> FlashManifest:
+    """The domain manifest of a decoded ``flash.json``, every segment kept as listed."""
     envs: list[ManifestEnvironment] = []
     for env_record in record.environments:
         if not env_record.name:
@@ -107,7 +98,6 @@ def parse_manifest(data: FlashManifestRecord | object) -> FlashManifest:
                         sha256=segment.sha256,
                     )
                     for segment in env_record.segments
-                    if segment.file and segment.offset
                 ],
             )
         )
@@ -154,7 +144,7 @@ def validate_bundle(bundle_dir: Path) -> FlashManifest:
                 "Run the updater while online to fetch a current bundle.",
             )
         for seg in env.segments:
-            seg_path = bundle_dir / seg.file
+            seg_path = _segment_path(bundle_dir, env.name, seg)
             if not seg_path.is_file():
                 raise ValueError(
                     f"Firmware bundle is missing referenced binary '{seg.file}' in {bundle_dir}. "
@@ -168,6 +158,30 @@ def validate_bundle(bundle_dir: Path) -> FlashManifest:
                         f"got {actual}. The bundle may be corrupt.",
                     )
     return manifest
+
+
+def _segment_path(bundle_dir: Path, env_name: str, seg: ManifestSegment) -> Path:
+    """Where *seg*'s image is; a segment that cannot be placed fails the bundle.
+
+    Skipping it would flash the sensor without that image (a bootloader or
+    partition table), so a broken segment is an error.
+    """
+    where = f"Firmware environment '{env_name}' in {bundle_dir}"
+    if not seg.file:
+        raise ValueError(f"{where} lists a segment with no file. The bundle is corrupt.")
+    if not seg.offset:
+        raise ValueError(f"{where}: '{seg.file}' has no flash offset. The bundle is corrupt.")
+    try:
+        int(seg.offset, 0)
+    except ValueError:
+        raise ValueError(
+            f"{where}: '{seg.offset}' of '{seg.file}' is not a flash offset. "
+            "The bundle is corrupt.",
+        ) from None
+    seg_path = bundle_dir / seg.file
+    if not seg_path.resolve().is_relative_to(bundle_dir.resolve()):
+        raise ValueError(f"{where}: '{seg.file}' is outside the bundle. The bundle is corrupt.")
+    return seg_path
 
 
 def select_environment(manifest: FlashManifest, name: str) -> ManifestEnvironment:
@@ -211,62 +225,6 @@ def write_meta(bundle_dir: Path, meta: BundleMeta) -> None:
     finally:
         os.close(fd)
     Path(tmp).replace(meta_path)
-
-
-def _coerce_flash_manifest_record(data: FlashManifestRecord | object) -> FlashManifestRecord:
-    if isinstance(data, FlashManifestRecord):
-        return data
-    if not is_json_object(data):
-        return FlashManifestRecord()
-    return _flash_manifest_record_from_object(data)
-
-
-def _flash_manifest_record_from_object(payload: Mapping[str, object]) -> FlashManifestRecord:
-    environments: list[ManifestEnvironmentRecord] = []
-    raw_environments = payload.get("environments")
-    if is_json_array(raw_environments):
-        for raw_environment in raw_environments:
-            if is_json_object(raw_environment):
-                environments.append(_manifest_environment_record_from_object(raw_environment))
-            else:
-                environments.append(ManifestEnvironmentRecord())
-    return FlashManifestRecord(
-        generated_from=str(payload.get("generated_from", "")),
-        environments=environments,
-    )
-
-
-def _manifest_environment_record_from_object(
-    payload: Mapping[str, object],
-) -> ManifestEnvironmentRecord:
-    segments: list[ManifestSegmentRecord] = []
-    raw_segments = payload.get("segments")
-    if is_json_array(raw_segments):
-        for raw_segment in raw_segments:
-            if is_json_object(raw_segment):
-                segments.append(_manifest_segment_record_from_object(raw_segment))
-            else:
-                segments.append(ManifestSegmentRecord())
-    name = payload.get("name")
-    chip = payload.get("chip")
-    firmware_version = payload.get("firmware_version")
-    return ManifestEnvironmentRecord(
-        name=name if isinstance(name, str) else "",
-        chip=chip if isinstance(chip, str) else "",
-        firmware_version=firmware_version if isinstance(firmware_version, str) else "",
-        segments=segments,
-    )
-
-
-def _manifest_segment_record_from_object(payload: Mapping[str, object]) -> ManifestSegmentRecord:
-    file_name = payload.get("file")
-    offset = payload.get("offset")
-    sha256 = payload.get("sha256", "")
-    return ManifestSegmentRecord(
-        file=file_name if isinstance(file_name, str) else "",
-        offset=offset if isinstance(offset, str) else "",
-        sha256=sha256 if isinstance(sha256, str) else "",
-    )
 
 
 def _bundle_meta_from_object(payload: Mapping[str, object]) -> BundleMeta:

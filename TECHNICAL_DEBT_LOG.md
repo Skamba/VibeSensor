@@ -66,7 +66,10 @@ ui-typecheck` and `make ui-test`.
     the Wi-Fi password was redacted after lines were capped, leaking its start;
     a cancelled or timed-out smoke test left the release's server running
     (commands now get SIGTERM before SIGKILL); the firmware refresh ignored
-    `VIBESENSOR_FIRMWARE_CACHE_DIR` and never recovered from a power cut.
+    `VIBESENSOR_FIRMWARE_CACHE_DIR` and never recovered from a power cut;
+    a firmware bundle segment with no file or offset, a non-numeric offset,
+    a wrongly typed field or a path outside the bundle was skipped, so the
+    sensor was flashed without that image. The bundle is now rejected.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
   - ESP flash: once the log passed its 2000-line cap, a polling client
     skipped lines, and a new job's log was appended to the previous one.
