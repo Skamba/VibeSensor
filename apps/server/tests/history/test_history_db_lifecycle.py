@@ -334,12 +334,9 @@ def test_get_run_metadata_non_dict_json_returns_none_and_warns(
     assert "metadata_json" in caplog.text
 
 
-def test_close_is_idempotent(db: HistoryDB) -> None:
+def test_a_closed_database_can_be_closed_again_and_refuses_work(db: HistoryDB) -> None:
     db.close()
     db.close()
 
-
-def test_operations_after_close_raise(db: HistoryDB) -> None:
-    db.close()
     with pytest.raises(RuntimeError, match="closed"):
         create_recording_run(db, "run-x")

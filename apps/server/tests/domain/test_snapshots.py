@@ -203,17 +203,6 @@ class TestAnalysisSettingsOrderRef:
 class TestRunContextSnapshot:
     """Typed domain tests for RunContextSnapshot."""
 
-    def test_order_reference_spec_delegates_to_analysis_settings(self) -> None:
-        ctx = RunContextSnapshot(
-            analysis_settings=AnalysisSettingsSnapshot(
-                tire_width_mm=285.0,
-                tire_aspect_pct=30.0,
-                rim_in=21.0,
-            ),
-        )
-
-        assert order_reference_spec_from_snapshot(ctx.analysis_settings) is not None
-
     def test_convenience_accessors_delegate_to_car_snapshot(self) -> None:
         ctx = RunContextSnapshot(
             analysis_settings=AnalysisSettingsSnapshot(),
