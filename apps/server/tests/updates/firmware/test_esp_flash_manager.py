@@ -876,3 +876,45 @@ async def test_esptool_installed_without_the_py_suffix_is_used(tmp_path: Path, m
 
     assert mgr.status.state.value == "success"
     assert runner.calls and all(call[0] == "/usr/local/bin/esptool" for call in runner.calls)
+
+
+class _CancelDuringWriteRunner(_FakeRunner):
+    """The user presses Cancel while the final write is running."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.manager: EspFlashManager | None = None
+
+    async def run(self, args, *, cwd, line_cb, cancel_event, timeout_s=None) -> int:
+        if "write_flash" in args and self.manager is not None:
+            self.manager.cancel()
+        return await super().run(
+            args, cwd=cwd, line_cb=line_cb, cancel_event=cancel_event, timeout_s=timeout_s
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_cancel_during_the_final_write_is_reported_as_cancelled(tmp_path: Path) -> None:
+    runner = _CancelDuringWriteRunner()
+    mgr, _ = _build_manager(_make_cache(tmp_path, with_current=True), runner=runner)
+    runner.manager = mgr
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "cancelled"
+    assert (mgr.status.exit_code, mgr.status.error) == (130, "Flash cancelled by user")
+    assert mgr.history()[0].state == "cancelled"
+
+
+def test_the_manager_reports_the_sensor_firmware_version_it_would_flash(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "fw-cache"
+    write_firmware_bundle(
+        cache_dir / "current",
+        environments=(("m5stack_atom", "esp32"),),
+        firmware_version="fw-20261201.0900+0123456789ab",
+    )
+    mgr, _ = _build_manager(cache_dir)
+
+    assert mgr.bundled_firmware_version() == "fw-20261201.0900+0123456789ab"
+    assert _build_manager(tmp_path / "empty")[0].bundled_firmware_version() == ""
