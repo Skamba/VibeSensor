@@ -175,9 +175,7 @@ def _select_post_analysis_rows(columns: SampleSelectionColumns) -> _PostAnalysis
         return _PostAnalysisRowSelection(indices=list(range(total_sample_count)), stride=1)
     event_budget = max(1, _MAX_POST_ANALYSIS_SAMPLES // 3)
     evenly_spaced_budget = max(1, _MAX_POST_ANALYSIS_SAMPLES - event_budget)
-    evenly_spaced_indices = set(
-        _evenly_spaced_indices(total_sample_count, selection_count=evenly_spaced_budget)
-    )
+    evenly_spaced_indices = set(_evenly_spaced_tick_indices(columns.t_s, evenly_spaced_budget))
     event_indices = _event_preserving_indices(
         _event_scores(columns),
         bucket_count=event_budget,
@@ -185,15 +183,23 @@ def _select_post_analysis_rows(columns: SampleSelectionColumns) -> _PostAnalysis
     )
     selected_indices = sorted(evenly_spaced_indices | set(event_indices))
     if len(selected_indices) < _MAX_POST_ANALYSIS_SAMPLES:
-        for index in _evenly_spaced_indices(
-            total_sample_count,
-            selection_count=min(total_sample_count, _MAX_POST_ANALYSIS_SAMPLES * 3),
-        ):
-            if index in evenly_spaced_indices or index in event_indices:
-                continue
-            selected_indices.append(index)
-            if len(selected_indices) >= _MAX_POST_ANALYSIS_SAMPLES:
-                break
+        taken = set(selected_indices)
+        candidates = [
+            index
+            for index in _evenly_spaced_indices(
+                total_sample_count,
+                selection_count=min(total_sample_count, _MAX_POST_ANALYSIS_SAMPLES * 3),
+            )
+            if index not in taken
+        ]
+        # Spread over the whole run, not the first candidates.
+        selected_indices.extend(
+            candidates[position]
+            for position in _evenly_spaced_indices(
+                len(candidates),
+                selection_count=_MAX_POST_ANALYSIS_SAMPLES - len(selected_indices),
+            )
+        )
         selected_indices.sort()
     return _PostAnalysisRowSelection(
         indices=selected_indices[:_MAX_POST_ANALYSIS_SAMPLES],
@@ -202,6 +208,30 @@ def _select_post_analysis_rows(columns: SampleSelectionColumns) -> _PostAnalysis
         evenly_spaced_sample_count=len(evenly_spaced_indices),
         event_sample_count=len(set(event_indices) - evenly_spaced_indices),
     )
+
+
+def _evenly_spaced_tick_indices(t_s: npt.NDArray[np.float64], budget: int) -> list[int]:
+    """At most *budget* rows: every row of evenly spaced ticks.
+
+    Rows interleave the sensors tick by tick (one row per sensor per ``t_s``).
+    Picking every n-th row would keep one sensor whenever n is a multiple of
+    the sensor count; whole ticks keep every sensor at the same moments.
+    """
+    total = int(t_s.shape[0])
+    if total == 0 or budget <= 0:
+        return []
+    # NaN differs from itself, so rows without a time are each their own tick.
+    starts = np.flatnonzero(np.concatenate(([True], t_s[1:] != t_s[:-1])))
+    ends = np.append(starts[1:], total)
+    largest_tick = int((ends - starts).max())
+    tick_budget = budget // largest_tick
+    if tick_budget < 1:
+        return _evenly_spaced_indices(total, selection_count=budget)
+    return [
+        index
+        for tick in _evenly_spaced_indices(int(starts.shape[0]), selection_count=tick_budget)
+        for index in range(int(starts[tick]), int(ends[tick]))
+    ]
 
 
 def _evenly_spaced_indices(total_sample_count: int, *, selection_count: int) -> list[int]:
