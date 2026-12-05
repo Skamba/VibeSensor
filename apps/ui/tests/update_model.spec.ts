@@ -206,7 +206,7 @@ describe("update status", () => {
   test("a failed Wi-Fi journey marks the failed stage and points at Wi-Fi recovery", () => {
     const status = createIdleUpdateStatus({
       state: "failed",
-      phase: "restore",
+      phase: "restoring_hotspot",
       issues: [
         {
           phase: "restoring_hotspot",
