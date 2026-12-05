@@ -117,58 +117,55 @@ def test_get_update_internet_status_returns_serialized_snapshot(update_client) -
     }
 
 
-def test_start_update_returns_started_response(update_client) -> None:
+@pytest.mark.parametrize(
+    ("body", "expected", "manager_kwargs"),
+    [
+        pytest.param(
+            {"transport": "wifi", "ssid": "GarageNet", "password": "secret123"},
+            {"status": "started", "transport": "wifi", "ssid": "GarageNet"},
+            {"ssid": "GarageNet", "password": "secret123", "transport": UpdateTransport.wifi},
+            id="wifi",
+        ),
+        pytest.param(
+            {"transport": "usb_internet"},
+            {"status": "started", "transport": "usb_internet", "ssid": None},
+            {"ssid": None, "password": "", "transport": UpdateTransport.usb_internet},
+            id="usb-internet",
+        ),
+    ],
+)
+def test_start_update_returns_started_response(
+    update_client,
+    body: dict[str, str],
+    expected: dict[str, object],
+    manager_kwargs: dict[str, object],
+) -> None:
     client, state = update_client
 
-    response = client.post(
-        "/api/update/start",
-        json={
-            "transport": "wifi",
-            "ssid": "GarageNet",
-            "password": "secret123",
-        },
-    )
+    response = client.post("/api/update/start", json=body)
 
     assert response.status_code == 200
-    assert response.json() == {
-        "status": "started",
-        "transport": "wifi",
-        "ssid": "GarageNet",
-    }
-    state.update_manager.start.assert_called_once_with(
-        ssid="GarageNet",
-        password="secret123",
-        transport=UpdateTransport.wifi,
-    )
+    assert response.json() == expected
+    state.update_manager.start.assert_called_once_with(**manager_kwargs)
 
 
-def test_start_update_with_usb_internet_returns_started_response(update_client) -> None:
+@pytest.mark.parametrize(
+    ("manager_name", "path"),
+    [
+        pytest.param("update_manager", "/api/update/cancel", id="update"),
+        pytest.param("esp_flash_manager", "/api/esp-flash/cancel", id="esp-flash"),
+    ],
+)
+def test_cancel_returns_cancelled_flag(update_client, manager_name: str, path: str) -> None:
     client, state = update_client
+    manager = getattr(state, manager_name)
+    manager.cancel.return_value = True
 
-    response = client.post("/api/update/start", json={"transport": "usb_internet"})
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "status": "started",
-        "transport": "usb_internet",
-        "ssid": None,
-    }
-    state.update_manager.start.assert_called_once_with(
-        ssid=None,
-        password="",
-        transport=UpdateTransport.usb_internet,
-    )
-
-
-def test_cancel_update_returns_cancelled_flag(update_client) -> None:
-    client, state = update_client
-    state.update_manager.cancel.return_value = True
-
-    response = client.post("/api/update/cancel")
+    response = client.post(path)
 
     assert response.status_code == 200
     assert response.json() == {"cancelled": True}
-    state.update_manager.cancel.assert_called_once_with()
+    manager.cancel.assert_called_once_with()
 
 
 def test_list_esp_flash_ports_returns_detected_ports(update_client) -> None:
@@ -271,17 +268,6 @@ def test_get_esp_flash_logs_uses_after_query_param(update_client) -> None:
         "lines": ["line 5", "line 6"],
     }
     state.esp_flash_manager.logs_since.assert_called_once_with(4)
-
-
-def test_cancel_esp_flash_returns_cancelled_flag(update_client) -> None:
-    client, state = update_client
-    state.esp_flash_manager.cancel.return_value = True
-
-    response = client.post("/api/esp-flash/cancel")
-
-    assert response.status_code == 200
-    assert response.json() == {"cancelled": True}
-    state.esp_flash_manager.cancel.assert_called_once_with()
 
 
 def test_get_esp_flash_history_returns_attempts(update_client) -> None:

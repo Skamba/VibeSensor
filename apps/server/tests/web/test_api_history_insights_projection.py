@@ -62,6 +62,19 @@ def test_history_insights_does_not_mutate_db_analysis() -> None:
     assert set(state.history_db.analysis.keys()) == original_keys
 
 
+def test_history_insights_returns_persisted_analysis() -> None:
+    app, state = make_app_and_state(language="en")
+    with TestClient(app) as client:
+        response = client.get("/api/history/run-1/insights")
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["lang"] == "en"
+    assert result["most_likely_origin"] == state.history_db.analysis["most_likely_origin"]
+    check_keys = {str(item.get("check_key")) for item in result.get("run_suitability", [])}
+    assert "SUITABILITY_CHECK_SPEED_VARIATION" in check_keys
+
+
 def test_history_insights_complete_response_includes_status_and_run_id() -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(5)]

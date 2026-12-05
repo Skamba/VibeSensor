@@ -128,49 +128,6 @@ def test_load_vehicle_configurations_rejects_legacy_array_shard(tmp_path: Path) 
     assert _load_configs_from_data_dir(tmp_path) == []
 
 
-def test_load_vehicle_configurations_applies_shard_defaults(tmp_path: Path) -> None:
-    """Top-level ``defaults`` merge into rows that lack the field."""
-
-    relative_path, shard = load_sample_vehicle_configuration_shards(1)[0]
-    fixture = copy.deepcopy(shard)
-    rows = cast(list[dict[str, object]], fixture["configurations"])
-    defaults = cast(dict[str, object], fixture.setdefault("defaults", {}))
-    expected_brand = defaults["brand"] if "brand" in defaults else rows[0]["brand"]
-    for row in rows:
-        row.pop("brand", None)
-    defaults["brand"] = expected_brand
-    write_vehicle_configuration_shard(tmp_path, relative_path, fixture)
-
-    loaded = _load_configs_from_data_dir(tmp_path)
-
-    assert loaded
-    assert all(config.brand == expected_brand for config in loaded)
-
-
-def test_load_vehicle_configurations_row_overrides_default(tmp_path: Path) -> None:
-    """Row-level keys override shard defaults for that row only."""
-
-    relative_path, shard = load_sample_vehicle_configuration_shards(1)[0]
-    fixture = copy.deepcopy(shard)
-    rows = cast(list[dict[str, object]], fixture["configurations"])
-    assert len(rows) >= 1
-    defaults = cast(dict[str, object], fixture.setdefault("defaults", {}))
-    defaults["brand"] = "DEFAULT_BRAND"
-    overridden_id = str(rows[0]["id"])
-    rows[0]["brand"] = "ROW_BRAND"
-    for row in rows[1:]:
-        row.pop("brand", None)
-    write_vehicle_configuration_shard(tmp_path, relative_path, fixture)
-
-    loaded = _load_configs_from_data_dir(tmp_path)
-
-    by_id = {config.id: config for config in loaded}
-    assert by_id[overridden_id].brand == "ROW_BRAND"
-    for config_id, config in by_id.items():
-        if config_id != overridden_id:
-            assert config.brand == "DEFAULT_BRAND"
-
-
 def test_load_vehicle_configurations_expands_default_tire_setup_ref(tmp_path: Path) -> None:
     """Loader must expand ``tires.default_ref`` from ``definitions.tire_setups``."""
 

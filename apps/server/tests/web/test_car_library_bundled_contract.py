@@ -4,6 +4,8 @@ These tests walk every bundled brand and model through the real FastAPI
 routes (so ``response_model`` validation runs too). A data row that the
 response models reject would otherwise surface on the device as an HTTP 500
 from ``/api/car-library/models`` and leave the add-car wizard without models.
+The route behaviour itself (sorted brands, 404 for an unknown brand, one
+model list per brand) is checked through the same client.
 """
 
 from __future__ import annotations
@@ -90,3 +92,34 @@ def test_models_without_a_driven_final_drive_serve_gearboxes_with_unknown_final_
     assert "TT RS Coupe (8S, 2016–2023)" in unknown_fd_models
     # The e-tron GT's rear 2-speed gearbox is an EV gearbox too: one reduction, no top gear.
     assert "2-speed automatic (rear) / single-speed (front)" in ev_gearboxes
+
+
+def test_brands_are_sorted(car_library_client: TestClient) -> None:
+    response = car_library_client.get("/api/car-library/brands")
+
+    assert response.status_code == 200
+    brands = response.json()["brands"]
+    assert brands == sorted(brands)
+
+
+def test_models_of_an_unknown_brand_is_404(car_library_client: TestClient) -> None:
+    response = car_library_client.get(
+        "/api/car-library/models", params={"brand": "Unknown Brand XYZ"}
+    )
+
+    assert response.status_code == 404
+    assert "Unknown Brand XYZ" in response.json()["detail"]
+
+
+def test_models_list_every_body_type_of_the_brand_by_model(
+    car_library_client: TestClient,
+) -> None:
+    """One list per brand: every body type, each entry naming its own, sorted by model."""
+    response = car_library_client.get("/api/car-library/models", params={"brand": "BMW"})
+
+    assert response.status_code == 200
+    models = response.json()["models"]
+    assert {entry["brand"] for entry in models} == {"BMW"}
+    assert len({entry["type"] for entry in models}) > 1
+    bases = [entry["model"].split(" (")[0].casefold() for entry in models]
+    assert bases == sorted(bases)

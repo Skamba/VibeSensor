@@ -194,7 +194,7 @@ def test_recording_cap_override_must_be_positive(cfg_path: Path) -> None:
 # --- server.port validation ---
 
 
-@pytest.mark.parametrize("port", [1, 80, 443, 8000, 8080, 65535])
+@pytest.mark.parametrize("port", [1, 8000, 65535])
 def test_server_port_valid_values_accepted(cfg_path: Path, port: int) -> None:
     cfg = _write_and_load(cfg_path, {"server": {"port": port}})
     assert cfg.server.port == port

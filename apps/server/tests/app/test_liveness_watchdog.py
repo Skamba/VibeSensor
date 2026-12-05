@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 
 import pytest
 
@@ -114,7 +113,6 @@ def test_stopped_watchdog_no_longer_judges() -> None:
     )
     watchdog.start()
     watchdog.stop()
-    time.sleep(0.4)
 
     assert reasons == []
     assert all(thread.name != "liveness-watchdog" for thread in threading.enumerate())

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import MagicMock, create_autospec
 
@@ -98,7 +98,18 @@ def test_scan_obd_devices_endpoint_returns_serialized_devices() -> None:
     response = client.post("/api/settings/obd/scan")
 
     assert response.status_code == 200
-    assert response.json()["devices"][0]["mac_address"] == "02000000004d"
+    assert response.json() == {
+        "devices": [
+            {
+                "mac_address": "02000000004d",
+                "name": "OBDLink MX+",
+                "paired": True,
+                "trusted": True,
+                "connected": False,
+                "rfcomm_channel": 1,
+            }
+        ]
+    }
     obd.scan_obd_devices.assert_called_once_with()
 
 
@@ -150,18 +161,22 @@ def test_pair_obd_device_endpoint_normalizes_mac_and_persists_config() -> None:
     )
 
     assert response.status_code == 200
-    assert response.json()["configured_device_mac"] == "02000000004d"
+    assert response.json() == {
+        "configured_device_mac": "02000000004d",
+        "configured_device_name": "OBDLink MX+",
+        "paired": True,
+        "trusted": True,
+        "connected": True,
+        "rfcomm_channel": 1,
+    }
     obd.pair_obd_device.assert_called_once_with("02000000004d")
     saved = speed_source_settings.get_speed_source()
     assert saved["obdDeviceMac"] == "02000000004d"
     assert saved["obdDeviceName"] == "OBDLink MX+"
 
 
-def test_get_obd_status_endpoint_returns_runtime_snapshot() -> None:
-    harness = _build_client()
-    client, obd = harness.client, harness.obd
-    speed_source = harness.speed_source
-    speed_source.obd_status.return_value = ObdStatusSnapshot(
+def _obd_status_snapshot() -> ObdStatusSnapshot:
+    return ObdStatusSnapshot(
         configured_device_mac="02000000004d",
         configured_device_name="OBDLink MX+",
         connection_state="connected",
@@ -187,17 +202,58 @@ def test_get_obd_status_endpoint_returns_runtime_snapshot() -> None:
         reconnect_delay_s=None,
     )
 
+
+def test_get_obd_status_endpoint_returns_runtime_snapshot() -> None:
+    harness = _build_client()
+    client, obd = harness.client, harness.obd
+    speed_source = harness.speed_source
+    speed_source.obd_status.return_value = _obd_status_snapshot()
+
     response = client.get("/api/settings/obd/status")
 
     assert response.status_code == 200
-    body = response.json()
-    assert body["configured_device_mac"] == "02000000004d"
-    assert body["last_rpm"] == 2100.0
-    assert body["rpm_target_interval_ms"] == 75
-    assert body["poll_mode"] == "rpm_only_backoff"
-    assert body["backoff_active"] is True
+    assert response.json() == {
+        "configured_device_mac": "02000000004d",
+        "configured_device_name": "OBDLink MX+",
+        "connection_state": "connected",
+        "device_mac": "02000000004d",
+        "device_name": "OBDLink MX+",
+        "paired": True,
+        "trusted": True,
+        "connected": True,
+        "rfcomm_channel": 1,
+        "last_sample_age_s": 0.2,
+        "last_speed_kmh": 43.2,
+        "last_rpm": 2100.0,
+        "rpm_sample_age_s": 0.1,
+        "rpm_target_interval_ms": 75,
+        "rpm_effective_hz": 13.3,
+        "request_rtt_ms": 61.4,
+        "timeout_count": 1,
+        "error_count": 2,
+        "poll_mode": "rpm_only_backoff",
+        "backoff_active": True,
+        "last_error": None,
+        "last_raw_response": "410D0C",
+        "reconnect_delay_s": None,
+        "debug_hint": None,
+    }
     obd.refresh_obd_status.assert_called_once_with()
     speed_source.obd_status.assert_called_once_with()
+
+
+def test_get_obd_status_endpoint_carries_the_operator_hint() -> None:
+    harness = _build_client()
+    harness.speed_source.obd_status.return_value = replace(
+        _obd_status_snapshot(), configured_device_mac=None
+    )
+
+    response = harness.client.get("/api/settings/obd/status")
+
+    assert response.status_code == 200
+    assert response.json()["debug_hint"] == (
+        "Pair a Bluetooth OBD adapter in Settings before selecting OBD-II as the speed source."
+    )
 
 
 def test_scan_and_pair_are_refused_while_recording() -> None:

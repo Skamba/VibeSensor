@@ -23,19 +23,6 @@ def _pdf_text(body: bytes) -> str:
     return "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(body)).pages).lower()
 
 
-def test_history_insights_returns_persisted_analysis() -> None:
-    app, _ = make_app_and_state(language="en")
-    with TestClient(app) as client:
-        response = client.get("/api/history/run-1/insights")
-
-    assert response.status_code == 200
-    result = response.json()
-    assert result["lang"] == "en"
-    assert "most_likely_origin" in result
-    check_keys = {str(item.get("check_key")) for item in result.get("run_suitability", [])}
-    assert "SUITABILITY_CHECK_SPEED_VARIATION" in check_keys
-
-
 def test_report_pdf_respects_lang_query() -> None:
     app, _ = make_app_and_state(language="en")
     with TestClient(app) as client:

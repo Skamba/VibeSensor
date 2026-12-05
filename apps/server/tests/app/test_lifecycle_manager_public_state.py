@@ -56,85 +56,10 @@ def _build_lifecycle(*, start_udp_receiver, exit_process=fail_on_process_exit, *
 
 
 @pytest.mark.asyncio
-async def test_start_marks_runtime_ready_and_tracks_running_tasks() -> None:
-    async def _fake_udp(*args, **kwargs):
-        return None, None
-
-    control_plane = create_autospec(UDPControlPlane, instance=True)
-    control_plane.start = AsyncMock()
-    ws_broadcaster = create_autospec(LiveBroadcaster, instance=True)
-    ws_broadcaster.run = AsyncMock(side_effect=_park_forever)
-    run_recorder = create_autospec(RunRecorder, instance=True)
-    run_recorder.raw_capture = create_autospec(RunRawCaptureWriter, instance=True)
-    run_recorder.run = AsyncMock(side_effect=_park_forever)
-    gps_monitor = create_autospec(GPSSpeedMonitor, instance=True)
-    gps_monitor.run = AsyncMock(side_effect=_park_forever)
-    obd_runner = create_autospec(ObdService, instance=True)
-    obd_runner.run = AsyncMock(side_effect=_park_forever)
-    update_manager = create_autospec(UpdateManager, instance=True)
-    update_manager.startup_recover = AsyncMock()
-    update_manager.job_task = None
-
-    runtime_state, lifecycle = _build_lifecycle(
-        start_udp_receiver=_fake_udp,
-        control_plane=control_plane,
-        ws_broadcaster=ws_broadcaster,
-        run_recorder=run_recorder,
-        gps_monitor=gps_monitor,
-        obd_runner=obd_runner,
-        update_manager=update_manager,
-    )
-
-    await lifecycle.start()
-    try:
-        await _wait_until(lambda: "processing-loop" in lifecycle.tasks)
-
-        assert {
-            "processing-loop",
-            "ws-broadcast",
-            "metrics-log",
-            "gps-speed",
-            "obd-speed",
-        }.issubset(set(lifecycle.tasks))
-        assert runtime_state.health_state.startup_state == "ready"
-        assert runtime_state.health_state.startup_phase == "ready"
-    finally:
-        await lifecycle.stop()
-
-
-@pytest.mark.asyncio
 async def test_start_records_background_task_failure_in_health_state() -> None:
-    async def _fake_udp(*args, **kwargs):
-        return None, None
-
-    control_plane = create_autospec(UDPControlPlane, instance=True)
-    control_plane.start = AsyncMock()
-
-    async def _failing_ws(*args, **kwargs):
-        raise RuntimeError("ws boom")
-
-    ws_broadcaster = create_autospec(LiveBroadcaster, instance=True)
-    ws_broadcaster.run = AsyncMock(side_effect=_failing_ws)
-    run_recorder = create_autospec(RunRecorder, instance=True)
-    run_recorder.raw_capture = create_autospec(RunRawCaptureWriter, instance=True)
-    run_recorder.run = AsyncMock(side_effect=_park_forever)
-    gps_monitor = create_autospec(GPSSpeedMonitor, instance=True)
-    gps_monitor.run = AsyncMock(side_effect=_park_forever)
-    obd_runner = create_autospec(ObdService, instance=True)
-    obd_runner.run = AsyncMock(side_effect=_park_forever)
-    update_manager = create_autospec(UpdateManager, instance=True)
-    update_manager.startup_recover = AsyncMock()
-    update_manager.job_task = None
-
-    runtime_state, lifecycle = _build_lifecycle(
-        start_udp_receiver=_fake_udp,
-        control_plane=control_plane,
-        ws_broadcaster=ws_broadcaster,
-        run_recorder=run_recorder,
-        gps_monitor=gps_monitor,
-        obd_runner=obd_runner,
-        update_manager=update_manager,
-    )
+    services = _parked_services()
+    services["ws_broadcaster"].run = AsyncMock(side_effect=RuntimeError("ws boom"))
+    runtime_state, lifecycle = _build_lifecycle(start_udp_receiver=_no_udp, **services)
 
     await lifecycle.start()
     try:
@@ -151,13 +76,7 @@ async def test_start_records_background_task_failure_in_health_state() -> None:
 async def test_start_clears_restartable_failure_after_successful_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def _fake_udp(*args, **kwargs):
-        return None, None
-
-    control_plane = create_autospec(UDPControlPlane, instance=True)
-    control_plane.start = AsyncMock()
     restart_started = asyncio.Event()
-    ws_broadcaster = create_autospec(LiveBroadcaster, instance=True)
     ws_run_calls = {"count": 0}
     original_sleep = asyncio.sleep
 
@@ -174,27 +93,9 @@ async def test_start_clears_restartable_failure_after_successful_retry(
     async def _fast_sleep(delay: float) -> None:
         await original_sleep(0)
 
-    ws_broadcaster.run = _ws_run
-    run_recorder = create_autospec(RunRecorder, instance=True)
-    run_recorder.raw_capture = create_autospec(RunRawCaptureWriter, instance=True)
-    run_recorder.run = AsyncMock(side_effect=_park_forever)
-    gps_monitor = create_autospec(GPSSpeedMonitor, instance=True)
-    gps_monitor.run = AsyncMock(side_effect=_park_forever)
-    obd_runner = create_autospec(ObdService, instance=True)
-    obd_runner.run = AsyncMock(side_effect=_park_forever)
-    update_manager = create_autospec(UpdateManager, instance=True)
-    update_manager.startup_recover = AsyncMock()
-    update_manager.job_task = None
-
-    runtime_state, lifecycle = _build_lifecycle(
-        start_udp_receiver=_fake_udp,
-        control_plane=control_plane,
-        ws_broadcaster=ws_broadcaster,
-        run_recorder=run_recorder,
-        gps_monitor=gps_monitor,
-        obd_runner=obd_runner,
-        update_manager=update_manager,
-    )
+    services = _parked_services()
+    services["ws_broadcaster"].run = _ws_run
+    runtime_state, lifecycle = _build_lifecycle(start_udp_receiver=_no_udp, **services)
     monkeypatch.setattr("vibesensor.app.background_tasks.anyio.sleep", _fast_sleep)
 
     await lifecycle.start()

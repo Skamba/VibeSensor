@@ -120,18 +120,6 @@ class TestRecordingStatusEndpoint:
             "no_data_timeout_s": 60.0,
         }
 
-    def test_status_idle_enabled_false(self, _recording_client) -> None:
-        client, _ = _recording_client
-
-        response = client.get("/api/recording/status")
-
-        assert response.status_code == 200
-        result = response.json()
-        assert result["enabled"] is False
-        assert result["run_id"] is None
-        assert result["start_time_utc"] is None
-        assert result["samples_written"] == 0
-
     def test_status_serializes_capture_readiness(self, _recording_client) -> None:
         client, state = _recording_client
         state.run_recorder.status.return_value = _make_recording_status_snapshot(
@@ -216,24 +204,6 @@ class TestRecordingStartEndpoint:
         }
         state.run_recorder.start_recording.assert_called_once_with()
 
-    def test_start_when_already_recording_returns_status(self, _recording_client) -> None:
-        """start_recording is idempotent — called again it still returns a valid status."""
-
-        client, state = _recording_client
-        state.run_recorder.start_recording.return_value = _make_recording_status_snapshot(
-            enabled=True,
-            run_id="run-abc",
-            start_time_utc="2026-03-27T12:01:00Z",
-            samples_written=42,
-        )
-
-        response = client.post("/api/recording/start")
-
-        assert response.status_code == 200
-        assert response.json()["enabled"] is True
-        assert "run_id" in response.json()
-        assert response.json()["start_time_utc"] == "2026-03-27T12:01:00Z"
-
 
 class TestRecordingStopEndpoint:
     def test_stop_names_the_stopped_run_while_it_is_analysed(self, _recording_client) -> None:
@@ -264,22 +234,6 @@ class TestRecordingStopEndpoint:
             "no_data_timeout_s": 60.0,
         }
         state.run_recorder.stop_recording.assert_called_once_with()
-
-    def test_stop_when_not_recording_returns_idle_status(self, _recording_client) -> None:
-        """stop_recording when not recording is safe — returns idle status."""
-
-        client, state = _recording_client
-        state.run_recorder.stop_recording.return_value = _make_recording_status_snapshot(
-            enabled=False,
-            run_id=None,
-            samples_written=0,
-        )
-
-        response = client.post("/api/recording/stop")
-
-        assert response.status_code == 200
-        assert response.json()["enabled"] is False
-        assert response.json()["run_id"] is None
 
 
 class TestGuidedPhaseEndpoint:

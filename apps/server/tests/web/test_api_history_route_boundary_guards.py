@@ -7,7 +7,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from vibesensor.common.filenames import safe_filename
 from vibesensor.report.service import HistoryReportPdf, HistoryReportService
 from vibesensor.web.error_boundary import install_http_exception_handlers
 from vibesensor.web.history import create_history_routes
@@ -132,6 +131,3 @@ def test_history_download_routes_sanitize_content_disposition_filenames(
 
     assert response.status_code == 200
     assert response.headers["content-disposition"] == expected_header
-    assert safe_filename(malicious_filename) in response.headers["content-disposition"]
-    assert "\r" not in response.headers["content-disposition"]
-    assert "\n" not in response.headers["content-disposition"]

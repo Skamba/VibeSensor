@@ -102,9 +102,26 @@ class TestSpeedSourceEndpoint:
         response = client.get("/api/settings/speed-source/status")
 
         assert response.status_code == 200
-        result = response.json()
-        assert result["speed_source"] == "gps"
-        assert result["fix_dimension"] == "3d"
+        assert response.json() == {
+            "gps_enabled": True,
+            "connection_state": "connected",
+            "device": "/dev/ttyUSB0",
+            "fix_wait_s": None,
+            "fix_mode": 3,
+            "fix_dimension": "3d",
+            "speed_confidence": "high",
+            "epx_m": 1.2,
+            "epy_m": 1.3,
+            "epv_m": 2.4,
+            "last_update_age_s": 0.5,
+            "raw_speed_kmh": 48.2,
+            "effective_speed_kmh": 48.2,
+            "last_error": None,
+            "reconnect_delay_s": None,
+            "fallback_active": False,
+            "speed_source": "gps",
+            "stale_timeout_s": 8.0,
+        }
 
 
 @pytest.mark.parametrize(

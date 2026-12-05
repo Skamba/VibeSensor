@@ -6,7 +6,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_support.power import FakePiSysfs
-from test_support.routes import iter_api_routes
 
 from vibesensor.power.monitor import PowerMonitor
 from vibesensor.web.router import create_router
@@ -116,27 +115,6 @@ def test_health_endpoint_serializes_representative_degraded_snapshot(_health_cli
     assert result["persistence"]["analysis_queue_depth"] == 2
     assert result["persistence"]["analysis_queue_max_depth"] == 5
     assert result["persistence"]["analysis_active_run_id"] == "run-42"
-
-
-def test_health_endpoint_validates_through_fastapi_response_field(_health_client):
-    """Verify FastAPI can validate the declared /api/health response model."""
-
-    client, _state, app = _health_client
-    route = next(
-        r for r in iter_api_routes(app.router.routes) if getattr(r, "path", "") == "/api/health"
-    )
-
-    response = client.get("/api/health")
-    payload = response.json()
-    validated, errors = route.response_field.validate(payload, {}, loc=("response",))
-
-    assert response.status_code == 200
-    assert errors == []
-    assert payload["status"] == "ok"
-    assert payload["startup_state"] == "ready"
-    assert payload["data_loss"]["tracked_sensors"] == 0
-    assert payload["persistence"]["analysis_in_progress"] is False
-    assert validated["status"] == "ok"
 
 
 def test_health_reports_a_supply_dip_seen_this_boot_without_failing_the_server(

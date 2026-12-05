@@ -12,8 +12,9 @@ from fastapi.testclient import TestClient
 _WINDOWS_CSV = "run-1_analysis_windows.csv"
 
 
-def test_history_export_streams_zip_with_json_and_csv() -> None:
-    app, _ = make_app_and_state(language="en", sample_count=3)
+@pytest.mark.parametrize("sample_count", [3, 1000])
+def test_history_export_streams_zip_with_json_and_csv(sample_count: int) -> None:
+    app, _ = make_app_and_state(language="en", sample_count=sample_count)
     with TestClient(app) as client:
         response = client.get("/api/history/run-1/export")
 
@@ -23,9 +24,9 @@ def test_history_export_streams_zip_with_json_and_csv() -> None:
         assert names == {"run-1.json", _WINDOWS_CSV}
         metadata = json.loads(archive.read("run-1.json").decode("utf-8"))
         assert metadata["run_id"] == "run-1"
-        assert metadata["sample_count"] == 3
+        assert metadata["sample_count"] == sample_count
         rows = list(csv.DictReader(io.StringIO(archive.read(_WINDOWS_CSV).decode("utf-8"))))
-        assert len(rows) == 3
+        assert len(rows) == sample_count
 
 
 def test_history_export_csv_nested_values_are_json() -> None:
@@ -38,11 +39,9 @@ def test_history_export_csv_nested_values_are_json() -> None:
         rows = list(csv.DictReader(io.StringIO(archive.read(_WINDOWS_CSV).decode("utf-8"))))
     assert len(rows) == 3
     for row in rows:
-        raw = row.get("top_peaks", "")
-        if raw:
-            parsed = json.loads(raw)
-            assert isinstance(parsed, list)
-            assert all(isinstance(p, dict) for p in parsed)
+        assert json.loads(row["top_peaks"]) == [
+            {"hz": 15.0, "amp": 0.1, "vibration_strength_db": 12.0, "strength_bucket": "l2"}
+        ]
 
 
 def test_history_export_single_pass_fixed_columns() -> None:
@@ -75,9 +74,7 @@ def test_history_export_uses_streaming_response() -> None:
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
     assert response.headers["content-disposition"] == 'attachment; filename="run-1.zip"'
-    content_length = response.headers.get("content-length")
-    assert content_length is not None
-    assert int(content_length) > 0
+    assert int(response.headers["content-length"]) == len(response.content)
 
 
 def test_history_export_csv_has_fixed_columns() -> None:
@@ -91,22 +88,6 @@ def test_history_export_csv_has_fixed_columns() -> None:
     with zipfile.ZipFile(io.BytesIO(body), "r") as archive:
         reader = csv.DictReader(io.StringIO(archive.read(_WINDOWS_CSV).decode("utf-8")))
         assert tuple(reader.fieldnames or []) == EXPORT_CSV_COLUMNS
-
-
-def test_history_export_large_run() -> None:
-    app, _ = make_app_and_state(language="en", sample_count=1000)
-    with TestClient(app) as client:
-        response = client.get("/api/history/run-1/export")
-
-    body = response.content
-    with zipfile.ZipFile(io.BytesIO(body), "r") as archive:
-        names = set(archive.namelist())
-        assert "run-1_analysis_windows.csv" in names
-        assert "run-1.json" in names
-        metadata = json.loads(archive.read("run-1.json").decode("utf-8"))
-        assert metadata["sample_count"] == 1000
-        rows = list(csv.DictReader(io.StringIO(archive.read(_WINDOWS_CSV).decode("utf-8"))))
-        assert len(rows) == 1000
 
 
 def test_history_export_strips_internal_analysis_fields_from_json() -> None:

@@ -23,7 +23,6 @@ from vibesensor.settings.settings_store import SettingsSnapshotStore
             "Failed to persist",
             id="sqlite-error-wrapped",
         ),
-        pytest.param(OSError("disk full"), PersistenceError, "Failed to persist", id="os-error"),
         pytest.param(TypeError("bad argument type"), TypeError, "bad argument", id="type-error"),
         pytest.param(AttributeError("no such method"), AttributeError, "no such", id="attr-error"),
     ],

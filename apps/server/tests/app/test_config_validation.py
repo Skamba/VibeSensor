@@ -13,18 +13,14 @@ from vibesensor.app.config_schema import (
 class TestServerConfigValidation:
     """ServerConfig.port must be 1–65535."""
 
-    def test_valid_port(self) -> None:
-        cfg = ServerConfig(host="0.0.0.0", port=8000)
-        assert cfg.port == 8000
-
     @pytest.mark.parametrize("bad_port", [0, -1, 65536, 100_000])
     def test_invalid_port_rejected(self, bad_port: int) -> None:
         with pytest.raises(ValueError, match="port"):
             ServerConfig(host="0.0.0.0", port=bad_port)
 
-    def test_boundary_ports_accepted(self) -> None:
-        assert ServerConfig(host="0.0.0.0", port=1).port == 1
-        assert ServerConfig(host="0.0.0.0", port=65535).port == 65535
+    @pytest.mark.parametrize("port", [1, 8000, 65535])
+    def test_valid_ports_accepted(self, port: int) -> None:
+        assert ServerConfig(host="0.0.0.0", port=port).port == port
 
 
 class TestUDPConfigValidation:
