@@ -211,7 +211,12 @@ not a reason to set the database aside: they are raised and the start fails.
 A database that opens but fails `PRAGMA quick_check` is not moved either; it
 stays readable with writes disabled (`db_corruption_detected`). The server
 still starts on it: startup re-queues and re-analyses nothing there (neither a
-re-queue nor a result can be stored), and every new write is refused.
+re-queue nor a result can be stored), and every new write is refused, raw
+capture files under `raw-runs/` included (a recording there stores nothing).
+The update boot check reverts an update over this only when the corruption
+appeared with the new version. To repair or replace such a database see "The
+history DB is corrupt (`db_corruption_detected`)" in
+[operational-runbooks.md](operational-runbooks.md).
 
 To restore a quarantined database see "Diagnose storage or history DB write
 problems" in [operational-runbooks.md](operational-runbooks.md).

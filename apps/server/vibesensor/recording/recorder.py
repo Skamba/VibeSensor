@@ -151,8 +151,17 @@ class RunRecorder:
             analysis_runner=build_post_analysis_summary,
             after_run=after_analysis,
         )
+        # A write-disabled DB (failed quick_check at open) stores no run, so a raw
+        # capture written beside it could never be found again: record none there.
+        raw_capture_db = (
+            history_db
+            if history_db is not None
+            and config.persist_history_db
+            and not history_db.corruption_detected
+            else None
+        )
         self.raw_capture = RunRawCaptureWriter(
-            history_db=history_db if config.persist_history_db else None,
+            history_db=raw_capture_db,
             logger=LOGGER,
             ingest_diagnostics=ingest_diagnostics,
             sensor_sync_snapshotter=lambda sensor_ids: _snapshot_raw_capture_sensor_sync(

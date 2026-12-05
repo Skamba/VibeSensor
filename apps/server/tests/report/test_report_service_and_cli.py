@@ -21,9 +21,12 @@ from vibesensor.report.i18n import tr
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView
+from vibesensor.settings.services import build_settings_services
 
 
-def _stored_db(tmp_path: Path) -> Path:
+def _stored_db(
+    tmp_path: Path, *, speed_unit: str | None = None, time_zone: str | None = None
+) -> Path:
     db = build_history_db(tmp_path)
     analysis = run_analysis(
         make_fault_samples(fault_sensor="front-left", sensors=ALL_WHEEL_SENSORS)
@@ -31,6 +34,16 @@ def _stored_db(tmp_path: Path) -> Path:
     analysis["run_id"] = "run-1"
     create_completed_run(db, "run-1", analysis=analysis)
     create_analyzing_run(db, "run-busy")
+    # An analysis stored before the report's diagnosis section existed.
+    undiagnosed = {key: value for key, value in analysis.items() if key != "diagnosis"}
+    undiagnosed["run_id"] = "run-undiagnosed"
+    create_completed_run(db, "run-undiagnosed", analysis=undiagnosed)
+    # The settings as the UI stores them.
+    preferences = build_settings_services(db.settings_store()).ui_preferences
+    if speed_unit is not None:
+        preferences.set_speed_unit(speed_unit)
+    if time_zone is not None:
+        preferences.set_time_zone(time_zone)
     db.close()
     return tmp_path / "history.db"
 
@@ -68,6 +81,8 @@ async def test_service_renders_requested_language_unit_and_zone_cached_per_each(
         en_tokyo = await service.build_pdf("run-1", "en")
         with pytest.raises(AnalysisNotReadyError):
             await service.build_pdf("run-busy", "en")
+        with pytest.raises(AnalysisNotReadyError, match="Report data unavailable"):
+            await service.build_pdf("run-undiagnosed", "en")
     finally:
         db.close()
 
@@ -96,9 +111,37 @@ def test_cli_renders_a_stored_run(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert "Voor de werkplaats" in extract_pdf_text(out.read_bytes())
 
 
+def test_cli_renders_in_the_stored_speed_unit_and_time_zone(tmp_path: Path) -> None:
+    """The same report History downloads, not one in km/h and the run's own offset."""
+    db_path = _stored_db(tmp_path, speed_unit="mps", time_zone="Asia/Tokyo")
+    out = tmp_path / "report.pdf"
+
+    assert main([str(db_path), "run-1", "--lang", "en", "--output", str(out)]) == 0
+
+    text = extract_pdf_text(out.read_bytes())
+    assert "m/s" in text
+    assert "km/h" not in text
+    # Started 2026-01-01 00:00 UTC: 09:00 in Tokyo.
+    assert "2026-01-01 09:00" in text
+
+
+def test_cli_rejects_an_unreadable_database(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_path = tmp_path / "history.db"
+    db_path.write_bytes(b"not a database, " * 64)
+
+    assert main([str(db_path), "run-1"]) == 1
+    assert f"cannot open history database {db_path}" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("run_id", "message"),
-    [("missing", "not found"), ("run-busy", "still in progress")],
+    [
+        ("missing", "not found"),
+        ("run-busy", "still in progress"),
+        ("run-undiagnosed", "Report data unavailable for this run. Re-analyze"),
+    ],
 )
 def test_cli_reports_unknown_or_unfinished_runs(
     tmp_path: Path,

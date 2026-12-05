@@ -350,6 +350,12 @@ class HistoryDB:
             return len(samples)
 
     def append_raw_capture_chunk(self, run_id: str, chunk: RawCaptureChunk) -> None:
+        """Append one chunk to the run's raw capture; refused while writes are disabled.
+
+        A write-disabled DB can store no run row and no manifest, so a waveform
+        written now could never be found, analysed or pruned again.
+        """
+        self._assert_write_allowed()
         self._raw_capture_store.append_chunk(run_id, chunk)
 
     def checkpoint_raw_capture(
@@ -373,6 +379,14 @@ class HistoryDB:
         sensor_clock_sync: Mapping[str, RawCaptureSensorClockSync] | None = None,
         sensor_losses: Mapping[str, RawCaptureLossStats] | None = None,
     ) -> RawCaptureManifest | None:
+        """Close the run's raw capture and store its manifest; None when it has none.
+
+        On a write-disabled DB the run has no row to store a manifest in, so its
+        files (none, as appends are refused there) are deleted instead.
+        """
+        if self.corruption_detected:
+            self._raw_capture_store.delete_run_artifacts(run_id)
+            return None
         manifest = self._raw_capture_store.finalize_run(
             run_id,
             run_start_monotonic_us=run_start_monotonic_us,
@@ -716,10 +730,21 @@ class HistoryDB:
         )
 
     def load_raw_capture(self, run_id: str) -> RawRunCapture | None:
+        """The run's raw capture, or None when it has none or its files are unusable.
+
+        A data file that does not hold whole samples (a write cut short) is
+        treated like an unreadable manifest: the run is analysed without it.
+        """
         manifest = self.get_raw_capture_manifest(run_id)
         if manifest is None or not self._raw_capture_store.has_run_artifacts(run_id):
             return None
-        return self._raw_capture_store.load_capture(manifest)
+        try:
+            return self._raw_capture_store.load_capture(manifest)
+        except ValueError:
+            LOGGER.warning(
+                "Raw capture of run %s is unusable; analysing without it", run_id, exc_info=True
+            )
+            return None
 
     def raw_capture_files(self, run_id: str) -> tuple[Path, ...]:
         """The run's raw capture on disk: its manifest plus each sensor's data and index.

@@ -257,6 +257,13 @@ before sample rows are appended.
 - the cooldown grows from the `2.0s` base up to `10.0s`
 - while the history run is still missing, incoming sample rows are dropped and
   counted as dropped samples instead of being queued forever
+- on a history DB that failed its startup `quick_check` (writes disabled,
+  `db_corruption_detected` in `/api/health`) Start still runs a recording, but
+  creating its history run fails every time, so all its rows are dropped and
+  `persistence_write_error` is reported. No raw capture is written there
+  either: `RunRawCaptureWriter` is created without the DB, as for a recorder
+  without persistence, and `HistoryDB` refuses raw-capture appends, because
+  files without a run row could never be found, analysed or pruned again
 
 `append_rows()` has a separate retry budget:
 
@@ -282,6 +289,13 @@ because there is nothing persistent to close.
   FFT peaks from raw capture when it is available, calls the injected summary
   analysis runner, and stores either analysis output or an analysis error
   record
+- a raw capture whose data file holds no whole samples (a write cut short) is
+  treated like one with an unreadable manifest: the run is analysed from its
+  summary rows without it
+- an exception outside the expected failures (database, file, memory, a run too
+  short for one analysis window) fails only that run: it is stored as `error`
+  with "Unexpected post-analysis worker bug: …", reported in the health
+  surface, and the worker goes on with the next queued run
 - each analysis start is recorded in the `unfinished_analyses` table with the
   boot id (`/proc/sys/kernel/random/boot_id`) before any work, and the row is
   cleared when a result or error is stored. A row left behind from the same boot

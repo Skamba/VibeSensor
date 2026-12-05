@@ -126,6 +126,7 @@ def test_activate_arms_the_boot_check_then_switches(tmp_path: Path) -> None:
         "health_url": "http://127.0.0.1:80/api/health",
         "starts": 0,
         "deadline_s": HEALTH_DEADLINE_S,
+        "db_corrupt_before": False,
     }
     pending = slots.pending_boot()
     assert pending is not None and pending.candidate == "2.0"

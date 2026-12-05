@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 from vibesensor.common.process_settings import (
@@ -48,6 +49,7 @@ def build_update_manager(
     wifi_ifname: str = "wlan0",
     server_port: int = 80,
     history_db_path: Path | None = None,
+    db_corruption_detected: Callable[[], bool] = lambda: False,
     state_store: UpdateStateStore | None = None,
     usb_internet_service: UsbInternetStatusService | None = None,
     server_release_fetcher: ServerReleaseFetcher | None = None,
@@ -117,6 +119,7 @@ def build_update_manager(
             smoke_config=smoke_config_path,
             health_url=f"http://127.0.0.1:{server_port}/api/health",
             history_db_path=history_db_path,
+            db_corruption_detected=db_corruption_detected,
         ),
         slots=slots,
         validation_config=UpdateValidationConfig(

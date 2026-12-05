@@ -269,6 +269,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         wifi_ifname=HOTSPOT_IFNAME,
         server_port=config.server.port,
         history_db_path=_history_db_file(config),
+        db_corruption_detected=lambda: health_state.db_corruption_detected,
     )
     lifecycle = LifecycleRuntime(
         health_state=health_state,

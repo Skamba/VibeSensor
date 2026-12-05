@@ -223,16 +223,16 @@ class PostAnalysisWorker:
                 self._run_post_analysis(run_id)
                 self._after_run()
             except Exception as exc:
+                # Fails this run only: the runs queued behind it are analysed as
+                # usual, instead of staying 'analyzing' until the next restart.
                 self._handle_unexpected_run_bug(run_id, exc)
-                return
+                continue
             with self._lock:
                 self._state.finish_active(run_id)
 
     def _handle_unexpected_run_bug(self, run_id: str, exc: Exception) -> None:
         with self._lock:
-            dropped_queued_runs = self._state.snapshot().queue_depth
             self._state.finish_active(run_id)
-            self._state.clear_pending()
 
         detail = bounded_failure_message(exc)
         completed_error = f"Unexpected post-analysis worker bug: {detail}"
@@ -248,11 +248,6 @@ class PostAnalysisWorker:
         LOGGER.exception("Unexpected post-analysis worker bug for run %s", run_id)
         with self._lock:
             self._state.mark_completed(run_id, error=completed_error)
-        LOGGER.error(
-            "Halting post-analysis worker after unexpected bug in run %s; cleared %d queued run(s)",
-            run_id,
-            dropped_queued_runs,
-        )
 
     def _run_post_analysis(self, run_id: str) -> None:
         """Run thorough post-run analysis and store results in history DB."""

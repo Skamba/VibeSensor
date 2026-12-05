@@ -97,6 +97,7 @@ def _installer(
     tmp_path: Path,
     *,
     history_db_path: Path | None = None,
+    db_corrupt: bool = False,
 ) -> tuple[ReleaseVenvInstaller, VenvSlots, RecordingCommands, UpdateStatusTracker]:
     slots = VenvSlots(make_legacy_venv(tmp_path / ".venv"))
     tracker = build_update_status_harness(tmp_path / "update_status.json")
@@ -108,6 +109,7 @@ def _installer(
         smoke_config=tmp_path / "config.yaml",
         health_url="http://127.0.0.1:80/api/health",
         history_db_path=history_db_path,
+        db_corruption_detected=lambda: db_corrupt,
     )
     return installer, slots, commands, tracker
 
@@ -203,6 +205,22 @@ async def test_activate_gives_a_large_history_db_more_time_to_be_checked(
     assert f"within {HEALTH_DEADLINE_S + 20.0:.0f} s of restarting" in "\n".join(
         tracker.status.log_tail
     )
+
+
+@pytest.mark.parametrize("db_corrupt", [False, True])
+@pytest.mark.asyncio
+async def test_activate_records_whether_the_history_db_was_already_corrupt(
+    tmp_path: Path, db_corrupt: bool
+) -> None:
+    """The boot check reverts over a corrupt DB only when the update brought the damage."""
+    installer, slots, _commands, _tracker = _installer(tmp_path, db_corrupt=db_corrupt)
+    await installer.install(_build_wheel(tmp_path / "vibesensor.whl"), WHEELHOUSE, NEW)
+
+    installer.activate(NEW)
+
+    pending = slots.pending_boot()
+    assert pending is not None
+    assert pending.db_corrupt_before is db_corrupt
 
 
 @pytest.mark.asyncio

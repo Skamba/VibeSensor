@@ -107,6 +107,7 @@ def test_missing_previous_slot_keeps_the_candidate_without_a_check(tmp_path: Pat
         pytest.param({"health_url": None}, id="health-url-null"),
         pytest.param({"candidate": 2}, id="candidate-number"),
         pytest.param({"previous": None}, id="previous-null"),
+        pytest.param({"db_corrupt_before": "yes"}, id="db-corrupt-before-text"),
     ],
 )
 def test_a_marker_with_a_wrongly_typed_field_never_stops_the_server_starting(
@@ -236,14 +237,20 @@ def _ready_payload(**changes: object) -> dict[str, object]:
     return payload
 
 
-def _supervise_against(slots: VenvSlots, url: str) -> str:
+def _supervise_against(slots: VenvSlots, url: str, *, db_corrupt_before: bool = False) -> str:
+    """Supervise with the real health probe, as the launcher's supervisor does."""
     clock = _Clock()
-    pending = PendingBoot(candidate="2.0", previous="1.0", health_url=url, starts=1)
+    pending = PendingBoot(
+        candidate="2.0",
+        previous="1.0",
+        health_url=url,
+        starts=1,
+        db_corrupt_before=db_corrupt_before,
+    )
     return supervise(
         slots.root,
         pending,
         4242,
-        probe=is_healthy,
         sleep=clock.sleep,
         clock=clock,
         kill=lambda _pid, _sig: None,
@@ -288,6 +295,35 @@ def test_update_whose_startup_failed_is_reverted(
 
     assert _supervise_against(slots, url) == "reverted"
     assert slots.active_slot() == "1.0"
+
+
+@pytest.mark.parametrize(
+    ("db_corrupt_before", "outcome", "active"),
+    [
+        pytest.param(False, "reverted", "1.0", id="corruption-came-with-the-update"),
+        pytest.param(True, "confirmed", "2.0", id="already-corrupt-before-the-update"),
+    ],
+)
+def test_a_corrupt_history_db_reverts_only_an_update_it_came_with(
+    tmp_path: Path,
+    health_server: tuple[str, dict[str, object]],
+    db_corrupt_before: bool,
+    outcome: str,
+    active: str,
+) -> None:
+    """The previous version opens the same corrupt file: going back repairs nothing."""
+    url, served = health_server
+    served.update(
+        _ready_payload(
+            status="degraded",
+            db_corruption_detected=True,
+            degradation_reasons=["db_corruption_detected"],
+        )
+    )
+    slots = _slots_with_candidate(tmp_path)
+
+    assert _supervise_against(slots, url, db_corrupt_before=db_corrupt_before) == outcome
+    assert slots.active_slot() == active
 
 
 @pytest.mark.parametrize(

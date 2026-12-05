@@ -409,6 +409,47 @@ sudo systemctl start vibesensor.service
 
 - To acknowledge and discard: `sudo rm -r /var/lib/vibesensor/history-db-backups`.
 
+### The history DB is corrupt (`db_corruption_detected`)
+
+`history.db` opened, but its startup `PRAGMA quick_check` found damage (the
+journal has a `CRITICAL` line "History DB quick_check reported corruption for
+..." with SQLite's findings). The server keeps running on it read-only:
+`/api/health` reports `db_corruption_detected` (the `database` subsystem is
+`unhealthy`, `status` is `degraded`), History still lists the runs, and every
+write is refused. A recording started now stores nothing: no samples, no run,
+no raw capture (`persistence_write_error` appears once it starts). Nothing
+repairs the file by itself, and reverting or updating the release does not
+help, because every version opens the same file. The boot check does not
+revert an update for this damage when the installing release already reported
+it (see [Update and revert checks](#update-and-revert-checks), step 5).
+
+1. Copy the database off the device first:
+   `/var/lib/vibesensor/history.db` with its `-wal` and `-shm` files, and
+   `raw-runs/` if the waveforms matter.
+2. Set it aside so the server starts with an empty history (runs and car and
+   sensor settings start empty; the files stay on the card until you delete
+   them):
+
+```bash
+sudo systemctl stop vibesensor.service
+cd /var/lib/vibesensor
+aside=corrupt-$(date -u +%Y%m%dT%H%M%SZ)
+sudo mkdir "$aside" && sudo mv history.db* raw-runs "$aside"/ 2>/dev/null
+sudo systemctl start vibesensor.service
+```
+
+3. Optionally, on another machine with the `sqlite3` command line tool (the
+   image has none), recover what is left:
+   `sqlite3 history.db ".recover" | sqlite3 recovered.db`. Use the result only
+   if `sqlite3 recovered.db "PRAGMA quick_check"` prints `ok`; set
+   `PRAGMA user_version` to the original's value if it differs. To put it
+   back, stop the service, copy `recovered.db` to
+   `/var/lib/vibesensor/history.db` (owned by the service user, like the file
+   it replaces) and the set-aside `raw-runs/` next to it, then start the
+   service and check that `db_corruption_detected` is gone.
+4. Delete the `corrupt-*` directory once it is no longer needed: it is not
+   counted by the free-space pruning.
+
 ## Update and revert checks
 
 1. Confirm current runtime and update status from the UI or update endpoints.
@@ -417,7 +458,10 @@ sudo systemctl start vibesensor.service
    artifact build; a git checkout reports its HEAD). The `static_build_*` fields
    come from the UI build record (`static/.vibesensor-ui-build.json`) shipped in
    the wheel, and `assets_verified` means the packaged assets still hash to that
-   record. The release smoke step fails if the wheel lacks the record.
+   record. `tools/build_ui_static.py` writes the record for release wheels and,
+   with `--record-only`, for the pi-gen app artifact build. The release smoke
+   step fails if the wheel lacks the record, and image validation fails if the
+   image's packaged assets do not match it.
 2. Before shipping a release, ensure the `release` job in the main release workflow builds the wheel and the Pi dependency wheelhouse, publishes the Wheel / ESP artifacts, and passes the smoke validation step.
 3. Treat the `release` job itself as the complete release gate: it must build the wheel, publish the wheel, wheelhouse, and ESP artifacts, and pass the smoke validation step before you treat the release as shipped.
    The wheelhouse (`vibesensor-wheelhouse-<version>-cp313-linux_armv7l.tar`) holds
@@ -441,12 +485,17 @@ sudo systemctl start vibesensor.service
    large history DB: 1 s per 10 MiB, for its startup check; the update log names
    the deadline). "Works" means
    `/api/health` answers with `startup_state: ready`, no `startup_error`, no failed
-   startup tasks, no database corruption, and `processing_state: ok`. The overall
+   startup tasks, no database corruption that the previous version did not
+   already report (see
+   [The history DB is corrupt](#the-history-db-is-corrupt-db_corruption_detected)),
+   and `processing_state: ok`. The overall
    `status` does not count: `warn` or `degraded` from sensors or the device
    (dropped frames, no GPS receiver, a sensor still to be flashed, an outdated root
    side) is not reverted, because the previous version would not fix it. The boot
    check is the one from the release that installed the update, so updates started
-   from releases before this rule still revert on `warn`. The next startup reports
+   from releases before this rule still revert on `warn`, and those started from
+   releases before the corruption rule still revert over a database that was
+   already corrupt. The next startup reports
    this as a failed update:
    "Version X did not start healthy; reverted to Y". While a boot check is pending,
    new updates are refused with "The previous update is still being verified".
@@ -467,7 +516,7 @@ sudo systemctl start vibesensor.service
    Devices flashed before A/B slots have a plain `.venv`. Their first slot update moves
    it into `slots/<running version>` once. Updates need about 600 MiB free on that
    filesystem (new slot plus the staged wheelhouse under `.venv/.staging-*`).
-7. The Update panel now shows operational health from `/api/health`; use its degradation reasons, data-loss counts, and persistence status as the first operator-facing signal before digging through logs. Key degradation reasons include `persistence_write_error` (DB write failures), `persistence_samples_dropped` (samples lost during recording), and `last_analysis_failed` (most recent post-analysis run errored). A `root_side` subsystem marked `root_side_outdated` means the installed root-side helpers and units are not the ones this release ships; the panel names the fix (see [Installing a release's root side](#installing-a-releases-root-side)). It does not block updates. The health response also exposes `samples_written`, `samples_dropped`, `last_completed_run_id`, and `last_completed_run_error` in its persistence section for detailed diagnostics.
+7. The Update panel now shows operational health from `/api/health`; use its degradation reasons, data-loss counts, and persistence status as the first operator-facing signal before digging through logs. The panel words each reason, subsystem and processing state in the UI language; `/api/health` carries the codes. Key degradation reasons include `persistence_write_error` (DB write failures), `persistence_samples_dropped` (samples lost during recording), and `last_analysis_failed` (most recent post-analysis run errored). A `root_side` subsystem marked `root_side_outdated` means the installed root-side helpers and units are not the ones this release ships; the panel names the fix (see [Installing a release's root side](#installing-a-releases-root-side)). It does not block updates. The health response also exposes `samples_written`, `samples_dropped`, `last_completed_run_id`, and `last_completed_run_error` in its persistence section for detailed diagnostics.
 8. Root commands (Wi-Fi uplink and hotspot `nmcli` calls, the privilege probe,
    the post-update restart, Bluetooth OBD scan/pair) go through the privileged
    helper, never sudo. `vibesensor.service` runs with `NoNewPrivileges=true`,

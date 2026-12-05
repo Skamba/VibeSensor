@@ -19,11 +19,31 @@ from vibesensor.report.view_model import ReportView, build_report_view
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
+    from vibesensor.history.records import StoredHistoryRun
+    from vibesensor.summary.persisted_analysis import PersistedAnalysis
 
-__all__ = ["HistoryReportPdf", "HistoryReportService", "PdfRendererFn"]
+__all__ = [
+    "HistoryReportPdf",
+    "HistoryReportService",
+    "PdfRendererFn",
+    "require_report_analysis",
+]
 
 #: Renders a report view to PDF bytes (injected so reportlab loads on first use).
 type PdfRendererFn = Callable[[ReportView], bytes]
+
+
+def require_report_analysis(run: StoredHistoryRun) -> PersistedAnalysis:
+    """The run's analysis when a report can be rendered from it, else ``AnalysisNotReadyError``.
+
+    The History download and the ``vibesensor-report`` CLI both check this.
+    """
+    analysis = require_analysis_ready(run)
+    if "diagnosis" not in analysis.payload:
+        raise AnalysisNotReadyError(
+            "Report data unavailable for this run. Re-analyze to regenerate the PDF."
+        )
+    return analysis
 
 
 @dataclass(frozen=True)
@@ -58,11 +78,7 @@ class HistoryReportService:
     async def build_pdf(self, run_id: str, requested_lang: str | None) -> HistoryReportPdf:
         """Render the run's report in the requested language (default: the run's)."""
         run = await async_require_run(self._history_db, run_id)
-        analysis = require_analysis_ready(run)
-        if "diagnosis" not in analysis.payload:
-            raise AnalysisNotReadyError(
-                "Report data unavailable for this run. Re-analyze to regenerate the PDF."
-            )
+        analysis = require_report_analysis(run)
         lang = normalize_lang(requested_lang or analysis.language or run.metadata.language)
         time_zone = self._time_zone()
         speed_unit = self._speed_unit()

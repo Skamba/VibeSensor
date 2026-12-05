@@ -666,6 +666,53 @@ ui-typecheck` and `make ui-test`.
     on a write error, and a deep link opening its tab at the top.
   - `Poll.stop()` was called only by tests; it is gone, and the poll tests
     end by deactivating their poll.
+- Backend (each fix has a regression test that failed first; each gap's
+  test kills a mutant that survived before):
+  - On a history DB that failed its startup quick_check (writes disabled), a
+    recording still wrote its raw capture. With no run row or manifest,
+    nothing (analysis, export, pruning, run deletion) found those files
+    again, so each such recording used disk space for good. The raw-capture
+    writer is now created without the DB there, `HistoryDB` refuses
+    raw-capture appends, and finalizing deletes the run's capture folder. No
+    startup sweep of `raw-runs/` folders without a run row was added: none
+    arise now, and the runbook's recovery moves `raw-runs/` aside with the
+    database.
+  - One run's unexpected post-analysis exception stopped the worker and
+    cleared its queue, so every run queued behind it stayed `analyzing` (not
+    deletable, insights 202) until a restart. The worker now fails only that
+    run and goes on. A raw data file of no whole samples raised ValueError on
+    load and counted as such a bug; `append_chunk` could leave one behind
+    because it ignored a short unbuffered write on a full disk. That run is
+    now analysed without its raw capture, as with an unreadable manifest, and
+    `append_chunk` writes the rest of a short write or cuts both files back
+    to where the chunk began.
+  - The update boot check reverted any update on a device whose history DB
+    had already failed quick_check: the smoke test passed on its fresh DB,
+    then the new slot reported the corruption and was killed and reverted at
+    the deadline, though the previous version opens the same file. The
+    installing release now records `db_corrupt_before` in
+    `boot-pending.json` (the launcher is that release's copy, so writer and
+    reader agree), and corruption reverts only when it is new. Updates
+    started from earlier releases keep the old rule.
+    `docs/operational-runbooks.md` gained a recovery section for a corrupt
+    history DB. `boot_check.py` is outside the root side, so
+    `ROOT_SIDE_DIGEST` is unchanged.
+  - `vibesensor-report` rendered in km/h and the run's own offset whatever
+    the user had set, crashed with a KeyError on an analysis without a
+    diagnosis, and with a traceback on a file that is not a history DB. It
+    now uses the stored time zone and speed unit, refuses such a run as
+    History does (shared `require_report_analysis`), and reports an
+    unreadable file. It still opens the DB read-write: `HistoryDB` has no
+    read-only mode (its open applies the schema in a write transaction and
+    runs quick_check).
+  - `SignalProcessor.latest_spectra`, which live order hearing reads every
+    tick, never ran in the suite; a test with a real processor now covers
+    it. The same-origin guard's port comparison had no test, nor did the
+    post-analysis paths where storing the error also fails, or the
+    persistence writer's late metadata updates (raw-capture outcome,
+    finalization stages); each now has a test that kills a mutant that
+    survived before. `ReportPdfCacheKey`'s docstring named three of its five
+    fields.
 
 ## 2026-11-29
 

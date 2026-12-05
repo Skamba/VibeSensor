@@ -62,8 +62,10 @@ LOGGER = logging.getLogger(__name__)
 # Builds the stored analysis of one run; the worker tests inject their own.
 PostAnalysisRunner = Callable[[PostAnalysisRunInput], PersistedAnalysis]
 
-# MissingStrengthMetricsError is a data outcome (recording shorter than one
-# analysis window), so it fails the run instead of halting the worker.
+# Expected per-run failures, stored as the run's error (a retryable one only
+# after its retries). MissingStrengthMetricsError is a data outcome (recording
+# shorter than one analysis window). Anything else is stored as an "unexpected
+# post-analysis worker bug" for that run; the worker goes on with the next run.
 _STEP_ERRORS = (sqlite3.Error, OSError, MemoryError, MissingStrengthMetricsError)
 
 

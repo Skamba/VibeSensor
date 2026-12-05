@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import io
 import json
 import shutil
@@ -8,9 +9,11 @@ import zipfile
 from pathlib import Path
 
 import numpy as np
+import pytest
 from test_support.history_db_lifecycle import (
     build_history_db,
     create_completed_run,
+    create_corrupted_history_db,
     create_recording_run,
 )
 
@@ -327,3 +330,128 @@ def test_an_unreadable_raw_capture_manifest_is_not_offered_as_available(
     assert stored is not None
     assert stored.lifecycle.raw_capture == "missing"
     assert listed.lifecycle.raw_capture == "missing"
+
+
+def test_a_write_disabled_db_stores_no_raw_capture_and_leaves_no_files(tmp_path: Path) -> None:
+    """No run row or manifest can be stored there, so nothing would find the files again."""
+    db = HistoryDB(create_corrupted_history_db(tmp_path))
+    try:
+        assert db.corruption_detected
+        with pytest.raises(sqlite3.DatabaseError, match="Writes are disabled"):
+            _append_chunk(
+                db,
+                run_id="run-new",
+                sensor_id="sensor-a",
+                t0_us=1000,
+                samples=np.zeros((4, 3), dtype=np.int16),
+            )
+
+        assert db.finalize_raw_capture("run-new") is None
+        assert not (tmp_path / "raw-runs" / "run-new").exists()
+    finally:
+        db.close()
+
+
+class _DiskFillingFileIO(io.FileIO):
+    """A raw data file whose writes are short, as on a nearly full disk.
+
+    Each write stores at most ``max_bytes``; with ``fail_after`` set, the write
+    that would pass that many bytes in total stores what fits and then raises
+    ENOSPC, as the next write after a short one does.
+    """
+
+    max_bytes = 5
+    fail_after: int | None = None
+    total = 0
+
+    def write(self, data) -> int:
+        view = memoryview(data)[: type(self).max_bytes]
+        limit = type(self).fail_after
+        if limit is not None and type(self).total + len(view) > limit:
+            room = max(0, limit - type(self).total)
+            if room:
+                type(self).total += super().write(view[:room])
+                return room
+            raise OSError(errno.ENOSPC, "No space left on device")
+        written = super().write(view)
+        type(self).total += written
+        return written
+
+
+@pytest.fixture
+def disk_filling_data_files(monkeypatch: pytest.MonkeyPatch) -> type[_DiskFillingFileIO]:
+    """Open every raw data file (``*.raw.i16le``) appended to as a ``_DiskFillingFileIO``."""
+
+    class _Files(_DiskFillingFileIO):
+        total = 0
+
+    real_open = Path.open
+
+    def _open(self: Path, mode: str = "r", *args, **kwargs):
+        if mode == "ab" and self.name.endswith(".raw.i16le"):
+            return _Files(self, "ab")
+        return real_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", _open)
+    return _Files
+
+
+def test_short_writes_still_store_every_sample_in_place(
+    db: HistoryDB, disk_filling_data_files: type[_DiskFillingFileIO]
+) -> None:
+    create_recording_run(db, "run-short")
+    first = np.arange(6, dtype=np.int16).reshape(2, 3)
+    second = np.arange(6, 15, dtype=np.int16).reshape(3, 3)
+    _append_chunk(db, run_id="run-short", sensor_id="sensor-a", t0_us=1000, samples=first)
+    _append_chunk(db, run_id="run-short", sensor_id="sensor-a", t0_us=3500, samples=second)
+    assert db.finalize_raw_capture("run-short") is not None
+
+    loaded = db.load_raw_capture("run-short")
+
+    assert loaded is not None
+    sensor = loaded.sensor_data("sensor-a")
+    assert sensor is not None
+    assert np.array_equal(sensor.samples_i16, np.vstack([first, second]))
+
+
+def test_a_chunk_the_full_disk_cut_short_is_dropped_whole(
+    db: HistoryDB, disk_filling_data_files: type[_DiskFillingFileIO]
+) -> None:
+    """The partial chunk would leave a file of no whole samples and shift every later chunk."""
+    create_recording_run(db, "run-full")
+    first = np.arange(6, dtype=np.int16).reshape(2, 3)
+    lost = np.full((2, 3), 7, dtype=np.int16)
+    third = np.full((1, 3), 9, dtype=np.int16)
+    _append_chunk(db, run_id="run-full", sensor_id="sensor-a", t0_us=1000, samples=first)
+    disk_filling_data_files.fail_after = first.nbytes + 7  # part of the second chunk fits
+
+    with pytest.raises(OSError, match="No space left"):
+        _append_chunk(db, run_id="run-full", sensor_id="sensor-a", t0_us=3500, samples=lost)
+    disk_filling_data_files.fail_after = None  # space freed again
+    _append_chunk(db, run_id="run-full", sensor_id="sensor-a", t0_us=6000, samples=third)
+    manifest = db.finalize_raw_capture("run-full")
+
+    assert manifest is not None
+    assert manifest.total_samples == 3
+    loaded = db.load_raw_capture("run-full")
+    assert loaded is not None
+    sensor = loaded.sensor_data("sensor-a")
+    assert sensor is not None
+    assert sensor.chunks.sample_start.tolist() == [0, 2]
+    assert sensor.chunks.t0_us.tolist() == [1000, 6000]
+    assert np.array_equal(sensor.samples_i16, np.vstack([first, third]))
+
+
+def test_a_data_file_of_no_whole_samples_is_analysed_without(tmp_path: Path, db: HistoryDB) -> None:
+    """Like an unreadable manifest: the run is analysed without its raw capture."""
+    create_recording_run(db, "run-partial")
+    samples = np.asarray([[1, 2, 3], [4, 5, 6]], dtype=np.int16)
+    _append_chunk(db, run_id="run-partial", sensor_id="sensor-a", t0_us=1000, samples=samples)
+    manifest = db.finalize_raw_capture("run-partial")
+    assert manifest is not None
+    sensor_manifest = manifest.sensor_manifest("sensor-a")
+    assert sensor_manifest is not None
+    with (tmp_path / "raw-runs" / "run-partial" / sensor_manifest.data_file).open("ab") as handle:
+        handle.write(b"\x00")
+
+    assert db.load_raw_capture("run-partial") is None

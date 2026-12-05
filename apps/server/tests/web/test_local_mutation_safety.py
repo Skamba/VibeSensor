@@ -12,7 +12,7 @@ from vibesensor.web.router import create_router
 _UNSAFE_METHODS = {"DELETE", "PATCH", "POST", "PUT"}
 
 
-def _test_client() -> TestClient:
+def _test_client(base_url: str = "http://vibesensor.local") -> TestClient:
     app = FastAPI()
     install_local_mutation_safety_middleware(app)
 
@@ -36,7 +36,7 @@ def _test_client() -> TestClient:
     async def delete_state() -> dict[str, bool]:
         return {"ok": True}
 
-    return TestClient(app, base_url="http://vibesensor.local")
+    return TestClient(app, base_url=base_url)
 
 
 @pytest.mark.parametrize("method", sorted(_UNSAFE_METHODS))
@@ -68,6 +68,42 @@ def test_local_mutation_safety_allows_same_origin_mutations(
         )
 
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("base_url", "header_name", "header_value", "status_code"),
+    [
+        pytest.param(
+            "http://vibesensor.local",
+            "Origin",
+            "http://vibesensor.local:8080",
+            403,
+            id="other-port-same-host",
+        ),
+        pytest.param(
+            "http://10.4.0.1:8000",
+            "Referer",
+            "http://10.4.0.1/settings",
+            403,
+            id="default-port-page-against-dev-port",
+        ),
+        pytest.param(
+            "http://10.4.0.1:8000",
+            "Origin",
+            "http://10.4.0.1:8000",
+            200,
+            id="same-host-and-port",
+        ),
+    ],
+)
+def test_local_mutation_safety_counts_the_port_as_part_of_the_origin(
+    base_url: str, header_name: str, header_value: str, status_code: int
+) -> None:
+    """Another port on the same host is another origin: another app could send it."""
+    with _test_client(base_url) as client:
+        response = client.post("/state", headers={header_name: header_value})
+
+    assert response.status_code == status_code
 
 
 @pytest.mark.parametrize("header_value", ["not a url", "ftp://vibesensor.local"])

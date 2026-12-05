@@ -1,4 +1,5 @@
-"""RunPersistenceWriter: retry, cooldown and drop accounting over a real HistoryDB."""
+"""RunPersistenceWriter over a real HistoryDB: retries, cooldown, drop accounting and
+the late metadata updates (raw-capture outcome, finalization stages)."""
 
 from __future__ import annotations
 
@@ -18,6 +19,11 @@ from vibesensor.recording.persistence_writer import (
     RETRY_COOLDOWN_BASE_S,
     RunPersistenceWriter,
 )
+from vibesensor.recording.run_schema import (
+    RunFinalizationStageResult,
+    RunMetadata,
+    RunRawCaptureFinalize,
+)
 from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
@@ -25,12 +31,24 @@ _START = "2026-01-01T00:00:00Z"
 
 
 class _FlakyHistoryDB(HistoryDB):
-    """Real HistoryDB whose create/append fail a configurable number of times."""
+    """Real HistoryDB whose create/append fail a configurable number of times.
+
+    Its metadata updates can be set to raise, or to find the run gone.
+    """
 
     def __init__(self, path: Path, *, create_failures: int = 0, append_failures: int = 0):
         super().__init__(path)
         self.create_failures = create_failures
         self.append_failures = append_failures
+        self.metadata_update_failure: Exception | None = None
+        self.metadata_update_finds_no_run = False
+
+    def update_run_metadata(self, run_id: str, metadata: RunMetadata) -> bool:
+        if self.metadata_update_failure is not None:
+            raise self.metadata_update_failure
+        if self.metadata_update_finds_no_run:
+            return False  # the run was deleted between the read and this write
+        return super().update_run_metadata(run_id, metadata)
 
     def create_run(self, run_id, start_time_utc, metadata) -> None:
         if self.create_failures > 0:
@@ -156,3 +174,102 @@ def test_reset_restarts_the_create_retry_budget_for_a_new_run(make_writer) -> No
 
     assert result.rows_written == 1
     assert db.get_run("run-2") is not None
+
+
+_DEGRADED_RAW_CAPTURE = RunRawCaptureFinalize(
+    status="timeout", queue_depth=3, error_summary="raw capture finalize timed out"
+)
+_STAGES = (
+    RunFinalizationStageResult(stage_name="FinalizeRawCaptureStage", status="ok", duration_ms=4),
+)
+
+
+def test_a_late_raw_capture_outcome_is_stored_in_the_run_metadata(make_writer) -> None:
+    writer, db = make_writer()
+    writer.ensure_history_run("run-1", _START)
+
+    assert writer.update_raw_capture_finalize("run-1", _DEGRADED_RAW_CAPTURE) is True
+
+    metadata = db.get_run_metadata("run-1")
+    assert metadata is not None
+    assert metadata.raw_capture_finalize == _DEGRADED_RAW_CAPTURE
+    assert writer.status_snapshot().write_error is None
+
+
+@pytest.mark.parametrize(
+    ("break_db", "write_error"),
+    [
+        pytest.param(
+            None,
+            "history metadata update failed: run run-1 metadata not found",
+            id="run-never-stored",
+        ),
+        pytest.param(
+            lambda db: setattr(db, "metadata_update_finds_no_run", True),
+            "history metadata update skipped for missing run run-1",
+            id="run-gone-mid-update",
+        ),
+        pytest.param(
+            lambda db: setattr(db, "metadata_update_failure", sqlite3.OperationalError("locked")),
+            "history metadata update failed: locked",
+            id="db-error",
+        ),
+    ],
+)
+def test_a_late_raw_capture_outcome_that_cannot_be_stored_is_reported(
+    make_writer, break_db, write_error: str
+) -> None:
+    writer, db = make_writer()
+    if break_db is not None:
+        writer.ensure_history_run("run-1", _START)
+        break_db(db)
+
+    assert writer.update_raw_capture_finalize("run-1", _DEGRADED_RAW_CAPTURE) is False
+    assert writer.status_snapshot().write_error == write_error
+
+
+def test_finalization_stages_are_stored_and_keep_the_stored_end_time(make_writer) -> None:
+    writer, db = make_writer()
+    writer.ensure_history_run("run-1", _START)
+    assert writer.finalize_run("run-1", _START, "2026-01-01T00:05:00Z")
+
+    assert writer.update_finalization_stage_results("run-1", _START, _STAGES) is True
+
+    metadata = db.get_run_metadata("run-1")
+    assert metadata is not None
+    assert metadata.finalization_stages == _STAGES
+    assert metadata.end_time_utc == "2026-01-01T00:05:00Z"
+
+
+@pytest.mark.parametrize(
+    ("break_db", "write_error"),
+    [
+        pytest.param(
+            lambda db: setattr(db, "metadata_update_finds_no_run", True),
+            "history finalization stage update skipped for missing run run-1",
+            id="run-gone",
+        ),
+        pytest.param(
+            lambda db: setattr(db, "metadata_update_failure", OSError("disk full")),
+            "history finalization stage update failed: disk full",
+            id="disk-error",
+        ),
+    ],
+)
+def test_finalization_stages_that_cannot_be_stored_are_reported(
+    make_writer, break_db, write_error: str
+) -> None:
+    writer, db = make_writer()
+    writer.ensure_history_run("run-1", _START)
+    break_db(db)
+
+    assert writer.update_finalization_stage_results("run-1", _START, _STAGES) is False
+    assert writer.status_snapshot().write_error == write_error
+
+
+def test_finalization_stages_of_a_run_never_stored_are_not_written(make_writer) -> None:
+    writer, db = make_writer(create_failures=MAX_HISTORY_CREATE_RETRIES)
+    writer.ensure_history_run("run-1", _START)
+
+    assert writer.update_finalization_stage_results("run-1", _START, _STAGES) is False
+    assert db.get_run_metadata("run-1") is None

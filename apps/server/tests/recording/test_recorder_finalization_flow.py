@@ -5,6 +5,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from tests.recording.test_metrics_log_helpers import (
@@ -369,3 +370,30 @@ def test_a_raw_finalize_done_just_as_stop_stops_waiting_counts_as_finished(
     assert stored_metadata is not None
     assert stored_metadata.raw_capture_finalize is not None
     assert stored_metadata.raw_capture_finalize.status == "completed"
+
+
+def test_recording_on_a_write_disabled_db_writes_no_raw_capture(
+    make_logger,
+    tmp_path: Path,
+) -> None:
+    """The run is never stored there, so a waveform beside it would leak disk space."""
+    from test_support.history_db_lifecycle import create_corrupted_history_db
+
+    history_db = HistoryDB(create_corrupted_history_db(tmp_path))
+    try:
+        assert history_db.corruption_detected
+        logger = make_logger(history_db=history_db)
+        snapshot = _started_snapshot(logger)
+        logger.raw_capture.capture_raw_samples(
+            sensor_id="aabbccddee01",
+            sample_rate_hz=800,
+            t0_us=1_000_000,
+            samples=np.zeros((200, 3), dtype=np.int16),
+        )
+
+        logger.stop_recording()
+
+        assert logger.raw_capture.shutdown(timeout_s=5.0) is True
+        assert not (tmp_path / "raw-runs" / snapshot.run_id).exists()
+    finally:
+        history_db.close()

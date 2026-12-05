@@ -153,10 +153,12 @@ class VenvSlots:
         *,
         health_url: str,
         deadline_s: float = HEALTH_DEADLINE_S,
+        db_corrupt_before: bool = False,
     ) -> None:
         """Arm the boot check for *candidate*, then make it the active slot.
 
-        The candidate is reverted unless it works within *deadline_s* of starting.
+        The candidate is reverted unless it works within *deadline_s* of starting;
+        with *db_corrupt_before* a corrupt history DB alone does not count.
         """
         previous = self.active_slot()
         if previous is None:
@@ -166,6 +168,7 @@ class VenvSlots:
             previous=previous,
             health_url=health_url,
             deadline_s=deadline_s,
+            db_corrupt_before=db_corrupt_before,
         )
         write_json_atomic(self.root / PENDING_FILE, asdict(pending))
         try:

@@ -86,6 +86,47 @@ def test_processing_combined_strength_top_peaks_includes_eight_candidates() -> N
     assert sorted(float(peak["hz"]) for peak in top_peaks) == pytest.approx(freqs, abs=0.3)
 
 
+def test_latest_spectra_hand_the_live_order_reads_each_computed_sensors_spectrum() -> None:
+    """What ``OrderHearing`` places the fixed tones and order bands from, every tick."""
+    sample_rate_hz = 800
+    fft_n = 4096
+    processor = SignalProcessor(
+        sample_rate_hz=sample_rate_hz,
+        waveform_seconds=8,
+        waveform_display_hz=100,
+        fft_n=fft_n,
+        spectrum_max_hz=200,
+    )
+    t = np.arange(fft_n, dtype=np.float64) / sample_rate_hz
+    freqs = [12.0, 20.0, 28.0, 36.0, 44.0, 52.0, 60.0, 68.0, 76.0]
+    x = sum(0.02 * np.sin(2.0 * pi * freq * t) for freq in freqs).astype(np.float32)
+    processor.ingest("c1", _make_3axis(x), sample_rate_hz=sample_rate_hz)
+    processor.ingest("c2", _make_3axis(x), sample_rate_hz=sample_rate_hz)  # never computed
+    metrics = processor.compute_metrics("c1", sample_rate_hz=sample_rate_hz)
+
+    spectra = processor.latest_spectra(["c1", "c2", "unknown"])
+
+    assert list(spectra) == ["c1"]
+    live = spectra["c1"]
+    strength = metrics["combined"]["strength_metrics"]
+    # The same combined spectrum the live ``spectra`` payload shows.
+    shown = processor.multi_spectrum_payload(["c1"])
+    assert np.allclose(live.spectrum.freq_hz, shown["freq"])
+    assert np.allclose(live.spectrum.amp_g, shown["sensors"]["c1"]["combined_spectrum_amp_g"])
+    assert live.window_s == pytest.approx(fft_n / sample_rate_hz)
+    assert live.floor_amp_g == strength["noise_floor_amp_g"]
+    # The eight ranked peaks a recorded sample keeps, as (hz, amp) pairs.
+    assert live.peaks == tuple((peak["hz"], peak["amp"]) for peak in strength["top_peaks"][:8])
+    assert len(live.peaks) == 8
+    assert all(hz > 0 and amp > 0 for hz, amp in live.peaks)
+    assert {round(hz) for hz, _amp in live.peaks} <= {round(freq) for freq in freqs}
+
+    # New samples, a new spectrum: the order reads tell it from the one they used.
+    processor.ingest("c1", _make_3axis(x[:400]), sample_rate_hz=sample_rate_hz)
+    processor.compute_metrics("c1", sample_rate_hz=sample_rate_hz)
+    assert processor.latest_spectra(["c1"])["c1"].generation == live.generation + 1
+
+
 def test_sensors_with_recent_data_filters_stale() -> None:
     processor = SignalProcessor(
         sample_rate_hz=800,
