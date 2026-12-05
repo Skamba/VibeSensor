@@ -262,7 +262,8 @@ class UpdateStatusTracker:
     # -- log and issues ----------------------------------------------------
 
     def log(self, message: str) -> None:
-        sanitized = self.redact(sanitize_log_line(message))
+        # Redact before the line is capped: a cut secret no longer matches.
+        sanitized = sanitize_log_line(self.redact(message))
         self._status.log_tail.append(sanitized)
         if len(self._status.log_tail) > _LOG_TAIL_MAX:
             del self._status.log_tail[:-_LOG_TAIL_TRIM_TO]
@@ -274,7 +275,7 @@ class UpdateStatusTracker:
             UpdateIssue(
                 phase=phase_name,
                 message=self.redact(message),
-                detail=self.redact(sanitize_log_line(detail)),
+                detail=sanitize_log_line(self.redact(detail)),
             ),
         )
         self._touch()

@@ -252,7 +252,8 @@ class UpdateCommandExecutor:
         env: dict[str, str] | None = None,
     ) -> CommandExecutionResult:
         if (status := self._status) is not None:
-            command = " ".join(status.redacted_args(args, set(_SENSITIVE_KEYS)))
+            # Redact before capping: a secret cut by the cap no longer matches.
+            command = status.redact(" ".join(status.redacted_args(args, set(_SENSITIVE_KEYS))))
             if len(command) > 500:
                 command = f"{command[:497]}..."
             status.log(f"[{phase}] $ {command or '<empty>'}")
@@ -261,9 +262,9 @@ class UpdateCommandExecutor:
         )
         result = CommandExecutionResult(returncode=rc, stdout=stdout, stderr=stderr)
         if status is not None:
-            if stdout_s := stdout.strip():
+            if stdout_s := status.redact(stdout.strip()):
                 status.log(f"[{phase}] stdout: {stdout_s[:500]}")
-            if stderr_s := stderr.strip():
+            if stderr_s := status.redact(stderr.strip()):
                 status.log(f"[{phase}] stderr: {stderr_s[:500]}")
             if rc != 0:
                 status.log(f"[{phase}] exit code: {rc}")

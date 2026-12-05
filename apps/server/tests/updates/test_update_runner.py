@@ -163,6 +163,32 @@ async def test_the_executor_logs_the_redacted_command_its_output_and_exit_code(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+async def test_a_password_cut_by_the_output_cap_does_not_leak(tmp_path: Path, stream: str) -> None:
+    """Output is capped at 500 characters; a password straddling the cap must
+    not appear in the log, not even its first characters."""
+    password = "Correct-Horse-Battery-Staple"
+    status = build_update_status_harness(tmp_path / "state.json")
+    status.track_secret(password)
+    output = "x" * 480 + password + "\n"
+    runner = _StaticRunner(
+        response=CommandExecutionResult(
+            returncode=0,
+            stdout=output if stream == "stdout" else "",
+            stderr=output if stream == "stderr" else "",
+        ),
+    )
+    executor = UpdateCommandExecutor(runner=runner, status=status)
+
+    await executor.run(["nmcli", "--show-secrets", "connection", "show"], phase="x", timeout=5)
+    status.log("wpa: " + "y" * 487 + password)
+    status.add_issue("x", "failed", "z" * 492 + password)
+
+    logged = [*status.status.log_tail, *(issue.detail for issue in status.status.issues)]
+    assert all(password[:8] not in line for line in logged), logged
+
+
+@pytest.mark.asyncio
 async def test_command_runner_waits_for_killed_process_on_task_cancellation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
