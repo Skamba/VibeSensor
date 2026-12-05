@@ -94,7 +94,7 @@ void test_connect_wifi_retries_until_connected_and_uses_scanned_bssid() {
   TEST_ASSERT_EQUAL_INT32(6, state.target_channel);
   TEST_ASSERT_EQUAL_UINT8_ARRAY(scan_results[1].bssid.data(), state.target_bssid, 6);
   TEST_ASSERT_EQUAL_UINT32(2, status.wifi_connect_failures);
-  TEST_ASSERT_EQUAL_UINT8(11, status.last_error_code);
+  TEST_ASSERT_EQUAL_UINT8(15, status.last_error_code);  // Wi-Fi connect failure
   TEST_ASSERT_EQUAL_INT(WIFI_STA, WiFi.mode_value);
   TEST_ASSERT_FALSE(WiFi.sleep_enabled);
   TEST_ASSERT_EQUAL_UINT32(6000, WiFi.scan_timeout_ms);
@@ -126,9 +126,10 @@ void test_service_wifi_starts_async_scan_and_schedules_backoff_retry() {
   TEST_ASSERT_EQUAL_UINT32(25000, state.last_wifi_scan_ms);
   TEST_ASSERT_EQUAL_UINT32(1, status.wifi_reconnect_attempts);
   TEST_ASSERT_EQUAL_UINT32(25000, state.last_wifi_retry_ms);
-  TEST_ASSERT_EQUAL_UINT32(32000, state.wifi_next_retry_ms);
+  // The first wait is the 4 s base, minus the 12.5 % jitter at random 0.
+  TEST_ASSERT_EQUAL_UINT32(25000 + 3500, state.wifi_next_retry_ms);
   TEST_ASSERT_EQUAL_UINT8(1, state.wifi_retry_failures);
-  TEST_ASSERT_EQUAL_UINT8(12, status.last_error_code);
+  TEST_ASSERT_EQUAL_UINT8(16, status.last_error_code);  // Wi-Fi reconnect attempt
   TEST_ASSERT_EQUAL_UINT32(1, WiFi.disconnect_calls.size());
   TEST_ASSERT_TRUE(WiFi.disconnect_calls[0].wifioff);
   TEST_ASSERT_FALSE(WiFi.disconnect_calls[0].eraseap);
@@ -171,6 +172,56 @@ void test_a_sensor_that_lost_the_hotspot_retries_at_least_every_10_s() {
   TEST_ASSERT_TRUE(attempts >= 12);
 }
 
+// The documented backoff (HARDENING.md): 4 s, 8 s, then the 10 s cap. At
+// random 0 each wait sits at the low end of its +/-12.5 % jitter.
+void test_reconnect_attempts_back_off_4_s_then_8_s_then_the_10_s_cap() {
+  WifiState state{};
+  vibesensor::runtime::load_wifi_credentials(state);
+  RuntimeStatus status{};
+  WiFi.setStatus(WL_DISCONNECTED);
+  arduino_test::set_random_value(0);
+  std::vector<uint32_t> attempt_ms;
+  for (uint32_t now_ms = 1000; now_ms <= 40000 && attempt_ms.size() < 5; ++now_ms) {
+    arduino_test::set_millis(now_ms);
+    const uint32_t before = status.wifi_reconnect_attempts;
+    vibesensor::runtime::service_wifi(state, status);
+    if (status.wifi_reconnect_attempts != before) {
+      attempt_ms.push_back(now_ms);
+    }
+  }
+
+  TEST_ASSERT_EQUAL_UINT32(5, attempt_ms.size());
+  TEST_ASSERT_EQUAL_UINT32(4000 - 500, attempt_ms[1] - attempt_ms[0]);
+  TEST_ASSERT_EQUAL_UINT32(8000 - 1000, attempt_ms[2] - attempt_ms[1]);
+  TEST_ASSERT_EQUAL_UINT32(10000 - 1250, attempt_ms[3] - attempt_ms[2]);
+  TEST_ASSERT_EQUAL_UINT32(10000 - 1250, attempt_ms[4] - attempt_ms[3]);
+}
+
+// The error codes tell a failed boot connect, a reconnect attempt and the
+// transport's frame drops (11, 12) apart.
+void test_wifi_errors_have_their_own_last_error_codes() {
+  WifiState state{};
+  RuntimeStatus status{};
+  WiFi.setScanResults(target_scan_results());
+  WiFi.queueBeginOutcome(-1);
+  WiFi.queueBeginOutcome(-1);
+  WiFi.queueBeginOutcome(-1);
+  TEST_ASSERT_FALSE(vibesensor::runtime::connect_wifi(state, status));
+  TEST_ASSERT_EQUAL_UINT8(15, status.last_error_code);
+
+  WiFi.setStatus(WL_DISCONNECTED);
+  WiFi.setAsyncScanResponse(-2);  // WIFI_SCAN_FAILED
+  arduino_test::set_millis(50000);
+  vibesensor::runtime::service_wifi(state, status);
+  TEST_ASSERT_EQUAL_UINT32(1, status.wifi_reconnect_attempts);
+  TEST_ASSERT_EQUAL_UINT8(16, status.last_error_code);
+
+  state.wifi_next_retry_ms = 60000;
+  state.last_wifi_scan_ms = 0;
+  vibesensor::runtime::service_wifi(state, status);
+  TEST_ASSERT_EQUAL_UINT8(13, status.last_error_code);
+}
+
 // A reconnect clears the backoff: after the next drop the sensor retries at
 // once and then on the short first step, not the 10 s cap it had reached.
 void test_a_reconnect_resets_the_retry_backoff() {
@@ -196,8 +247,8 @@ void test_a_reconnect_resets_the_retry_backoff() {
   WiFi.setStatus(WL_DISCONNECTED);
   vibesensor::runtime::service_wifi(state, status);
   TEST_ASSERT_EQUAL_UINT32(attempts_before + 1, status.wifi_reconnect_attempts);
-  // First step after a reset: 2 x 4 s, minus the 12.5 % jitter at random 0.
-  TEST_ASSERT_EQUAL_UINT32(90000 + 7000, state.wifi_next_retry_ms);
+  // First step after a reset: the 4 s base, minus the 12.5 % jitter at random 0.
+  TEST_ASSERT_EQUAL_UINT32(90000 + 3500, state.wifi_next_retry_ms);
 }
 
 int main(int argc, char** argv) {
@@ -208,5 +259,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_service_wifi_starts_async_scan_and_schedules_backoff_retry);
   RUN_TEST(test_a_sensor_that_lost_the_hotspot_retries_at_least_every_10_s);
   RUN_TEST(test_a_reconnect_resets_the_retry_backoff);
+  RUN_TEST(test_reconnect_attempts_back_off_4_s_then_8_s_then_the_10_s_cap);
+  RUN_TEST(test_wifi_errors_have_their_own_last_error_codes);
   return UNITY_END();
 }

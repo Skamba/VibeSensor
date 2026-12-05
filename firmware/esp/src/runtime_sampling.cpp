@@ -19,6 +19,7 @@ constexpr uint8_t kSamplingErrorSensorRead = 1;
 constexpr uint8_t kSamplingErrorFifoOverflow = 2;
 constexpr uint8_t kSamplingErrorLostSamples = 3;
 constexpr uint8_t kSamplingErrorHandoffOverflow = 14;
+constexpr uint8_t kSamplingErrorNoData = 17;
 // The FIFO holds 32 samples; a poll that finds it full may have lost some.
 constexpr size_t kAdxlFifoFullEntries = 32;
 // A FIFO_STATUS read that took longer than this (the task was preempted) does
@@ -33,6 +34,8 @@ namespace timing = vibesensor::sample_timing;
 
 struct SensorDrainAttempt {
   size_t samples_read = 0;
+  // When FIFO_STATUS was read (esp_timer us); 0 when the read failed.
+  int64_t polled_us = 0;
   ADXL345::FailureKind failure_kind = ADXL345::FailureKind::kNone;
 };
 
@@ -81,6 +84,14 @@ void note_clock_resync(SamplingState& state, uint32_t lost_samples) {
   if (lost_samples > 0) {
     record_sampling_error_locked(state, kSamplingErrorLostSamples, now_ms);
   }
+  portEXIT_CRITICAL(&g_sampling_lock);
+}
+
+void note_sensor_no_data(SamplingState& state) {
+  const uint32_t now_ms = millis();
+  portENTER_CRITICAL(&g_sampling_lock);
+  state.status.sensor_no_data_reinits++;
+  record_sampling_error_locked(state, kSamplingErrorNoData, now_ms);
   portEXIT_CRITICAL(&g_sampling_lock);
 }
 
@@ -185,8 +196,12 @@ SensorDrainAttempt drain_sensor_fifo_once(SamplingState& state) {
   if (!status_ok) {
     return attempt;
   }
+  attempt.polled_us = after_us;
   if (entries > ADXL345::kMaxFifoEntries) {
     entries = ADXL345::kMaxFifoEntries;
+  }
+  if (entries > 0) {
+    state.last_fifo_data_us = after_us;
   }
   // A full FIFO may have lost samples: always observe it, so the loss is
   // counted (a slow read only blurs the estimate by its duration).
@@ -251,6 +266,7 @@ bool maybe_reinit_sensor(SamplingState& state, bool force = false) {
   // A re-init empties the FIFO; the sample clock sees the gap and resyncs.
   state.sensor_ok = state.adxl.begin();
   if (state.sensor_ok) {
+    state.last_fifo_data_us = esp_timer_get_time();
     state.sensor_consecutive_errors = 0;
     note_sensor_reinit_success(state);
   }
@@ -263,12 +279,14 @@ void poll_sensor_fifo(SamplingState& state) {
   }
 
   size_t samples_read = 0;
+  int64_t polled_us = 0;
   ADXL345::FailureKind failure_kind = ADXL345::FailureKind::kNone;
   SensorFailureClass failure_class = SensorFailureClass::kNone;
   uint8_t exhausted_failures = 0;
   while (true) {
     const SensorDrainAttempt attempt = drain_sensor_fifo_once(state);
     samples_read += attempt.samples_read;
+    polled_us = attempt.polled_us;
     failure_kind = attempt.failure_kind;
     failure_class = classify_sensor_failure(failure_kind, samples_read);
     if (failure_kind == ADXL345::FailureKind::kNone) {
@@ -292,6 +310,13 @@ void poll_sensor_fifo(SamplingState& state) {
 
   if (failure_class == SensorFailureClass::kNone) {
     state.sensor_consecutive_errors = 0;
+    // The sensor answers but has made no sample for kSensorNoDataTimeoutUs:
+    // it is not measuring (back from its own power-on reset in standby).
+    if (polled_us - state.last_fifo_data_us > static_cast<int64_t>(kSensorNoDataTimeoutUs)) {
+      note_sensor_no_data(state);
+      state.sensor_ok = false;
+      (void)maybe_reinit_sensor(state, true);
+    }
     return;
   }
   note_sensor_read_error(state, failure_kind);
@@ -375,6 +400,7 @@ bool begin_sampling(SamplingState& state) {
   state.poll_rng_state = static_cast<uint32_t>(esp_timer_get_time()) | 1U;
 
   state.sensor_ok = state.adxl.begin();
+  state.last_fifo_data_us = esp_timer_get_time();
   if (!state.sensor_ok) {
     const uint32_t now_ms = millis();
     portENTER_CRITICAL(&g_sampling_lock);

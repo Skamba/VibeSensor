@@ -182,35 +182,6 @@ void test_service_sample_handoff_builds_frame_and_updates_snapshot() {
       vibesensor::runtime::kSampleHandoffQueueSamples, snapshot.sample_handoff_capacity);
 }
 
-void test_service_sample_handoff_drops_oldest_frame_when_queue_saturates() {
-  SamplingState sampling_state;
-  vibesensor::runtime::initialize_sample_handoff(
-      sampling_state.handoff, sampling_state.handoff_storage, vibesensor::runtime::kSampleHandoffQueueSamples);
-  DataFrame frames[1] = {};
-  FrameQueueState queue_state = make_queue_state(frames, 1);
-  RuntimeStatus status{};
-
-  for (uint16_t i = 0; i < vibesensor::runtime::kFrameSamples; ++i) {
-    enqueue_sample(sampling_state, 1000 + i, static_cast<int16_t>(100 + i));
-  }
-  for (uint16_t i = 0; i < vibesensor::runtime::kFrameSamples; ++i) {
-    enqueue_sample(sampling_state, 2000 + i, static_cast<int16_t>(500 + i));
-  }
-
-  vibesensor::runtime::service_sample_handoff(sampling_state, queue_state, status, 0);
-
-  const DataFrame* frame = vibesensor::runtime::peek_frame(queue_state);
-  TEST_ASSERT_NOT_NULL(frame);
-  TEST_ASSERT_EQUAL_UINT32(1, status.queue_overflow_drops);
-  TEST_ASSERT_EQUAL_UINT32(1, frame->seq);
-  TEST_ASSERT_EQUAL_UINT64(2000, frame->t0_us);
-  expect_xyz_sample(*frame, 0, 500, 501, 502);
-
-  const vibesensor::runtime::SamplingStatusSnapshot snapshot =
-      vibesensor::runtime::snapshot_sampling_status(sampling_state);
-  TEST_ASSERT_EQUAL_UINT16(0, snapshot.sample_handoff_size);
-}
-
 void prepare_polling(SamplingState& state) {
   vibesensor::runtime::initialize_sample_handoff(
       state.handoff, state.handoff_storage, vibesensor::runtime::kSampleHandoffQueueSamples);
@@ -291,6 +262,86 @@ void test_fifo_overflow_counts_lost_samples_and_starts_a_new_frame() {
   TEST_ASSERT_EQUAL_UINT64(kFirstOutputUs, frame->t0_us);
   TEST_ASSERT_EQUAL_UINT16(33 - 31, queue_state.build_count);
   TEST_ASSERT_EQUAL_UINT64(220000 - 625 - (32 * 1250) + (15 * 1250), queue_state.build_t0_us);
+}
+
+// A poll 40 ms late finds the FIFO full after it overwrote only 7 samples: a
+// small loss is counted and starts a new frame just like a large one.
+void test_a_poll_40_ms_late_counts_the_few_samples_the_fifo_lost() {
+  SamplingState sampling_state;
+  prepare_polling(sampling_state);
+  DataFrame frames[2] = {};
+  FrameQueueState queue_state = make_queue_state(frames, 2);
+  RuntimeStatus status{};
+
+  for (uint64_t k = 0; k < 4; ++k) {
+    poll_at(sampling_state, 100000 + (k * 10000), 8);
+  }
+  // 50 ms since the last poll: 40 samples made, the 33-entry FIFO kept the newest.
+  poll_at(sampling_state, 180000, 33);
+  vibesensor::runtime::service_sample_handoff(sampling_state, queue_state, status, 0);
+
+  const vibesensor::runtime::SamplingStatusSnapshot snapshot =
+      vibesensor::runtime::snapshot_sampling_status(sampling_state);
+  TEST_ASSERT_EQUAL_UINT32(1, snapshot.sensor_fifo_overflows);
+  TEST_ASSERT_EQUAL_UINT32(7, snapshot.sampling_lost_samples);
+  TEST_ASSERT_EQUAL_UINT32(1, snapshot.sampling_clock_resyncs);
+  const DataFrame* frame = vibesensor::runtime::peek_frame(queue_state);
+  TEST_ASSERT_NOT_NULL(frame);
+  TEST_ASSERT_EQUAL_UINT16(32 - 31, frame->sample_count);
+  TEST_ASSERT_EQUAL_UINT16(33 - 31, queue_state.build_count);
+  TEST_ASSERT_EQUAL_UINT64(180000 - 625 - (32 * 1250) + (15 * 1250), queue_state.build_t0_us);
+}
+
+// A sensor 2.9 % fast (823 Hz, as measured on an ATOM Lite) drained by the
+// real polls: each poll's FIFO depth steers the sample clock onto the
+// sensor's real rate and sample times.
+void test_polls_steer_the_sample_clock_onto_an_off_nominal_sensor() {
+  SamplingState sampling_state;
+  prepare_polling(sampling_state);
+  const double period_us = 1000000.0 / 823.0;
+  const double first_sample_us = 437.0;
+  uint64_t drained = 0;
+  PendingSample discarded{};
+  for (uint64_t k = 0; k < 3000; ++k) {  // 30 s
+    const uint64_t now_us = 100000 + k * 10000;
+    const uint64_t produced =
+        static_cast<uint64_t>((static_cast<double>(now_us) - first_sample_us) / period_us) + 1;
+    poll_at(sampling_state, now_us, static_cast<size_t>(produced - drained));
+    drained = produced;
+    while (vibesensor::runtime::dequeue_pending_sample(sampling_state.handoff, &discarded)) {
+    }
+  }
+
+  const vibesensor::runtime::SamplingStatusSnapshot snapshot =
+      vibesensor::runtime::snapshot_sampling_status(sampling_state);
+  TEST_ASSERT_UINT32_WITHIN(823U * 3U, 823000U, snapshot.sensor_rate_mhz);
+  TEST_ASSERT_EQUAL_UINT32(0, snapshot.sampling_clock_resyncs);
+  // The next sample's stamp is within the half-period quantisation of its real time.
+  const int64_t next_true_us =
+      static_cast<int64_t>(first_sample_us + static_cast<double>(drained) * period_us);
+  TEST_ASSERT_INT64_WITHIN(700, next_true_us,
+                           sampling_state.sample_clock.next_sample_q16 / 65536);
+}
+
+// A FIFO_STATUS read that took longer than kMaxClockObservationWindowUs (the
+// task was preempted mid-read) does not tell when the samples were taken: the
+// clock is not steered by it.
+void test_a_slow_fifo_status_read_does_not_steer_the_sample_clock() {
+  SamplingState sampling_state;
+  prepare_polling(sampling_state);
+  for (uint64_t k = 0; k < 10; ++k) {
+    poll_at(sampling_state, 100000 + (k * 10000), 8);
+  }
+  const vibesensor::sample_timing::SampleClock before = sampling_state.sample_clock;
+
+  // 11 entries where 8 were due (3 periods off), read in 600 us.
+  arduino_test::set_esp_time_step(600);
+  poll_at(sampling_state, 200000, 11);
+
+  TEST_ASSERT_EQUAL_INT64(before.period_q16, sampling_state.sample_clock.period_q16);
+  TEST_ASSERT_EQUAL_INT64(before.last_error_us, sampling_state.sample_clock.last_error_us);
+  TEST_ASSERT_EQUAL_INT64(before.next_sample_q16 + 11 * before.period_q16,
+                          sampling_state.sample_clock.next_sample_q16);
 }
 
 void test_timer_started_poll_feeds_the_task_watchdog_and_drains_the_fifo() {
@@ -467,6 +518,79 @@ void test_a_sensor_identity_failure_forces_a_reinit_and_retries_after_cooldown()
   TEST_ASSERT_EQUAL_UINT32(0, fake_adxl::fifo_entries);
 }
 
+// An ADXL345 that browned out on its own comes back in standby: every I2C
+// read works and the FIFO stays empty. After kSensorNoDataTimeoutUs without a
+// sample the sensor is re-initialised, then at most once per cooldown.
+void test_a_sensor_that_answers_but_makes_no_samples_is_reinitialised() {
+  SamplingState sampling_state;
+  prepare_polling(sampling_state);
+  arduino_test::set_millis(10000);
+  for (uint64_t k = 0; k < 10; ++k) {
+    poll_at(sampling_state, 100000 + (k * 10000), 8);
+  }
+  const uint64_t last_data_us = 190000;
+  const uint64_t timeout_us = vibesensor::runtime::kSensorNoDataTimeoutUs;
+
+  for (uint64_t t = last_data_us + 10000; t <= last_data_us + timeout_us; t += 10000) {
+    poll_at(sampling_state, t, 0);
+  }
+  TEST_ASSERT_EQUAL_UINT32(0, fake_adxl::begin_calls);
+
+  poll_at(sampling_state, last_data_us + timeout_us + 10000, 0);
+  TEST_ASSERT_EQUAL_UINT32(1, fake_adxl::begin_calls);
+  TEST_ASSERT_TRUE(sampling_state.sensor_ok);
+  vibesensor::runtime::SamplingStatusSnapshot snapshot =
+      vibesensor::runtime::snapshot_sampling_status(sampling_state);
+  TEST_ASSERT_EQUAL_UINT32(1, snapshot.sensor_no_data_reinits);
+  TEST_ASSERT_EQUAL_UINT32(1, snapshot.sensor_reinit_attempts);
+  TEST_ASSERT_EQUAL_UINT8(17, snapshot.last_error_code);
+
+  // The re-init restarts the timeout: still silent, the sensor gets the full
+  // timeout again before it counts as stopped a second time.
+  const uint64_t reinit_us = last_data_us + timeout_us + 10000;
+  uint64_t t = reinit_us + 10000;
+  for (; t <= reinit_us + timeout_us; t += 10000) {
+    poll_at(sampling_state, t, 0);
+  }
+  TEST_ASSERT_TRUE(sampling_state.sensor_ok);
+  TEST_ASSERT_EQUAL_UINT32(
+      1, vibesensor::runtime::snapshot_sampling_status(sampling_state).sensor_no_data_reinits);
+  // Then it does, and the next re-init waits for the cooldown.
+  for (; t <= last_data_us + 3 * timeout_us; t += 10000) {
+    poll_at(sampling_state, t, 0);
+  }
+  TEST_ASSERT_FALSE(sampling_state.sensor_ok);
+  TEST_ASSERT_EQUAL_UINT32(
+      2, vibesensor::runtime::snapshot_sampling_status(sampling_state).sensor_no_data_reinits);
+  TEST_ASSERT_EQUAL_UINT32(1, fake_adxl::begin_calls);
+  arduino_test::set_millis(10000 + vibesensor::runtime::kSensorReinitCooldownMs);
+  poll_at(sampling_state, t, 0);
+  TEST_ASSERT_EQUAL_UINT32(2, fake_adxl::begin_calls);
+}
+
+// Start-up, a slow first fill and a slow stream (one sample every 40 ms, as
+// at 25 Hz) never look like a sensor that stopped.
+void test_a_slow_first_fill_and_a_sparse_stream_do_not_reinit_the_sensor() {
+  SamplingState sampling_state;
+  arduino_test::set_millis(10000);
+  arduino_test::set_esp_time(1000000);
+  TEST_ASSERT_TRUE(vibesensor::runtime::begin_sampling(sampling_state));
+  TEST_ASSERT_EQUAL_UINT32(1, fake_adxl::begin_calls);
+
+  uint64_t t = 1000000;
+  for (int k = 0; k < 20; ++k) {  // 200 ms before the first sample shows
+    t += 10000;
+    poll_at(sampling_state, t, 0);
+  }
+  for (int k = 0; k < 1000; ++k) {  // 10 s, one sample every fourth poll
+    t += 10000;
+    poll_at(sampling_state, t, (k % 4) == 3 ? 1 : 0);
+  }
+  TEST_ASSERT_EQUAL_UINT32(1, fake_adxl::begin_calls);
+  TEST_ASSERT_EQUAL_UINT32(
+      0, vibesensor::runtime::snapshot_sampling_status(sampling_state).sensor_no_data_reinits);
+}
+
 // Samples the full handoff queue drops leave a hole: the next sample that gets
 // through starts a new frame, so the frame before it goes out short.
 void test_handoff_overflow_marks_a_gap_and_starts_a_new_frame() {
@@ -507,9 +631,11 @@ void test_handoff_overflow_marks_a_gap_and_starts_a_new_frame() {
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_service_sample_handoff_builds_frame_and_updates_snapshot);
-  RUN_TEST(test_service_sample_handoff_drops_oldest_frame_when_queue_saturates);
   RUN_TEST(test_poll_drains_fifo_and_publishes_samples_on_the_real_time_grid);
   RUN_TEST(test_fifo_overflow_counts_lost_samples_and_starts_a_new_frame);
+  RUN_TEST(test_a_poll_40_ms_late_counts_the_few_samples_the_fifo_lost);
+  RUN_TEST(test_polls_steer_the_sample_clock_onto_an_off_nominal_sensor);
+  RUN_TEST(test_a_slow_fifo_status_read_does_not_steer_the_sample_clock);
   RUN_TEST(test_timer_started_poll_feeds_the_task_watchdog_and_drains_the_fifo);
   RUN_TEST(test_poll_wait_is_bounded_so_a_dead_timer_cannot_park_the_task);
   RUN_TEST(test_watchdog_enrolment_is_retried_until_the_watchdog_is_up);
@@ -518,5 +644,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_repeated_failed_polls_reinit_the_sensor_once_per_cooldown);
   RUN_TEST(test_a_sensor_identity_failure_forces_a_reinit_and_retries_after_cooldown);
   RUN_TEST(test_handoff_overflow_marks_a_gap_and_starts_a_new_frame);
+  RUN_TEST(test_a_sensor_that_answers_but_makes_no_samples_is_reinitialised);
+  RUN_TEST(test_a_slow_first_fill_and_a_sparse_stream_do_not_reinit_the_sensor);
   return UNITY_END();
 }

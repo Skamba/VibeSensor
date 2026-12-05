@@ -41,12 +41,16 @@ void test_status_line_reports_the_newest_error_of_either_task() {
   sampling.last_error_code = 2;
   sampling.last_error_ms = 3000;
   sampling.sampling_lost_samples = 39;
+  sampling.sensor_reinit_success = 3;
+  sampling.sensor_reinit_attempts = 4;
+  sampling.sensor_no_data_reinits = 2;
   const uint32_t interval_ms = vibesensor::runtime::kStatusReportIntervalMs;
 
   vibesensor::runtime::report_runtime_status(status, sampling, 0, 16, interval_ms);
   TEST_ASSERT_TRUE(Serial.last_line.find("last_error=12@4000") != std::string::npos);
   TEST_ASSERT_TRUE(Serial.last_line.find("drop={queue:5 ") != std::string::npos);
   TEST_ASSERT_TRUE(Serial.last_line.find("lost:39 ") != std::string::npos);
+  TEST_ASSERT_TRUE(Serial.last_line.find("reinit:3/4 nodata:2 ") != std::string::npos);
 
   sampling.last_error_ms = 4001;
   vibesensor::runtime::report_runtime_status(status, sampling, 0, 16, 2 * interval_ms);

@@ -76,13 +76,23 @@ firmware/esp/
 - **I2C reads**: FIFO status reads and FIFO data reads are classified
   separately. The sampling task tries one immediate retry, then one fast
   bus-recovery + retry step, before escalating to the heavier ADXL reinit path.
+  Both restart the I2C driver with `Wire.end()` then `Wire.begin()`: the
+  core's `begin()` on a started bus does nothing.
+- **Sensor not sampling**: a sensor that answers I2C but makes no sample for
+  `kSensorNoDataTimeoutUs` (max(250 ms, 10 sample periods)) is re-initialised
+  (`nodata` in the status line). This is an ADXL345 that browned out on its
+  own: it comes back in standby with an empty FIFO and no I2C error.
 - **Partial FIFO progress**: samples read before a burst-read failure are kept.
 - **FIFO overflow**: a poll that finds the 32-entry FIFO full counts an
   overflow; if the sample clock then sees samples missing they are counted as
   lost (`lost`/`resync` in the status line) and the next frame starts after
-  the gap, so `t0_us` stays true.
-- **Wi-Fi**: Automatic reconnect with configurable retry interval
-  (`kWifiRetryIntervalMs`).
+  the gap, so `t0_us` stays true. A full FIFO resyncs the clock once it is
+  more than one sample period off, so every loss of two or more samples is
+  counted (to within one sample).
+- **Wi-Fi**: Automatic reconnect with exponential backoff: 4 s
+  (`kWifiRetryIntervalMs`), 8 s, then the 10 s cap, each +/-12.5 %.
+- **Error codes**: `last_error=code@ms` in the status line; `HARDENING.md`
+  lists every code.
 
 ## Build and Flash
 
@@ -130,7 +140,10 @@ its exact behaviour; each quotes the core lines it mirrors. `WiFiUdp.h` keeps
 a datagram's unread bytes (the core's `parsePacket()` reports nothing new until
 they are read or `clear()`ed) and sends a packet over 1460 bytes as several
 datagrams; `Esp.h` returns `getEfuseMac()` with the MAC in memory order (first
-octet in the low byte). Keep them faithful when the core is upgraded.
+octet in the low byte); `Wire.h` ignores `begin()` on a started bus, defers
+`endTransmission(false)` to the following `requestFrom()` (where a NACK shows
+as 0 bytes read) and reads all or nothing. Keep them faithful when the core is
+upgraded.
 
 ## Firmware version
 

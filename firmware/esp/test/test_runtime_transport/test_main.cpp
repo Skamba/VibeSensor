@@ -462,6 +462,112 @@ void test_service_hello_beacons_every_interval_and_only_with_wifi() {
   TEST_ASSERT_EQUAL_UINT32(3, transport.control_udp.sent_packets.size());
 }
 
+// A sync clock exchange that only measures (round trip 0) must not change the
+// offset in use: the server sends one, with offset 0, when it has no sync for
+// the sensor yet (after its own restart). It is still answered.
+void test_a_measure_only_sync_clock_keeps_the_offset_and_is_acknowledged() {
+  DataFrame frames[1] = {};
+  FrameQueueState queue_state = make_queue_state(frames, 1);
+  RuntimeStatus status{};
+  TransportState transport{};
+  LedState led_state;
+  copy_sensor_id(transport.sensor_id, fixture::kCommandSensorId);
+  transport.clock_offset_us = 987654321;
+  status.sync_offset_us = 987654321;
+  status.sync_round_trip_us = 1500;
+
+  std::array<uint8_t, fixture::kSyncClockPacket.size()> measure_only = fixture::kSyncClockPacket;
+  memset(measure_only.data() + 21, 0, 8);   // applied_offset_us = 0
+  memset(measure_only.data() + 29, 0, 4);   // round_trip_us = 0
+  arduino_test::set_esp_time(fixture::kSyncClockAckReceiveUs);
+  arduino_test::set_esp_time_step(
+      fixture::kSyncClockAckSendUs - fixture::kSyncClockAckReceiveUs);
+  transport.control_udp.queueIncoming(measure_only.data(), measure_only.size());
+  vibesensor::runtime::service_control_rx(transport, queue_state, led_state, status);
+
+  TEST_ASSERT_EQUAL_INT64(987654321, transport.clock_offset_us);
+  TEST_ASSERT_EQUAL_INT64(987654321, status.sync_offset_us);
+  TEST_ASSERT_EQUAL_UINT32(1500, status.sync_round_trip_us);
+  TEST_ASSERT_EQUAL_UINT32(1, transport.control_udp.sent_packets.size());
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(fixture::kSyncClockAckPacket.data(),
+                                transport.control_udp.sent_packets[0].payload.data(),
+                                fixture::kSyncClockAckPacket.size());
+}
+
+// Identify blinks at most kMaxIdentifyDurationMs; a command the firmware does
+// not know is answered with status 2.
+void test_identify_is_capped_and_an_unknown_command_is_refused() {
+  DataFrame frames[1] = {};
+  FrameQueueState queue_state = make_queue_state(frames, 1);
+  RuntimeStatus status{};
+  TransportState transport{};
+  LedState led_state;
+  vibesensor::runtime::begin_leds(led_state);
+  copy_sensor_id(transport.sensor_id, fixture::kCommandSensorId);
+  arduino_test::set_millis(5000);
+
+  std::array<uint8_t, fixture::kIdentifyPacket.size()> long_identify = fixture::kIdentifyPacket;
+  long_identify[13] = 0x60;  // 60000 ms, little-endian
+  long_identify[14] = 0xEA;
+  transport.control_udp.queueIncoming(long_identify.data(), long_identify.size());
+  vibesensor::runtime::service_control_rx(transport, queue_state, led_state, status);
+  TEST_ASSERT_EQUAL_UINT32(5000 + vibesensor::runtime::kMaxIdentifyDurationMs, led_state.blink_until_ms);
+
+  std::array<uint8_t, fixture::kIdentifyPacket.size()> unknown = fixture::kIdentifyPacket;
+  unknown[8] = 0x7F;
+  transport.control_udp.queueIncoming(unknown.data(), unknown.size());
+  vibesensor::runtime::service_control_rx(transport, queue_state, led_state, status);
+  TEST_ASSERT_EQUAL_UINT32(2, transport.control_udp.sent_packets.size());
+  uint8_t expected_ack[vibesensor::kAckBytes] = {};
+  vibesensor::pack_ack(expected_ack, sizeof(expected_ack), transport.sensor_id, fixture::kIdentifyCmdSeq, 2);
+  TEST_ASSERT_EQUAL_UINT32(sizeof(expected_ack), transport.control_udp.sent_packets[1].payload.size());
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(
+      expected_ack, transport.control_udp.sent_packets[1].payload.data(), sizeof(expected_ack));
+  TEST_ASSERT_EQUAL_UINT32(0, status.control_parse_errors);
+}
+
+// Another sensor's HELLO_ACK does not open this sensor's data stream.
+void test_a_foreign_hello_ack_does_not_complete_the_handshake() {
+  DataFrame frames[1] = {};
+  FrameQueueState queue_state = make_queue_state(frames, 1);
+  RuntimeStatus status{};
+  TransportState transport{};
+  LedState led_state;
+  copy_sensor_id(transport.sensor_id, fixture::kHelloSensorId);
+
+  std::array<uint8_t, fixture::kHelloAckPacket.size()> foreign = fixture::kHelloAckPacket;
+  foreign[7] ^= 0xFF;
+  transport.control_udp.queueIncoming(foreign.data(), foreign.size());
+  vibesensor::runtime::service_control_rx(transport, queue_state, led_state, status);
+
+  TEST_ASSERT_FALSE(transport.handshake_complete);
+  TEST_ASSERT_EQUAL_UINT32(1, status.control_parse_errors);
+  TEST_ASSERT_EQUAL_UINT8(9, status.last_error_code);
+}
+
+// HELLO reports the frames the queue dropped, all 32 bits of the count.
+void test_hello_reports_the_queue_overflow_drops() {
+  RuntimeStatus status{};
+  TransportState transport{};
+  copy_sensor_id(transport.sensor_id, fixture::kHelloSensorId);
+  WiFi.setStatus(WL_CONNECTED);
+  status.queue_overflow_drops = 4000000001U;
+
+  TEST_ASSERT_TRUE(vibesensor::runtime::send_hello(transport, status));
+
+  // HELLO layout (docs/protocol.md): name_len at 14, firmware_version_len after
+  // the name, then the u32 drop count.
+  const std::vector<uint8_t>& hello = transport.control_udp.sent_packets[0].payload;
+  const size_t name_len = hello[14];
+  const size_t fw_len = hello[15 + name_len];
+  const size_t at = 16 + name_len + fw_len;
+  TEST_ASSERT_EQUAL_UINT32(at + 5, hello.size());
+  const uint32_t drops = static_cast<uint32_t>(hello[at]) | (static_cast<uint32_t>(hello[at + 1]) << 8) |
+                         (static_cast<uint32_t>(hello[at + 2]) << 16) |
+                         (static_cast<uint32_t>(hello[at + 3]) << 24);
+  TEST_ASSERT_EQUAL_UINT32(4000000001U, drops);
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_service_tx_tracks_send_failures_and_retries_after_backoff);
@@ -478,5 +584,9 @@ int main(int argc, char** argv) {
   RUN_TEST(test_the_largest_frame_the_clamp_allows_is_sent_as_one_datagram);
   RUN_TEST(test_a_frame_past_the_max_age_is_not_sent_again);
   RUN_TEST(test_service_hello_beacons_every_interval_and_only_with_wifi);
+  RUN_TEST(test_a_measure_only_sync_clock_keeps_the_offset_and_is_acknowledged);
+  RUN_TEST(test_identify_is_capped_and_an_unknown_command_is_refused);
+  RUN_TEST(test_a_foreign_hello_ack_does_not_complete_the_handshake);
+  RUN_TEST(test_hello_reports_the_queue_overflow_drops);
   return UNITY_END();
 }
