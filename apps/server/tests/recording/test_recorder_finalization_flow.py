@@ -285,3 +285,45 @@ def test_stop_during_the_first_flush_create_run_still_finalizes_the_run(
     assert stored.end_time_utc is not None
     assert scheduled == [snapshot.run_id]
     assert logger.status().write_error is None
+
+
+def test_a_run_whose_history_finalize_fails_is_recovered_for_analysis_on_the_next_start(
+    make_logger,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sqlite3
+
+    class _FinalizeFails(_DelegatingHistoryDB):
+        def finalize_run(self, run_id: str, end_time_utc: str, metadata=None) -> bool:
+            raise sqlite3.OperationalError("database or disk is full")
+
+    history_db = HistoryDB(tmp_path / "history.db")
+    logger = make_logger(history_db=_FinalizeFails(history_db))
+    snapshot = _started_snapshot_with_sample(logger)
+    scheduled: list[str] = []
+    monkeypatch.setattr(logger.post_analysis, "schedule", scheduled.append)
+
+    status = logger.stop_recording()
+
+    assert status.enabled is False
+    assert scheduled == []
+    stored = history_db.get_run(snapshot.run_id)
+    assert stored is not None
+    assert stored.status == "recording"
+    # The run keeps the record of why it was not analysed at Stop.
+    stages = {stage.stage_name: stage for stage in stored.metadata.finalization_stages}
+    assert stages["FinalizePersistenceStage"].status == "degraded"
+    assert stages["FinalizePersistenceStage"].warnings == ("history_finalize_failed",)
+    resolve = stages["ResolvePostAnalysisCandidateStage"]
+    assert resolve.diagnostic_context["reason"] == "persistence_finalize_unsettled"
+
+    # The next start finishes it from its saved samples, like a run cut off by power loss.
+    assert history_db.recover_interrupted_runs() == [snapshot.run_id]
+    recovered = history_db.get_run(snapshot.run_id)
+    assert recovered is not None
+    assert recovered.status == "analyzing"
+    assert recovered.end_time_utc is not None
+    assert recovered.metadata.interrupted is True
+    assert recovered.metadata.finalization_stages == stored.metadata.finalization_stages
+    history_db.close()

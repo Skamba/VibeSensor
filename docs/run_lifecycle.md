@@ -184,9 +184,12 @@ During recording:
 A run that collected no samples is still analysed: post-analysis stores it in
 History with the error "No samples collected during run", so it never vanishes.
 
-If `finalize_run()` fails, `RunRecorder` still schedules post-analysis when the
-run was otherwise ready. The persistence layer handles that fallback path by
-storing the later analysis result or analysis error explicitly.
+If the history `finalize_run()` fails (an SQLite error, a full disk), the run is
+not queued: it stays `recording`, its finalization stages record
+`history_finalize_failed` and the resolve reason `persistence_finalize_unsettled`,
+and the next start recovers it like a run cut off before Stop (section 4), ending
+at its last saved sample and marked `interrupted`. Queuing it at once would store
+the analysis without the end time finalize was to write.
 
 ### 4. Cut off before Stop (power lost, server killed)
 
