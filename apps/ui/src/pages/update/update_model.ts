@@ -13,9 +13,13 @@ import type {
   StatusRow,
   Variant,
 } from "../../components/maintenance";
-import { formatEpochTimestamp } from "../../format";
+import { formatEpochTimestamp, formatIntLocale } from "../../format";
+import { lang } from "../../i18n";
 
 /** Pure text and state derivations for the System update page. */
+
+/** A count in the active language ("12,345", nl "12.345"). */
+const count = (value: number) => formatIntLocale(value, lang.value);
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string;
 export type Transport = UpdateStartRequestPayload["transport"];
@@ -171,7 +175,11 @@ export function failureSummary(
   };
 }
 
-function healthBlocksUpdate(health: HealthStatusPayload | null): boolean {
+/**
+ * Degraded health is a warning, not a precondition: the server accepts an
+ * update while degraded, and updating is how a degraded device gets fixed.
+ */
+function healthNeedsAttention(health: HealthStatusPayload | null): boolean {
   return (
     health !== null &&
     (health.status === "degraded" ||
@@ -216,11 +224,11 @@ function readinessItems(view: UpdateView, t: Translate): ReadinessItem[] {
           state: ssid ? "ready" : "blocked",
         },
   ];
-  if (healthBlocksUpdate(view.health)) {
+  if (healthNeedsAttention(view.health)) {
     items.push({
       label: t("settings.update.readiness.item.health"),
-      detail: t("settings.update.readiness.item.health_blocked"),
-      state: "blocked",
+      detail: t("settings.update.readiness.item.health_warning"),
+      state: "attention",
     });
   }
   return items;
@@ -273,11 +281,17 @@ export function startReadiness(view: UpdateView, t: Translate): Readiness {
   }
   const running = isRunning(view);
   const readiness = running ? "running" : blocked ? "blocked" : "ready";
+  const warned =
+    readiness === "ready" && items.some((item) => item.state === "attention");
   return {
     title: t("settings.update.readiness.title"),
-    summary: t(`settings.update.readiness.summary_${readiness}`),
+    summary: t(
+      warned
+        ? "settings.update.readiness.summary_ready_with_warning"
+        : `settings.update.readiness.summary_${readiness}`,
+    ),
     stateLabel: t(`maintenance.readiness.${readiness}`),
-    stateVariant: running ? "warn" : blocked ? "bad" : "ok",
+    stateVariant: running || warned ? "warn" : blocked ? "bad" : "ok",
     items,
   };
 }
@@ -563,7 +577,7 @@ export function healthRows(
   if (health.processing_failures > 0) {
     add(
       "settings.update.health.processing_failures",
-      String(health.processing_failures),
+      count(health.processing_failures),
     );
   }
   if (health.degradation_reasons.length) {
@@ -603,11 +617,19 @@ export function healthRows(
   if (loss.affected_sensors > 0) {
     add(
       "settings.update.health.affected_sensors",
-      `${loss.affected_sensors}/${loss.tracked_sensors}`,
+      t("settings.update.health.affected_sensors_value", {
+        affected: count(loss.affected_sensors),
+        tracked: count(loss.tracked_sensors),
+      }),
     );
     add(
       "settings.update.health.data_loss",
-      `frames=${loss.frames_dropped}, queue=${loss.queue_overflow_drops}, server=${loss.server_queue_drops}, parse=${loss.parse_errors}`,
+      t("settings.update.health.data_loss_value", {
+        frames: count(loss.frames_dropped),
+        queue: count(loss.queue_overflow_drops),
+        server: count(loss.server_queue_drops),
+        parse: count(loss.parse_errors),
+      }),
     );
   }
   const persistence = health.persistence;
@@ -646,7 +668,7 @@ export function healthRows(
       );
     }
     if (queueDepth > 0) {
-      add("settings.update.health.analysis_queue_depth", String(queueDepth));
+      add("settings.update.health.analysis_queue_depth", count(queueDepth));
     }
   }
   return rows;

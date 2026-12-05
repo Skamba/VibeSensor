@@ -155,6 +155,57 @@ describe("keep awake", () => {
     keepAwake.stopKeepAwake();
   });
 
+  test("a wake lock the browser drops mid-run is taken back on return", async () => {
+    const locks: FakeWakeLock[] = [];
+    const request = vi.fn(async () => {
+      const lock = new FakeWakeLock();
+      locks.push(lock);
+      return lock;
+    });
+    Object.defineProperty(navigator, "wakeLock", {
+      configurable: true,
+      value: { request },
+    });
+    const keepAwake = await load();
+    keepAwake.startKeepAwake();
+    await vi.waitFor(() =>
+      expect(keepAwake.keepAwakeMode.value).toBe("wake-lock"),
+    );
+
+    // Hiding the page: the browser releases the lock without being asked.
+    locks[0]?.dispatchEvent(new Event("release"));
+    expect(keepAwake.keepAwakeMode.value).toBe("off");
+
+    showPage();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(keepAwake.keepAwakeMode.value).toBe("wake-lock"),
+    );
+    keepAwake.stopKeepAwake();
+    expect(locks[1]?.released).toBe(true);
+  });
+
+  test("a lock that arrives after the run stopped is released at once", async () => {
+    const lock = new FakeWakeLock();
+    let grant: (value: FakeWakeLock) => void = () => {};
+    const request = vi.fn(
+      () =>
+        new Promise<FakeWakeLock>((resolve) => {
+          grant = resolve;
+        }),
+    );
+    Object.defineProperty(navigator, "wakeLock", {
+      configurable: true,
+      value: { request },
+    });
+    const keepAwake = await load();
+    keepAwake.startKeepAwake();
+    keepAwake.stopKeepAwake();
+    grant(lock);
+    await vi.waitFor(() => expect(lock.released).toBe(true));
+    expect(keepAwake.keepAwakeMode.value).toBe("off");
+  });
+
   test("returning to the page mid-run takes the screen back", async () => {
     const keepAwake = await load();
     keepAwake.startKeepAwake();

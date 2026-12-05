@@ -714,6 +714,67 @@ ui-typecheck` and `make ui-test`.
     survived before. `ReportPdfCacheKey`'s docstring named three of its five
     fields.
 
+### Review loop round 4
+
+- UI and workflows (each fix has a test that failed first; each gap's test
+  kills a mutant that survived before):
+  - System Update disabled Start on a degraded device (a degraded
+    `/api/health` status, a write error, a startup error or a corrupt history
+    DB), though the server accepts the update and the runbooks describe
+    updating such a device. Start now stays enabled and the start checklist
+    shows a "Background services" warning in the UI language; only the
+    transport, the hotspot SSID, a usable USB uplink and an update already
+    running block it. The spec that asserted the block now asserts the
+    warning.
+  - A failed analysis settings or speed source load kept the whole Settings
+    view closed, so Update and ESP Flash were out of reach when a device
+    needed them most. Both loaders now settle: Settings opens, and the
+    Analysis or Speed tab shows the failure with a retry instead of a form
+    that would save defaults. `navigate()` still keeps the current view when
+    a loader rejects (none does now; History catches its own), so a unit test
+    replaces the journey that covered it.
+  - A refused Start or Stop (for example a 409 for a missing car) showed its
+    reason only until the next status poll cleared it about 2 s later. A poll
+    answer now clears only "unavailable".
+  - The health card's data loss row was fixed English
+    (`frames=..., queue=...`) with unformatted counts. It is catalog text in
+    both languages with locale-formatted counts, as are the failure and
+    queue counts.
+  - A timeout and an unparsable answer showed English ("Request timed out.",
+    "Invalid JSON response ...") in the banner in Dutch too. The timeout now
+    aborts with a `TimeoutError` and an unparsable body throws
+    `InvalidResponseError`; `errorMessage` maps both, and a cancel, to
+    catalog text.
+  - Picking English while the Dutch catalog chunk was still loading ended in
+    Dutch. Only the latest `setLanguage` call applies now.
+  - The ESP Flash status poll had no error handler, so a failing status left
+    the last snapshot on screen with no sign of the failure. The banner now
+    reports it.
+  - The release built its firmware with an unpinned PlatformIO
+    (`pipx install platformio`) while CI tested `platformio>=6,<7`. Both now
+    install through `.github/actions/install-platformio`, which holds the
+    only pin, and a hygiene test fails on a second pin or an unpinned
+    install.
+  - `apps/ui/README.md` did not list `src/generated/health_codes.ts` among
+    the generated contracts, and the backend guidance did not say that a
+    change to the health verdict's codes needs `make sync-contracts` and
+    catalog text. Both do now.
+- Tests:
+  - Keep awake: nothing failed with the wake lock's `release` listener
+    removed (a lock the browser drops while the page is hidden was never
+    taken back) or with a lock that arrives after stop kept instead of
+    released. Each now has a test.
+  - Nothing checked that `validate_image_artifact` calls
+    `assert_packaged_ui_build_record` or `assert_root_side_stamp_matches_app`;
+    the hygiene suite passed with either call removed. A test now follows the
+    functions bash defines from `validate_image_artifact` and fails for any
+    `assert_*` check it never reaches.
+  - The weekly image's green CI gate could carry a different `if` from its
+    publish step, and nothing ran the gate's script. The workflow test now
+    requires the gate's `if` to be absent or equal to the publish step's,
+    and runs the action's script against a stub `gh` reporting 0 and 1
+    successful runs.
+
 ## 2026-11-29
 
 ### Five-reviewer audit and six fix workstreams

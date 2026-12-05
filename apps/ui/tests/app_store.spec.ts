@@ -44,6 +44,70 @@ describe("app store", () => {
     expect(app.activeView.value).toBe("settingsView");
   });
 
+  test.each(["en", "nl"] as const)(
+    "a timed-out or unreadable answer reads as %s catalog text",
+    async (language) => {
+      const app = await loadStore();
+      const { apiJson } = await import("../src/api/http");
+      const i18n = await import("../src/i18n");
+      server.use(
+        route("GET /slow", () => new Promise<Response>(() => {})),
+        route(
+          "GET /garbled",
+          () =>
+            new Response("{not json", {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        ),
+      );
+      await i18n.setLanguage(language);
+      try {
+        const timedOut = await apiJson("/slow", { timeoutMs: 5 }).catch(
+          (error: unknown) => error,
+        );
+        expect(app.errorMessage(timedOut, "fallback")).toBe(
+          i18n.t("status.request_timed_out"),
+        );
+        const garbled = await apiJson("/garbled").catch(
+          (error: unknown) => error,
+        );
+        expect(app.errorMessage(garbled, "fallback")).toBe(
+          i18n.t("status.invalid_response"),
+        );
+        const cancelled = new DOMException("Aborted", "AbortError");
+        expect(app.errorMessage(cancelled, "fallback")).toBe(
+          i18n.t("status.request_cancelled"),
+        );
+        // A server's own detail still reads as sent.
+        expect(app.errorMessage(new Error("Storage is full"), "fallback")).toBe(
+          "Storage is full",
+        );
+      } finally {
+        await i18n.setLanguage("en");
+      }
+    },
+  );
+
+  test("a view whose loader rejects keeps the current view and shows the error", async () => {
+    const app = await loadStore();
+    let failing = true;
+    app.onViewEnter("historyView", async () => {
+      if (failing) {
+        throw new Error("history store locked");
+      }
+    });
+    app.navigate("historyView");
+    await vi.waitFor(() =>
+      expect(app.errorBanner.value).toBe("history store locked"),
+    );
+    expect(app.activeView.value).toBe("dashboardView");
+
+    failing = false;
+    app.navigate("historyView");
+    await vi.waitFor(() => expect(app.activeView.value).toBe("historyView"));
+  });
+
   test("a deep link to a tab opens it at the top; a plain view switch keeps the scroll", async () => {
     const app = await loadStore();
     const scrollTo = vi

@@ -30,6 +30,14 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * A 2xx answer whose JSON body does not parse. `message` keeps the status and
+ * a body snippet for the console; the UI words it from the catalog.
+ */
+export class InvalidResponseError extends Error {
+  override name = "InvalidResponseError";
+}
+
 export interface ApiJsonResponse<T> {
   status: number;
   body: T | undefined;
@@ -52,7 +60,7 @@ export async function apiJsonResponse<T = unknown>(
   const timeoutId = globalThis.setTimeout(
     () =>
       timeoutController.abort(
-        new DOMException(DEFAULT_TIMEOUT_MESSAGE, "AbortError"),
+        new DOMException(DEFAULT_TIMEOUT_MESSAGE, "TimeoutError"),
       ),
     timeoutMs,
   );
@@ -93,7 +101,7 @@ export async function apiJsonResponse<T = unknown>(
       return { status: response.status, body: JSON.parse(bodyText) as T };
     } catch {
       const status = `${response.status} ${response.statusText}`;
-      throw new Error(
+      throw new InvalidResponseError(
         `Invalid JSON response (${status}): ${formatBodySnippet(bodyText)}`,
       );
     }

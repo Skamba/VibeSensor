@@ -137,13 +137,51 @@ describe("update readiness", () => {
     );
   });
 
-  test("degraded background services block a fresh update", () => {
+  test("degraded background services warn but do not block a fresh update", () => {
     const view = makeView({ ssid: "Workshop", health: degradedHealth() });
-    expect(canStart(view, t)).toBe(false);
-    expect(startReadiness(view, t).items.at(-1)).toMatchObject({
+    expect(canStart(view, t)).toBe(true);
+    const readiness = startReadiness(view, t);
+    expect(readiness.items.at(-1)).toEqual({
       label: "settings.update.readiness.item.health",
-      state: "blocked",
+      detail: "settings.update.readiness.item.health_warning",
+      state: "attention",
     });
+    expect(readiness.summary).toBe(
+      "settings.update.readiness.summary_ready_with_warning",
+    );
+    expect(readiness.stateLabel).toBe("maintenance.readiness.ready");
+    expect(readiness.stateVariant).toBe("warn");
+  });
+
+  test("a health warning does not hide a missing hotspot SSID", () => {
+    const view = makeView({ ssid: "  ", health: degradedHealth() });
+    expect(canStart(view, t)).toBe(false);
+    expect(startReadiness(view, t).summary).toBe(
+      "settings.update.readiness.summary_blocked",
+    );
+  });
+
+  test("the health warning reads in the UI language", async () => {
+    const view = makeView({ ssid: "Workshop", health: degradedHealth() });
+    try {
+      await setLanguage("nl");
+      const item = startReadiness(view, activeT).items.at(-1);
+      expect(item?.label).toBe(
+        activeT("settings.update.readiness.item.health"),
+      );
+      expect(item?.detail).toBe(
+        activeT("settings.update.readiness.item.health_warning"),
+      );
+      expect(item?.detail).not.toBe(
+        "settings.update.readiness.item.health_warning",
+      );
+      await setLanguage("en");
+      expect(startReadiness(view, activeT).items.at(-1)?.detail).not.toBe(
+        item?.detail,
+      );
+    } finally {
+      await setLanguage("en");
+    }
   });
 
   test("a failed update offers a retry with recovery guidance", () => {
@@ -288,6 +326,40 @@ describe("update status", () => {
       label: "settings.update.health.persistence",
       value: "disk full",
     });
+  });
+
+  test("data loss reads as catalog text with locale-formatted counts", async () => {
+    const healthy = createHealthyUpdateStatus();
+    const health: HealthStatusPayload = {
+      ...healthy,
+      data_loss: {
+        ...healthy.data_loss,
+        affected_sensors: 2,
+        tracked_sensors: 3,
+        frames_dropped: 12345,
+        queue_overflow_drops: 4,
+        server_queue_drops: 0,
+        parse_errors: 1,
+      },
+    };
+    expect(healthRows(health, t)).toContainEqual({
+      label: "settings.update.health.data_loss",
+      value:
+        'settings.update.health.data_loss_value:{"frames":"12,345","queue":"4","server":"0","parse":"1"}',
+    });
+    try {
+      await setLanguage("nl");
+      const rows = healthRows(health, activeT);
+      expect(rows).toContainEqual({
+        label: "Getroffen sensoren",
+        value: "2 van 3",
+      });
+      const loss = rows.find((row) => row.label === "Gegevensverlies")?.value;
+      expect(loss).toContain("12.345");
+      expect(loss).not.toContain("frames=");
+    } finally {
+      await setLanguage("en");
+    }
   });
 
   test.each(["en", "nl"] as const)(

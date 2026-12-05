@@ -118,7 +118,11 @@ const statusPoll = poll({
   onData: (next) => {
     batch(() => {
       applyStatus(next);
-      loggingError.value = null;
+      // An answer ends "unavailable", but a refused Start or Stop stays
+      // explained until the user acts again: the poll does not answer it.
+      if (loggingError.peek()?.kind === "unavailable") {
+        loggingError.value = null;
+      }
     });
   },
   // `pending` stays: the Start or Stop request owns it and always settles it,

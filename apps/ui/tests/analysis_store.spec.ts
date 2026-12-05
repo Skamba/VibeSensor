@@ -45,10 +45,34 @@ async function openSettingsWithCarA() {
   await vi.waitFor(() => expect(app.activeView.value).toBe("settingsView"));
   const activate = (carId: string) =>
     settings.applyCars({ cars: CARS, active_car_id: carId });
-  return { analysis, activate };
+  return { analysis, activate, app };
 }
 
 describe("analysis store", () => {
+  test("a failed load still opens Settings and shows the failure in the tab until a retry loads it", async () => {
+    let failing = true;
+    server.use(
+      route("GET /api/settings/analysis", () =>
+        failing
+          ? json({ detail: "analysis store locked" }, { status: 500 })
+          : json(analysisOf("a")),
+      ),
+      // The shell's speed status poll is not part of this test.
+      route(
+        "GET /api/settings/speed-source/status",
+        () => new Promise(() => {}),
+      ),
+    );
+    const { analysis, app } = await openSettingsWithCarA();
+    expect(app.activeView.value).toBe("settingsView");
+    expect(analysis.loadFailure.value).toBe("analysis store locked");
+
+    failing = false;
+    await analysis.retryLoad();
+    expect(analysis.loadFailure.value).toBeNull();
+    expect(analysis.drafts.value.speed_uncertainty_pct).toBe("3");
+  });
+
   test("switching the active car shows and saves that car's tuning", async () => {
     let active = "a";
     const saved: unknown[] = [];

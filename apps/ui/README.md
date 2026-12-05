@@ -61,13 +61,14 @@ The UI's backend contracts are generated TypeScript, committed to the repo:
 - `src/contracts/ws_payload_types.ts` (from the `LiveWsPayload` JSON Schema)
 - `src/constants.ts` (from backend-owned shared constants)
 - `tests/generated/history_fixtures.ts` (the History car diagrams and workshop checks the UI tests mock, built by `vibesensor.report`)
+- `src/generated/health_codes.ts` (every degradation reason, subsystem and processing state `/api/health` can send, from `vibesensor.health.verdict` via `tools/config/generate_health_codes.py`; `tests/update_model.spec.ts` fails for a code without English and Dutch catalog text)
 
 `make sync-contracts` (repo root) is the only regeneration entrypoint. It
 exports the OpenAPI/JSON Schema documents, renders their schemas as
 `components["schemas"][Name]` types in Python (`tools/config/sync_contracts.py`),
 and rewrites the files above plus `docs/protocol.md`. It needs only the backend
-venv (`make setup`). Run it after changing backend API payloads, WS payloads, or
-shared constants, and commit the result. CI's `integration` job
+venv (`make setup`). Run it after changing backend API payloads, WS payloads,
+shared constants, or the health verdict's codes, and commit the result. CI's `integration` job
 reruns it and fails on `git diff --exit-code`.
 
 UI typecheck, tests, and builds use the committed files and need only Node.

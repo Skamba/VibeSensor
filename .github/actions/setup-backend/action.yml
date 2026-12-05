@@ -40,7 +40,8 @@ runs:
             'apps/server/pyproject.toml',
             'apps/server/constraints.txt',
             '.github/actions/setup-python/action.yml',
-            '.github/actions/setup-backend/action.yml'
+            '.github/actions/setup-backend/action.yml',
+            '.github/actions/install-platformio/action.yml'
           ) }}
 
     - name: Report backend virtualenv cache hit
@@ -116,10 +117,8 @@ runs:
 
     - name: Install PlatformIO dependencies
       # Keep firmware tooling opt-in so non-firmware jobs reuse the shared backend setup.
+      # The pin lives in install-platformio, which the release build uses too.
       if: ${{ inputs.include-platformio == 'true' }}
-      shell: bash
-      run: |
-        set -euo pipefail
-        source "${RUNNER_TEMP}/setup-backend-retry.sh"
-
-        retry_command 3 "${{ steps.backend-python.outputs.python-path }}" -m pip install "platformio>=6,<7"
+      uses: ./.github/actions/install-platformio
+      with:
+        python-path: ${{ steps.backend-python.outputs.python-path }}

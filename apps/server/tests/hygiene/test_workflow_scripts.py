@@ -162,8 +162,109 @@ def test_every_job_that_publishes_a_release_first_requires_green_ci() -> None:
         ]
         if not gate_at or gate_at[0] > publish_at[0]:
             ungated.append(f"{file} [{job_name}]: no gate before the release")
-        elif permissions.get("actions") not in ("read", "write"):
+            continue
+        if permissions.get("actions") not in ("read", "write"):
             ungated.append(f"{file} [{job_name}]: the gate needs actions: read")
+        # A gate skipped while the publish step runs gates nothing: it must run
+        # always, or exactly when the publish step does.
+        gate_if = steps[gate_at[0]].get("if")
+        publish_if = steps[publish_at[0]].get("if")
+        if gate_if is not None and gate_if != publish_if:
+            ungated.append(
+                f"{file} [{job_name}]: the gate runs if {gate_if!r}, the release if {publish_if!r}"
+            )
 
     assert {"main-release.yml", "weekly-pi-image.yml"} <= set(publishing)
     assert ungated == [], "Publish only after .github/actions/require-green-ci"
+
+
+_PLATFORMIO_ACTION = "./.github/actions/install-platformio"
+# A version requirement ("platformio>=6,<7") or an unpinned install.
+_PLATFORMIO_INSTALL = re.compile(
+    r"platformio\s*[<>=~!]=?\s*\d|pipx\s+install|pip\s+install\s+-?\S*\s*platformio\b"
+)
+
+
+def test_ci_and_the_release_build_install_one_pinned_platformio() -> None:
+    """The release builds its firmware with the PlatformIO version CI tested."""
+    pinned_in = [
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in _WORKFLOW_FILES
+        if _PLATFORMIO_INSTALL.search(path.read_text(encoding="utf-8"))
+    ]
+    assert pinned_in == [".github/actions/install-platformio/action.yml"]
+    action = yaml.safe_load(
+        (REPO_ROOT / ".github/actions/install-platformio/action.yml").read_text(encoding="utf-8")
+    )
+    (install,) = action["runs"]["steps"]
+    assert re.fullmatch(r"platformio>=\d+,<\d+", install["env"]["PLATFORMIO_REQUIREMENT"])
+
+    def uses_action(document: dict[str, object]) -> bool:
+        return any(step.get("uses") == _PLATFORMIO_ACTION for step in _steps(document))
+
+    def load(relative: str) -> dict[str, object]:
+        return yaml.safe_load((REPO_ROOT / relative).read_text(encoding="utf-8"))
+
+    assert uses_action(load(".github/actions/setup-backend/action.yml"))
+    release = load(".github/workflows/main-release.yml")
+    assert uses_action(release)
+    for job in (release.get("jobs") or {}).values():
+        steps = job.get("steps", [])
+        builds = [i for i, step in enumerate(steps) if "pio run" in str(step.get("run", ""))]
+        installs = [i for i, step in enumerate(steps) if step.get("uses") == _PLATFORMIO_ACTION]
+        if builds:
+            assert installs and installs[0] < builds[0]
+
+
+def _green_ci_script() -> str:
+    action = yaml.safe_load(
+        (REPO_ROOT / ".github/actions/require-green-ci/action.yml").read_text(encoding="utf-8")
+    )
+    (step,) = action["runs"]["steps"]
+    return str(step["run"])
+
+
+@pytest.mark.skipif(not Path("/bin/bash").exists(), reason="runs the step under bash")
+@pytest.mark.parametrize(("green_runs", "publishes"), [(0, False), (1, True)])
+def test_the_green_ci_gate_passes_only_a_commit_with_a_successful_ci_run(
+    tmp_path: Path, green_runs: int, publishes: bool
+) -> None:
+    """The gate asks GitHub for successful CI push runs of the exact commit and
+    stops the job when there are none."""
+    stub_bin = tmp_path / "bin"
+    stub_bin.mkdir()
+    calls = tmp_path / "gh-calls"
+    gh = stub_bin / "gh"
+    gh.write_text(
+        f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{calls}"\necho {green_runs}\n',
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    sha = "0123456789abcdef0123456789abcdef01234567"
+
+    result = subprocess.run(
+        ["bash", "-c", _green_ci_script()],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "PATH": f"{stub_bin}{os.pathsep}{os.environ['PATH']}",
+            "GH_TOKEN": "token",
+            "GITHUB_REPOSITORY": "owner/vibesensor",
+            "PUBLISH_SHA": sha,
+            "PUBLISH_WHAT": "a release",
+        },
+    )
+
+    (call,) = calls.read_text(encoding="utf-8").splitlines()
+    assert (
+        "repos/owner/vibesensor/actions/workflows/ci.yml/runs"
+        f"?head_sha={sha}&event=push&status=success"
+    ) in call
+    assert "--jq .total_count" in call
+    if publishes:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        assert f"No successful CI push run for {sha}" in result.stderr

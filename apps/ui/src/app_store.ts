@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals";
 
+import { InvalidResponseError } from "./api/http";
 import {
   getSettingsLanguage,
   getSettingsSpeedUnit,
@@ -55,7 +56,21 @@ export const settingsTab = signal<SettingsTabId>("carTab");
 export const errorBanner = signal<string | null>(null);
 export const speedUnit = signal<SpeedUnit>("kmh");
 
+/**
+ * What to show for a failed request: the server's own detail when it sent one,
+ * catalog text for a timeout, a cancel or an unreadable answer (their
+ * `message` is English and meant for the console), else `fallback`.
+ */
 export function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof DOMException && error.name === "TimeoutError") {
+    return t("status.request_timed_out");
+  }
+  if (error instanceof DOMException && error.name === "AbortError") {
+    return t("status.request_cancelled");
+  }
+  if (error instanceof InvalidResponseError) {
+    return t("status.invalid_response");
+  }
   return error instanceof Error && error.message ? error.message : fallback;
 }
 

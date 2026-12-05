@@ -35,3 +35,35 @@ test("a pairing that succeeded reads as paired even when reloading the source fa
   // The reload's own failure is still reported.
   expect(app.errorBanner.value).toBe("settings store busy");
 });
+
+test("a failed speed-source load still opens Settings and shows the failure in the tab", async () => {
+  let failing = true;
+  server.use(
+    route("GET /api/settings/speed-source", () =>
+      failing
+        ? json({ detail: "settings store locked" }, { status: 500 })
+        : json({
+            speed_source: "manual",
+            manual_speed_kph: 80,
+            stale_timeout_s: 10,
+          }),
+    ),
+    // Opening Settings refreshes the live status once; it is not part of this test.
+    route("GET /api/settings/speed-source/status", () =>
+      json({ detail: "not under test" }, { status: 503 }),
+    ),
+  );
+  vi.resetModules();
+  const app = await import("../src/app_store");
+  const settings = await import("../src/settings_store");
+  const store = await import("../src/pages/speed_source/speed_source_store");
+
+  app.navigate("settingsView", "speedSourceTab");
+  await vi.waitFor(() => expect(app.activeView.value).toBe("settingsView"));
+  expect(store.loadFailure.value).toBe("settings store locked");
+
+  failing = false;
+  await store.retryLoad();
+  expect(store.loadFailure.value).toBeNull();
+  expect(settings.speedSettings.source.value).toBe("manual");
+});

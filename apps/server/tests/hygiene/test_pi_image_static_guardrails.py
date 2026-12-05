@@ -892,3 +892,41 @@ def test_the_image_snapshot_carries_what_the_chroot_reads(tmp_path: Path) -> Non
         path.relative_to(snapshot).as_posix() for path in snapshot.rglob("*") if path.is_file()
     )
     assert copied == sorted((*_SNAPSHOT_NEEDS, *root_side))
+
+
+def _function_bodies() -> dict[str, str]:
+    """Every function image_validation.sh defines, as bash prints it (no comments)."""
+    listing = _run_image_validation_script(
+        "for name in $(declare -F | awk '{print $3}'); do "
+        'printf "\\0%s\\0" "${name}"; declare -f "${name}"; done'
+    ).stdout
+    parts = listing.split("\0")[1:]
+    defined = set(
+        re.findall(r"^([\w-]+)\(\) \{$", _IMAGE_VALIDATION_SCRIPT.read_text(encoding="utf-8"), re.M)
+    )
+    # The login shell's own functions (nvm, ...) are not the script's.
+    return {
+        name: body for name, body in zip(parts[0::2], parts[1::2], strict=True) if name in defined
+    }
+
+
+def test_image_validation_runs_every_assert_function_it_defines() -> None:
+    """An ``assert_*`` check that ``validate_image_artifact`` never reaches guards
+    nothing: each one the script defines must be called on the way from it."""
+    bodies = _function_bodies()
+    checks = {name for name in bodies if name.startswith("assert_")}
+    assert {"assert_packaged_ui_build_record", "assert_root_side_stamp_matches_app"} <= checks
+
+    reached: set[str] = set()
+    pending = ["validate_image_artifact"]
+    while pending:
+        name = pending.pop()
+        if name in reached:
+            continue
+        reached.add(name)
+        body = bodies[name].split("\n", 1)[1]  # Drop the "name ()" header line.
+        pending.extend(
+            callee for callee in bodies if re.search(rf"(?<![\w-]){callee}(?![\w-])", body)
+        )
+
+    assert sorted(checks - reached) == []

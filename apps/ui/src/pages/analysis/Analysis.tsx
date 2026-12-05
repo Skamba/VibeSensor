@@ -1,6 +1,10 @@
 import { useEffect, useRef } from "preact/hooks";
 
-import { FeedbackBlock, FeedbackSlot } from "../../components/feedback";
+import {
+  FeedbackBlock,
+  FeedbackSlot,
+  LoadFailedNotice,
+} from "../../components/feedback";
 import { t } from "../../i18n";
 import { FIELDS, type FieldKey, guidanceLines } from "./analysis_model";
 import {
@@ -11,7 +15,9 @@ import {
   focusRequest,
   guidanceRequest,
   hasActiveCar,
+  loadFailure,
   resetAnalysis,
+  retryLoad,
   saveAnalysis,
   saveFeedback,
 } from "./analysis_store";
@@ -36,6 +42,18 @@ export function Analysis() {
       inputs.current[focus.field]?.focus();
     }
   }, [focus]);
+  const failure = loadFailure.value;
+  if (failure !== null) {
+    return (
+      <div class="panel card settings-layout">
+        <LoadFailedNotice
+          id="analysisLoadFailed"
+          message={failure}
+          onRetry={() => void retryLoad()}
+        />
+      </div>
+    );
+  }
   const canSave = hasActiveCar.value;
   const errors = fieldErrors.value;
   return (

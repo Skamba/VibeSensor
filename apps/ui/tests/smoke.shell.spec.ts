@@ -80,7 +80,7 @@ test("journey: tabs follow the keyboard and the status pills stay in the header"
   await expect(page.locator("#updateTab")).toBeHidden();
 });
 
-test("journey: a view that fails to load keeps the current view and shows the error", async ({
+test("journey: a settings tab that fails to load shows the failure inside it and the rest of Settings opens", async ({
   page,
 }) => {
   let speedSourceFailures = 0;
@@ -121,18 +121,50 @@ test("journey: a view that fails to load keeps the current view and shows the er
   await startupLoad;
   speedSourceFailures = 1;
   await page.locator("#tab-settings").click();
-  await expect(page.locator("#appErrorBanner")).toContainText(
-    "settings store locked",
-  );
-  await expect(page.locator("#dashboardView")).toBeVisible();
-  await expect(page.locator("#tab-dashboard")).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(page.locator("#settingsView")).toBeVisible();
 
-  // Retrying loads the view.
+  await page.locator('[data-settings-tab="speedSourceTab"]').click();
+  const failure = page.locator("#speedSourceLoadFailed");
+  await expect(failure).toContainText("These settings could not be loaded");
+  await expect(failure).toContainText("settings store locked");
+  await expect(page.locator("#saveSpeedSourceBtn")).toHaveCount(0);
+
+  // Retrying loads the tab.
+  await failure.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator("#speedSourceLoadFailed")).toHaveCount(0);
+  await expect(page.locator("#saveSpeedSourceBtn")).toBeVisible();
+});
+
+test("journey: Update and ESP Flash stay reachable when the analysis settings fail to load", async ({
+  page,
+}) => {
+  await bootLiveDashboard(page, {
+    settingsHandler: async (route) => {
+      if (requestPath(route) === "/api/settings/analysis") {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "analysis store locked" }),
+        });
+        return;
+      }
+      await route.fallback();
+    },
+  });
   await page.locator("#tab-settings").click();
   await expect(page.locator("#settingsView")).toBeVisible();
+  await page.locator('[data-settings-tab="advancedTab"]').click();
+  await page.locator('[data-settings-subtab="updateTab"]').click();
+  await expect(page.locator("#updateTab")).toBeVisible();
+  await expect(page.locator("#updateStartBtn")).toBeVisible();
+  await page.locator('[data-settings-subtab="espFlashTab"]').click();
+  await expect(page.locator("#espFlashTab")).toBeVisible();
+
+  await page.locator('[data-settings-subtab="analysisTab"]').click();
+  await expect(page.locator("#analysisLoadFailed")).toContainText(
+    "analysis store locked",
+  );
+  await expect(page.locator("#saveAnalysisBtn")).toHaveCount(0);
 });
 
 /** Where keyboard focus is: inside the open dialog, on the page behind it, or nowhere. */

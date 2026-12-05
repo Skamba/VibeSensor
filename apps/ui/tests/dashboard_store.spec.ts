@@ -135,6 +135,38 @@ describe("dashboard store", () => {
     expect(store.actionBar.value.state).toBe("recording");
   });
 
+  test("a refused Start stays explained after the next status polls", async () => {
+    statusLoads([() => json(READY)]);
+    server.use(
+      route("POST /api/recording/start", () =>
+        json({ detail: "Cannot start: no active car" }, { status: 409 }),
+      ),
+    );
+    const store = await loadStore();
+    await store.startRecording();
+    expect(store.recording.value.summaryText).toContain(
+      "Cannot start: no active car",
+    );
+
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS * 3);
+    expect(store.recording.value.summaryText).toContain(
+      "Cannot start: no active car",
+    );
+  });
+
+  test("a poll that answers again clears the unavailable status", async () => {
+    statusLoads([
+      () => json(READY),
+      () => new Response("down", { status: 503 }),
+      () => json(READY),
+    ]);
+    const store = await loadStore();
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS);
+    expect(store.recording.value.summaryText).toBe("Unavailable");
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS);
+    expect(store.recording.value.summaryText).not.toBe("Unavailable");
+  });
+
   test("a status poll sent before a guided step was marked never brings the old step back", async () => {
     const olderPoll = createDeferred<Response>();
     const swept = { ...RECORDING, guided_phase: "sweep" as const };

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { lang, normalizeLang, setLanguage, t, translate } from "../src/i18n";
 
@@ -19,6 +19,23 @@ test("loads the Dutch catalog before switching language", async () => {
   expect(lang.value).toBe("nl");
   expect(t("settings.language")).toBe("Taal");
   expect(document.documentElement.getAttribute("lang")).toBe("nl");
+});
+
+test("the last language picked wins when the Dutch catalog loads after it", async () => {
+  // A fresh module: the Dutch catalog is not loaded yet, so "nl" waits on it.
+  vi.resetModules();
+  const fresh = await import("../src/i18n");
+  const dutch = fresh.setLanguage("nl");
+  await fresh.setLanguage("en");
+  await dutch;
+  expect(fresh.lang.value).toBe("en");
+  expect(document.documentElement.getAttribute("lang")).toBe("en");
+  expect(fresh.t("settings.language")).toBe("Language");
+
+  // Once loaded, a later pick still applies.
+  await fresh.setLanguage("nl");
+  expect(fresh.lang.value).toBe("nl");
+  await fresh.setLanguage("en");
 });
 
 test("falls back to English, then to the key", async () => {

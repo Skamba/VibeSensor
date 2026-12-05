@@ -45,7 +45,7 @@ describe("apiJson", () => {
           .then(() => "resolved")
           .catch((err) => err.name || String(err)),
       ]);
-      expect(outcomes).toEqual(["AbortError", "AbortError"]);
+      expect(outcomes).toEqual(["TimeoutError", "TimeoutError"]);
     } finally {
       globalThis.setTimeout = originalSetTimeout;
       globalThis.clearTimeout = originalClearTimeout;

@@ -1,0 +1,32 @@
+name: Install PlatformIO
+description: >-
+  Install the one pinned PlatformIO version. CI's firmware job (through
+  setup-backend) and the release's firmware build both use this action, so
+  the firmware CI tested is the firmware the release builds.
+
+inputs:
+  python-path:
+    description: Interpreter whose environment receives PlatformIO; its bin directory must be on PATH for `pio`.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install PlatformIO
+      shell: bash
+      env:
+        PYTHON_BIN: ${{ inputs.python-path }}
+        # The only PlatformIO pin in the repository.
+        PLATFORMIO_REQUIREMENT: platformio>=6,<7
+      run: |
+        set -euo pipefail
+        for attempt in 1 2 3; do
+          if "${PYTHON_BIN}" -m pip install "${PLATFORMIO_REQUIREMENT}"; then
+            exit 0
+          fi
+          if [[ "${attempt}" -lt 3 ]]; then
+            echo "PlatformIO install failed on attempt ${attempt}/3; retrying." >&2
+            sleep $(( attempt * 5 ))
+          fi
+        done
+        exit 1

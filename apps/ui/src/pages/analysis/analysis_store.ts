@@ -28,6 +28,12 @@ import {
 export const drafts = signal<Drafts>(draftsFrom(analysisTuning.value));
 export const fieldErrors = signal<Partial<Record<FieldKey, string>>>({});
 export const saveFeedback = signal<Feedback | null>(null);
+/**
+ * Why the saved tuning could not be loaded, or `null`. The Analysis tab shows
+ * it (and hides the form, so defaults are never saved over the car's tuning);
+ * the rest of Settings stays usable.
+ */
+export const loadFailure = signal<string | null>(null);
 /** Bumped to open the guidance disclosure. */
 export const guidanceRequest = signal(0);
 export const focusRequest = signal<{ field: FieldKey; seq: number } | null>(
@@ -75,18 +81,38 @@ let loaded = false;
 async function loadAnalysis(): Promise<void> {
   requested = true;
   const request = ++analysisRequest;
-  const payload = await getAnalysisSettings();
-  if (request === analysisRequest) {
-    apply(payload);
+  try {
+    const payload = await getAnalysisSettings();
+    if (request === analysisRequest) {
+      apply(payload);
+      loadFailure.value = null;
+    }
+  } catch (error) {
+    if (request === analysisRequest) {
+      loadFailure.value = errorMessage(error, t("status.view_load_failed"));
+    }
+    throw error;
   }
 }
 
-onViewEnter("settingsView", async () => {
-  if (!loaded) {
+/**
+ * Loads the tuning once per Settings visit until it succeeds. A failure never
+ * rejects: Settings still opens (Update and ESP Flash must stay reachable) and
+ * the Analysis tab shows `loadFailure` with a retry.
+ */
+export async function retryLoad(): Promise<void> {
+  if (loaded) {
+    return;
+  }
+  try {
     await loadAnalysis();
     loaded = true;
+  } catch {
+    // `loadFailure` holds the reason; the next visit or a retry tries again.
   }
-});
+}
+
+onViewEnter("settingsView", retryLoad);
 
 // Another active car has its own tuning: what is shown (and would be saved)
 // must be that car's, never the previous one's.

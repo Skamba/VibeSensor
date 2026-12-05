@@ -44,3 +44,42 @@ test("an older port listing failing after a newer one stays quiet", async () => 
     "/dev/ttyUSB0",
   ]);
 });
+
+test("a flash status that cannot be read tells the user", async () => {
+  server.use(
+    route("GET /api/esp-flash/status", () =>
+      json({ detail: "flash service down" }, { status: 503 }),
+    ),
+    route("GET /api/esp-flash/history", () => json({ attempts: [] })),
+    route("GET /api/esp-flash/logs", () =>
+      json({ lines: [], next_index: 0, eof: true }),
+    ),
+    route("GET /api/esp-flash/ports", () => json({ ports: [] })),
+  );
+  const { app } = await loadStores();
+  app.navigate("settingsView", "espFlashTab");
+  await vi.waitFor(() =>
+    expect(app.errorBanner.value).toBe("flash service down"),
+  );
+});
+
+test("a flash status the page cannot read is reported in catalog text", async () => {
+  server.use(
+    route(
+      "GET /api/esp-flash/status",
+      () =>
+        new Response("{truncated", {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    ),
+    route("GET /api/esp-flash/ports", () => json({ ports: [] })),
+  );
+  const { app } = await loadStores();
+  app.navigate("settingsView", "espFlashTab");
+  await vi.waitFor(() =>
+    expect(app.errorBanner.value).toBe(
+      "The server sent an answer this page cannot read. Reload the page.",
+    ),
+  );
+});

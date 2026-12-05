@@ -71,6 +71,11 @@ export const staleTimeoutInput = computed(
 export const manualSpeedFeedback = signal<Feedback | null>(null);
 export const staleTimeoutFeedback = signal<Feedback | null>(null);
 export const saveFeedback = signal<Feedback | null>(null);
+/**
+ * Why the saved speed source could not be loaded, or `null`. The Speed tab
+ * shows it instead of the form; the rest of Settings stays usable.
+ */
+export const loadFailure = signal<string | null>(null);
 export const obdSelectionError = signal(false);
 /** The Advanced disclosure (fallback timeout and live diagnostics) is open. */
 export const advancedOpen = signal(false);
@@ -110,8 +115,12 @@ function showSaveProblem(body: string, detail: string): void {
 }
 
 let loaded = false;
-// Opening Settings loads the saved source once, then refreshes the status.
-onViewEnter("settingsView", async () => {
+/**
+ * Opening Settings loads the saved source once, then refreshes the status. A
+ * failure never rejects: Settings still opens (Update and ESP Flash must stay
+ * reachable) and the Speed tab shows `loadFailure` with a retry.
+ */
+export async function retryLoad(): Promise<void> {
   if (loaded) {
     return;
   }
@@ -119,14 +128,19 @@ onViewEnter("settingsView", async () => {
     await loadSpeedSource();
     loaded = true;
     batch(() => {
+      loadFailure.value = null;
       modeDraft.value = null;
       manualSpeedDraft.value = null;
       staleTimeoutDraft.value = null;
     });
+  } catch (error) {
+    loadFailure.value = errorMessage(error, t("status.view_load_failed"));
   } finally {
     await refreshSpeedStatus();
   }
-});
+}
+
+onViewEnter("settingsView", retryLoad);
 
 export function chooseMode(mode: SpeedSourceKind): void {
   batch(() => {

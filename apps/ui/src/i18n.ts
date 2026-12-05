@@ -26,11 +26,21 @@ export function normalizeLang(value: string | null | undefined): Lang {
     : "en";
 }
 
-/** Loads the catalog (Dutch is a separate lazy chunk), then switches language. */
+/** Bumped by every `setLanguage`: only the latest pick applies. */
+let languageRequest = 0;
+
+/**
+ * Loads the catalog (Dutch is a separate lazy chunk), then switches language.
+ * A pick made while the Dutch chunk loads wins over it.
+ */
 export async function setLanguage(value: string): Promise<void> {
   const next = normalizeLang(value);
+  const request = ++languageRequest;
   if (catalogs[next] === null) {
     catalogs[next] = (await import("./i18n/catalogs/nl.json")).default;
+  }
+  if (request !== languageRequest) {
+    return;
   }
   lang.value = next;
   globalThis.document?.documentElement.setAttribute("lang", next);

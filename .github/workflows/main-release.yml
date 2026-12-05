@@ -130,15 +130,22 @@ jobs:
             --version "${{ steps.version.outputs.version }}" \
             --output-dir apps/server/dist
 
-      - name: Install PlatformIO
+      - name: Create PlatformIO virtualenv
+        # Its own venv keeps PlatformIO's dependencies out of the release tooling's.
+        id: platformio-venv
         shell: bash
         run: |
           set -euo pipefail
-          python_bin="${{ steps.setup-python.outputs.python-path }}"
-          "${python_bin}" -m pip install pipx
-          "${python_bin}" -m pipx ensurepath
-          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-          "${python_bin}" -m pipx install platformio
+          venv="${RUNNER_TEMP}/platformio-venv"
+          "${{ steps.setup-python.outputs.python-path }}" -m venv "${venv}"
+          echo "${venv}/bin" >> "${GITHUB_PATH}"
+          echo "python-path=${venv}/bin/python" >> "${GITHUB_OUTPUT}"
+
+      - name: Install PlatformIO
+        # The same pinned version CI's firmware job tested.
+        uses: ./.github/actions/install-platformio
+        with:
+          python-path: ${{ steps.platformio-venv.outputs.python-path }}
 
       - name: Build firmware
         shell: bash

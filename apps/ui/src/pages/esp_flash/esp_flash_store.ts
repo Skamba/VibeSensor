@@ -104,6 +104,9 @@ const snapshots = poll({
       logText.value = snapshot.log.text;
     });
   },
+  onError: (error) => {
+    showError(errorMessage(error, t("settings.esp_flash.status_failed")));
+  },
 });
 
 let portsRequest = 0;

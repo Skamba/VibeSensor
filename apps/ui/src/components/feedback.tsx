@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 /** Inline save/validation feedback shared by the shell and settings pages. */
 export interface Feedback {
   body: string;
@@ -49,6 +51,35 @@ export function FeedbackSlot(props: {
       aria-live={liveness(message)}
     >
       {message ? <FeedbackBlock message={message} /> : null}
+    </div>
+  );
+}
+
+/**
+ * A settings tab whose saved values could not be loaded: the reason and a
+ * retry, shown instead of a form that would otherwise save defaults.
+ */
+export function LoadFailedNotice(props: {
+  id: string;
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div id={props.id} class="settings-layout">
+      <FeedbackBlock
+        live
+        message={{
+          tone: "error",
+          title: t("settings.load_failed_title"),
+          body: props.message,
+          detail: t("settings.load_failed_detail"),
+        }}
+      />
+      <div>
+        <button type="button" class="btn" onClick={props.onRetry}>
+          {t("settings.load_retry")}
+        </button>
+      </div>
     </div>
   );
 }
