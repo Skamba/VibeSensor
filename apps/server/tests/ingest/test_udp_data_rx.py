@@ -207,7 +207,9 @@ async def test_frames_before_clock_sync_reach_live_processing_but_not_raw_captur
     )
     proto.connection_made(fake_transport)
     samples = np.zeros((4, 3), dtype=np.int16)
-    offset_us = 500_000_000  # the server clock runs 500 s ahead of the device clock
+    # The device clock runs 500 s ahead of the server's (server minus device time
+    # is negative), so its bare stamp stays a valid u64 whatever the host's uptime.
+    offset_us = -500_000_000
     now_us = int(real_time.monotonic() * 1_000_000)
     device_t0_us = now_us - offset_us - 5_000
     server_t0_us = now_us + 5_000  # stamped as it went out, 5 ms after the first
