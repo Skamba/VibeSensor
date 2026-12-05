@@ -1,0 +1,32 @@
+name: Require green CI
+description: >-
+  Fail unless the commit has a successful CI push run (ci.yml), which runs
+  every job unfiltered. Publishing workflows call it so that a release or an
+  image never ships an untested commit. The job needs `actions: read`.
+
+inputs:
+  sha:
+    description: The full commit SHA being published.
+    required: true
+  what:
+    description: What is published, for the error message.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Require a green full CI run on the commit
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PUBLISH_SHA: ${{ inputs.sha }}
+        PUBLISH_WHAT: ${{ inputs.what }}
+      run: |
+        set -euo pipefail
+        green_runs="$(gh api \
+          "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${PUBLISH_SHA}&event=push&status=success" \
+          --jq '.total_count')"
+        if [ "${green_runs}" -lt 1 ]; then
+          echo "No successful CI push run for ${PUBLISH_SHA}; not publishing ${PUBLISH_WHAT} from an untested commit." >&2
+          exit 1
+        fi

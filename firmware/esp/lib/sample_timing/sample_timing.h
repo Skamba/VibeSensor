@@ -81,15 +81,21 @@ inline int64_t us_to_q16(int64_t us) { return us * kQ16One; }
 // Samples are only ever lost to a FIFO overflow. A poll that found the FIFO
 // full (`fifo_overflowed`) and an error beyond kSampleClockOverflowResyncPeriods
 // is that discontinuity: when the timeline is behind, the missing samples are
-// counted as lost, and the timeline restarts from the estimate. Without an
-// overflow, an error up to kSampleClockResyncPeriods is tracking error (the
-// sensor oscillator wandered while observations were skipped) and the loop
-// steers it out; only a larger one (a re-initialised sensor) restarts it.
+// counted as lost, and the timeline restarts from the estimate. One period is
+// enough: a single estimate is good to its half-period quantisation plus the
+// tracking error (under 0.4 of a period at 800 Hz, the fastest rate the poll
+// interval allows), so a full FIFO that lost nothing stays well inside it,
+// while every loss of 2 samples or more is counted (a lone lost sample can
+// fall inside it). Only a poll that really found the FIFO full is judged by
+// it. Without an overflow, an error up to kSampleClockResyncPeriods is
+// tracking error (the sensor oscillator wandered while observations were
+// skipped) and the loop steers it out; only a larger one (a re-initialised
+// sensor) restarts it.
 // ---------------------------------------------------------------------------
 constexpr int64_t kSampleClockPhaseDivisor = 8;
 // Critically damped at ~8 samples per poll: 8 / PeriodDivisor = (1 / PhaseDivisor)^2 / 4.
 constexpr int64_t kSampleClockPeriodDivisor = 2048;
-constexpr int64_t kSampleClockOverflowResyncPeriods = 8;
+constexpr int64_t kSampleClockOverflowResyncPeriods = 1;
 constexpr int64_t kSampleClockResyncPeriods = 64;
 // The ADXL345 oscillator is off by a few percent; a period beyond this is
 // treated as a disturbed measurement and clamped.

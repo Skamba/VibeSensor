@@ -1,17 +1,24 @@
-"""``vibesensor-report`` CLI: render the PDF report of a run stored in a history DB."""
+"""``vibesensor-report`` CLI: render the PDF report of a run stored in a history DB.
+
+The report is the one History downloads: in the time zone and speed unit stored
+in that database's settings, and refused for a run whose analysis has no
+diagnosis to report.
+"""
 
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 from pathlib import Path
 
 from vibesensor.common.exceptions import AnalysisNotReadyError
 from vibesensor.common.filenames import safe_filename
-from vibesensor.history.helpers import require_analysis_ready
+from vibesensor.history.db_schema import IncompatibleHistoryDatabaseError
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.report.i18n import normalize_lang
 from vibesensor.report.pdf import render_report_pdf
+from vibesensor.report.service import require_report_analysis
 from vibesensor.report.view_model import build_report_view
 
 
@@ -38,21 +45,34 @@ def main(argv: list[str] | None = None) -> int:
     if not args.db.is_file():
         print(f"Error: history database not found: {args.db}", file=sys.stderr)
         return 1
-    db = HistoryDB(args.db)
+    try:
+        db = HistoryDB(args.db)
+    except (IncompatibleHistoryDatabaseError, sqlite3.Error) as exc:
+        print(f"Error: cannot open history database {args.db}: {exc}", file=sys.stderr)
+        return 1
     try:
         run = db.get_run(args.run_id)
+        settings = db.settings_store().load()
     finally:
         db.close()
     if run is None:
         print(f"Error: run {args.run_id!r} not found in {args.db}", file=sys.stderr)
         return 1
     try:
-        analysis = require_analysis_ready(run)
+        analysis = require_report_analysis(run)
     except AnalysisNotReadyError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     lang = normalize_lang(args.lang or analysis.language or run.metadata.language)
-    pdf = render_report_pdf(build_report_view(analysis.payload, run.metadata, lang=lang))
+    pdf = render_report_pdf(
+        build_report_view(
+            analysis.payload,
+            run.metadata,
+            lang=lang,
+            time_zone=settings["timeZone"] if settings is not None else None,
+            speed_unit=settings["speedUnit"] if settings is not None else "kmh",
+        )
+    )
     out_pdf = args.output or Path(f"{safe_filename(args.run_id)}_report.pdf")
     try:
         out_pdf.parent.mkdir(parents=True, exist_ok=True)

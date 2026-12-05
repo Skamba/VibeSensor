@@ -1,23 +1,31 @@
-import { expect, type Page, type Route, test } from "@playwright/test";
+import type { Page, Request, Route } from "@playwright/test";
 
 import type {
   BrowserClockPayload,
-  CarsPayload,
   HistoryEntry,
+  HistoryListPayload,
+  LanguagePayload,
   RecordingStatusPayload,
   SpeedSourcePayload,
   SpeedSourceStatusPayload,
+  SpeedUnitPayload,
 } from "../src/api/types";
 import {
+  activeCarSettings,
   bootLiveDashboard,
   buildCaptureReadiness,
+  expect,
   fulfillJson,
+  fulfillSensorAction,
   installCommonRoutes,
   installFakeWebSocket,
   type LiveSensorFixture,
+  liveSensor,
   openHistoryTab,
   openSensorsTab,
+  recordingStatus,
   requestPath,
+  test,
 } from "./smoke.helpers";
 
 test.describe.configure({ timeout: 20_000 });
@@ -35,52 +43,15 @@ const READY = buildCaptureReadiness({
   speed: { state: "pass", reasonKey: "speed_stable" },
 });
 
+/** An idle recording status, ready to start unless overridden. */
 function idleStatus(
   overrides: Partial<RecordingStatusPayload> = {},
 ): RecordingStatusPayload {
-  return {
-    enabled: false,
-    run_id: null,
-    write_error: null,
-    analysis_in_progress: false,
-    start_time_utc: null,
-    samples_written: 0,
-    raw_samples_written: 0,
-    samples_dropped: 0,
-    last_completed_run_id: null,
-    last_completed_run_error: null,
-    guided_brake_stops: 0,
-    capture_readiness: READY,
-    no_data_timeout_s: 60,
-    ...overrides,
-  };
-}
-
-async function activeCar(route: Route): Promise<void> {
-  if (requestPath(route).startsWith("/api/settings/cars")) {
-    await fulfillJson<CarsPayload>(route, {
-      cars: [{ id: "car-1", name: "Test Hatch", type: "sedan", aspects: {} }],
-      active_car_id: "car-1",
-    });
-    return;
-  }
-  await fulfillJson(route, {});
+  return recordingStatus({ capture_readiness: READY, ...overrides });
 }
 
 function sensor(locationCode: string): LiveSensorFixture {
-  return {
-    id: SENSOR_ID,
-    name: SENSOR_ID,
-    connected: true,
-    sample_rate_hz: 1000,
-    last_seen_age_ms: 10,
-    dropped_frames: 0,
-    frames_total: 100,
-    location_code: locationCode,
-    mac_address: SENSOR_ID,
-    firmware_version: "fw-1.0.0",
-    firmware_status: "unknown",
-  };
+  return liveSensor(SENSOR_ID, { location_code: locationCode });
 }
 
 function strength(db: number) {
@@ -103,13 +74,19 @@ async function bootWithStatus(
   } = {},
 ): Promise<void> {
   await installCommonRoutes(page, {
-    settingsHandler: activeCar,
+    settingsHandler: activeCarSettings,
     locations: [
       { code: "front_left_wheel", label: "Front Left Wheel" },
       { code: "rear_right_wheel", label: "Rear Right Wheel" },
     ],
     historyHandler: async (route) => {
-      await fulfillJson(route, { runs: options.runs?.() ?? [] });
+      if (requestPath(route) === "/api/history") {
+        await fulfillJson<HistoryListPayload>(route, {
+          runs: options.runs?.() ?? [],
+        });
+        return;
+      }
+      await route.fallback();
     },
   });
   await page.route("**/api/recording/status", status);
@@ -196,7 +173,9 @@ test("journey: a parked car can start, and the capability line says what the run
   );
 
   await expect(page.locator("#startLoggingBtn")).toBeEnabled();
-  await expect(page.locator("#startHint")).toBeVisible();
+  await expect(page.locator("#startHint")).toHaveText(
+    "You can start now and drive off — the recording keeps going until you stop it or 30 minutes pass.",
+  );
   const speedItem = page.locator(
     '#loggingChecklist [data-readiness-state="warn"]',
   );
@@ -247,7 +226,7 @@ test("journey: with a typed-in speed, each family is hedged and the guided steps
         });
         return;
       }
-      await activeCar(route);
+      await activeCarSettings(route);
     },
   });
   await page.route("**/api/recording/status", (route) =>
@@ -388,6 +367,47 @@ test("journey: a failed start shows the server's reason and a retry records", as
   expect(startCalls).toBe(2);
 });
 
+test("journey: Start stays disabled until the server answers, even if a status poll fails meanwhile", async ({
+  page,
+}) => {
+  let status = idleStatus();
+  let startCalls = 0;
+  let pollsDuringStart = 0;
+  let releaseStart: () => void = () => {};
+  const startAnswered = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  await bootWithStatus(page, async (route) => {
+    if (startCalls > 0 && !status.enabled) {
+      pollsDuringStart += 1;
+      // The Pi is busy starting: the first poll meanwhile fails.
+      if (pollsDuringStart === 1) {
+        await route.fulfill({ status: 503, body: "busy" });
+        return;
+      }
+    }
+    await fulfillJson(route, status);
+  });
+  await page.route("**/api/recording/start", async (route) => {
+    startCalls += 1;
+    await startAnswered;
+    status = idleStatus({ enabled: true, run_id: "run-1", elapsed_s: 1 });
+    await fulfillJson(route, status);
+  });
+
+  const start = page.locator("#startLoggingBtn");
+  await expect(start).toBeEnabled();
+  await start.dblclick();
+  // A failed poll, then one that still reads idle, while Start is on its way.
+  await expect.poll(() => pollsDuringStart, { timeout: 10_000 }).toBe(2);
+  await expect(start).toBeDisabled();
+  expect(startCalls).toBe(1);
+
+  releaseStart();
+  await expect(page.locator("#stopLoggingBtn")).toBeVisible();
+  expect(startCalls).toBe(1);
+});
+
 test("journey: a run recorded before the Pi clock was set gets its time once it stops", async ({
   page,
 }) => {
@@ -496,7 +516,7 @@ test("journey: History reloads when analysis finishes, and an auto-stopped run s
   await openHistoryTab(page);
   await expect(
     page.locator('#historyTableBody [data-run-row="1"][data-run="run-001"]'),
-  ).toHaveCount(1);
+  ).toContainText("1 Jan 00:00");
   await expect(
     page.locator('#historyTableBody [data-run-row="1"][data-run="run-002"]'),
   ).toHaveCount(0);
@@ -519,7 +539,7 @@ test("journey: History reloads when analysis finishes, and an auto-stopped run s
   ];
   await expect(
     page.locator('#historyTableBody [data-run-row="1"][data-run="run-002"]'),
-  ).not.toHaveCount(0);
+  ).toContainText("2 Jan 00:00");
 
   // The run hit the 30-minute cap, and Live says so.
   await page.locator("#tab-dashboard").click();
@@ -531,39 +551,83 @@ test("journey: History reloads when analysis finishes, and an auto-stopped run s
 test("journey: assigning a sensor location re-checks readiness right away", async ({
   page,
 }) => {
-  let statusCalls = 0;
+  // A fake clock that runs like the real one until the sensor is on screen.
   await page.clock.install();
-  await page.route("**/api/sensors/**", (route) => fulfillJson(route, {}));
-  await bootWithStatus(page, async (route) => {
-    statusCalls += 1;
-    await fulfillJson(route, idleStatus());
+  const statusLoads = { issued: 0, settled: 0 };
+  const isStatusLoad = (url: string) =>
+    new URL(url).pathname === "/api/recording/status";
+  page.on("request", (request) => {
+    if (isStatusLoad(request.url())) statusLoads.issued += 1;
   });
-  await expect(page.locator("#startLoggingBtn")).toBeEnabled();
+  const settle = (request: Request) => {
+    if (isStatusLoad(request.url())) statusLoads.settled += 1;
+  };
+  page.on("requestfinished", settle);
+  page.on("requestfailed", settle);
+  let placed = false;
+  let loadsAfterPlacing = 0;
+  await page.route("**/api/sensors/**", async (route) => {
+    if (requestPath(route).endsWith("/location")) {
+      placed = true;
+    }
+    await fulfillSensorAction(route);
+  });
+  const unplaced = buildCaptureReadiness({
+    isReady: false,
+    sensors: {
+      state: "fail",
+      reasonKey: "sensor_locations_missing",
+      details: { unassigned_sensor_count: 1 },
+    },
+    reference: { state: "pass", reasonKey: "reference_ready" },
+    speed: { state: "pass", reasonKey: "speed_stable" },
+  });
+  await bootWithStatus(
+    page,
+    async (route) => {
+      if (placed) {
+        loadsAfterPlacing += 1;
+      }
+      await fulfillJson(
+        route,
+        placed ? idleStatus() : idleStatus({ capture_readiness: unplaced }),
+      );
+    },
+    { locationCode: "" },
+  );
+  await expect(page.locator("#liveActiveCar [data-value]")).toHaveText(
+    "Test Hatch",
+  );
+  await expect(
+    page.locator('#liveSetup [data-setup-step="sensors"]'),
+  ).toContainText("1 live sensor still needs a location.");
   await openSensorsTab(page);
-  // Freeze timers so only the readiness re-check, not the 2 s poll, can fetch.
-  await page.clock.pauseAt(Date.now() + 60_000);
-  // Jumping ahead fires the poll that was due; let it land before counting.
-  let before = -1;
-  await expect
-    .poll(async () => {
-      const seen = statusCalls;
-      await page.waitForTimeout(300);
-      before = seen;
-      return statusCalls === seen;
-    })
-    .toBe(true);
+  const place = page.getByRole("button", {
+    name: `Place ${SENSOR_ID} at Front Left Wheel`,
+  });
+  await expect(place).toBeEnabled();
 
-  // Select the placed sensor on the car, then move it to another spot.
-  await page.locator('.car-spot[data-code="front_left_wheel"]').click();
-  await page.locator('.car-spot[data-code="rear_right_wheel"]').click();
-  await expect.poll(() => statusCalls).toBe(before + 1);
+  // Freeze timers, so the 2 s status poll (chained: one load or one timer at
+  // a time) cannot fire again; the pause may fire one that was just due. Let
+  // any load already sent land before placing, so only a load sent after the
+  // placement can be answered with the placed sensor: the readiness re-check.
+  const browserNow = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(browserNow + 100);
+  await expect.poll(() => statusLoads.issued - statusLoads.settled).toBe(0);
+
+  await place.click();
+  await expect.poll(() => loadsAfterPlacing).toBe(1);
+  // The re-check brought the server's new readiness in: Start is open.
+  await page.locator("#tab-dashboard").click();
+  await expect(page.locator("#startLoggingBtn")).toBeEnabled();
+  expect(loadsAfterPlacing).toBe(1);
 });
 
 test("journey: sensor cards show the location, or the name of an unplaced sensor", async ({
   page,
 }) => {
   await installCommonRoutes(page, {
-    settingsHandler: activeCar,
+    settingsHandler: activeCarSettings,
     locations: [
       { code: "front_left_wheel", label: "Front Left Wheel" },
       { code: "rear_right_wheel", label: "Rear Right Wheel" },
@@ -732,7 +796,7 @@ test("journey: guided step speeds follow the speed unit setting", async ({
   await expect(panel).toContainText("from about 50 to 120 km/h");
   // Routes added later win over the common settings route.
   await page.route("**/api/settings/speed-unit", (route) =>
-    fulfillJson(route, { speed_unit: "mps" }),
+    fulfillJson<SpeedUnitPayload>(route, { speed_unit: "mps" }),
   );
   await page.reload();
 
@@ -753,18 +817,8 @@ test.describe("on a phone", () => {
       reference: { state: "fail", reasonKey: "active_car_missing" },
       speed: { state: "warn", reasonKey: "speed_sample_missing" },
     });
-    await installCommonRoutes(page, {
-      settingsHandler: async (route) => {
-        if (requestPath(route).startsWith("/api/settings/cars")) {
-          await fulfillJson<CarsPayload>(route, {
-            cars: [],
-            active_car_id: null,
-          });
-          return;
-        }
-        await fulfillJson(route, {});
-      },
-    });
+    // The common routes serve a fresh server: no cars yet.
+    await installCommonRoutes(page);
     await page.route("**/api/recording/status", (route) =>
       fulfillJson(route, idleStatus({ capture_readiness: blank })),
     );
@@ -800,10 +854,10 @@ test.describe("on a phone", () => {
     await installCommonRoutes(page, {
       settingsHandler: async (route) => {
         if (requestPath(route) === "/api/settings/language") {
-          await fulfillJson(route, { language: "nl" });
+          await fulfillJson<LanguagePayload>(route, { language: "nl" });
           return;
         }
-        await activeCar(route);
+        await activeCarSettings(route);
       },
     });
     await page.route("**/api/recording/status", (route) =>
@@ -901,7 +955,7 @@ test.describe("on a phone", () => {
           });
           return;
         }
-        await activeCar(route);
+        await activeCarSettings(route);
       },
     });
     await page.route("**/api/recording/status", (route) =>
@@ -935,6 +989,13 @@ test.describe("on a phone", () => {
   test("journey: a solo drive keeps the screen on, flags a quiet sensor, and says why the run stopped", async ({
     page,
   }) => {
+    // The video path, as on iOS before the Wake Lock API: a browser that
+    // grants a wake lock pauses the video for it.
+    await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, "wakeLock", {
+        get: () => undefined,
+      });
+    });
     let status = idleStatus();
     await bootWithStatus(page, (route) => fulfillJson(route, status));
     await page.route("**/api/recording/start", async (route) => {

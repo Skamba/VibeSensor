@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { HistoryEntry, HistoryInsightsPayload } from "../src/api/types";
-import { type Lang, translate } from "../src/i18n";
+import { type Lang, setLanguage, translate } from "../src/i18n";
 import {
   buildDetails,
   buildHeatmap,
@@ -239,6 +239,28 @@ test("titles a run by its date and the server's result, and opens with the PDF's
   expect(heatmap?.extras).toEqual(["custom bracket · 21.1 dB"]);
 });
 
+test("a near tie's location names both corners in the UI language", () => {
+  const run = historyListRun("run-001", "missing");
+  const summary = populatedInsights("run-001");
+  summary.findings[1] = {
+    ...summary.findings[1],
+    suspected_source: "wheel/tire",
+    // The server stores its English display text as the tie's location.
+    strongest_location:
+      "ambiguous location: Front Left Wheel / Front Right Wheel",
+    location_hotspot: {
+      top_location: "Front Left Wheel",
+      ambiguous_location: true,
+      ambiguous_locations: ["Front Left Wheel", "Front Right Wheel"],
+    },
+  };
+
+  expect(moreFindings(run, loaded(summary)).visibleSecondary[0]).toMatchObject({
+    source: "history.source.wheel_tire",
+    location: "location.front_left_wheel / location.front_right_wheel",
+  });
+});
+
 test("a run without a fault, or without enough evidence, is titled by its result alone", () => {
   const run = historyListRun("run-005");
   const title = (owner: Partial<HistoryInsightsPayload["owner"]>) => {
@@ -394,6 +416,23 @@ test("explains degraded raw capture", () => {
     detail:
       'history.raw_capture_degraded_timeout_detail:{"queueDepth":3,"errorSummary":"raw capture finalize timed out"}',
   });
+});
+
+test("a degraded raw capture without a queue depth says so in Dutch", async () => {
+  await setLanguage("nl");
+  try {
+    const run = historyListRun("run-005", "degraded");
+    run.raw_capture_finalize = { status: "enqueue_timeout" };
+    const details = buildDetails(run, loaded(populatedInsights("run-005")), {
+      ...f,
+      t: (key, vars) => translate("nl", key, vars),
+    });
+    expect(details.warnings[0]?.detail).toBe(
+      "De ruwe-opnamefinalisatie kon niet meer in de wachtrij worden gezet voordat stoppen was voltooid. Wachtrijdiepte bij falen: niet gemeld. Fout: niet gemeld.",
+    );
+  } finally {
+    await setLanguage("en");
+  }
 });
 
 test("the same wheel's twice-per-turn order is part of the diagnosed finding, not another candidate", () => {
@@ -560,7 +599,7 @@ test("an engine order on the propshaft's rhythm without measured RPM names both 
     { drive_layout: "RWD", final_drive_axle: "rear", propshaft: true },
   );
   expect(insights.primary?.source).toBe("Engine or driveline");
-  expect(insights.primary?.signature.startsWith("E3 / P2")).toBe(true);
+  expect(insights.primary?.signature).toBe("E3 / P2");
 });
 
 test("shows every History speed in the m/s setting", () => {

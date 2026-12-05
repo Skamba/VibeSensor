@@ -56,7 +56,7 @@ One row per recording session.
 | `case_id` | TEXT | Unused; always NULL. Kept so the schema needs no migration |
 | `status` | TEXT | `recording` → `analyzing` → `complete` (or `error`). CHECK constraint enforces valid values. Transitions are enforced atomically via WHERE guards. |
 | `start_time_utc` | TEXT | ISO-8601 start time |
-| `end_time_utc` | TEXT | ISO-8601 end time (set on finalize) |
+| `end_time_utc` | TEXT | ISO-8601 end time (set on finalize; storing an analysis or analysis error fills it only when finalize never set it) |
 | `metadata_json` | TEXT | Run-level metadata (car config, language, sensor model, etc.) |
 | `car_name` | TEXT | Denormalized active car name used by the history list path |
 | `raw_capture_manifest_json` | TEXT | Raw waveform sidecar manifest; may remain after raw files are pruned so history can report missing raw capture explicitly |
@@ -209,7 +209,14 @@ otherwise fail every start and be restarted by systemd forever. Instead it:
 Other failures (no permission, a full or read-only disk, a locked file) are
 not a reason to set the database aside: they are raised and the start fails.
 A database that opens but fails `PRAGMA quick_check` is not moved either; it
-stays readable with writes disabled (`db_corruption_detected`).
+stays readable with writes disabled (`db_corruption_detected`). The server
+still starts on it: startup re-queues and re-analyses nothing there (neither a
+re-queue nor a result can be stored), and every new write is refused, raw
+capture files under `raw-runs/` included (a recording there stores nothing).
+The update boot check reverts an update over this only when the corruption
+appeared with the new version. To repair or replace such a database see "The
+history DB is corrupt (`db_corruption_detected`)" in
+[operational-runbooks.md](operational-runbooks.md).
 
 To restore a quarantined database see "Diagnose storage or history DB write
 problems" in [operational-runbooks.md](operational-runbooks.md).
@@ -273,10 +280,17 @@ summary forbids unknown keys), or a stored value changes meaning (the
 diagnosis's mg scale, its `db_above_floor` floor, `unexplained_vibration` going
 from a flag to where and how strong), the version is bumped. On startup,
 `HistoryDB.requeue_outdated_analyses()` moves every `complete` run whose stored
-version differs back to `analyzing` with its analysis cleared, and the startup
-re-queue of `analyzing` runs re-analyses them from their stored samples (and raw
-capture, when still present). Readers treat an analysis with any other version
-as unsupported.
+analysis cannot be used (another version, or damaged: not valid JSON or not an
+object) back to `analyzing` with its analysis cleared, and the startup re-queue
+of every `analyzing` run (all of them, however many) re-analyses them from
+their stored samples (and raw capture, when still present). Readers treat an
+analysis with any other version as unsupported. Because startup leaves no
+unusable analysis behind, `list_runs()` reads only whether a run has one
+(`typeof(analysis_json)`), never the analysis itself, and lists every run.
+Checking each analysis parses all of it on every list (60 runs with 3 MB
+analyses: 136 ms on a development machine, against 0.3 ms for `typeof`). The exception is a write-disabled database, where startup re-queues
+nothing: there `list_runs()` checks each analysis with the same predicate and
+marks an unusable one `analysis_corrupt`, as opening the run does.
 
 A database created by an older version may still have an unused nullable
 `runs.whole_run_artifact_manifest_json` column. Nothing reads or writes it.

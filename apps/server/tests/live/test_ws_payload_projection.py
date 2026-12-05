@@ -3,6 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from tests.live.test_order_hearing import _peaked, _tone
+from tests.live.test_order_hearing import _spectrum as _live_spectrum
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.domain.engine_profile import EngineProfile
@@ -270,3 +272,44 @@ def test_a_band_names_the_sensors_whose_recent_spectra_hear_its_order(
     by_key = {band["key"]: band for band in bands}
     assert by_key["wheel_1x"]["heard_at"] == ["aaaaaaaaaaaa"]
     assert "heard_at" not in by_key["engine_1x"]
+
+
+def test_a_stop_keeps_the_fixed_tones_so_a_buzz_is_not_heard_as_an_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At a standstill there is no order band; the sensors keep streaming. The
+    fixed tones placed over the drive so far must survive it, or the wheel
+    order's line sweeping over a mount buzz afterwards is heard as the order."""
+    now = [1000.0]
+    monkeypatch.setattr(ws_payload_projection.time, "monotonic", lambda: now[0])
+    projector, processor, gps_monitor = _build_projector(speed_mps=95.0 / 3.6)
+
+    def wheel_hz() -> float:
+        payload = projector.build_shared_payload(include_heavy=False)
+        bands = payload["rotational_speeds"]["order_bands"]
+        return next(band["center_hz"] for band in bands if band["key"] == "wheel_1x")
+
+    buzz_hz = wheel_hz()  # the wheel order sits on the buzz at 95 km/h
+    rng = np.random.default_rng(3)
+    generation = 0
+
+    def drive(speed_kmh: float) -> bool:
+        nonlocal generation
+        gps_monitor._resolution.speed_mps = speed_kmh / 3.6
+        processor.latest = {
+            "aaaaaaaaaaaa": _peaked(_live_spectrum(generation, rng, _tone(buzz_hz, 0.01)))
+        }
+        generation += 1
+        bands = (
+            projector.build_shared_payload(include_heavy=False)["rotational_speeds"]["order_bands"]
+            or []
+        )
+        now[0] += 0.5
+        wheel = next((band for band in bands if band["key"] == "wheel_1x"), None)
+        return wheel is not None and "aaaaaaaaaaaa" in wheel.get("heard_at", [])
+
+    # Faster than the crossing: the wheel line never reaches the buzz, which is placed.
+    assert not any(drive(110.0 + 60.0 * step / 79) for step in range(80))
+    for _ in range(4):
+        drive(0.0)
+    assert not any(drive(105.0 - 25.0 * step / 59) for step in range(60))

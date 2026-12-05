@@ -37,7 +37,6 @@ void enqueue_frame(FrameQueueState& state,
   frame.transmitted = false;
   frame.tx_attempts = 0;
   frame.queued_ms = millis();
-  frame.first_tx_ms = 0;
   frame.last_tx_ms = 0;
   memcpy(frame.xyz,
          state.build_xyz,

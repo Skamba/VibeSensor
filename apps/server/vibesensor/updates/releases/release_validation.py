@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
+import signal
 import sys
 import tempfile
 import time
@@ -66,6 +66,9 @@ def validate_firmware_dist(dist_dir: Path) -> list[str]:
 
     if not isinstance(manifest, dict):
         return ["Firmware manifest root must be a JSON object"]
+    # The Pi decodes every listed field by type and refuses the whole bundle on one mismatch.
+    if not isinstance(manifest.get("generated_from", ""), str):
+        errors.append("Firmware manifest generated_from must be a string")
 
     environments = manifest.get("environments", [])
     if not isinstance(environments, list):
@@ -117,12 +120,16 @@ def validate_firmware_dist(dist_dir: Path) -> list[str]:
             if not isinstance(file_name, str) or not file_name:
                 errors.append(f"{seg_prefix}.file must be a non-empty string")
                 continue
-            if not isinstance(offset, str) or not offset.startswith("0x"):
+            if not isinstance(offset, str) or not _is_hex_offset(offset):
                 errors.append(f"{seg_prefix}.offset must be a hex string")
             if not isinstance(sha256, str) or len(sha256) != 64:
                 errors.append(f"{seg_prefix}.sha256 must be a 64-character hex digest")
 
             artifact_path = dist_dir / file_name
+            # The Pi refuses a bundle whose segment points outside it.
+            if not artifact_path.resolve().is_relative_to(dist_dir.resolve()):
+                errors.append(f"{seg_prefix}.file must be inside the dist directory")
+                continue
             if not artifact_path.is_file():
                 errors.append(f"{seg_prefix} missing artifact file: {artifact_path}")
                 continue
@@ -146,6 +153,16 @@ def validate_firmware_dist(dist_dir: Path) -> list[str]:
             "which the Pi flasher writes to sensors"
         )
     return errors
+
+
+def _is_hex_offset(offset: str) -> bool:
+    if not offset.startswith("0x"):
+        return False
+    try:
+        int(offset, 16)
+    except ValueError:
+        return False
+    return True
 
 
 def validate_release_wheel_metadata(
@@ -230,21 +247,31 @@ def run_server_smoke(
             tmp_dir,
             extra_env=extra_env,
         )
+        # A file, not a pipe: nothing reads the output while the server runs (a
+        # full pipe would stall it), and reading a pipe on a timeout blocks
+        # until the still-running server exits.
+        log_path = tmp_dir / "server.log"
+        log_file = log_path.open("w", encoding="utf-8")
         process = start_server_subprocess(
             config_path,
             env=env,
-            stdout=subprocess.PIPE,
+            stdout=log_file,
             device_config=source_config,
         )
+
+        def _output() -> str:
+            log_file.flush()
+            return log_path.read_text(encoding="utf-8", errors="replace")
+
         try:
             health_url = f"http://{host}:{port}/api/health"
             index_url = f"http://{host}:{port}/index.html"
 
             def _probe_readiness() -> None:
                 if process.poll() is not None:
-                    output = process.stdout.read() if process.stdout is not None else ""
                     raise RuntimeError(
-                        f"Release smoke server exited before becoming healthy.\nOutput:\n{output}",
+                        "Release smoke server exited before becoming healthy.\n"
+                        f"Output:\n{_output()}",
                     )
                 status, content_type, body = _read_http(health_url)
                 if status != 200:
@@ -284,15 +311,15 @@ def run_server_smoke(
                     return
                 except (OSError, _RetryableReleaseSmokeReadinessError) as exc:
                     if time.monotonic() - started >= startup_timeout_s:
-                        output = process.stdout.read() if process.stdout is not None else ""
                         raise RuntimeError(
                             "Release smoke validation timed out waiting for server readiness.\n"
                             f"Last error: {exc}\n"
-                            f"Output:\n{output}",
+                            f"Output:\n{_output()}",
                         ) from exc
                 time.sleep(_RELEASE_SMOKE_RETRY_WAIT_S)
         finally:
             terminate_subprocess(process)
+            log_file.close()
 
 
 def _cmd_validate_firmware_manifest(args: argparse.Namespace) -> int:
@@ -305,7 +332,14 @@ def _cmd_validate_firmware_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _exit_on_sigterm(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
 def _cmd_smoke_server(args: argparse.Namespace) -> int:
+    # The updater stops a cancelled or timed-out smoke test with SIGTERM; as
+    # an exit, it runs the cleanup that stops the server (in its own session).
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
     run_server_smoke(args.config, host=args.host, port=args.port, startup_timeout_s=args.timeout)
     print(f"Validated release server boot path on http://{args.host}:{args.port}")
     return 0

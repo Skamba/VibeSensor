@@ -131,22 +131,6 @@ class VibrationOrigin:
         return self.hotspot.summary_location
 
     @property
-    def projected_location(self) -> str:
-        if self.hotspot is None:
-            return "Unknown"
-        if self.hotspot.has_clear_separation:
-            return self.hotspot.display_location
-        display_locations = [self.hotspot.display_location]
-        display_locations.extend(
-            location.replace("_", " ").title() for location in self.alternative_locations
-        )
-        unique_locations: list[str] = []
-        for candidate in display_locations:
-            if candidate and candidate not in unique_locations:
-                unique_locations.append(candidate)
-        return " / ".join(unique_locations) if unique_locations else self.hotspot.display_location
-
-    @property
     def alternative_locations(self) -> tuple[str, ...]:
         if self.hotspot is None:
             return ()
@@ -161,14 +145,3 @@ class VibrationOrigin:
         if self.hotspot is None:
             return "Unknown"
         return self.hotspot.display_location
-
-    @property
-    def explanation(self) -> str:
-        parts: list[str] = []
-        if self.reason:
-            parts.append(self.reason)
-        if self.speed_band:
-            parts.append(f"speed band {self.speed_band}")
-        if self.dominant_phase:
-            parts.append(f"dominant phase {self.dominant_phase}")
-        return "; ".join(parts)

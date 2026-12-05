@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from vibesensor.domain.finding import Finding
-from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import ConfidenceLevel, VibrationSource
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.summary.finding_fields import finding_from_payload
@@ -114,18 +113,6 @@ class TestFindingDomainObject:
 
 
 class TestFindingComposition:
-    def test_finding_with_evidence(self) -> None:
-        evidence = FindingEvidence(match_rate=0.9, snr_db=15.0)
-        finding = Finding(
-            finding_id="F001",
-            suspected_source=VibrationSource.WHEEL_TIRE,
-            confidence=0.85,
-            evidence=evidence,
-        )
-
-        assert finding.evidence is not None
-        assert finding.evidence.match_rate == 0.9
-
     def test_finding_with_location(self) -> None:
         location = LocationHotspot(
             strongest_location="FL wheel",
@@ -281,6 +268,17 @@ class TestFindingEnrichments:
                 False,
                 id="low-confidence",
             ),
+            # Surfacing starts at 0.25 (docs/metrics.md "Score thresholds").
+            pytest.param(
+                Finding(confidence=0.25, severity="diagnostic"),
+                True,
+                id="at-the-surfacing-threshold",
+            ),
+            pytest.param(
+                Finding(confidence=0.24, severity="diagnostic"),
+                False,
+                id="just-under-the-surfacing-threshold",
+            ),
             pytest.param(
                 Finding(finding_id="REF_SPEED", confidence=0.9),
                 False,
@@ -306,34 +304,6 @@ class TestFindingEnrichments:
         f2 = Finding(confidence=0.5, ranking_score=1.0)
         assert f1.rank_key > f2.rank_key
 
-    @pytest.mark.parametrize(
-        ("finding", "expected"),
-        [
-            pytest.param(
-                Finding(confidence=0.8),
-                pytest.approx(0.8 * 0.85),
-                id="no-phase",
-            ),
-            pytest.param(
-                Finding(confidence=0.8, cruise_fraction=1.0),
-                pytest.approx(0.8),
-                id="full-cruise",
-            ),
-        ],
-    )
-    def test_phase_adjusted_score_cases(self, finding: Finding, expected: float) -> None:
-        assert finding.phase_adjusted_score == expected
-
-    def test_with_id(self) -> None:
-        finding = Finding(
-            finding_id="F001", suspected_source=VibrationSource.ENGINE, confidence=0.7
-        )
-        renamed = finding.with_id("F002")
-        assert renamed.finding_id == "F002"
-        assert renamed.suspected_source == "engine"
-        assert renamed.confidence == 0.7
-        assert finding.finding_id == "F001"
-
     def test_from_payload_extracts_evidence_fields(self) -> None:
         finding = finding_from_payload(
             {
@@ -352,10 +322,3 @@ class TestFindingEnrichments:
         assert finding.diffuse_excitation is True
         assert finding.weak_spatial_separation is True
         assert finding.cruise_fraction == pytest.approx(0.6)
-
-
-def test_finding_payload_is_distinct_from_domain_finding() -> None:
-    from vibesensor.domain.finding import Finding as DomainFinding
-    from vibesensor.summary.finding_payload_parts import FindingPayload
-
-    assert DomainFinding is not FindingPayload

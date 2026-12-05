@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from unittest.mock import MagicMock
 
@@ -20,6 +21,7 @@ from vibesensor.speed.obd.connection_plan import ObdConnectionStep, ObdConnectio
 from vibesensor.speed.obd.elm327 import ObdTransportError
 from vibesensor.speed.obd.models import ObdDeviceSnapshot
 from vibesensor.speed.obd.polling import ObdPidFailureKind, ObdPidPollResult, ObdPollResult
+from vibesensor.speed.obd.service import ObdService
 from vibesensor.web.obd_status_presentation import obd_debug_hint
 
 
@@ -154,7 +156,7 @@ async def test_obd_connection_state_backs_off_and_stays_in_rpm_only_mode_when_sp
     assert status.timeout_count == 1
     assert status.error_count == 0
     assert status.rpm_target_interval_ms == 75
-    assert status.request_rtt_ms is not None
+    assert status.request_rtt_ms == 120.0  # RTT average over 0.12, 0.2 and 0.06 s
 
 
 def test_obd_runtime_projection_resolves_stale_speed_to_manual_fallback() -> None:
@@ -301,3 +303,158 @@ def test_obd_settings_idle_runtime_when_source_is_not_obd() -> None:
 
     assert parts.obd._state.connection_state == "idle"
     assert parts.obd.status_snapshot().paired is False
+
+
+def test_a_poll_finishing_after_obd_is_deselected_leaves_it_idle() -> None:
+    """The poll runs in a worker thread; switching to GPS meanwhile must not
+    leave the status reporting a connected adapter the loop no longer uses."""
+    clock = _FakeClock()
+    parts = _connected_runtime_parts(clock=clock)
+    _apply_obd_settings(parts, selected_source="gps", obd_device_mac="02000000004d")
+
+    connection_lost = parts.obd.apply_poll_cycle(
+        ObdPollResult(
+            rpm=ObdPidPollResult.skipped(),
+            speed=ObdPidPollResult(
+                value=50.0,
+                raw_response="410D32",
+                error=None,
+                duration_s=0.05,
+                executed=True,
+                started_at_s=clock(),
+            ),
+        ),
+    )
+
+    assert connection_lost is False
+    status = parts.obd.status_snapshot()
+    assert status.connection_state == "idle"
+    assert status.connected is False
+
+
+async def _no_sleep(_seconds: float) -> None:
+    return None
+
+
+@pytest.mark.parametrize("connect_fails", [False, True], ids=["connected", "failed"])
+@pytest.mark.asyncio
+async def test_a_connect_finishing_after_obd_is_deselected_leaves_it_idle(
+    connect_fails: bool,
+) -> None:
+    """The connect runs in a worker thread for seconds; switching to GPS meanwhile
+    must not leave the status reporting an adapter the loop no longer uses."""
+    parts = _build_runtime_parts(clock=_FakeClock(now=100.0), sleep=_no_sleep)
+    _apply_obd_settings(parts, selected_source="obd2", obd_device_mac="02000000004d")
+
+    def initialize() -> None:
+        _apply_obd_settings(parts, selected_source="gps", obd_device_mac="02000000004d")
+        if connect_fails:
+            raise ObdTransportError("Adapter did not answer ATZ")
+
+    parts.session.initialize.side_effect = initialize
+    state = await parts.executor.execute(
+        state=ObdConnectionLoopState(),
+        step=ObdConnectionStep(kind=ObdConnectionStepKind.CONNECT, mac_address="02000000004d"),
+    )
+    step = parts.obd._plan_loop_step(
+        session=state.session, session_device_mac=state.session_device_mac
+    )
+    state = await parts.executor.execute(state=state, step=step)
+
+    assert step.kind is ObdConnectionStepKind.IDLE
+    assert state.session is None
+    assert parts.session.close.call_count == 1
+    status = parts.obd.status_snapshot()
+    assert (status.connection_state, status.connected, status.last_error) == ("idle", False, None)
+    assert status.reconnect_delay_s is None
+
+
+def _speed_reading(kmh: float, *, at_s: float) -> ObdPollResult:
+    return ObdPollResult(
+        rpm=ObdPidPollResult.skipped(),
+        speed=ObdPidPollResult(
+            value=kmh,
+            raw_response="410D",
+            error=None,
+            duration_s=0.0,
+            executed=True,
+            started_at_s=at_s,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("target_s", "speed_kmh", "aligned"),
+    [
+        pytest.param(100.0, 36.0, True, id="at-a-reading"),
+        pytest.param(100.25, 40.5, True, id="between-readings-interpolated"),
+        pytest.param(101.5, 54.0, True, id="past-the-last-within-tolerance"),
+        pytest.param(103.0, None, False, id="beyond-tolerance"),
+    ],
+)
+def test_a_sample_window_gets_the_obd_speed_of_its_own_time(
+    target_s: float, speed_kmh: float | None, aligned: bool
+) -> None:
+    """Each window is labelled with the speed when it was measured, not the latest one."""
+    clock = _FakeClock(now=100.0)
+    parts = _connected_runtime_parts(clock=clock)
+    _apply_obd_settings(parts, selected_source="obd2", obd_device_mac="02000000004d")
+    for at_s, kmh in ((100.0, 36.0), (101.0, 54.0)):
+        clock.now = at_s
+        parts.obd.apply_poll_cycle(_speed_reading(kmh, at_s=at_s))
+    clock.now = 103.0
+
+    context = parts.obd.resolve_speed_context_at(target_s)
+
+    assert context.resolved_speed_aligned is aligned
+    if speed_kmh is None:
+        assert context.resolved_speed_source != "obd2"
+    else:
+        assert context.resolved_speed_source == "obd2"
+        assert context.resolved_speed_mps == pytest.approx(speed_kmh / 3.6)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["server-stop", "crash-in-a-poll"])
+async def test_the_connection_loop_hangs_up_the_adapter_however_it_ends(ending: str) -> None:
+    """The supervisor restarts a crashed loop; the adapter takes one RFCOMM link at a time."""
+    admin = MagicMock()
+    admin.device_info.return_value = ObdDeviceSnapshot(
+        mac_address="02000000004d",
+        name="OBDLink MX+",
+        paired=True,
+        trusted=True,
+        connected=False,
+        rfcomm_channel=1,
+    )
+    session = MagicMock()
+    polled = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def answer(command: str, *, timeout_s: float | None = None) -> str:
+        del timeout_s
+        loop.call_soon_threadsafe(polled.set)
+        if ending == "crash-in-a-poll":
+            raise RuntimeError("parser bug")
+        return "410D28" if command == "010D" else "410C1AF8"
+
+    session.request.side_effect = answer
+    obd = ObdService(admin_client=admin, session_factory=lambda: session, poll_interval_s=0.01)
+    obd.apply_speed_source_settings(
+        effective_speed_kmh=None,
+        manual_source_selected=False,
+        stale_timeout_s=5.0,
+        selected_source="obd2",
+        obd_device_mac="02000000004d",
+        obd_device_name="OBDLink MX+",
+    )
+
+    task = asyncio.create_task(obd.run())
+    await asyncio.wait_for(polled.wait(), timeout=5)
+    if ending == "server-stop":
+        task.cancel()
+    with pytest.raises(asyncio.CancelledError if ending == "server-stop" else RuntimeError):
+        await task
+
+    session.connect.assert_called_once_with("02000000004d", 1)
+    session.close.assert_called_once_with()

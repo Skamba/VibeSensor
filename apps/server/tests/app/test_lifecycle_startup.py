@@ -117,6 +117,7 @@ class TestStartupPhases:
         try:
             await _settle(started, 8)
             assert runtime.health_state.startup_state == "ready"
+            assert runtime.health_state.startup_phase == "ready"
             # Which services run, not the order they happen to start in.
             assert sorted(started) == [
                 "clock-watch",

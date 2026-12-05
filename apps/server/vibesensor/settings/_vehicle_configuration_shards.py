@@ -15,6 +15,13 @@ _CONFIGURATIONS_KEY = "configurations"
 _DEFINITIONS_NOTES_KEY = "notes"
 _DEFINITIONS_EVIDENCE_KEY = "evidence_ref_sets"
 _DEFINITIONS_TIRE_SETUPS_KEY = "tire_setups"
+# The key each ref fills in.
+_REF_TARGETS = {
+    _NOTES_REF_KEY: "notes",
+    _NOTE_REF_KEY: "note",
+    _EVIDENCE_REFS_REF_KEY: "evidence_refs",
+    _DEFAULT_TIRE_REF_KEY: "default",
+}
 
 
 class ShardRefError(ValueError):
@@ -90,10 +97,13 @@ def _resolve_shard_refs(
                 )
                 if not isinstance(expanded_setup, dict):
                     raise ShardRefError(f"setup_ref {value!r} must resolve to an object")
+                # The row's own keys win, inline or by ref, wherever they stand in it.
+                own_keys = set(payload) | {
+                    target for ref, target in _REF_TARGETS.items() if ref in payload
+                }
                 for setup_key, setup_value in expanded_setup.items():
-                    if setup_key in payload or setup_key in resolved:
-                        continue
-                    resolved[setup_key] = setup_value
+                    if setup_key not in own_keys:
+                        resolved[setup_key] = setup_value
             else:
                 resolved[key] = _resolve_shard_refs(
                     value, notes_defs, evidence_defs, tire_setup_defs

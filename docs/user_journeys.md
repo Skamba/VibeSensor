@@ -323,7 +323,13 @@ the form.
   - Final drive and top gear are marked "(optional)", with a neutral
     "unknown" placeholder; "I don't know" clears the field.
 - **Validation:** only the tire size is required; a ratio must be empty or
-  a positive number (`firstInvalidField` / `canFinish`). Typed values are
+  a positive number (`firstInvalidField` / `canFinish`). Every number must lie
+  within the range the analysis uses (`ANALYSIS_SETTINGS_BOUNDS`, exported to
+  the UI as `analysisSettingsBounds`: width 100–500 mm, aspect 10–90 %, rim
+  10–30 in, ratios 0.1–20); an out-of-range field says its range
+  (`fieldRangeMessage`) and blocks Finish. The car and analysis-settings
+  routes refuse such a value with a 422 naming the field instead of clamping
+  it, so nothing is saved that the user did not type. Typed values are
   saved as `user_confirmed`, empty ratios as `null` with no confidence
   (`carRequest` in `wizard_model.ts`).
 - **Tell:** the "This car can test" card updates as the user types:
@@ -766,6 +772,12 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
   (`settings.update.hint`). One page holds the connection choice, the start
   button, the progress and the USB uplink details; the stage list stays folded
   until an update runs.
+- Start is disabled only for real preconditions: no hotspot SSID on Wi-Fi, an
+  unusable USB uplink, or an update already running. A degraded device (a
+  degraded `/api/health` status, a write error, a startup error or a corrupt
+  history DB) shows a "Background services" warning in the start checklist
+  but keeps Start enabled, because updating is how a degraded device gets
+  fixed.
 - The updater installs into an A/B venv, smoke-tests it, and reverts
   automatically if the service is unhealthy after a restart.
 - **Branch:** on the Pi 3 A+, the USB uplink and a USB GPS receiver compete for

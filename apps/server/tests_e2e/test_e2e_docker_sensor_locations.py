@@ -15,92 +15,38 @@ from tests_e2e.e2e_helpers import (
 pytestmark = pytest.mark.e2e
 
 
-def _register_two_sim_sensors(e2e_env: dict[str, str]) -> tuple[str, str]:
+def _assign(base: str, sensor_id: str, code: str, *, expected_status: int = 200) -> dict:
+    return api_json(
+        base,
+        f"/api/sensors/{sensor_id}/location",
+        method="POST",
+        body={"location_code": code},
+        expected_status=expected_status,
+    )
+
+
+def test_locations_of_registered_sensors_reject_bad_input_and_conflicts_and_free_on_reassignment(
+    e2e_env: dict[str, str],
+) -> None:
     base = e2e_env["base_url"]
     remove_all_sensors(base)
     _simulate(e2e_env, duration=2.0, count=2, names="front-left,front-right")
     c1, c2 = sim_sensor_ids(2)
     assert registered_sensor_ids(base) >= {c1, c2}
-    return c1, c2
-
-
-def test_sensor_location_invalid_input_matrix(e2e_env: dict[str, str]) -> None:
-    base = e2e_env["base_url"]
-    c1, c2 = _register_two_sim_sensors(e2e_env)
     try:
-        api_json(
-            base,
-            "/api/sensors/not-a-sensor/location",
-            method="POST",
-            body={"location_code": "front_left_wheel"},
-            expected_status=400,
-        )
-        api_json(
-            base,
-            "/api/sensors/025a000000ff/location",
-            method="POST",
-            body={"location_code": "front_left_wheel"},
-            expected_status=404,
-        )
-        api_json(
-            base,
-            f"/api/sensors/{c1}/location",
-            method="POST",
-            body={"location_code": "nowhere"},
-            expected_status=400,
-        )
+        # Invalid input.
+        _assign(base, "not-a-sensor", "front_left_wheel", expected_status=400)
+        _assign(base, "025a000000ff", "front_left_wheel", expected_status=404)
+        _assign(base, c1, "nowhere", expected_status=400)
 
-        api_json(
-            base,
-            f"/api/sensors/{c1}/location",
-            method="POST",
-            body={"location_code": "front_left_wheel"},
-        )
-        api_json(
-            base,
-            f"/api/sensors/{c2}/location",
-            method="POST",
-            body={"location_code": "front_right_wheel"},
-        )
-        api_json(
-            base,
-            f"/api/sensors/{c2}/location",
-            method="POST",
-            body={"location_code": "front_left_wheel"},
-            expected_status=409,
-        )
-    finally:
-        remove_all_sensors(base)
+        # A taken location is refused.
+        _assign(base, c1, "front_left_wheel")
+        _assign(base, c2, "front_right_wheel")
+        _assign(base, c2, "front_left_wheel", expected_status=409)
 
-
-def test_location_reassignment_releases_previous_slot(e2e_env: dict[str, str]) -> None:
-    base = e2e_env["base_url"]
-    c1, c2 = _register_two_sim_sensors(e2e_env)
-    try:
-        api_json(
-            base,
-            f"/api/sensors/{c1}/location",
-            method="POST",
-            body={"location_code": "front_left_wheel"},
-        )
-        api_json(
-            base,
-            f"/api/sensors/{c2}/location",
-            method="POST",
-            body={"location_code": "front_right_wheel"},
-        )
-        api_json(
-            base,
-            f"/api/sensors/{c1}/location",
-            method="POST",
-            body={"location_code": "rear_left_wheel"},
-        )
-        moved = api_json(
-            base,
-            f"/api/sensors/{c2}/location",
-            method="POST",
-            body={"location_code": "front_left_wheel"},
-        )
+        # Moving a sensor frees its previous location for another one.
+        _assign(base, c1, "rear_left_wheel")
+        moved = _assign(base, c2, "front_left_wheel")
         assert moved["location_code"] == "front_left_wheel"
 
         sensors_after_move = {

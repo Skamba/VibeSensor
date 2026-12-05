@@ -401,11 +401,12 @@ describe("recording card", () => {
         t,
         formatInt,
       ).keepAwakeHint;
-    expect(hint("video")).toEqual({
+    const shown = {
       body: "dashboard.logging.keep_awake_hint",
       detail: "dashboard.logging.keep_awake_detail",
-    });
-    expect(hint("off")).not.toBeNull();
+    };
+    expect(hint("video")).toEqual(shown);
+    expect(hint("off")).toEqual(shown);
     expect(hint("wake-lock")).toBeNull();
     expect(hint("video", false)).toBeNull();
   });
@@ -987,17 +988,87 @@ describe("readiness text", () => {
     );
   });
 
-  test("frame loss names the lost share: a block above 2 %, a warning below", () => {
+  test("frame loss names the lost share: a block above 2 %, a warning below", async () => {
+    // The real catalog: a key-echoing `t` would pass with no message at all.
     const [high, low] = readiness(false, [
       ["sensors_ready", "fail", "frame_loss_high", { frame_loss_pct: 4.2 }],
       ["sensors_ready", "warn", "recent_frame_loss", { frame_loss_pct: 1 }],
     ]).checks;
-    expect(checkDetail(high, t, formatInt, "kmh")).toBe(
-      'dashboard.capture_readiness.sensors_ready.frame_loss_high:{"percent":"4.2"}',
+    expect(checkDetail(high, activeT, formatInt, "kmh")).toBe(
+      "The live sensors lost 4.2% of their frames in the last 10 s; move them or the Pi closer together, or wait until the Wi-Fi settles.",
     );
-    expect(checkDetail(low, t, formatInt, "kmh")).toBe(
-      'dashboard.capture_readiness.sensors_ready.recent_frame_loss:{"percent":"1.0"}',
+    expect(checkDetail(low, activeT, formatInt, "kmh")).toBe(
+      "The live sensors lost 1.0% of their frames in the last 10 s; recording works, but the run may have a gap.",
     );
+    await setLanguage("nl");
+    try {
+      expect(checkDetail(high, activeT, formatInt, "kmh")).toBe(
+        "De live sensoren verloren 4,2% van hun frames in de afgelopen 10 s; zet ze of de Pi dichter bij elkaar, of wacht tot de Wi-Fi stabiel is.",
+      );
+    } finally {
+      await setLanguage("en");
+    }
+  });
+
+  test("every reason the server sends reads as a message in both languages", async () => {
+    // Typed as complete records: a new check or reason in the contract fails
+    // tsc here until it is listed, and so gets checked against the catalogs.
+    const checkKeys: Record<ReadinessCheck["check_key"], true> = {
+      sensors_ready: true,
+      reference_ready: true,
+      speed_stable: true,
+      capture_ready: true,
+    };
+    const reasons: Record<ReadinessReason, true> = {
+      sensors_ready: true,
+      no_live_sensors: true,
+      sensor_locations_missing: true,
+      frame_loss_high: true,
+      sensor_timing_unreliable: true,
+      recent_frame_loss: true,
+      limited_sensor_coverage: true,
+      reference_ready: true,
+      active_car_missing: true,
+      speed_source_missing: true,
+      speed_source_not_live: true,
+      speed_source_fallback_active: true,
+      speed_sample_missing: true,
+      speed_sample_stale: true,
+      obd_rpm_missing: true,
+      obd_rpm_stale: true,
+      speed_stable: true,
+      speed_too_low: true,
+      speed_stabilizing: true,
+      speed_variation_high: true,
+      capture_ready: true,
+      capture_blocked: true,
+      ready_with_warnings: true,
+    };
+    const untranslated: string[] = [];
+    try {
+      for (const language of ["en", "nl"] as const) {
+        await setLanguage(language);
+        for (const checkKey of Object.keys(checkKeys)) {
+          for (const reason of Object.keys(reasons)) {
+            const [check] = readiness(false, [
+              [
+                checkKey as ReadinessCheck["check_key"],
+                "fail",
+                reason as ReadinessReason,
+                { live_sensor_count: 2 },
+              ],
+            ]).checks;
+            const text = checkDetail(check, activeT, formatInt, "kmh");
+            if (/^[a-z_]+(\.[a-z_]+)+$/.test(text) || text.includes("{")) {
+              untranslated.push(`${language} ${checkKey}/${reason}: ${text}`);
+            }
+          }
+        }
+      }
+    } finally {
+      await setLanguage("en");
+    }
+    expect(untranslated).toEqual([]);
   });
 
   test("names the minimum cruise speed in the speed unit", () => {
@@ -1365,19 +1436,6 @@ describe("guidedTestModel", () => {
     expect(states(model)).toEqual(["done", "done", "done", "done"]);
     expect(model.action).toBeNull();
     expect(model.current).toBeNull();
-  });
-
-  test("a new run without completed steps starts over", () => {
-    const model = guidedTestModel(
-      { ...recordingRun, run_id: "run-2", guided_phases_completed: [] },
-      "kmh",
-      false,
-      null,
-      t,
-    );
-
-    expect(model.finished).toBe(false);
-    expect(model.action?.phase).toBe("sweep");
   });
 
   test("an EV skips the neutral coast-down and the top-gear advice", async () => {

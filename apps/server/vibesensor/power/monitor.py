@@ -140,6 +140,7 @@ class PowerMonitor:
         "_hottest_seen",
         "_last_seen",
         "_monotonic",
+        "_save_pending",
         "_state_path",
         "_temperature_c",
         "_temperature_state",
@@ -169,6 +170,8 @@ class PowerMonitor:
         self._hottest_seen: TemperatureState = "unknown"
         # Monotonic time of the last poll that saw each issue.
         self._last_seen: dict[PowerIssue, float] = {}
+        # A save that failed (full or read-only data directory) is retried each poll.
+        self._save_pending = False
         current_boot = boot_id()
         self._boot_id = current_boot
         # No boot id (non-Linux) means no way to tell a restart from a reboot.
@@ -187,8 +190,8 @@ class PowerMonitor:
         seen_before = (self._undervoltage_seen, self._hottest_seen)
         self._poll_voltage(now)
         self._poll_temperature(now)
-        if (self._undervoltage_seen, self._hottest_seen) != seen_before:
-            self._save_state()
+        if (self._undervoltage_seen, self._hottest_seen) != seen_before or self._save_pending:
+            self._save_pending = not self._save_state()
 
     def snapshot(self) -> PowerSnapshot:
         return {
@@ -277,9 +280,10 @@ class PowerMonitor:
         if isinstance(hottest, str) and hottest in _RANK:
             self._hottest_seen = hottest
 
-    def _save_state(self) -> None:
+    def _save_state(self) -> bool:
+        """Save what this boot has seen; ``False`` when it could not (retried next poll)."""
         if self._state_path is None:
-            return
+            return True
         state = {
             "boot_id": self._boot_id,
             "undervoltage_seen": self._undervoltage_seen,
@@ -290,4 +294,7 @@ class PowerMonitor:
             tmp_path.write_text(json.dumps(state), encoding="utf-8")
             os.replace(tmp_path, self._state_path)
         except OSError as exc:
-            LOGGER.warning("Could not save power state to %s: %s", self._state_path, exc)
+            if not self._save_pending:
+                LOGGER.warning("Could not save power state to %s: %s", self._state_path, exc)
+            return False
+        return True

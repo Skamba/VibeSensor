@@ -44,6 +44,7 @@ def _stream(
     outages: tuple[tuple[float, float], ...] = (),
     backlog_s: float = _BACKLOG_S,
     link_delay_s: float = 0.0,
+    stamp_offset_s: float = 0.0,
 ) -> None:
     """Send frames a sensor delivering ``delivered_hz`` makes, stamped at ``stamped_hz``.
 
@@ -51,6 +52,7 @@ def _stream(
     cf117a43e stamped from the nominal 800 Hz schedule while delivering ~742.
     Each frame arrives 15-75 ms after its last sample (Wi-Fi and queueing), plus
     ``link_delay_s`` on a link that keeps the sensor's queue that far behind.
+    ``stamp_offset_s`` shifts every stamp (a wrong clock offset).
     During an outage (start, end), seconds into the stream, nothing arrives:
     the sensor drops frames older than its 3 s hold, and the ``backlog_s`` of
     frames it still queues at the end drain faster than real time over the next
@@ -68,7 +70,7 @@ def _stream(
         )
         if arrival_s - _START_S > duration_s:
             return
-        t0_us = int((_START_S + frame * _FRAME_SAMPLES / stamped_hz) * 1_000_000)
+        t0_us = int((_START_S + stamp_offset_s + frame * _FRAME_SAMPLES / stamped_hz) * 1_000_000)
         aged_out = False
         for outage_start_s, outage_end_s in outages:
             since_queued_s = arrival_s - _START_S - (outage_end_s - backlog_s)
@@ -227,5 +229,46 @@ def test_sensor_reboot_resets_its_timing_verdict() -> None:
     record = registry.get(_SENSOR_ID)
     assert rebooted.reset_detected is True
     assert record is not None
+    assert record.timing_guard.state == "unknown"
+    assert record.timing_guard.min_lag_us is None
+
+
+def test_stamps_ahead_of_their_arrival_are_a_timestamp_error() -> None:
+    """Frames stamped 1 s in the future (a wrong clock offset) cannot be placed in time."""
+    registry = _registry()
+
+    _stream(registry, delivered_hz=800.0, stamped_hz=800.0, duration_s=40.0, stamp_offset_s=1.0)
+
+    record = registry.get(_SENSOR_ID)
+    assert record is not None
+    assert record.timing_guard.state == "timestamp_lag"
+    assert record.timing_guard.min_lag_us is not None
+    assert record.timing_guard.min_lag_us < -900_000
+
+
+def test_a_restarted_sender_starts_without_its_previous_sessions_timing_verdict() -> None:
+    """A sender that restarts its counter with newer stamps (a restarted simulator)
+    has to prove its timing again, like a rebooted sensor."""
+    registry = _registry()
+    _stream(registry, delivered_hz=742.0, stamped_hz=800.0, duration_s=45.0)
+    record = registry.get(_SENSOR_ID)
+    assert record is not None
+    assert record.timing_guard.degraded is True
+
+    restarted = registry.update_from_data(
+        DataMessage(
+            sensor_id=bytes.fromhex(_SENSOR_ID),
+            seq=1,
+            t0_us=int((_START_S + 50.0) * 1_000_000),
+            sample_count=_FRAME_SAMPLES,
+            samples=np.zeros((_FRAME_SAMPLES, 3), dtype=np.int16),
+        ),
+        ("10.4.0.2", 50000),
+        now_mono=_START_S + 50.1,
+    )
+
+    record = registry.get(_SENSOR_ID)
+    assert record is not None
+    assert (restarted.is_duplicate, restarted.is_late) == (False, False)
     assert record.timing_guard.state == "unknown"
     assert record.timing_guard.min_lag_us is None

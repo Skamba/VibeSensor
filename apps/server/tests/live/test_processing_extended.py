@@ -5,7 +5,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from vibesensor.dsp.fft_analysis import axis_peaks_from_spectrum
 from vibesensor.live.buffers import MAX_SENSOR_SAMPLE_RATE_HZ
 from vibesensor.live.processor import SignalProcessor
 
@@ -24,12 +23,6 @@ def _make_processor(**kwargs) -> SignalProcessor:
 
 def _random_samples(n: int, *, seed: int = 42, scale: float = 0.01) -> np.ndarray:
     return (np.random.default_rng(seed).standard_normal((n, 3)) * scale).astype(np.float32)
-
-
-def _tone_samples(n: int, *, sample_rate_hz: int = 200) -> np.ndarray:
-    """A 25 Hz tone on every axis over ``_random_samples`` noise."""
-    tone = 0.05 * np.sin(2 * np.pi * 25.0 * np.arange(n) / sample_rate_hz)
-    return (_random_samples(n) + tone[:, None]).astype(np.float32)
 
 
 # -- ingest: empty samples -----------------------------------------------------
@@ -176,43 +169,6 @@ def test_multi_spectrum_payload_empty() -> None:
     assert result["sensors"] == {}
 
 
-def test_multi_spectrum_payload_returns_per_sensor_freq_on_mismatch() -> None:
-    proc = _make_processor(sample_rate_hz=200, fft_n=128, spectrum_max_hz=100)
-    samples = _random_samples(300)
-
-    proc.ingest("c1", samples, sample_rate_hz=200)
-    proc.ingest("c2", samples, sample_rate_hz=320)
-    proc.compute_metrics("c1", sample_rate_hz=200)
-    proc.compute_metrics("c2", sample_rate_hz=320)
-
-    result = proc.multi_spectrum_payload(["c1", "c2"])
-    assert result["freq"] == []
-    assert sorted(result["sensors"]) == ["c1", "c2"]
-    assert result["sensors"]["c1"]["freq"]
-    assert result["sensors"]["c2"]["freq"]
-
-
-def test_multi_spectrum_payload_compares_freq_axes_without_np_asarray(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    proc = _make_processor(sample_rate_hz=200, fft_n=128, spectrum_max_hz=100)
-    samples = _random_samples(300)
-
-    proc.ingest("c1", samples, sample_rate_hz=200)
-    proc.ingest("c2", samples, sample_rate_hz=200)
-    proc.compute_metrics("c1", sample_rate_hz=200)
-    proc.compute_metrics("c2", sample_rate_hz=200)
-
-    def _fail_asarray(*args: object, **kwargs: object) -> None:
-        raise AssertionError("np.asarray should not be used in multi_spectrum_payload")
-
-    monkeypatch.setattr("vibesensor.live.payload.np.asarray", _fail_asarray)
-
-    result = proc.multi_spectrum_payload(["c1", "c2"])
-    assert sorted(result["sensors"]) == ["c1", "c2"]
-    assert result["freq"]
-
-
 def test_multi_spectrum_payload_fingerprint_is_order_stable_and_changes_with_new_compute() -> None:
     proc = _make_processor(sample_rate_hz=200, fft_n=128, spectrum_max_hz=100)
     samples = _random_samples(300)
@@ -246,10 +202,18 @@ def test_multi_spectrum_payload_skips_allclose_for_shared_freq_object(
     proc.compute_metrics("c1", sample_rate_hz=200)
     proc.compute_metrics("c2", sample_rate_hz=200)
 
-    def _fail_allclose(*args: object, **kwargs: object) -> None:
-        raise AssertionError("np.allclose should not be used for shared frequency arrays")
+    class _NumpyWithoutAllclose:
+        """numpy as ``vibesensor.live.payload`` sees it, minus ``allclose``."""
 
-    monkeypatch.setattr("vibesensor.live.payload.np.allclose", _fail_allclose)
+        def __getattr__(self, name: str) -> object:
+            return getattr(np, name)
+
+        @staticmethod
+        def allclose(*args: object, **kwargs: object) -> bool:
+            raise AssertionError("np.allclose should not be used for shared frequency arrays")
+
+    # Only the payload module's ``np`` binding changes; numpy itself is untouched.
+    monkeypatch.setattr("vibesensor.live.payload.np", _NumpyWithoutAllclose())
 
     result = proc.multi_spectrum_payload(["c1", "c2"])
     assert sorted(result["sensors"]) == ["c1", "c2"]
@@ -302,19 +266,6 @@ def test_compute_metrics_missing_sensor() -> None:
     assert result == {}
 
 
-def test_compute_metrics_with_data() -> None:
-    proc = _make_processor(sample_rate_hz=200, fft_n=64)
-    # Push enough samples for FFT
-    samples = _tone_samples(100)
-    proc.ingest("sensor1", samples)
-    metrics = proc.compute_metrics("sensor1")
-    assert "x" in metrics
-    assert "y" in metrics
-    assert "z" in metrics
-    assert "combined" in metrics
-    assert axis_peaks_from_spectrum(freq_slice=metrics["x"]["freq"], amp_slice=metrics["x"]["amp"])
-
-
 # -- evict_sensors -------------------------------------------------------------
 
 
@@ -326,19 +277,3 @@ def test_evict_sensors() -> None:
     proc.evict_sensors({"keep"})
     assert proc.latest_sample_xyz("keep") is not None
     assert proc.latest_sample_xyz("evict") is None
-
-
-# -- compute_all ---------------------------------------------------------------
-
-
-def test_compute_all() -> None:
-    proc = _make_processor(sample_rate_hz=200, fft_n=64)
-    samples = _tone_samples(100)
-    proc.ingest("c1", samples)
-    proc.ingest("c2", samples)
-    result = proc.compute_all(["c1", "c2"])
-    assert "c1" in result
-    assert "c2" in result
-    assert axis_peaks_from_spectrum(
-        freq_slice=result["c1"]["x"]["freq"], amp_slice=result["c1"]["x"]["amp"]
-    )

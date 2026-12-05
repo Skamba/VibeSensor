@@ -19,9 +19,13 @@ def export_schema(out_path: Path | None = None) -> str:
     """Return the JSON Schema string and optionally write it to *out_path*."""
     from pydantic import TypeAdapter
 
-    from vibesensor.live.payload_types import LiveWsPayload
+    from vibesensor.live.payload_types import LiveWsPayload, WsErrorPayload
 
     schema = TypeAdapter(LiveWsPayload).json_schema()
+    # The broadcaster sends this frame in place of a payload it failed to
+    # build; the UI must tell it apart from a malformed payload.
+    error_schema = TypeAdapter(WsErrorPayload).json_schema()
+    schema.setdefault("$defs", {})["WsErrorPayload"] = error_schema
     text = json.dumps(schema, indent=2, sort_keys=True) + "\n"
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -29,8 +29,17 @@ export const runs = signal<HistoryEntry[]>([]);
 export const expandedRunId = signal<string | null>(null);
 export const details = signal<Record<string, RunDetail>>({});
 export const deleteAllInFlight = signal(false);
+/** Why the latest run-list load failed, until one succeeds. */
+export const listError = signal<string | null>(null);
 /** The latest diagnosis request per run: an older response is dropped. */
 const requestSeq = new Map<string, number>();
+/** The language and speed unit each run's latest diagnosis request was worded in. */
+const requestWording = new Map<string, string>();
+
+/** The server words a diagnosis in the UI language and speed unit. */
+function wording(): string {
+  return `${lang.peek()}|${speedUnit.peek()}`;
+}
 
 function updateDetail(runId: string, patch: Partial<RunDetail>): void {
   details.value = {
@@ -41,20 +50,28 @@ function updateDetail(runId: string, patch: Partial<RunDetail>): void {
 
 function dropDetail(runId: string): void {
   requestSeq.delete(runId);
+  requestWording.delete(runId);
   const { [runId]: _dropped, ...rest } = details.value;
   details.value = rest;
 }
 
 /** Loads the run's diagnosis: the row's title and the opened page. A reload
  * keeps the one already shown until the new one arrives, and supersedes any
- * load still running (worded in the previous language). */
+ * load still running. One loaded or loading in another language or speed
+ * unit is loaded again, so a switch rewords every run whatever else reloads. */
 async function loadDiagnosis(runId: string, force = false): Promise<void> {
   const detail = details.value[runId] ?? EMPTY_RUN_DETAIL;
-  if (!force && (detail.loading || detail.summary)) {
+  const words = wording();
+  if (
+    !force &&
+    (detail.loading || detail.summary) &&
+    requestWording.get(runId) === words
+  ) {
     return;
   }
   const seq = (requestSeq.get(runId) ?? 0) + 1;
   requestSeq.set(runId, seq);
+  requestWording.set(runId, words);
   const current = () => requestSeq.get(runId) === seq;
   updateDetail(runId, { loading: true, error: "" });
   try {
@@ -79,8 +96,11 @@ async function loadDiagnosis(runId: string, force = false): Promise<void> {
 
 let prefetchToken = 0;
 
-/** Loads the diagnosis of every analysed run, a few at a time. */
-async function prefetchDiagnoses(force = false): Promise<void> {
+/**
+ * Loads the diagnosis of every analysed run not loaded in the current
+ * wording, a few at a time. A newer prefetch takes over from an older one.
+ */
+async function prefetchDiagnoses(): Promise<void> {
   const token = ++prefetchToken;
   const ready = runs.value.filter(postAnalysisReady);
   for (let index = 0; index < ready.length; index += PREFETCH_CONCURRENCY) {
@@ -90,26 +110,46 @@ async function prefetchDiagnoses(force = false): Promise<void> {
     await Promise.all(
       ready
         .slice(index, index + PREFETCH_CONCURRENCY)
-        .map((run) => loadDiagnosis(run.run_id, force)),
+        .map((run) => loadDiagnosis(run.run_id)),
     );
   }
 }
 
-/** Reloads the run list; failures keep the current list. */
+let listRequest = 0;
+
+/**
+ * Reloads the run list; a failure keeps the current list and sets
+ * `listError`, so an empty list never reads as "no runs yet". Only the latest
+ * request's answer applies, so an older one answering late never brings back
+ * a run deleted since.
+ */
 export async function refreshHistory(): Promise<void> {
+  const request = ++listRequest;
+  let list: HistoryEntry[];
   try {
-    runs.value = (await getHistory()).runs ?? [];
-  } catch {
+    list = (await getHistory()).runs ?? [];
+  } catch (error) {
+    if (request === listRequest) {
+      listError.value = errorMessage(error, t("history.load_failed"));
+    }
     return;
   }
+  if (request !== listRequest) {
+    return;
+  }
+  batch(() => {
+    runs.value = list;
+    listError.value = null;
+  });
   void prefetchDiagnoses();
 }
 
+// The first visit loads the list; a visit after a failed load tries again.
 let loaded = false;
 onViewEnter("historyView", async () => {
   if (!loaded) {
     await refreshHistory();
-    loaded = true;
+    loaded = listError.peek() === null;
   }
 });
 
@@ -139,14 +179,14 @@ export function reloadDiagnosis(runId: string): Promise<void> {
 
 // A language or speed-unit switch reloads every diagnosis: the server words
 // them in both.
-let lastWording = `${lang.peek()}|${speedUnit.peek()}`;
+let lastWording = wording();
 effect(() => {
   const next = `${lang.value}|${speedUnit.value}`;
   if (next === lastWording) {
     return;
   }
   lastWording = next;
-  void prefetchDiagnoses(true);
+  void prefetchDiagnoses();
 });
 
 /** Deletes one run after confirmation; `name` is its title in the list. */

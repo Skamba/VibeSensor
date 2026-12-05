@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from vibesensor.common.time_utils import coerce_utc_offset_seconds, utc_offset_seconds_in
@@ -30,9 +31,18 @@ if TYPE_CHECKING:
     from vibesensor.settings.ui_preferences import UiPreferencesService
 
 
-def firmware_version_for_run(registry: SensorRegistry) -> str | None:
-    """Collect firmware version string(s) from active sensors."""
-    versions: set[str] = set()
+def firmware_version_for_run(
+    registry: SensorRegistry,
+    run_sensors: Iterable[RunSensorMetadata] = (),
+) -> str | None:
+    """Collect firmware version string(s) from the run's sensors and the active ones.
+
+    *run_sensors* are the sensors the run recorded, with the firmware each had
+    then: they still count once they left the live set, as before a no-data stop.
+    """
+    versions: set[str] = {
+        version for sensor in run_sensors if (version := (sensor.firmware_version or "").strip())
+    }
     for sensor_id in registry.active_sensor_ids():
         record = registry.get(sensor_id)
         if record is None:

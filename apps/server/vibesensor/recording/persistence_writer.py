@@ -182,7 +182,14 @@ class RunPersistenceWriter:
                 self._history_create_fail_count = 0
         metadata = self._metadata_builder(run_id, start_time_utc)
         try:
-            history_db.create_run(run_id, start_time_utc, metadata)
+            try:
+                history_db.create_run(run_id, start_time_utc, metadata)
+            except sqlite3.IntegrityError:
+                # create_run runs outside the lock, so the flush thread and Stop
+                # can both try it; the loser finds the winner's row. Run ids are
+                # unique per run, so that row is this run's.
+                if history_db.get_run_metadata(run_id) is None:
+                    raise
             with self._lock:
                 if not self._run_id_matches(run_id):
                     return
@@ -392,7 +399,15 @@ class RunPersistenceWriter:
                 return False
         try:
             metadata = self._metadata_builder(run_id, start_time_utc)
-            updated = replace(metadata, finalization_stages=tuple(stage_results))
+            # The builder knows no end time; keep the one finalize_run stored,
+            # or this rewrite would erase it and post-analysis would date the
+            # run by its last sample and the report by the analysis time.
+            stored = history_db.get_run_metadata(run_id)
+            updated = replace(
+                metadata,
+                end_time_utc=stored.end_time_utc if stored is not None else None,
+                finalization_stages=tuple(stage_results),
+            )
             persisted = history_db.update_run_metadata(run_id, updated)
             if not persisted:
                 self.set_last_write_error(

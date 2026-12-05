@@ -115,9 +115,9 @@ SimulationResult simulate(double sensor_rate_hz,
       fifo.pop_front();
       const int64_t error_us = timing::sample_clock_take(clock) / timing::kQ16One - true_us;
       result.delivered++;
-      if (static_cast<uint64_t>(true_us) < kSettleUs ||
-          (stall_us > 0 && static_cast<uint64_t>(true_us) < stall_at_us + stall_us + kSettleUs &&
-           static_cast<uint64_t>(true_us) >= stall_at_us)) {
+      // Only the start-up acquisition is excluded: the stamps right after a
+      // stall count, so a gap the clock failed to resync shows as error.
+      if (static_cast<uint64_t>(true_us) < kSettleUs) {
         continue;
       }
       const int64_t abs_error_us = error_us < 0 ? -error_us : error_us;
@@ -176,13 +176,28 @@ void test_off_nominal_sensor_rate_is_measured_and_tracked_without_lag() {
 }
 
 void test_fifo_overflow_during_a_stall_is_counted_and_the_timeline_resyncs() {
-  // A 100 ms stall overflows the 33-entry FIFO (41 ms): the lost samples are
-  // counted, and stamps after the gap are on real time again.
-  const SimulationResult result = simulate(800.0, 30000000ULL, 10000000ULL, 100000ULL);
-  TEST_ASSERT_TRUE(result.actually_lost > 40);
-  TEST_ASSERT_UINT64_WITHIN(1, result.actually_lost, result.counted_lost);
-  TEST_ASSERT_EQUAL_UINT64(result.produced - result.actually_lost, result.delivered);
-  TEST_ASSERT_LESS_THAN_INT64(500, result.max_abs_error_us);
+  // Stalls that overflow the 33-entry FIFO (41 ms) by a few samples and by
+  // many: the lost samples are counted, and the stamps right after the gap are
+  // on real time again (the error bound covers them, not only later ones).
+  const uint64_t stalls_us[] = {38000ULL, 45000ULL, 100000ULL};
+  for (uint64_t stall_us : stalls_us) {
+    const SimulationResult result = simulate(800.0, 30000000ULL, 10000000ULL, stall_us);
+    TEST_ASSERT_TRUE(result.actually_lost >= 2);
+    TEST_ASSERT_UINT64_WITHIN(1, result.actually_lost, result.counted_lost);
+    TEST_ASSERT_EQUAL_UINT64(result.produced - result.actually_lost, result.delivered);
+    // Half a period of quantisation plus the tracking error.
+    TEST_ASSERT_LESS_THAN_INT64(700, result.max_abs_error_us);
+  }
+}
+
+void test_a_stall_that_fills_the_fifo_without_loss_does_not_resync() {
+  // 30-35 ms stalls fill the FIFO (it reports full) without losing a sample.
+  for (uint64_t stall_us = 30000ULL; stall_us <= 35000ULL; stall_us += 1000ULL) {
+    const SimulationResult result = simulate(800.0, 20000000ULL, 10000000ULL, stall_us);
+    TEST_ASSERT_EQUAL_UINT64(0, result.actually_lost);
+    TEST_ASSERT_EQUAL_UINT64(0, result.counted_lost);
+    TEST_ASSERT_LESS_THAN_INT64(700, result.max_abs_error_us);
+  }
 }
 
 void test_first_observation_locks_on_the_oldest_fifo_entry() {
@@ -214,6 +229,28 @@ void test_only_a_full_fifo_counts_lost_samples() {
         timing::sample_clock_observe(clock, observed_us, entries, fifo_overflowed);
     TEST_ASSERT_EQUAL(fifo_overflowed, observation.resynced);
     TEST_ASSERT_EQUAL_UINT32(fifo_overflowed ? 10U : 0U, observation.lost_samples);
+  }
+}
+
+// On a full FIFO an error past one period is a loss: 2 periods are counted
+// and resynced; half a period is quantisation and is steered.
+void test_a_full_fifo_resyncs_beyond_one_period() {
+  const struct {
+    int64_t error_us;
+    bool resynced;
+    uint32_t lost;
+  } cases[] = {{625, false, 0}, {-625, false, 0}, {2500, true, 2}};
+  for (const auto& c : cases) {
+    SampleClock clock = timing::make_sample_clock(800);
+    timing::sample_clock_observe(clock, 10000, 8, false);
+    for (int i = 0; i < 8; ++i) {
+      timing::sample_clock_take(clock);
+    }
+    // Next oldest sample expected at 10625; 32 entries put the observation 31.5 periods later.
+    const int64_t observed_us = 10625 + c.error_us + 625 + 31 * 1250;
+    const SampleClockObservation observation = timing::sample_clock_observe(clock, observed_us, 32, true);
+    TEST_ASSERT_EQUAL(c.resynced, observation.resynced);
+    TEST_ASSERT_EQUAL_UINT32(c.lost, observation.lost_samples);
   }
 }
 
@@ -334,6 +371,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_fifo_overflow_during_a_stall_is_counted_and_the_timeline_resyncs);
   RUN_TEST(test_first_observation_locks_on_the_oldest_fifo_entry);
   RUN_TEST(test_only_a_full_fifo_counts_lost_samples);
+  RUN_TEST(test_a_full_fifo_resyncs_beyond_one_period);
+  RUN_TEST(test_a_stall_that_fills_the_fifo_without_loss_does_not_resync);
   RUN_TEST(test_poll_interval_varies_within_bounds);
   RUN_TEST(test_resampler_outputs_the_declared_rate_on_an_exact_grid);
   RUN_TEST(test_resampled_tones_keep_their_true_frequency_and_amplitude);

@@ -173,15 +173,18 @@ def _run_lifecycle(
     run_id: str,
     status: RunStatus,
     has_raw_capture_manifest: bool,
+    raw_capture_manifest: RawCaptureManifest | None,
     raw_capture_finalize: RunRawCaptureFinalize | None,
     has_analysis: bool,
     analysis_corrupt: bool,
 ) -> RunArtifactLifecycle:
+    # A stored manifest that cannot be read leaves the capture as unusable as
+    # missing files: nothing can load or export it.
     return derive_run_artifact_lifecycle(
         status=status,
         has_raw_capture_manifest=has_raw_capture_manifest,
         raw_capture_artifacts_present=(
-            has_raw_capture_manifest and raw_capture_store.has_run_artifacts(run_id)
+            raw_capture_manifest is not None and raw_capture_store.has_run_artifacts(run_id)
         ),
         raw_capture_finalize=raw_capture_finalize,
         has_analysis=has_analysis,
@@ -204,7 +207,8 @@ def project_run_list_entry(
         sample_count,
         car_name,
         metadata_json,
-        analysis_json,
+        has_analysis,
+        analysis_unusable,
         raw_capture_manifest_json,
     ) = row
     normalized_run_id = str(run_id)
@@ -220,9 +224,11 @@ def project_run_list_entry(
     )
     raw_capture_finalize = None if metadata is None else metadata.raw_capture_finalize
     status = RunStatus(str(status_raw))
-    analysis, analysis_corrupt = _coerce_analysis(
+    raw_capture_manifest = coerce_raw_capture_manifest(
         run_id=normalized_run_id,
-        analysis_json=str(analysis_json) if analysis_json is not None else None,
+        manifest_json=str(raw_capture_manifest_json)
+        if raw_capture_manifest_json is not None
+        else None,
         source="list_runs",
     )
     lifecycle = _run_lifecycle(
@@ -230,16 +236,13 @@ def project_run_list_entry(
         run_id=normalized_run_id,
         status=status,
         has_raw_capture_manifest=raw_capture_manifest_json is not None,
+        raw_capture_manifest=raw_capture_manifest,
         raw_capture_finalize=raw_capture_finalize,
-        has_analysis=analysis is not None,
-        analysis_corrupt=analysis_corrupt,
-    )
-    raw_capture_manifest = coerce_raw_capture_manifest(
-        run_id=normalized_run_id,
-        manifest_json=str(raw_capture_manifest_json)
-        if raw_capture_manifest_json is not None
-        else None,
-        source="list_runs",
+        # The list never loads an analysis: startup cleared every unusable one
+        # (``HistoryDB.requeue_outdated_analyses``), or, in a DB opened
+        # write-disabled, ``HistoryDB.list_runs`` checked it in SQL.
+        has_analysis=bool(has_analysis),
+        analysis_corrupt=bool(analysis_unusable),
     )
     return HistoryRunListEntry(
         run_id=normalized_run_id,
@@ -309,6 +312,7 @@ def project_stored_run(
         run_id=normalized_run_id,
         status=status,
         has_raw_capture_manifest=has_raw_capture_manifest,
+        raw_capture_manifest=raw_capture_manifest,
         raw_capture_finalize=metadata.raw_capture_finalize,
         has_analysis=analysis is not None,
         analysis_corrupt=analysis_corrupt,

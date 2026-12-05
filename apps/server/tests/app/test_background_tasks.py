@@ -7,7 +7,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import anyio
 import pytest
@@ -147,6 +147,45 @@ async def test_non_critical_task_keeps_restarting_at_capped_delay_without_exit()
     assert sleep_calls == [1.0, 2.0, 4.0, 4.0, 4.0]
     assert exits == []
     assert health_state.background_task_failures["gps-speed"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_a_task_failing_for_days_keeps_its_capped_delay_and_real_restart_count() -> None:
+    # A non-critical task is restarted for as long as the server runs: after
+    # about 1024 quick failures (17 h at the 60 s cap) 2**count overflowed a
+    # float, the supervisor died and the task group cancelled every task.
+    restarts = 1_100
+    health_state = RuntimeHealthState()
+    exits: list[str] = []
+    logger = MagicMock(spec=logging.Logger)
+    supervisor = TaskSupervisor(
+        health_state=health_state,
+        logger=logger,
+        exit_process=exits.append,
+        base_delay_s=1.0,
+        max_delay_s=60.0,
+    )
+    sleep_calls: list[float] = []
+
+    async def _fake_sleep(delay: float) -> None:
+        sleep_calls.append(delay)
+        if len(sleep_calls) >= restarts:
+            raise _StopSupervisor
+
+    async def task_factory() -> None:
+        raise RuntimeError("boom")
+
+    with (
+        patch("vibesensor.app.background_tasks.anyio.sleep", side_effect=_fake_sleep),
+        pytest.raises(_StopSupervisor),
+    ):
+        await supervisor.run(task_factory, name="gps-speed")
+
+    assert sleep_calls[:7] == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0]
+    assert set(sleep_calls[6:]) == {60.0}
+    # The log still names the real restart count, not a capped one.
+    assert logger.error.call_args.args[3] == restarts
+    assert exits == []
 
 
 @pytest.mark.asyncio
@@ -334,12 +373,17 @@ async def test_start_after_cancel_all_is_cancelled_before_running() -> None:
         await anyio.sleep_forever()
 
     coordinator.start(_park_forever, name="late-start")
+    # Let the task group run it: it must end without entering the body, before
+    # close() would cancel it anyway.
+    for _ in range(5):
+        await anyio.sleep(0)
+    assert body_entered is False
+    assert coordinator.tasks == []
 
     async with asyncio.timeout(_IMMEDIATE_STOP_DEADLINE_S):
         await coordinator.close()
 
     assert body_entered is False
-    assert coordinator.tasks == []
 
 
 @pytest.mark.asyncio

@@ -10,7 +10,6 @@ import pytest
 from vibesensor.dsp.vibration_strength import (
     _noise_floor_amp_p20_g_aligned,
     combined_spectrum_amp_g,
-    combined_spectrum_amp_g_array,
     compute_vibration_strength_db,
     compute_vibration_strength_rows,
     median,
@@ -60,14 +59,6 @@ class TestPercentile:
 
 
 class TestCombinedSpectrumAmpG:
-    def test_internal_helper_returns_ndarray(self) -> None:
-        result = combined_spectrum_amp_g_array(
-            axis_spectra_amp_g=[[3.0], [4.0], [0.0]],
-        )
-        assert isinstance(result, np.ndarray)
-        assert result.dtype == np.float64
-        assert result[0] == pytest.approx(math.sqrt(25.0 / 3.0))
-
     def test_empty_input(self) -> None:
         assert combined_spectrum_amp_g(axis_spectra_amp_g=[]) == []
 
@@ -87,7 +78,8 @@ class TestCombinedSpectrumAmpG:
         result = combined_spectrum_amp_g(
             axis_spectra_amp_g=[[1.0, 2.0], [3.0]],
         )
-        assert len(result) == 1
+        # Only the first bin is shared: sqrt((1 + 9) / 2).
+        assert result == pytest.approx([math.sqrt(10.0 / 2.0)])
 
     def test_axis_count_for_mean_override(self) -> None:
         result = combined_spectrum_amp_g(
@@ -115,11 +107,6 @@ class TestNoiseFloorAmpP20G:
         result = noise_floor_amp_p20_g(combined_spectrum_amp_g=[0.05])
         assert result == 0.0
 
-    def test_skips_dc_bin(self) -> None:
-        # First value (DC) is large but should be skipped
-        result = noise_floor_amp_p20_g(combined_spectrum_amp_g=[100.0, 0.01, 0.02, 0.03])
-        assert result < 1.0  # Should use P20 of [0.01, 0.02, 0.03]
-
     def test_skips_dc_bin_with_exact_linear_interpolation(self) -> None:
         result = noise_floor_amp_p20_g(
             combined_spectrum_amp_g=[100.0, 0.01, 0.02, 0.04, 0.08, 0.10],
@@ -127,10 +114,10 @@ class TestNoiseFloorAmpP20G:
         expected = float(np.quantile(np.array([0.01, 0.02, 0.04, 0.08, 0.10]), 0.20))
         assert result == pytest.approx(expected)
 
-    def test_negative_values_filtered(self) -> None:
+    def test_negative_values_count_as_zero(self) -> None:
         result = noise_floor_amp_p20_g(combined_spectrum_amp_g=[-1.0, -2.0, 0.01, 0.02])
-        # Only non-negative finite values are used
-        assert result >= 0.0
+        # The DC bin is skipped; the negative bin is clamped to 0, not dropped.
+        assert result == pytest.approx(float(np.quantile([0.0, 0.01, 0.02], 0.20)))
 
     def test_aligned_helper_skips_first_bin_only_when_dc_is_present(self) -> None:
         with_dc = _noise_floor_amp_p20_g_aligned(

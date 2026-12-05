@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import random
+
 import pytest
-from test_support.analysis import summarize_mappings
+from test_support.analysis import run_analysis, summarize_mappings
 from test_support.core import ALL_WHEEL_SENSORS, standard_metadata
 from test_support.findings import make_finding_payload
-from test_support.synthetic_samples import make_noise_samples
+from test_support.synthetic_samples import make_fault_samples, make_noise_samples, make_sample
 
+from vibesensor.analysis._sample_metrics import noise_baseline_db
+from vibesensor.common.json_utils import json_text_dumps
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import VibrationSource
@@ -17,7 +22,6 @@ from vibesensor.history.projection import (
 from vibesensor.summary.analysis_metadata import report_analysis_metadata_from_mapping
 from vibesensor.summary.fallback_reasons import derive_report_fallback_reasons
 from vibesensor.summary.finding_fields import (
-    finding_from_payload,
     finding_payload_from_domain,
 )
 from vibesensor.summary.reconstruction import (
@@ -40,7 +44,8 @@ def test_analysis_summary_is_assembled_from_the_analysis_result() -> None:
     assert summary["report_date"] == "2026-01-01T00:00:00Z"
     assert summary["rows"] == len(samples)
     assert summary["sensor_count_used"] == len(ALL_WHEEL_SENSORS)
-    assert isinstance(summary["run_noise_baseline_db"], float)
+    # Every sample's noise floor is 0.004 g: that is the run's noise baseline.
+    assert summary["run_noise_baseline_db"] == pytest.approx(noise_baseline_db(0.004))
 
 
 def test_projection_keeps_strength_metric_when_evidence_exists_without_nested_strength() -> None:
@@ -64,53 +69,6 @@ def test_projection_keeps_strength_metric_when_evidence_exists_without_nested_st
 
     assert payload["amplitude_metric"]["value"] == 22.3
     assert payload["evidence_metrics"]["vibration_strength_db"] == 22.3
-
-
-def _roundtrip(finding: Finding) -> Finding:
-    """Serialize then deserialize a Finding."""
-    payload = finding_payload_from_domain(finding)
-    return finding_from_payload(payload)
-
-
-class TestFindingRoundtrip:
-    """Finding → FindingPayload → Finding preserves domain-relevant fields."""
-
-    def test_scalar_fields_preserved(self) -> None:
-        original = Finding(
-            finding_id="F002",
-            finding_key="peak_200hz",
-            suspected_source=VibrationSource.DRIVELINE,
-            confidence=0.85,
-            frequency_hz=200.0,
-            order="2x driveshaft",
-            severity="diagnostic",
-            strongest_location="rear-left",
-            strongest_speed_band="80-100 km/h",
-            peak_classification="harmonic",
-            ranking_score=3.5,
-            dominance_ratio=2.1,
-            diffuse_excitation=True,
-            weak_spatial_separation=True,
-            vibration_strength_db=22.3,
-            cruise_fraction=0.6,
-        )
-        restored = _roundtrip(original)
-        assert restored.finding_id == original.finding_id
-        assert restored.finding_key == original.finding_key
-        assert restored.suspected_source is original.suspected_source
-        assert restored.confidence == pytest.approx(original.confidence)
-        assert restored.frequency_hz == pytest.approx(original.frequency_hz)
-        assert restored.order == original.order
-        assert restored.severity == original.severity
-        assert restored.strongest_location == original.strongest_location
-        assert restored.strongest_speed_band == original.strongest_speed_band
-        assert restored.peaks.classification == original.peaks.classification
-        assert restored.ranking_score == pytest.approx(original.ranking_score)
-        assert restored.dominance_ratio == pytest.approx(original.dominance_ratio)
-        assert restored.diffuse_excitation is True
-        assert restored.weak_spatial_separation is True
-        assert restored.vibration_strength_db == pytest.approx(original.vibration_strength_db)
-        assert restored.cruise_fraction == pytest.approx(original.cruise_fraction)
 
 
 _REFERENCE_CONTEXT_WARNING = RunContextWarning(
@@ -246,7 +204,7 @@ class TestSummaryHelpers:
         assert primary is not None
         assert primary.location is not None
         assert primary.origin is not None
-        assert primary.origin.projected_location == "Rear Left / Front Right"
+        assert primary.origin.summary_location == "rear left / front right"
         assert primary.origin.has_sufficient_location is True
 
     def test_summary_origin_enrichment_skips_other_duplicate_f_peak_findings(self) -> None:
@@ -292,13 +250,13 @@ class TestSummaryHelpers:
         primary = test_run.primary_finding
         assert primary is not None
         assert primary.origin is not None
-        assert primary.origin.projected_location == "Rear Left / Front Right"
+        assert primary.origin.summary_location == "rear left / front right"
 
         findings_by_key = {finding.finding_key: finding for finding in test_run.findings}
         secondary = findings_by_key["peak_b"]
         assert secondary.origin is not None
         assert secondary.origin.has_sufficient_location is False
-        assert secondary.origin.projected_location == "Unknown"
+        assert secondary.origin.summary_location == "unknown"
         assert secondary.location is None
         assert secondary.strongest_location == "front right"
 
@@ -327,3 +285,57 @@ def test_report_says_why_raw_evidence_was_not_used(
 ) -> None:
     reasons = derive_report_fallback_reasons(report_analysis_metadata_from_mapping(metadata))
     assert reasons == expected
+
+
+def _stored(summary: object) -> dict[str, object]:
+    """*summary* as the history database stores and reads it back (JSON text)."""
+    return json.loads(json_text_dumps(summary))
+
+
+def test_a_run_with_no_top_cause_is_projected_with_none() -> None:
+    # Peaks at random frequencies: findings, none strong enough to surface.
+    rng = random.Random(3)
+    rows = [
+        make_sample(
+            t_s=float(second),
+            speed_kmh=40.0 + second,
+            sensor_name=sensor,
+            top_peaks=[{"hz": rng.uniform(5.0, 150.0), "amp": 0.004} for _ in range(3)],
+            vibration_strength_db=8.0,
+            strength_floor_amp_g=0.003,
+        )
+        for second in range(60)
+        for sensor in ALL_WHEEL_SENSORS
+    ]
+    summary = _stored(run_analysis(rows))
+    assert summary["top_causes"] == []
+    assert [finding["finding_id"] for finding in summary["findings"]] == ["F001", "F002", "F003"]
+
+    projected, _test_run = project_analysis_summary(summary)
+
+    assert projected["top_causes"] == []
+
+
+def test_a_stored_runs_top_causes_reload_as_its_own_findings() -> None:
+    # A top cause's payload carries the signatures of its source group, so it
+    # differs from its finding's payload: it is the same finding all the same.
+    rows: list[dict[str, object]] = []
+    for index, speed in enumerate([50, 70, 90]):
+        rows += make_fault_samples(
+            fault_sensor="front-left",
+            sensors=list(ALL_WHEEL_SENSORS),
+            speed_kmh=speed,
+            n_samples=12,
+            start_t_s=index * 12.0,
+        )
+    summary = _stored(run_analysis(rows))
+    (top_cause,) = summary["top_causes"]
+    (finding,) = [f for f in summary["findings"] if f["finding_id"] == top_cause["finding_id"]]
+    assert top_cause != finding
+
+    test_run = _test_run_from_summary(summary)
+
+    assert [f.finding_id for f in test_run.findings] == [
+        f["finding_id"] for f in summary["findings"]
+    ]
+    assert [f.finding_id for f in test_run.top_causes] == [top_cause["finding_id"]]

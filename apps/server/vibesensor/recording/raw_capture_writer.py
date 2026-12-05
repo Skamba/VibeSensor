@@ -61,8 +61,11 @@ class _FinalizeRequest:
     done: threading.Event = field(default_factory=threading.Event)
     manifest: RawCaptureManifest | None = None
     error: BaseException | None = None
+    # Set by finalize_run when it gave up waiting; the worker then reports the
+    # result late. ``lock`` makes "done" and "timed out" exclusive, so exactly one
+    # of finalize_run's return and the late callback carries the result.
     timed_out: bool = False
-    late_callback_sent: bool = False
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 @dataclass(slots=True)
@@ -99,6 +102,10 @@ class _RunCaptureStats:
     seen_sensor_ids: set[str] = field(default_factory=set)
     presync_chunks_by_sensor: dict[str, int] = field(default_factory=dict)
     held_by_sensor: dict[str, list[_HeldChunk]] = field(default_factory=dict)
+    # Each sensor's clock proof as it stood when its latest chunk arrived. That
+    # proof, not one taken at Stop, vouches for its chunks: a sensor that went
+    # quiet (or was evicted) before Stop was synced while it streamed.
+    last_chunk_clock_sync: dict[str, RawCaptureSensorClockSync] = field(default_factory=dict)
 
     def _sensor(self, sensor_id: str) -> _MutableLossStats:
         return self.by_sensor.setdefault(sensor_id, _MutableLossStats())
@@ -163,6 +170,7 @@ class RunRawCaptureWriter:
     __slots__ = (
         "_active_run_id",
         "_counted_run_id",
+        "_deferred_finalizes",
         "_history_db",
         "_ingest_diagnostics",
         "_last_checkpoint_mono_s",
@@ -207,6 +215,9 @@ class RunRawCaptureWriter:
         self._counted_run_id: str | None = None
         self._written_sample_count = 0
         self._last_checkpoint_mono_s: float | None = None
+        # Finalize requests that found the queue full; each is queued as soon as
+        # there is room, or run by the worker when it shuts down first.
+        self._deferred_finalizes: list[_FinalizeRequest] = []
         self._thread: threading.Thread | None = None
         if self._history_db is not None:
             self._thread = threading.Thread(
@@ -260,6 +271,10 @@ class RunRawCaptureWriter:
             sample_count=int(samples_i16.shape[0]),
             samples_i16le=samples_i16.tobytes(order="C"),
         )
+        chunk_clock_sync = None
+        if self._sensor_sync_snapshotter is not None:
+            # The proof at arrival is the one that vouches for this chunk.
+            chunk_clock_sync = (self._sensor_sync_snapshotter((sensor_id,)) or {}).get(sensor_id)
         normalized_rate = int(sample_rate_hz or 0)
         if normalized_rate <= 0:
             # Synced but not yet announced: its HELLO, which carries the rate,
@@ -269,16 +284,25 @@ class RunRawCaptureWriter:
             # The lock keeps finalize from settling the held chunks meanwhile.
             with self._lock:
                 held = self._run_stats is run_stats and run_stats.hold_chunk(sensor_id, chunk)
+                if held and chunk_clock_sync is not None:
+                    run_stats.last_chunk_clock_sync[sensor_id] = chunk_clock_sync
             if not held:
                 run_stats.record_invalid_chunk(sensor_id)
             return
-        if run_stats is not None:
-            run_stats.record_seen(sensor_id)
-            with self._lock:
-                held_chunks = run_stats.take_held_chunks(sensor_id)
-            for held_chunk in held_chunks:
-                self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, held_chunk)
-        self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, chunk)
+        # Queue under the lock finalize_run takes to end the run, so a chunk is
+        # either queued ahead of the run's finalize request or dropped with its
+        # run: queued behind it, it would reopen the finished run's files.
+        # put_nowait never blocks, so ingest does not wait on the worker.
+        with self._lock:
+            if self._active_run_id != run_id:
+                return
+            if run_stats is not None:
+                run_stats.record_seen(sensor_id)
+                if chunk_clock_sync is not None:
+                    run_stats.last_chunk_clock_sync[sensor_id] = chunk_clock_sync
+                for held_chunk in run_stats.take_held_chunks(sensor_id):
+                    self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, held_chunk)
+            self._enqueue_chunk(run_id, run_stats, sensor_id, normalized_rate, chunk)
 
     def _enqueue_chunk(
         self,
@@ -349,15 +373,13 @@ class RunRawCaptureWriter:
                     chunk_count,
                     sensor_id,
                 )
-        sensor_clock_sync = None
-        if (
-            self._sensor_sync_snapshotter is not None
-            and run_stats is not None
-            and run_stats.seen_sensor_ids
-        ):
-            sensor_clock_sync = self._sensor_sync_snapshotter(
-                tuple(sorted(run_stats.seen_sensor_ids)),
+        sensor_clock_sync = (
+            self._sensor_clock_sync(
+                run_stats.seen_sensor_ids, dict(run_stats.last_chunk_clock_sync)
             )
+            if run_stats is not None
+            else None
+        )
         request = _FinalizeRequest(
             run_id=run_id,
             run_start_monotonic_us=run_start_monotonic_us,
@@ -373,10 +395,23 @@ class RunRawCaptureWriter:
         except queue.Full:
             queue_depth = self._queue.qsize()
             self._logger.error(
-                "Timed out queueing raw capture finalize for run %s; queue depth=%s",
+                "Timed out queueing raw capture finalize for run %s; queue depth=%s. "
+                "It is queued once there is room and its result is reported late.",
                 run_id,
                 queue_depth,
             )
+            # Stop does not wait for the disk: the run's chunks still in the queue
+            # are written, then this request closes the files and stores the
+            # manifest, and the late-finalize callback reports it.
+            request.timed_out = True
+            with self._lock:
+                self._deferred_finalizes.append(request)
+            threading.Thread(
+                target=self._queue_when_room,
+                args=(request,),
+                name="raw-capture-finalize-requeue",
+                daemon=True,
+            ).start()
             return RawCaptureFinalizeResult(
                 status="enqueue_timeout",
                 error=f"raw capture finalize enqueue timed out for {run_id}",
@@ -386,10 +421,13 @@ class RunRawCaptureWriter:
             self._ingest_diagnostics.note_raw_capture_queue_depth(self._queue.qsize())
         finished = request.done.wait(timeout=_bounded_wait_timeout(timeout_s))
         if not finished:
+            with request.lock:
+                # The worker may have finished since the wait gave up: its
+                # result is then this call's, not a late one.
+                finished = request.done.is_set()
+                request.timed_out = not finished
+        if not finished:
             queue_depth = self._queue.qsize()
-            request.timed_out = True
-            if request.done.is_set():
-                self._notify_late_finalize(request)
             self._logger.error(
                 "Timed out waiting %.2fs for raw capture finalize for run %s; queue depth=%s",
                 max(0.0, float(timeout_s)),
@@ -466,6 +504,10 @@ class RunRawCaptureWriter:
         )
         return False
 
+    def _queue_when_room(self, request: _FinalizeRequest) -> None:
+        """Queue a finalize that found the queue full, behind the run's own chunks."""
+        self._queue.put(request)
+
     def _worker_loop(self) -> None:
         history_db = self._history_db
         assert history_db is not None
@@ -475,32 +517,20 @@ class RunRawCaptureWriter:
                 if self._ingest_diagnostics is not None:
                     self._ingest_diagnostics.note_raw_capture_queue_depth(self._queue.qsize())
                 if isinstance(item, _ShutdownRequest):
+                    # Every chunk queued before the shutdown is written: a finalize
+                    # still waiting for room can close its run now.
+                    with self._lock:
+                        deferred, self._deferred_finalizes = self._deferred_finalizes, []
+                    for request in deferred:
+                        self._finalize(history_db, request)
                     item.done.set()
                     return
                 if isinstance(item, _FinalizeRequest):
-                    try:
-                        item.manifest = history_db.finalize_raw_capture(
-                            item.run_id,
-                            run_start_monotonic_us=item.run_start_monotonic_us,
-                            sensor_clock_sync=item.sensor_clock_sync,
-                            sensor_losses=_merge_sensor_losses(
-                                item.sensor_losses.freeze()
-                                if item.sensor_losses is not None
-                                else None,
-                                item.extra_sensor_losses,
-                            ),
-                        )
-                    except BaseException as exc:  # noqa: BLE001
-                        item.error = exc
-                        self._logger.error(
-                            "Failed to finalize raw capture for run %s",
-                            item.run_id,
-                            exc_info=True,
-                        )
-                    finally:
-                        item.done.set()
-                        if item.timed_out:
-                            self._notify_late_finalize(item)
+                    with self._lock:
+                        if item in self._deferred_finalizes:
+                            self._deferred_finalizes.remove(item)
+                    if not item.done.is_set():
+                        self._finalize(history_db, item)
                     continue
                 run_id, chunk, run_stats = item
                 try:
@@ -524,6 +554,31 @@ class RunRawCaptureWriter:
             finally:
                 self._queue.task_done()
 
+    def _finalize(self, history_db: HistoryDB, request: _FinalizeRequest) -> None:
+        try:
+            request.manifest = history_db.finalize_raw_capture(
+                request.run_id,
+                run_start_monotonic_us=request.run_start_monotonic_us,
+                sensor_clock_sync=request.sensor_clock_sync,
+                sensor_losses=_merge_sensor_losses(
+                    request.sensor_losses.freeze() if request.sensor_losses is not None else None,
+                    request.extra_sensor_losses,
+                ),
+            )
+        except BaseException as exc:  # noqa: BLE001
+            request.error = exc
+            self._logger.error(
+                "Failed to finalize raw capture for run %s",
+                request.run_id,
+                exc_info=True,
+            )
+        finally:
+            with request.lock:
+                request.done.set()
+                report_late = request.timed_out
+            if report_late:
+                self._notify_late_finalize(request)
+
     def _checkpoint_when_due(
         self,
         history_db: HistoryDB,
@@ -540,12 +595,12 @@ class RunRawCaptureWriter:
             if self._active_run_id != run_id:
                 return
             run_start_monotonic_us = self._run_start_monotonic_us
-        sensor_ids = tuple(sorted(run_stats.seen_sensor_ids.copy())) if run_stats else ()
-        sensor_clock_sync = (
-            self._sensor_sync_snapshotter(sensor_ids)
-            if self._sensor_sync_snapshotter is not None and sensor_ids
-            else None
-        )
+        sensor_clock_sync = None
+        if run_stats is not None:
+            with self._lock:
+                seen_sensor_ids = run_stats.seen_sensor_ids.copy()
+                last_chunk_clock_sync = dict(run_stats.last_chunk_clock_sync)
+            sensor_clock_sync = self._sensor_clock_sync(seen_sensor_ids, last_chunk_clock_sync)
         try:
             history_db.checkpoint_raw_capture(
                 run_id,
@@ -557,13 +612,23 @@ class RunRawCaptureWriter:
                 "Failed to save the raw capture checkpoint for run %s", run_id, exc_info=True
             )
 
+    def _sensor_clock_sync(
+        self,
+        seen_sensor_ids: set[str],
+        last_chunk_clock_sync: dict[str, RawCaptureSensorClockSync],
+    ) -> dict[str, RawCaptureSensorClockSync] | None:
+        """Each seen sensor's proof at its latest chunk; taken now for any without one."""
+        if self._sensor_sync_snapshotter is None or not seen_sensor_ids:
+            return None
+        unproven = tuple(sorted(seen_sensor_ids - last_chunk_clock_sync.keys()))
+        proofs = dict((self._sensor_sync_snapshotter(unproven) or {}) if unproven else {})
+        proofs.update(last_chunk_clock_sync)
+        return {sensor_id: proofs[sensor_id] for sensor_id in sorted(proofs)}
+
     def _notify_late_finalize(self, request: _FinalizeRequest) -> None:
         callback = self._late_finalize_callback
         if callback is None:
             return
-        if request.late_callback_sent:
-            return
-        request.late_callback_sent = True
         if request.error is not None:
             result = RawCaptureFinalizeResult(
                 status="failed",

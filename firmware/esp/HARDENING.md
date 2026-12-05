@@ -8,16 +8,30 @@ dedicated sampling task.
 
 - Added compile-time guardrails for runtime tuning:
   - sample rate is clamped to `25..3200 Hz`
-  - frame size is clamped so DATA packets always fit UDP MTU (`<= 1500` bytes)
+  - frame size is clamped so a DATA packet fits one WiFiUDP datagram
+    (`<= 1460` bytes, at most 239 samples): the core's UDP packet buffer is
+    1460 bytes and splits anything longer into datagrams the server rejects;
+    `VIBESENSOR_MAX_UDP_PAYLOAD` above 1460 no longer compiles
 - Hardened ADXL345 reads:
   - I2C register and burst reads now return explicit success/failure
   - FIFO overflows and I2C errors are detected and counted
   - repeated sensor read errors trigger bounded sensor re-init attempts
   - staged read recovery does one immediate retry, then one fast
-    bus-level recovery + retry, before escalating to the heavier reinit path
+    bus-level recovery + retry, before escalating to the heavier reinit path;
+    bus recovery and re-init call `Wire.end()` before `Wire.begin()`, because
+    the core's `begin()` on a started bus is a no-op (Arduino-ESP32 3.3.12
+    `Wire.cpp:299-303`) and would leave the I2C driver as it was
+  - a sensor that answers I2C but makes no sample for `kSensorNoDataTimeoutUs`
+    (max(250 ms, 10 sample periods), timed from the last sample or the last
+    (re)start) is re-initialised: an ADXL345 that browned out on its own
+    returns from power-on reset in standby with its FIFO bypassed, which reads
+    as an empty FIFO and no error (`sensor.nodata`, error 17)
   - FIFO status-read failures and FIFO data-read failures are tracked separately
 - Hardened Wi-Fi reconnect behavior:
-  - reconnect now uses exponential backoff with jitter and an upper cap (`60s`)
+  - reconnect now uses exponential backoff with jitter: the waits after the
+    first, second and later attempts are 4 s (`kWifiRetryIntervalMs`), 8 s, then
+    the 10 s cap `kWifiRetryIntervalMaxMs`, each +/-12.5 % and never above the
+    cap; a reconnect resets it
   - retry failure counter uses saturating increment (prevents wrap-around)
 - Added reliability counters and status snapshots:
   - periodic `Serial` status line every 10s with queue, tx, sensor, wifi, parse and last-error fields
@@ -57,7 +71,11 @@ dedicated sampling task.
   - the task now drains the whole FIFO on a dithered poll interval, stamps
     every sample with a second-order sample clock locked to the ESP clock, and
     resamples onto an exact grid of the declared rate; FIFO overflows and the
-    samples they lost are counted and start a new frame
+    samples they lost are counted and start a new frame: a poll that finds the
+    FIFO full resyncs the clock once its estimate is more than one sample
+    period off (`kSampleClockOverflowResyncPeriods`), so a stall of about
+    37 ms or more at 800 Hz, which loses samples, is counted to within one
+    sample, and a full FIFO that lost nothing is not
 - Fixed ignored `beginPacket()` return value in `send_hello()` and `send_ack()`:
   - both functions now check whether `beginPacket()` succeeded before calling
     `write()` / `endPacket()`, preventing writes into an invalid UDP send state
@@ -68,6 +86,20 @@ dedicated sampling task.
   - the `while(true)` ACK-drain loop is now capped at `kMaxDataAckPacketsPerLoop`
     iterations per `loop()` call, preventing a burst of incoming ACKs from starving
     all other cooperative tasks
+- Fixed UDP receive stopping for good after one long datagram:
+  - the core's `parsePacket()` reports no new datagram while the previous one
+    has unread bytes, and the control (64-byte) and data (32-byte) reads left
+    the rest of a longer datagram unread, so one stray or extended packet made
+    the socket deaf until reboot (no HELLO_ACK after the next Wi-Fi drop, or
+    no DATA_ACK ever again); both reads now `clear()` what does not fit
+- Fixed the frame age limit restarting at the first send:
+  - `kDataMaxFrameAgeMs` was counted from a frame's first transmission once it
+    had one, so a frame first sent at 2.9 s and held over a Wi-Fi drop went out
+    again at over 5 s; the age now always counts from when the frame was queued
+- Fixed the fallback sensor id (used only when the station MAC cannot be read):
+  - `ESP.getEfuseMac()` holds the first MAC octet in its low byte, and the id
+    was built from the high byte down, reversing the MAC; a random fallback id
+    is now also unicast (multicast bit clear) as well as locally administered
 - Queue allocation log:
   - a `Serial` warning is emitted when the heap frame-queue allocation fails
     entirely so the operator knows buffering is unavailable; on success the
@@ -97,6 +129,13 @@ dedicated sampling task.
   - the native PlatformIO suite now exercises the firmware UDP protocol codec against
     fixtures generated from the backend Python codec and covers queue frame building,
     overflow/drop accounting, and ACK-driven eviction behavior
+  - the fixtures carry values past 2^31 and 2^32 in every 32- and 64-bit field,
+    int16 extremes and over-long HELLO strings, so a codec that drops a high
+    byte or the 32-byte truncation fails; parser tests also cover the packets
+    the firmware must refuse (another sensor, another version, cut short)
+  - the `WiFiUdp.h` and `Esp.h` seams mirror the pinned core (quoted there):
+    unread datagram bytes block `parsePacket()`, packets over 1460 bytes are
+    split, `getEfuseMac()` keeps the MAC in memory order
 - Pinned the firmware PlatformIO platform:
   - `platform` points at one exact pioarduino release zip (Arduino-ESP32 3.x on
     ESP-IDF 5), which fixes the Arduino core and toolchain versions, so local and
@@ -138,6 +177,8 @@ Key fields:
 - `sensor.resync`: sample-clock restarts (each starts a new frame)
 - `sensor.bus`: successful fast bus recoveries / attempted bus recoveries
 - `sensor.reinit`: `successes/attempts` of ADXL reinitialization after repeated errors
+- `sensor.nodata`: times the sensor answered but made no sample for
+  `kSensorNoDataTimeoutUs` and was re-initialised
 - `sensor.handoff`: samples dropped because the sample handoff queue was already full
 - `sensor.sq`: current handoff-queue fill / capacity
 - `sensor.fifo`: FIFO entries found by the latest poll
@@ -147,4 +188,26 @@ Key fields:
 - `sensor.clk_err_us`: latest FIFO-depth timing estimate minus the clock
 - `wifi_retry.attempts|fail`: reconnect attempts and initial connect failures
 - `parse.ctrl|ack`: invalid control command / DATA_ACK packets
-- `last_error`: latest error code and timestamp (ms)
+- `last_error`: latest error code and timestamp (ms); `0` means none yet.
+  Each code names one cause (nothing on the server parses them; they are for
+  reading the serial log):
+
+  | code | cause | where |
+  | ---: | --- | --- |
+  | 1 | sensor I2C read failure | `runtime_sampling.cpp` |
+  | 2 | poll found the ADXL345 FIFO full | `runtime_sampling.cpp` |
+  | 3 | samples lost to a FIFO overflow | `runtime_sampling.cpp` |
+  | 4 | HELLO send failed | `runtime_transport.cpp` |
+  | 5 | DATA frame packing failed | `runtime_transport.cpp` |
+  | 6 | DATA `beginPacket()` failed | `runtime_transport.cpp` |
+  | 7 | DATA `endPacket()` failed | `runtime_transport.cpp` |
+  | 8 | ACK / SYNC_CLOCK ACK send failed | `runtime_transport.cpp` |
+  | 9 | invalid control packet (command or HELLO_ACK) | `runtime_transport.cpp` |
+  | 10 | invalid DATA_ACK | `runtime_transport.cpp` |
+  | 11 | frame dropped as stale (older than the frame age limit) | `runtime_transport.cpp` |
+  | 12 | frame dropped after the retransmit limit | `runtime_transport.cpp` |
+  | 13 | async Wi-Fi scan did not start | `runtime_wifi.cpp` |
+  | 14 | sample handoff queue full, sample dropped | `runtime_sampling.cpp` |
+  | 15 | boot Wi-Fi connect attempt failed | `runtime_wifi.cpp` |
+  | 16 | Wi-Fi reconnect attempt started | `runtime_wifi.cpp` |
+  | 17 | sensor made no sample for `kSensorNoDataTimeoutUs`, re-initialised | `runtime_sampling.cpp` |

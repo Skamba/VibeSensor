@@ -7,7 +7,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from vibesensor.common.filenames import safe_filename
 from vibesensor.report.service import HistoryReportPdf, HistoryReportService
 from vibesensor.web.error_boundary import install_http_exception_handlers
 from vibesensor.web.history import create_history_routes
@@ -70,10 +69,17 @@ def _history_test_client() -> tuple[TestClient, MagicMock, MagicMock, MagicMock]
         ("GET", "/api/history/run-1/export", "build_export"),
     ],
 )
+@pytest.mark.parametrize(
+    "error_type",
+    # A ValueError covers pydantic's ValidationError: a stored run that does not
+    # fit the response model.
+    [RuntimeError, ValueError],
+)
 def test_history_routes_return_sanitized_json_for_unexpected_service_failures(
     method: str,
     path: str,
     failing_attr: str,
+    error_type: type[Exception],
 ) -> None:
     client, run_service, report_service, export_service = _history_test_client()
     getattr(
@@ -85,7 +91,7 @@ def test_history_routes_return_sanitized_json_for_unexpected_service_failures(
             "build_export": export_service,
         }[failing_attr],
         failing_attr,
-    ).side_effect = RuntimeError("sensitive failure detail")
+    ).side_effect = error_type("sensitive failure detail")
 
     response = client.request(method, path)
 
@@ -132,6 +138,3 @@ def test_history_download_routes_sanitize_content_disposition_filenames(
 
     assert response.status_code == 200
     assert response.headers["content-disposition"] == expected_header
-    assert safe_filename(malicious_filename) in response.headers["content-disposition"]
-    assert "\r" not in response.headers["content-disposition"]
-    assert "\n" not in response.headers["content-disposition"]

@@ -25,6 +25,7 @@ import {
   details,
   downloadReport,
   expandedRunId,
+  listError,
   refreshHistory,
   reloadDiagnosis,
   runs,
@@ -659,13 +660,16 @@ export function History() {
   const expanded = expandedRunId.value;
   const detailById = details.value;
   const f = formatters();
+  const loadError = listError.value;
   return (
     <>
       <div class="history-toolbar">
         <div id="historySummary" class="history-toolbar__summary subtle">
           {list.length
             ? t("history.available_count", { count: list.length })
-            : t("history.none")}
+            : loadError === null
+              ? t("history.none")
+              : null}
         </div>
         <button
           id="refreshHistoryBtn"
@@ -676,9 +680,17 @@ export function History() {
           {t("history.refresh")}
         </button>
       </div>
+      {loadError === null ? null : (
+        <div id="historyListError" class="history-inline-error" role="alert">
+          <strong>{t("history.load_failed")}</strong> {loadError}
+        </div>
+      )}
       <ol id="historyTableBody" class="history-list">
         {list.length === 0 ? (
-          <EmptyState />
+          // A list that failed to load is not an empty one.
+          loadError === null ? (
+            <EmptyState />
+          ) : null
         ) : (
           list.map((run) => {
             const detail = detailById[run.run_id] ?? EMPTY_RUN_DETAIL;

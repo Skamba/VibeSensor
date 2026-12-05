@@ -135,3 +135,47 @@ def test_preflight_cli_reports_unwritable_update_state_path(
     assert captured.out == ""
     assert "process_settings.update_state_path is not writable" in captured.err
     assert str(blocked_dir) in captured.err
+
+
+def test_preflight_cli_rejects_a_path_that_runs_through_a_file(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    """Missing directories are created later, but never beneath a regular file."""
+    blocked = tmp_path / "blocked"
+    blocked.write_text("", encoding="utf-8")
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "storage:\n  history_db_path: blocked/vibesensor/data/history.db\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("VIBESENSOR_UPDATE_STATE_PATH", str(tmp_path / "update" / "state.json"))
+    monkeypatch.setenv("VIBESENSOR_FIRMWARE_CACHE_DIR", str(tmp_path / "firmware"))
+    monkeypatch.setattr(sys, "argv", ["vibesensor-config-preflight", str(config_path)])
+
+    assert preflight.main() == 1
+
+    captured = capsys.readouterr()
+    assert "storage.history_db_path is not writable" in captured.err
+    assert f"{blocked} on the path is a file" in captured.err
+
+
+def test_preflight_cli_leaves_missing_directories_to_the_installer(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    """install_pi.sh runs preflight as the service user before it creates /var/lib/vibesensor."""
+    root_owned = tmp_path / "var-lib"
+    root_owned.mkdir()
+    real_access = os.access
+
+    def _mock_access(path: str | os.PathLike[str], mode: int) -> bool:
+        return False if Path(path) == root_owned else real_access(path, mode)
+
+    monkeypatch.setattr(preflight.os, "access", _mock_access)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        f"storage:\n  history_db_path: {root_owned}/vibesensor/history.db\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("VIBESENSOR_UPDATE_STATE_PATH", str(root_owned / "vibesensor" / "s.json"))
+    monkeypatch.setenv("VIBESENSOR_FIRMWARE_CACHE_DIR", str(root_owned / "vibesensor" / "fw"))
+    monkeypatch.setattr(sys, "argv", ["vibesensor-config-preflight", str(config_path)])
+
+    assert preflight.main() == 0

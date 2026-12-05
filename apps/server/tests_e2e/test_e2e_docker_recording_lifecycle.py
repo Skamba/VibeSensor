@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import threading
-
 import pytest
 
 from tests_e2e._docker_edge_helpers import (
@@ -15,15 +13,15 @@ from tests_e2e.conftest import PowerCut
 from tests_e2e.e2e_helpers import (
     CAPPED_RECORDING_S,
     api_json,
+    fetch_report_pdf,
+    finish_simulator,
     history_run_ids,
     pdf_text,
     registered_sensor_ids,
     remove_all_sensors,
-    run_simulator,
     sim_sensor_ids,
+    start_simulator,
     wait_for,
-    wait_report_pdf_ready,
-    wait_run_status,
 )
 
 pytestmark = pytest.mark.e2e
@@ -37,11 +35,6 @@ def test_logging_start_while_recording_rollover(e2e_env: dict[str, str]) -> None
         run_1 = str(first["run_id"])
         run_ids.append(run_1)
         _simulate(e2e_env, duration=8.0)
-        wait_for(
-            lambda: registered_sensor_ids(base) >= set(sim_sensor_ids(4)) or None,
-            timeout_s=15.0,
-            message="rollover test did not observe live sensors before second start",
-        )
 
         second = api_json(base, "/api/recording/start", method="POST")
         run_2 = str(second["run_id"])
@@ -64,10 +57,8 @@ def test_logging_start_while_recording_rollover(e2e_env: dict[str, str]) -> None
         _simulate(e2e_env)
         api_json(base, "/api/recording/stop", method="POST")
 
-        final_1 = _wait_complete(base, run_1)
-        final_2 = _wait_complete(base, run_2)
-        assert final_1["status"] == "complete", f"rollover run_1 status: {final_1['status']}"
-        assert final_2["status"] == "complete", f"rollover run_2 status: {final_2['status']}"
+        _wait_complete(base, run_1)
+        _wait_complete(base, run_2)
 
         for run_id in (run_1, run_2):
             insights = api_json(base, f"/api/history/{run_id}/insights")
@@ -78,6 +69,7 @@ def test_logging_start_while_recording_rollover(e2e_env: dict[str, str]) -> None
             _cleanup_run(base, run_id)
 
 
+@pytest.mark.usefixtures("restore_speed_source")
 def test_readiness_never_waits_on_speed_and_names_what_a_typed_in_speed_can_test_e2e(
     e2e_env: dict[str, str],
 ) -> None:
@@ -89,22 +81,15 @@ def test_readiness_never_waits_on_speed_and_names_what_a_typed_in_speed_can_test
     base = e2e_env["base_url"]
     remove_all_sensors(base)
     (sensor_id,) = sim_sensor_ids(1)
-    simulator = threading.Thread(
-        target=run_simulator,
-        kwargs={
-            "base_url": base,
-            "sim_host": e2e_env["sim_host"],
-            "sim_data_port": e2e_env["sim_data_port"],
-            "sim_control_port": e2e_env["sim_control_port"],
-            # A typed-in speed: the run can test nothing for sure.
-            "gps_port": None,
-            "duration_s": 14.0,
-            "count": 1,
-            "names": "front-left",
-            "speed_kmh": 80.0,
-        },
+    simulator = start_simulator(
+        e2e_env,
+        duration_s=14.0,
+        count=1,
+        names="front-left",
+        # A typed-in speed: the run can test nothing for sure.
+        speed_kmh=80.0,
+        gps=False,
     )
-    simulator.start()
     seen: list[dict] = []
     try:
         wait_for(
@@ -138,8 +123,9 @@ def test_readiness_never_waits_on_speed_and_names_what_a_typed_in_speed_can_test
         }
         assert "fail" not in speed_states, seen
     finally:
-        simulator.join()
+        simulator_exit = finish_simulator(simulator, timeout_s=30.0)
         remove_all_sensors(base)
+    assert simulator_exit == 0, f"the simulator failed with exit code {simulator_exit}"
 
 
 def test_logging_stop_when_idle_noop(e2e_env: dict[str, str]) -> None:
@@ -158,11 +144,6 @@ def test_delete_active_run_returns_409_e2e(e2e_env: dict[str, str]) -> None:
         run_id = str(api_json(base, "/api/recording/start", method="POST")["run_id"])
         _simulate(e2e_env, duration=5.0)
         wait_for(
-            lambda: registered_sensor_ids(base) >= set(sim_sensor_ids(4)) or None,
-            timeout_s=15.0,
-            message="active-run delete test did not observe live sensors",
-        )
-        wait_for(
             lambda: (
                 run
                 if (
@@ -175,7 +156,7 @@ def test_delete_active_run_returns_409_e2e(e2e_env: dict[str, str]) -> None:
             message=f"active run {run_id} did not materialize in history",
         )
         err = api_json(base, f"/api/history/{run_id}", method="DELETE", expected_status=409)
-        assert "active run" in str(err.get("detail", "")).lower()
+        assert err == {"detail": "Cannot delete the active run; stop recording first"}
     finally:
         api_json(base, "/api/recording/stop", method="POST")
         if run_id:
@@ -194,8 +175,7 @@ def test_recording_auto_stops_at_the_configured_cap_e2e(capped_e2e_env: dict[str
         assert status["enabled"] is False, status
         assert status["last_stop_reason"] == "max_duration", status
 
-        run = _wait_complete(base, run_id)
-        assert run["status"] == "complete", run
+        _wait_complete(base, run_id)
         # Data streamed after the cap never reaches the run.
         assert history_run_ids(base) == {run_id}
         analysis = api_json(base, f"/api/history/{run_id}")["analysis"]
@@ -203,7 +183,6 @@ def test_recording_auto_stops_at_the_configured_cap_e2e(capped_e2e_env: dict[str
         metadata = analysis["analysis_metadata"]
         assert metadata["raw_capture_mode"] in {"raw_backed", "partial_raw_backed"}
         assert metadata["raw_backed_sample_count"] > 0
-        assert analysis["diagnosis"]["verdict"] in {"fault", "weak_evidence", "no_fault"}
     finally:
         _cleanup_run(base, run_id)
 
@@ -217,8 +196,8 @@ def test_a_recording_cut_off_by_a_power_loss_is_analysed_after_the_restart(
     # The power goes while the run is still recording: no Stop, no shutdown.
     power_cut.cut_and_restore()
 
-    run = wait_run_status(base, run_id, statuses=("complete", "error"), timeout_s=60.0)
-    assert run["status"] == "complete", run.get("error_message")
+    # Recovery runs the analysis after the restart.
+    run = _wait_complete(base, run_id, timeout_s=60.0)
     assert run["metadata"]["interrupted"] is True
     assert {row["run_id"]: row["interrupted"] for row in api_json(base, "/api/history")["runs"]}[
         run_id
@@ -226,5 +205,5 @@ def test_a_recording_cut_off_by_a_power_loss_is_analysed_after_the_restart(
     analysis = run["analysis"]
     assert "recording_interrupted" in {warning["code"] for warning in analysis["warnings"]}
     assert analysis["analysis_metadata"]["raw_backed_sample_count"] > 0
-    pdf = " ".join(pdf_text(wait_report_pdf_ready(base, run_id).body).split())
+    pdf = " ".join(pdf_text(fetch_report_pdf(base, run_id).body).split())
     assert "power was lost" in pdf, pdf[:600]

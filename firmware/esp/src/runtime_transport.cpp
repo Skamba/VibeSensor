@@ -16,23 +16,37 @@ namespace {
 constexpr uint8_t kTransportErrorStaleFrameDrop = 11;
 constexpr uint8_t kTransportErrorRetransmitLimitDrop = 12;
 
+// getEfuseMac() copies the MAC into the uint64_t in memory order, so on the
+// little-endian ESP32 cores its least significant byte is the first octet
+// (MAC 11:22:33:44:55:66 reads 0x665544332211).
 void derive_fallback_sensor_id(uint8_t sensor_id[vibesensor::kSensorIdBytes]) {
   uint64_t fallback_id = ESP.getEfuseMac();
   if (fallback_id == 0ULL) {
     fallback_id = (static_cast<uint64_t>(esp_random()) << 32) | esp_random();
     fallback_id &= 0x0000FFFFFFFFFFFFULL;
-    fallback_id |= 0x020000000000ULL;
+    // First octet: locally administered (bit 1 set), unicast (bit 0 clear).
+    fallback_id = (fallback_id & ~0x03ULL) | 0x02ULL;
   }
   for (size_t i = 0; i < vibesensor::kSensorIdBytes; ++i) {
-    sensor_id[vibesensor::kSensorIdBytes - 1U - i] =
-        static_cast<uint8_t>(fallback_id & 0xFFU);
+    sensor_id[i] = static_cast<uint8_t>(fallback_id & 0xFFU);
     fallback_id >>= 8U;
   }
 }
 
+// Age since the frame was queued. A frame sent before keeps its queue age, so
+// kDataMaxFrameAgeMs bounds how old any frame is when it goes out.
 uint32_t frame_age_ms(const DataFrame& frame, uint32_t now_ms) {
-  const uint32_t reference_ms = frame.first_tx_ms != 0 ? frame.first_tx_ms : frame.queued_ms;
-  return now_ms - reference_ms;
+  return now_ms - frame.queued_ms;
+}
+
+// Reads the datagram parsePacket() just reported, at most `capacity` bytes of
+// it, and drops the rest: the core keeps unread bytes and its parsePacket()
+// reports no further datagram until they are gone, so one datagram longer than
+// the buffer would stop all reception on the socket.
+size_t read_datagram(WiFiUDP& udp, uint8_t* buffer, size_t capacity) {
+  const int read = udp.read(buffer, capacity);
+  udp.clear();
+  return read > 0 ? static_cast<size_t>(read) : 0U;
 }
 
 bool send_control_packet(TransportState& state,
@@ -192,9 +206,6 @@ void service_tx(TransportState& state,
       set_last_error(status, 7);
       break;
     }
-    if (frame->tx_attempts == 0) {
-      frame->first_tx_ms = now_ms;
-    }
     frame->transmitted = true;
     frame->tx_attempts++;
     frame->last_tx_ms = now_ms;
@@ -202,7 +213,6 @@ void service_tx(TransportState& state,
 }
 
 void service_control_rx(TransportState& state,
-                        FrameQueueState& queue_state,
                         LedState& led_state,
                         RuntimeStatus& status) {
   int packet_size = state.control_udp.parsePacket();
@@ -210,7 +220,7 @@ void service_control_rx(TransportState& state,
     return;
   }
   uint8_t packet[64];
-  size_t read = static_cast<size_t>(state.control_udp.read(packet, sizeof(packet)));
+  const size_t read = read_datagram(state.control_udp, packet, sizeof(packet));
   if (read == 0) {
     return;
   }
@@ -222,16 +232,6 @@ void service_control_rx(TransportState& state,
       return;
     }
     state.handshake_complete = true;
-    return;
-  }
-
-  if (packet[0] == vibesensor::kMsgDataAck) {
-    uint32_t last_seq_received = 0;
-    bool ok_ack = vibesensor::parse_data_ack(
-        packet, read, state.sensor_id, &last_seq_received);
-    if (ok_ack) {
-      ack_data_frames(queue_state, last_seq_received);
-    }
     return;
   }
 
@@ -284,7 +284,7 @@ void service_data_rx(TransportState& state,
     if (packet_size <= 0) {
       return;
     }
-    size_t read = static_cast<size_t>(state.data_udp.read(packet, sizeof(packet)));
+    const size_t read = read_datagram(state.data_udp, packet, sizeof(packet));
     if (read == 0 || packet[0] != vibesensor::kMsgDataAck) {
       continue;
     }

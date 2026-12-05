@@ -155,8 +155,23 @@ def mark_server_guided_phase(
     )
 
 
+def local_server_command(config_path: Path) -> list[str]:
+    """Command that serves *config_path* as ``vibesensor-server`` does.
+
+    It calls that entry point: the ``vibesensor.app`` package has no
+    ``__main__`` module, so ``python -m`` cannot run it.
+    """
+    return [
+        sys.executable,
+        "-c",
+        "from vibesensor.cli.server import main; main()",
+        "--config",
+        str(config_path),
+    ]
+
+
 def _start_local_server(config_path: Path, repo_root: Path) -> subprocess.Popen[str]:
-    cmd = [sys.executable, "-m", "vibesensor.app", "--config", str(config_path)]
+    cmd = local_server_command(config_path)
     return subprocess.Popen(cmd, cwd=str(repo_root / "apps" / "server"), text=True)
 
 

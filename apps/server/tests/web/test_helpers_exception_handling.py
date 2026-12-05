@@ -52,11 +52,16 @@ def test_route_error_boundary_maps_known_errors(
     assert exc_info.value.status_code == expected_status_code
 
 
-def test_value_error_handling_stays_explicit_at_route_boundary() -> None:
-    with pytest.raises(ValueError, match="not a number"):
-        with route_errors_to_http():
-            raise ValueError("not a number")
+def test_an_unhandled_value_error_is_a_sanitized_500() -> None:
+    """A route that wants a 4xx for a ValueError catches it itself.
 
+    It raises ``http_exception_for_value_error`` inside the boundary.
+    """
+    with pytest.raises(HTTPException) as exc_info:
+        with route_errors_to_http():
+            raise ValueError("internal detail")
+
+    assert (exc_info.value.status_code, exc_info.value.detail) == (500, "Internal Server Error")
     exc = http_exception_for_value_error(ValueError("not a number"), status_code=400)
     assert exc.status_code == 400
     assert exc.detail == "not a number"

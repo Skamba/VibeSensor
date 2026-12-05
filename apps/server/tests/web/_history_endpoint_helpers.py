@@ -3,24 +3,22 @@ from __future__ import annotations
 import csv
 import io
 import json
-import tempfile
 import zipfile
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from fastapi import FastAPI
 from test_support.analysis import summarize_mappings, summarize_sensor_frames
+from test_support.history_db_lifecycle import (
+    create_analyzing_run,
+    create_completed_run,
+    create_error_run,
+)
+from test_support.history_db_sql import execute_statements
 from test_support.persisted_analysis import make_persisted_analysis
 from test_support.web_state import FakeState
 
-from vibesensor.domain.run_status import RunStatus
-from vibesensor.history.records import (
-    HistoryArtifactAvailability,
-    HistoryRunListEntry,
-    StoredHistoryRun,
-)
-from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
+from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
 )
@@ -108,113 +106,27 @@ def _coerce_analysis(
     return make_persisted_analysis(cast(AnalysisSummary, baseline))
 
 
-@dataclass
-class FakeHistoryDB:
-    metadata: dict[str, Any] | RunMetadata
-    samples: list[dict[str, Any] | SensorFrame]
-    analysis: dict[str, Any] | AnalysisSummary | PersistedAnalysis
-    analysis_completed_at: str | None = "2026-01-01T00:01:00Z"
-
-    # Export spools land next to the database; these stubs keep no raw capture.
-    db_path: Path = Path(tempfile.gettempdir()) / "history.db"
-
-    def raw_capture_files(self, run_id: str) -> tuple[Path, ...]:
-        return ()
-
-    @staticmethod
-    def _artifact_availability_from_lifecycle(
-        raw_capture: str,
-    ) -> HistoryArtifactAvailability:
-        return HistoryArtifactAvailability(
-            raw_capture="available" if raw_capture == "ready" else raw_capture,
-        )
-
-    def get_run(self, run_id: str) -> StoredHistoryRun | None:
-        if run_id != "run-1":
-            return None
-        metadata = _coerce_metadata(self.metadata)
-        lifecycle = derive_run_artifact_lifecycle(
-            status=RunStatus.COMPLETE,
-            has_raw_capture_manifest=False,
-            raw_capture_artifacts_present=False,
-            raw_capture_finalize=metadata.raw_capture_finalize,
-            has_analysis=True,
-            analysis_corrupt=False,
-        )
-        artifact_availability = self._artifact_availability_from_lifecycle(
-            lifecycle.raw_capture,
-        )
-        return StoredHistoryRun(
-            run_id=run_id,
-            status=RunStatus.COMPLETE,
-            start_time_utc=metadata.start_time_utc,
-            end_time_utc=metadata.end_time_utc,
-            metadata=metadata,
-            lifecycle=lifecycle,
-            raw_capture_finalize=metadata.raw_capture_finalize,
-            artifact_availability=artifact_availability,
-            analysis=_coerce_analysis(metadata, self.samples, self.analysis),
-            created_at=metadata.start_time_utc,
-            sample_count=len(self.samples),
-            analysis_completed_at=self.analysis_completed_at,
-        )
-
-    def iter_run_samples(self, run_id: str, batch_size: int = 1000, *, stride: int = 1):
-        if run_id != "run-1":
-            return
-        rows = [
+def store_run(
+    history_db: HistoryDB,
+    *,
+    metadata: dict[str, Any] | RunMetadata,
+    samples: list[dict[str, Any] | SensorFrame],
+    analysis: dict[str, Any] | AnalysisSummary | PersistedAnalysis,
+) -> None:
+    """Store ``run-1`` as a finished recording leaves it: samples, then its analysis."""
+    run_metadata = _coerce_metadata(metadata)
+    history_db.create_run("run-1", run_metadata.start_time_utc, run_metadata)
+    history_db.append_samples(
+        "run-1",
+        [
             row if isinstance(row, SensorFrame) else sensor_frame_from_mapping(row)
-            for row in self.samples
-        ]
-        for start in range(0, len(rows), batch_size):
-            yield rows[start : start + batch_size]
-
-    def get_run_samples(self, run_id: str) -> list[SensorFrame]:
-        if run_id != "run-1":
-            return []
-        return [
-            row if isinstance(row, SensorFrame) else sensor_frame_from_mapping(row)
-            for row in self.samples
-        ]
-
-    def list_runs(self, limit: int = 500) -> list[HistoryRunListEntry]:
-        metadata = _coerce_metadata(self.metadata)
-        lifecycle = derive_run_artifact_lifecycle(
-            status=RunStatus.COMPLETE,
-            has_raw_capture_manifest=False,
-            raw_capture_artifacts_present=False,
-            raw_capture_finalize=metadata.raw_capture_finalize,
-            has_analysis=True,
-            analysis_corrupt=False,
-        )
-        artifact_availability = self._artifact_availability_from_lifecycle(
-            lifecycle.raw_capture,
-        )
-        return [
-            HistoryRunListEntry(
-                run_id=metadata.run_id or "run-1",
-                status=RunStatus.COMPLETE,
-                start_time_utc=metadata.start_time_utc,
-                end_time_utc=metadata.end_time_utc,
-                created_at=metadata.start_time_utc,
-                sample_count=len(self.samples),
-                car_name=metadata.car_name,
-                lifecycle=lifecycle,
-                artifact_availability=artifact_availability,
-                raw_capture_finalize=metadata.raw_capture_finalize,
-            )
-        ]
-
-    def get_active_run_id(self) -> str | None:
-        return None
-
-    def delete_run(self, run_id: str) -> bool:
-        return False
-
-    def delete_run_if_safe(self, run_id: str) -> tuple[bool, str | None]:
-        if run_id != "run-1":
-            return False, "not_found"
-        return True, None
+            for row in samples
+        ],
+    )
+    history_db.finalize_run(
+        "run-1", run_metadata.end_time_utc or run_metadata.start_time_utc, metadata=run_metadata
+    )
+    history_db.store_analysis("run-1", _coerce_analysis(run_metadata, samples, analysis))
 
 
 @dataclass
@@ -232,7 +144,7 @@ class FakeLiveWs:
 
 
 def history_state(
-    history_db: FakeHistoryDB,
+    history_db: HistoryDB,
     ws_broadcaster: FakeLiveWs | None = None,
     *,
     pdf_renderer: PdfRendererFn = _real_pdf_renderer,
@@ -251,7 +163,8 @@ def make_app_from_state(state: FakeState) -> FastAPI:
     return app
 
 
-def _build_app_router_and_state(
+def make_app_and_state(
+    history_db: HistoryDB,
     language: str = "en",
     sample_count: int = 20,
     *,
@@ -259,89 +172,49 @@ def _build_app_router_and_state(
     samples: list[dict[str, Any]] | None = None,
     analysis: dict[str, Any] | None = None,
     pdf_renderer: PdfRendererFn = _real_pdf_renderer,
-):
+) -> tuple[FastAPI, FakeState]:
+    """The router over *history_db* holding ``run-1``, complete with *analysis*.
+
+    By default the run has *sample_count* rows and the analysis computed from them.
+    """
     metadata = metadata or make_metadata(language=language)
     samples = samples or [sample(i) for i in range(sample_count)]
-    analysis = analysis or summarize_mappings(
-        metadata,
-        samples,
-        lang=language,
-    )
-    state = history_state(FakeHistoryDB(metadata, samples, analysis), pdf_renderer=pdf_renderer)
-    app = FastAPI()
-    router = create_router(state)
-    app.include_router(router)
-    return app, router, state
+    analysis = analysis or summarize_mappings(metadata, samples, lang=language)
+    store_run(history_db, metadata=metadata, samples=samples, analysis=analysis)
+    state = history_state(history_db, pdf_renderer=pdf_renderer)
+    return make_app_from_state(state), state
 
 
-def make_app_and_state(
-    language: str = "en",
-    sample_count: int = 20,
-    *,
-    metadata: dict[str, Any] | None = None,
-    samples: list[dict[str, Any]] | None = None,
-    analysis: dict[str, Any] | None = None,
-    pdf_renderer: PdfRendererFn = _real_pdf_renderer,
-):
-    app, _router, state = _build_app_router_and_state(
-        language=language,
-        sample_count=sample_count,
-        metadata=metadata,
-        samples=samples,
-        analysis=analysis,
-        pdf_renderer=pdf_renderer,
-    )
-    return app, state
+def stored_analysis(history_db: HistoryDB, run_id: str = "run-1") -> dict[str, Any]:
+    """The analysis stored for *run_id*, as the database holds it."""
+    run = history_db.get_run(run_id)
+    assert run is not None and run.analysis is not None, f"no analysis stored for {run_id}"
+    return dict(run.analysis.payload)
 
 
 def make_status_app(
+    history_db: HistoryDB,
     *,
-    status: str,
-    analysis: dict[str, Any] | None,
-    include_error_message: bool,
-):
-    @dataclass
-    class StatusDB(FakeHistoryDB):
-        run_status: str = "complete"
-        run_analysis: dict[str, Any] | None = None
+    status: Literal["analyzing", "error", "complete"],
+    stored_analysis: str | None = None,
+) -> FastAPI:
+    """The router over *history_db* holding ``run-1`` in *status*.
 
-        def get_run(self, run_id: str) -> StoredHistoryRun | None:
-            if run_id != "run-1":
-                return None
-            metadata = _coerce_metadata(self.metadata)
-            invalid_analysis = self.run_analysis is not None and not {
-                "findings",
-                "top_causes",
-                "warnings",
-            }.issubset(self.run_analysis)
-            return StoredHistoryRun(
-                run_id=run_id,
-                status=RunStatus(self.run_status),
-                start_time_utc=metadata.start_time_utc,
-                end_time_utc=metadata.end_time_utc,
-                metadata=metadata,
-                analysis=(
-                    None
-                    if self.run_analysis is None or invalid_analysis
-                    else make_persisted_analysis(cast(dict[str, object], self.run_analysis))
-                ),
-                analysis_corrupt=invalid_analysis,
-                error_message=(
-                    "Analysis failed"
-                    if include_error_message and self.run_status == "error"
-                    else None
-                ),
-                created_at=metadata.start_time_utc,
-                sample_count=len(self.samples),
-                analysis_completed_at=self.analysis_completed_at,
-            )
-
-    metadata = make_metadata(language="en")
-    samples = [sample(0)]
-    db = StatusDB(metadata, samples, {}, run_status=status, run_analysis=analysis)
-    app = FastAPI()
-    app.include_router(create_router(history_state(db)))
-    return app
+    An ``error`` run failed with "Analysis failed". A ``complete`` run keeps
+    *stored_analysis* as its stored analysis text (``None``: none at all), as a
+    damaged row would.
+    """
+    if status == "analyzing":
+        create_analyzing_run(history_db, "run-1")
+    elif status == "error":
+        create_error_run(history_db, "run-1", error_message="Analysis failed")
+    else:
+        create_completed_run(history_db, "run-1")
+        execute_statements(
+            history_db,
+            ("UPDATE runs SET analysis_json = ? WHERE run_id = 'run-1'", (stored_analysis,)),
+        )
+    return make_app_from_state(history_state(history_db))
 
 
 def read_export_archive(body: bytes) -> tuple[set[str], dict[str, Any], list[dict[str, str]]]:

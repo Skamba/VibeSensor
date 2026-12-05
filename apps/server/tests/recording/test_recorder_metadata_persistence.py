@@ -166,3 +166,19 @@ def test_a_run_during_which_the_supply_dipped_stores_it_and_the_next_run_does_no
 
     assert stored(dipped) == ("undervoltage", "overheated")
     assert stored(clean) == ()
+
+
+def test_a_run_stopped_after_its_sensors_went_quiet_keeps_their_firmware_version(
+    make_logger, history_db, fake_registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make_logger(history_db=history_db, registry=fake_registry)
+    run_id = _started_snapshot_with_sample(logger).run_id
+    monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
+    # The no-data auto stop comes after the sensors left the live set.
+    monkeypatch.setattr(fake_registry, "active_sensor_ids", lambda *args, **kwargs: [])
+
+    logger.stop_recording(reason="no_data_timeout")
+
+    metadata = history_db.get_run_metadata(run_id)
+    assert metadata is not None
+    assert metadata.firmware_version == "1.0.0"

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from test_support.analysis import sensor_frames_from_mappings
 from test_support.history_db_lifecycle import create_recording_run
-from test_support.report_helpers import report_sample
+from test_support.report_record_builders import report_sample
 
 from vibesensor.analysis.post_analysis import PostAnalysisWorker
 from vibesensor.clock.run_times import RunTimeCorrector
@@ -288,3 +288,67 @@ async def test_runs_are_redated_when_ntp_sets_the_clock_with_no_browser_open(
     finally:
         watch.cancel()
         db.close()
+
+
+class _History:
+    """Notes each correction the corrector asks the history for."""
+
+    def __init__(self) -> None:
+        self.calls: list[str | None] = []
+
+    def correct_unverified_run_times(self, *, boot_id: str | None, **_kwargs: object) -> list[str]:
+        self.calls.append(boot_id)
+        return []
+
+
+def test_without_a_boot_id_nothing_is_corrected_and_history_is_not_asked() -> None:
+    history = _History()
+    corrector = RunTimeCorrector(
+        history_db=history,  # type: ignore[arg-type]
+        clock_trusted=lambda: True,
+        time_zone=lambda: _ZONE,
+        boot_id=lambda: None,
+    )
+
+    assert corrector.correct() == []
+    assert history.calls == []
+
+
+def test_a_closed_history_database_is_logged_not_raised(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    db = HistoryDB(tmp_path / "history.db")
+    corrector = _corrector(db, {"now": True})
+    db.close()
+
+    with caplog.at_level("WARNING", logger="vibesensor.clock.run_times"):
+        assert corrector.correct() == []
+    assert "Could not correct the times of unverified runs: HistoryDB is closed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_watch_corrects_once_per_change_to_trusted_not_on_every_poll() -> None:
+    history = _History()
+    trusted = {"now": True}
+    corrector = RunTimeCorrector(
+        history_db=history,  # type: ignore[arg-type]
+        clock_trusted=lambda: trusted["now"],
+        time_zone=lambda: _ZONE,
+        boot_id=lambda: _BOOT,
+    )
+    watch = asyncio.create_task(corrector.watch(poll_s=0.005))
+    try:
+        # Trusted at the first poll (it counts as a change), then many trusted polls.
+        await asyncio.sleep(0.1)
+        assert history.calls == [_BOOT]
+        trusted["now"] = False
+        await asyncio.sleep(0.05)
+        trusted["now"] = True
+        for _ in range(200):
+            await asyncio.sleep(0.005)
+            if len(history.calls) == 2:
+                break
+        await asyncio.sleep(0.05)
+        assert history.calls == [_BOOT, _BOOT]
+    finally:
+        watch.cancel()

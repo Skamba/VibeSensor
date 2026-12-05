@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 import sys
 from time import perf_counter
@@ -47,11 +48,46 @@ def _same_origin_header_matches_host(value: str, host: str | None) -> bool:
         return False
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return False
-    return parsed.netloc.lower() == host.lower()
+    return parsed.netloc.lower() == host.lower() and _is_device_host_name(host)
+
+
+def _is_device_host_name(host: str) -> bool:
+    """Whether a browser could reach this device by the name in *host* without DNS rebinding.
+
+    A page rebound onto the Pi (an attacker's domain that now resolves to it)
+    sends that domain as both ``Origin`` and ``Host``, so their match proves
+    nothing. Its name does: the UI is reached by an IP address (the hotspot's,
+    or the uplink's), ``localhost``, an mDNS ``.local`` name, or a captive-portal
+    probe host, none of which an attacker's DNS answers for.
+    """
+    try:
+        hostname = urlsplit(f"//{host}").hostname
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        return True
+    hostname = hostname.rstrip(".")
+    return (
+        hostname == "localhost"
+        or hostname.endswith((".localhost", ".local"))
+        or is_probe_host(hostname)
+    )
 
 
 class LocalMutationSafetyMiddleware:
-    """Reject browser-triggered cross-origin mutating HTTP requests."""
+    """Reject browser-triggered cross-origin mutating HTTP requests.
+
+    A browser request (one with ``Origin`` or ``Referer``) must come from the
+    request's own origin, reached by a name of this device
+    (:func:`_is_device_host_name`), which defeats DNS rebinding. Clients that
+    send neither header (curl, the simulator) are not browsers and pass.
+    """
 
     __slots__ = ("app",)
 

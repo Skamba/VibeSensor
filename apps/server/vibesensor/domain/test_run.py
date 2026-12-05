@@ -151,15 +151,16 @@ class TestRun:
         return higher if excess_db >= self.HIGHER_ORDER_DOMINANCE_DB else lower
 
     def effective_top_causes(self) -> tuple[Finding, ...]:
-        actionable_tc = tuple(f for f in self.top_causes if not f.is_reference and f.is_actionable)
-        if actionable_tc:
-            return actionable_tc
-        if self.non_reference_findings:
-            return self.non_reference_findings
-        non_ref_tc = tuple(f for f in self.top_causes if not f.is_reference)
-        if non_ref_tc:
-            return non_ref_tc
-        return self.top_causes
+        """The top causes the stored analysis reports: the actionable ones, else every one.
+
+        Reference findings are never top causes. The analysis stores these and
+        a History projection of the stored run reports the same ones: a run
+        whose analysis selected no top cause has none, however many findings
+        stayed under the surfacing threshold.
+        """
+        non_reference = tuple(f for f in self.top_causes if not f.is_reference)
+        actionable = tuple(f for f in non_reference if f.is_actionable)
+        return actionable or non_reference
 
 
 def _order_multiple(finding: Finding) -> float:

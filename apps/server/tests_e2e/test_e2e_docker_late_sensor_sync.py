@@ -29,8 +29,7 @@ def test_sensors_syncing_after_recording_start_are_replayed_from_raw_capture_e2e
             names="front-left,rear-left",
         )
         api_json(base, "/api/recording/stop", method="POST")
-        run = _wait_complete(base, run_id)
-        assert run["status"] == "complete"
+        _wait_complete(base, run_id)
 
         metadata = api_json(base, f"/api/history/{run_id}")["analysis"]["analysis_metadata"]
         # The pre-sync chunks were dropped and each sensor's raw capture starts at its

@@ -7,8 +7,8 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -159,6 +159,35 @@ def test_validate_firmware_dist_reports_checksum_mismatch(tmp_path: Path) -> Non
     errors = validate_firmware_dist(dist_dir)
 
     assert any("sha256 mismatch for m5stack_atom/firmware.bin" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        pytest.param(
+            {"offset": "0xZZ"}, "environments[0].segments[0].offset must be a hex string", id="hex"
+        ),
+        pytest.param(
+            {"file": "../firmware.bin"},
+            "environments[0].segments[0].file must be inside the dist directory",
+            id="outside",
+        ),
+        pytest.param(
+            {"file": "/etc/hostname"},
+            "environments[0].segments[0].file must be inside the dist directory",
+            id="absolute",
+        ),
+    ],
+)
+def test_validate_firmware_dist_rejects_a_segment_the_pi_would_refuse(
+    tmp_path: Path, changes: dict[str, str], error: str
+) -> None:
+    """The release gate passed bundles the Pi's bundle check then rejects."""
+    segment = _firmware_segment() | changes
+    dist_dir = _write_firmware_dist(tmp_path, manifest=_firmware_manifest(segments=[segment]))
+    (tmp_path / "firmware.bin").write_bytes(b"firmware")
+
+    assert error in validate_firmware_dist(dist_dir)
 
 
 def _build_fake_release_wheel(
@@ -341,9 +370,6 @@ def _patch_release_smoke_process(
     monkeypatch.setattr(release_validation, "_RELEASE_SMOKE_RETRY_WAIT_S", 0.0)
 
     class FakeProcess:
-        def __init__(self) -> None:
-            self.stdout = SimpleNamespace(read=lambda: "")
-
         def poll(self):
             return None
 
@@ -438,7 +464,6 @@ def test_run_server_smoke_probes_health_and_static(monkeypatch, tmp_path: Path) 
     assert "VIBESENSOR_DISABLE_AUTO_APP" not in popen_kwargs["env"]
     assert popen_kwargs["env"]["VIBESENSOR_SERVE_STATIC"] == "0"
     assert popen_kwargs["env"]["VIBESENSOR_UPDATE_STATE_PATH"].endswith("update_status.json")
-    assert popen_kwargs["stdout"] == subprocess.PIPE
     assert popen_kwargs["device_config"] == SERVER_ROOT / "config.dev.yaml"
     assert recorded["config"][2:] == ("127.0.0.1", 18081)
     assert recorded["terminated"] is True
@@ -569,3 +594,129 @@ def test_validate_packaged_static_assets_requires_the_ui_build_record(
         validate_packaged_static_assets()
     (static_dir / ".vibesensor-ui-build.json").write_text("{}", encoding="utf-8")
     assert validate_packaged_static_assets() == static_dir / "index.html"
+
+
+def test_a_server_that_never_gets_ready_fails_the_smoke_test_at_its_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reading the output of a server still running blocked until it exited on its own."""
+    from vibesensor.updates import isolated_server_runtime
+
+    def start_unready_server(_config: Path, **kwargs: object) -> subprocess.Popen[str]:
+        script = "print('starting', flush=True); import time; time.sleep(20)"
+        return subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdout=kwargs["stdout"],  # type: ignore[arg-type]
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+
+    monkeypatch.setattr(isolated_server_runtime, "start_server_subprocess", start_unready_server)
+    started = time.monotonic()
+
+    with pytest.raises(RuntimeError, match=r"timed out(.|\n)*Output:\nstarting"):
+        run_server_smoke(
+            SERVER_ROOT / "config.dev.yaml",
+            host="127.0.0.1",
+            port=9,  # discard: nothing serves health here
+            startup_timeout_s=1.0,
+            require_packaged_static=False,
+        )
+
+    assert time.monotonic() - started < 10
+
+
+def _set(path: tuple[str | int, ...], value: object):
+    def mutate(manifest: dict[str, object]) -> None:
+        target: object = manifest
+        for key in path[:-1]:
+            target = target[key]  # type: ignore[index]
+        target[path[-1]] = value  # type: ignore[index]
+
+    return mutate
+
+
+_SEGMENT = ("environments", 0, "segments", 0)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(_set(("generated_from",), 7), id="generated_from-number"),
+        pytest.param(_set(("generated_from",), None), id="generated_from-null"),
+        pytest.param(_set(("environments",), None), id="environments-null"),
+        pytest.param(_set(("environments", 0, "chip"), None), id="chip-null"),
+        pytest.param(_set(("environments", 0, "chip"), ""), id="chip-empty"),
+        pytest.param(_set(("environments", 0, "name"), 1), id="name-number"),
+        pytest.param(_set(("environments", 0, "segments"), {}), id="segments-object"),
+        pytest.param(_set((*_SEGMENT, "offset"), 65536), id="offset-number"),
+        pytest.param(_set((*_SEGMENT, "offset"), "0xZZ"), id="offset-not-hex"),
+        pytest.param(_set((*_SEGMENT, "file"), "../firmware.bin"), id="file-outside"),
+        pytest.param(_set((*_SEGMENT, "sha256"), "0" * 64), id="sha-mismatch"),
+        pytest.param(_set((*_SEGMENT, "sha256"), None), id="sha-null"),
+    ],
+)
+def test_the_release_gate_refuses_every_manifest_the_pi_would_refuse(
+    tmp_path: Path, mutate
+) -> None:
+    """A release must never ship a firmware bundle the Pi then cannot flash."""
+    from vibesensor.updates.firmware.firmware_bundle import validate_bundle
+
+    manifest = _firmware_manifest(segments=[_firmware_segment()])
+    mutate(manifest)
+    dist_dir = _write_firmware_dist(tmp_path, manifest=manifest)
+    (dist_dir.parent / "firmware.bin").write_bytes(b"firmware")
+
+    with pytest.raises(ValueError):
+        validate_bundle(dist_dir)
+    assert validate_firmware_dist(dist_dir) != []
+
+
+def test_the_smoke_probe_reads_real_http_answers_and_reports_an_unreachable_server() -> None:
+    """A 503 while the server starts must come back as a status the probe retries."""
+    import socket
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/index.html":
+                status, kind, body = 200, "text/html; charset=iso-8859-1", "Café VibeSensor"
+                data = body.encode("iso-8859-1")
+            else:
+                status, kind = 503, "application/json"
+                data = b'{"detail": "starting"}'
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_args: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert release_validation._read_http(f"{base}/index.html") == (
+            200,
+            "text/html; charset=iso-8859-1",
+            "Café VibeSensor",
+        )
+        assert release_validation._read_http(f"{base}/api/health") == (
+            503,
+            "application/json",
+            '{"detail": "starting"}',
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        closed_port = free.getsockname()[1]
+    with pytest.raises(OSError, match="release smoke network request failed"):
+        release_validation._read_http(f"http://127.0.0.1:{closed_port}/api/health")

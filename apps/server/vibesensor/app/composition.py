@@ -187,6 +187,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         bind_port=config.udp.control_port,
     )
     processing_loop_state = ProcessingLoopState()
+    ingest_diagnostics = IngestDiagnosticsCollector()
     processing_loop = ProcessingLoop(
         state=processing_loop_state,
         fft_update_hz=FFT_UPDATE_HZ,
@@ -195,8 +196,8 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         registry=registry,
         processor=processor,
         control_plane=control_plane,
+        ingest_diagnostics=ingest_diagnostics,
     )
-    ingest_diagnostics = IngestDiagnosticsCollector()
     esp_flash_manager = EspFlashManager(wifi_ssid=config.ap.ssid, wifi_psk=config.ap.psk)
     ws_broadcaster = LiveBroadcaster(
         payload_source=LiveWsPayloadProjector(
@@ -245,10 +246,18 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         power_issues_since=power_monitor.issues_since,
     )
     run_times.correct()
-    outdated = history.requeue_outdated_analyses()
-    if outdated:
-        LOGGER.info("Re-analysing %d run(s) stored under an older analysis schema", len(outdated))
-    stale_analyzing = history.stale_analyzing_run_ids()
+    if history.corruption_detected:
+        # Writes are disabled: neither a re-queue nor an analysis's result can be
+        # stored. History lists each analysis as opening it would.
+        LOGGER.error("History DB is write-disabled; not re-analysing any run at startup")
+        stale_analyzing: list[str] = []
+    else:
+        outdated = history.requeue_outdated_analyses()
+        if outdated:
+            LOGGER.info(
+                "Re-analysing %d run(s) stored under an older analysis schema", len(outdated)
+            )
+        stale_analyzing = history.stale_analyzing_run_ids()
     for stale_run_id in stale_analyzing:
         LOGGER.info("Re-queuing stuck analyzing run %s for re-analysis", stale_run_id)
         run_recorder.post_analysis.schedule(stale_run_id)
@@ -260,6 +269,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         wifi_ifname=HOTSPOT_IFNAME,
         server_port=config.server.port,
         history_db_path=_history_db_file(config),
+        db_corruption_detected=lambda: health_state.db_corruption_detected,
     )
     lifecycle = LifecycleRuntime(
         health_state=health_state,

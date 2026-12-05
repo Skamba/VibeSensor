@@ -373,7 +373,7 @@ def test_a_clearer_hotspot_never_lowers_the_confidence() -> None:
     for dominance in _grid(1.30, 1.70, 0.02):
         summary = run_analysis(_hotspot_run(dominance))
         wheel = next(f for f in summary["findings"] if f["suspected_source"] == "wheel/tire")
-        assert wheel["strongest_location"] == "front-left"
+        assert wheel["strongest_location"] == "Front Left Wheel"
         assert wheel["dominance_ratio"] == pytest.approx(dominance)
         findings.append(wheel)
     assert {f["location_hotspot"]["weak_spatial_separation"] for f in findings} == {False}

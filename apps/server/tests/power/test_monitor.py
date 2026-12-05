@@ -65,6 +65,9 @@ def test_a_supply_dip_is_logged_once_flagged_for_the_run_and_remembered(
         (logging.WARNING, "power_undervoltage"),
         (logging.INFO, "power_undervoltage_cleared"),
     ]
+    # Low from the poll at 111 s to the one at 114 s.
+    assert caplog.records[-1].duration_s == 3.0
+    assert "after 3 s of undervoltage" in caplog.records[-1].getMessage()
     assert monitor.snapshot() == {
         "undervoltage_now": False,
         "undervoltage_seen": True,
@@ -73,6 +76,8 @@ def test_a_supply_dip_is_logged_once_flagged_for_the_run_and_remembered(
         "hottest_state_seen": "normal",
     }
     assert monitor.issues_since(run_start) == ("undervoltage",)
+    # The last low poll was at 113 s: a run starting then still saw it.
+    assert monitor.issues_since(113.0) == ("undervoltage",)
     # A run that started after the dip ended is clean.
     assert monitor.issues_since(114.5) == ()
 
@@ -84,7 +89,8 @@ def test_temperature_states_follow_the_pi_limits_with_hysteresis(
     monitor = _monitor(sysfs, clock)
     caplog.set_level(logging.INFO, logger="vibesensor.power.monitor")
     states = []
-    for celsius in (59.9, 60.0, 58.0, 56.9, 81.0, 78.0, 76.5, 50.0):
+    # A state is left only below its threshold minus 3 °C: at 57.0 and 77.0 exactly.
+    for celsius in (59.9, 60.0, 58.0, 57.0, 81.0, 78.0, 77.0, 50.0):
         clock.now += 1.0
         sysfs.set(undervoltage=False, celsius=celsius)
         monitor.poll()
@@ -141,3 +147,58 @@ def test_off_a_pi_nothing_is_read_or_flagged(tmp_path: Path) -> None:
         "hottest_state_seen": "unknown",
     }
     assert monitor.issues_since(0.0) == ()
+
+
+def test_what_this_boot_has_seen_is_saved_once_a_failed_save_can_succeed(
+    sysfs: FakePiSysfs, tmp_path: Path
+) -> None:
+    # The state was saved only when it changed, so one failed save (a full or
+    # read-only data directory) was never retried and a restart forgot the dip.
+    state_path = tmp_path / "power_state.json"
+    blocked_tmp = tmp_path / f".{state_path.name}.tmp"
+    clock = _Clock()
+    monitor = _monitor(sysfs, clock, state_path=state_path)
+    sysfs.set(undervoltage=False, celsius=40.0)
+    monitor.poll()
+
+    blocked_tmp.mkdir()  # the save's temporary file cannot be written
+    sysfs.set(undervoltage=True, celsius=40.0)
+    monitor.poll()
+    blocked_tmp.rmdir()
+    sysfs.set(undervoltage=False, celsius=40.0)
+    monitor.poll()
+
+    restarted = _monitor(sysfs, clock, state_path=state_path)
+    assert restarted.snapshot()["undervoltage_seen"] is True
+
+
+def test_without_a_boot_id_nothing_is_saved_or_carried_over(
+    sysfs: FakePiSysfs, tmp_path: Path
+) -> None:
+    """Off Linux there is no boot id, so a restart cannot be told from a reboot."""
+    state_path = tmp_path / "power_state.json"
+    clock = _Clock()
+
+    def _no_boot_monitor() -> PowerMonitor:
+        return PowerMonitor(
+            state_path=state_path,
+            hwmon_dir=sysfs.hwmon,
+            thermal_path=sysfs.thermal,
+            monotonic=clock,
+            boot_id=lambda: None,
+        )
+
+    first = _no_boot_monitor()
+    sysfs.set(undervoltage=True, celsius=82.0)
+    first.poll()
+    assert first.snapshot()["undervoltage_seen"] is True
+    assert not state_path.exists()
+
+    # Even a state file with a matching (missing) boot id is not read.
+    state_path.write_text(
+        '{"boot_id": null, "undervoltage_seen": true, "hottest_state_seen": "hot"}',
+        encoding="utf-8",
+    )
+    restarted = _no_boot_monitor()
+    assert restarted.snapshot()["undervoltage_seen"] is False
+    assert restarted.snapshot()["hottest_state_seen"] == "unknown"

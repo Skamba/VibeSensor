@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -18,10 +18,14 @@ from vibesensor.common.time_utils import (
 # -- utc_now_iso ---------------------------------------------------------------
 
 
-def test_utc_now_iso_round_trips_as_an_aware_timestamp() -> None:
+def test_utc_now_iso_is_the_current_time_in_utc() -> None:
+    before = datetime.now(UTC)
     parsed = parse_iso8601(utc_now_iso())
+    after = datetime.now(UTC)
+
     assert parsed is not None
-    assert parsed.utcoffset() is not None
+    assert parsed.utcoffset() == timedelta(0)
+    assert before <= parsed <= after
 
 
 # -- parse_iso8601 ------------------------------------------------------------

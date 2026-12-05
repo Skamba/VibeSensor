@@ -77,8 +77,8 @@ describe("createSpectrumRenderer tween cadence", () => {
         renderer.render(prepareFrame());
         await flushSignalUpdates();
 
-        expect(animationStarts[0]).toBeGreaterThan(0);
-        expect(animationStarts[0]).toBeLessThan(180);
+        // Frames 100 ms apart: the tween takes 75% of that, under its 180 ms.
+        expect(animationStarts).toEqual([75]);
         expect(resetScaleValues.at(-1)).toBe(false);
         expect(redrawCalls).toBe(1);
       },

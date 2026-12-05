@@ -76,6 +76,8 @@ class EspFlashManager:
         self._cancel_event = asyncio.Event()
         self._job_counter = 0
         self._logs: list[str] = []
+        # Lines of the job trimmed from the front: indices stay the job's line numbers.
+        self._logs_dropped = 0
         self._history: list[EspFlashHistoryEntry] = []
 
     @property
@@ -103,6 +105,7 @@ class EspFlashManager:
             raise UpdateError("Flash already in progress", status="conflict")
         self._job_counter += 1
         self._logs = []
+        self._logs_dropped = 0
         self._cancel_event.clear()
         self._status = EspFlashStatus(
             state=EspFlashState.running,
@@ -125,13 +128,14 @@ class EspFlashManager:
         return True
 
     def logs_since(self, after: int) -> FlashLogResponse:
-        """Return the retained flash log lines strictly after the requested index."""
+        """The job's log lines from line *after* on; lines already trimmed are skipped
+        (``from_index`` says where the page starts)."""
 
-        start = max(0, after)
+        start = max(after, self._logs_dropped)
         return FlashLogResponse(
             from_index=start,
-            next_index=len(self._logs),
-            lines=self._logs[start:],
+            next_index=self._logs_dropped + len(self._logs),
+            lines=self._logs[start - self._logs_dropped :],
         )
 
     def history(self) -> list[EspFlashHistoryEntry]:
@@ -144,8 +148,9 @@ class EspFlashManager:
 
         self._logs.append(line)
         if len(self._logs) > _FLASH_LOG_MAX_LINES:
+            self._logs_dropped += len(self._logs) - _FLASH_LOG_TRIM_TO
             del self._logs[:-_FLASH_LOG_TRIM_TO]
-        self._status.log_count = len(self._logs)
+        self._status.log_count = self._logs_dropped + len(self._logs)
         LOGGER.debug("esp flash [%d]: %s", self._status.log_count, line)
 
     async def _run_flash_step(

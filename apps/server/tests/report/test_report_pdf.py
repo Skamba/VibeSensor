@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Sequence
 from copy import deepcopy
 from io import BytesIO
@@ -15,12 +16,14 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 from test_support.analysis import run_analysis
 from test_support.core import ALL_WHEEL_SENSORS
-from test_support.report_rendering import report_pdf_for
+from test_support.report_rendering import report_pdf_for, report_view_for
 from test_support.synthetic_samples import make_fault_samples, make_noise_samples
 
 from vibesensor.analysis.mount_tilt import LooseMount, loose_mount_warnings
 from vibesensor.report import pdf as report_pdf
 from vibesensor.report.car_diagram import DIAGRAM_POSITIONS
+from vibesensor.report.pdf import render_report_pdf
+from vibesensor.report.pdf_text import text_lines, text_width
 from vibesensor.report.view_model import CarDiagram, DiagramMarker
 from vibesensor.summary.warning_fields import summary_warning_payloads
 
@@ -49,6 +52,57 @@ def _variant(**diagnosis: Any) -> dict[str, Any]:
     return summary
 
 
+def _felt_row(source: str, codes: list[str], level_mg: float, **row: Any) -> dict[str, Any]:
+    return {
+        "finding_id": "F001",
+        "source": source,
+        "order_codes": codes,
+        "level_mg": level_mg,
+        "share": None,
+        "speed_min_kmh": 40.0,
+        "speed_max_kmh": 120.0,
+        "severity": None,
+        "workshop_mg": 25.0,
+        "normal_mg": None,
+        **row,
+    }
+
+
+_SWEPT_LOCATIONS = (
+    "Front Left Wheel",
+    "Rear Left Wheel",
+    "Front Right Wheel",
+    "Rear Right Wheel",
+    "Driver Seat",
+)
+
+# Felt at the driver seat, and swept from 40 to 120 km/h at five locations
+# (the chart draws the four strongest).
+_FELT_AND_SWEEP = _variant(
+    felt={
+        "reference": "Driver Seat",
+        "fallback": None,
+        "causes": [
+            _felt_row("wheel/tire", ["T1", "T2"], 60.0, share=0.8, severity="workshop"),
+            _felt_row(
+                "driveline",
+                ["P1"],
+                12.0,
+                share=0.2,
+                severity="below_workshop",
+                finding_id="F002",
+            ),
+            _felt_row("engine", ["E2"], 0.0, finding_id="F003", workshop_mg=12.0, normal_mg=2.0),
+        ],
+    },
+    amplitude_vs_speed=[
+        {"speed_kmh": float(kmh), "location": location, "amplitude_mg": 50.0 - 10 * i + kmh / 10}
+        for i, location in enumerate(_SWEPT_LOCATIONS)
+        for kmh in (40, 60, 80, 100, 120)
+    ],
+)
+
+
 _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...], tuple[str, ...]]] = {
     "healthy": (
         _HEALTHY,
@@ -71,6 +125,16 @@ _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...], tuple[str, ...]]] = {
         _variant(source="engine", order_code="E2", zone="engine_bay", confidence_level="strong"),
         ("Likely cause: the engine or its mounts (the engine bay)",),
         ("Inspect the engine and gearbox mounts.",),
+    ),
+    "felt_and_sweep": (
+        _FELT_AND_SWEEP,
+        ("Likely cause: a wheel or tire problem at the front-left wheel",),
+        (
+            "What the driver feels: levels at the driver seat",
+            "Wheels/tires (T1, T2) 60 mg 80 % At workshop level 25 mg",
+            "Driveline (P1) 12 mg 20 % Below workshop level 25 mg",
+            "Engine (E2) not measurable - - 12 mg (normal up to 2.0 mg)",
+        ),
     ),
     "weak": (
         _variant(
@@ -226,6 +290,31 @@ def test_charts_move_to_page_three_when_the_workshop_page_is_full(
     assert "Data quality and traceability" not in pages[2]
 
 
+@pytest.mark.parametrize(
+    ("speed_unit", "x_ticks"),
+    [
+        ("kmh", ["40", "60", "80", "100", "120", "km/h"]),
+        ("mps", ["10", "15", "20", "25", "30", "35", "40", "m/s"]),
+    ],
+)
+def test_the_speed_chart_plots_the_four_strongest_locations_in_the_report_unit(
+    speed_unit: str, x_ticks: list[str]
+) -> None:
+    pdf = render_report_pdf(report_view_for(_passing(_FELT_AND_SWEEP), speed_unit=speed_unit))
+
+    lines = [line.strip() for line in "\n".join(_pages(pdf)).splitlines()]
+    chart = lines[lines.index("T1 amplitude vs speed") + 1 :]
+    assert chart[: len(x_ticks)] == x_ticks
+    legend = chart[chart.index("mg") + 1 : chart.index("mg") + 5]
+    assert legend == [
+        "front-left wheel",
+        "rear-left wheel",
+        "front-right wheel",
+        "rear-right wheel",
+    ]
+    assert "driver seat" not in chart[: chart.index("mg") + 6]
+
+
 _REAR_CLUSTER = (
     "rear_left_seat",
     "rear_center_seat",
@@ -267,7 +356,9 @@ def _diagram_label_boxes(codes: Sequence[str]) -> list[tuple[str, float, float, 
     def visit(text: str, cm: list[float], tm: list[float], font: Any, size: float) -> None:
         if not text.strip().endswith("mg"):
             return
-        name = str(font["/BaseFont"]).lstrip("/")
+        # An embedded subset is named "ABCDEF+DejaVuSans-Bold".
+        face = str(font["/BaseFont"]).lstrip("/").partition("+")[2]
+        name = {"DejaVuSans": report_pdf.FONT, "DejaVuSans-Bold": report_pdf.BOLD}[face]
         x, y = tm[4] * cm[0] + cm[4], tm[5] * cm[3] + cm[5]
         width = stringWidth(text.strip(), name, size)
         # Digits reach from the baseline to the cap height.
@@ -302,3 +393,125 @@ def test_diagram_labels_never_overlap(codes: tuple[str, ...]) -> None:
     boxes = _diagram_label_boxes(codes)
     assert len(boxes) == len(codes)
     assert _overlapping(boxes) == []
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        pytest.param(("Датчик салона", "Łódź probe"), id="cyrillic-polish"),
+        pytest.param(("后座传感器", "運転席センサー", "뒷좌석 센서"), id="cjk"),
+    ],
+)
+def test_a_sensor_name_outside_latin_1_is_written_as_typed(names: tuple[str, ...]) -> None:
+    summary = run_analysis(make_noise_samples(sensors=[*ALL_WHEEL_SENSORS, *names], n_samples=30))
+
+    text = " ".join(" ".join(_pages(report_pdf_for(summary))).split())
+
+    for name in names:
+        assert name in text
+
+
+def test_a_name_in_a_script_the_report_cannot_shape_never_breaks_the_report() -> None:
+    """Thai and the Indic scripts are unsupported (no shaping engine); the rest still prints."""
+    unsupported = ("เซ็นเซอร์หลัง", "पीछे का सेंसर")
+    summary = run_analysis(
+        make_noise_samples(sensors=[*ALL_WHEEL_SENSORS, *unsupported, "Rear seat"], n_samples=30)
+    )
+
+    pages = _pages(report_pdf_for(summary))
+
+    text = " ".join(" ".join(pages).split())
+    assert "Rear seat" in text
+    assert len(pages) >= 2
+
+
+def test_cjk_text_is_never_drawn_in_a_font_without_it() -> None:
+    # Each name shows twice: in the sensor positions and in the amplitude table.
+    names = ("后座传感器", "運転席センサー", "뒷좌석센서")
+    summary = run_analysis(
+        make_fault_samples(fault_sensor="front-left", sensors=[*ALL_WHEEL_SENSORS, *names])
+    )
+    drawn: list[tuple[str, str]] = []
+
+    def visit(text: str, _cm: Any, _tm: Any, font: Any, _size: float) -> None:
+        if font is not None and text.strip():
+            drawn.append((text, str(font["/BaseFont"])))
+
+    for page in PdfReader(BytesIO(report_pdf_for(summary))).pages:
+        page.extract_text(visitor_text=visit)
+
+    def is_cjk(char: str) -> bool:
+        return unicodedata.name(char, "").startswith(("CJK", "HIRAGANA", "KATAKANA", "HANGUL"))
+
+    cjk = [(text, font) for text, font in drawn if any(map(is_cjk, text))]
+    assert all("DejaVu" not in font for _, font in cjk), cjk
+    for name in names:
+        assert sum(name in text for text, _ in cjk) == 2, (name, cjk)
+
+
+@pytest.mark.parametrize(
+    "long_name", ["Achterbankmiddenzitplaatssensorbevestiging", "后排中间座椅下方的振动传感器"]
+)
+@pytest.mark.parametrize("lang", ["en", "nl"])
+@pytest.mark.parametrize("variant", sorted(_CASES))
+def test_every_table_line_fits_its_column(
+    monkeypatch: pytest.MonkeyPatch, variant: str, lang: str, long_name: str
+) -> None:
+    """A word wider than its column ran into the next one ("Aanwezig")."""
+    tables: list[tuple[Any, ...]] = []
+    draw_table = report_pdf._table
+
+    def recording_table(canvas, header, rows, x, y, columns, **kwargs):  # type: ignore[no-untyped-def]
+        tables.append((header, rows, columns, kwargs.get("size", 8)))
+        return draw_table(canvas, header, rows, x, y, columns, **kwargs)
+
+    monkeypatch.setattr(report_pdf, "_table", recording_table)
+    summary = deepcopy(_CASES[variant][0])
+    for row in summary["diagnosis"].get("location_amplitudes") or []:
+        row["location"] = long_name
+        break
+    report_pdf_for(summary, lang=lang)
+
+    assert tables
+    pad = 1.6 * report_pdf.MM
+    for header, rows, columns, size in tables:
+        for index, cells in enumerate([header, *rows]):
+            for cell, column in zip(cells, columns, strict=True):
+                font = report_pdf.BOLD if index == 0 or column.bold else report_pdf.FONT
+                lines = text_lines(cell, font, size, column.width - 2 * pad)
+                assert "".join(lines).replace(" ", "") == cell.replace(" ", "")
+                for line in lines:
+                    assert text_width(line, font, size) <= column.width - 2 * pad, line
+                if index == 0:  # the report's own headings are never broken mid-word
+                    for word in cell.split():
+                        assert text_width(word, font, size) <= column.width - 2 * pad
+
+
+def test_hebrew_and_arabic_names_read_right_to_left_with_joined_letters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hebrew = "חיישן 12 קדמי"  # "sensor 12 front"
+    arabic = "سلام حساس"
+    summary = run_analysis(
+        make_fault_samples(fault_sensor="front-left", sensors=[*ALL_WHEEL_SENSORS, hebrew, arabic])
+    )
+    # PDF puts glyphs on the page left to right as drawn, so record what is drawn.
+    drawn: list[str] = []
+    draw_string = Canvas.drawString
+
+    def recording_draw_string(canvas: Canvas, x: float, y: float, text: str, *args: Any) -> None:
+        drawn.append(text)
+        draw_string(canvas, x, y, text, *args)
+
+    monkeypatch.setattr(Canvas, "drawString", recording_draw_string)
+    pdf = report_pdf_for(summary)
+
+    # Right to left, the number still read left to right.
+    assert "ימדק 12 ןשייח" in drawn
+    # Each letter in its joined form: hah initial, seen medial, alef final,
+    # seen alone; seen initial, the lam-alef ligature final, meem alone.
+    assert "\ufeb1\ufe8e\ufeb4\ufea3 \ufee1\ufefc\ufeb3" in drawn
+    # Text taken out of the PDF reads in logical order again.
+    text = " ".join(" ".join(_pages(pdf)).split())
+    assert "חיישן" in text
+    assert "\ufeb3\ufefc\ufee1 \ufea3\ufeb4\ufe8e\ufeb1" in text

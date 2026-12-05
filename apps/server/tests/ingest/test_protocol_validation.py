@@ -24,6 +24,7 @@ from vibesensor.ingest.protocol_parsing import (
     parse_hello,
     parse_hello_ack,
 )
+from vibesensor.ingest.protocol_validator import MAX_SAMPLE_COUNT
 from vibesensor.ingest.protocol_wire import (
     ACK_STRUCT,
     CMD_HEADER_BYTES,
@@ -137,12 +138,39 @@ def test_parse_data_payload_size_mismatch() -> None:
         parse_data(pkt[:-1])
 
 
-def test_pack_data_rejects_wrong_shape() -> None:
+@pytest.mark.parametrize(
+    "bad_samples",
+    [np.array([1, 2, 3], dtype=np.int16), np.zeros((10, 2), dtype=np.int16)],
+    ids=["one-dimensional", "two-axes"],
+)
+def test_pack_data_rejects_wrong_shape(bad_samples: np.ndarray) -> None:
     sensor_id = bytes.fromhex("010203040506")
-    bad_samples = np.array([1, 2, 3], dtype=np.int16)
 
     with pytest.raises(ValueError, match="shaped.*N.*3"):
         pack_data(sensor_id, seq=1, t0_us=0, samples=bad_samples)
+
+
+@pytest.mark.parametrize(
+    ("sample_count", "match"),
+    [
+        (0, "DATA sample_count must not be zero"),
+        (MAX_SAMPLE_COUNT + 1, f"exceeds maximum {MAX_SAMPLE_COUNT}"),
+    ],
+    ids=["zero", "over-maximum"],
+)
+def test_parse_data_rejects_out_of_range_sample_count(sample_count: int, match: str) -> None:
+    packet = bytearray(
+        pack_data(
+            bytes.fromhex("010203040506"),
+            seq=1,
+            t0_us=0,
+            samples=np.zeros((1, 3), dtype="<i2"),
+        )
+    )
+    struct.pack_into("<H", packet, DATA_HEADER_BYTES - 2, sample_count)
+
+    with pytest.raises(ProtocolError, match=match):
+        parse_data(bytes(packet))
 
 
 @pytest.mark.parametrize(
@@ -207,19 +235,15 @@ def test_parse_cmd_rejects_unknown_cmd_id() -> None:
         parse_cmd(raw)
 
 
-def test_pack_cmd_identify_rejects_negative_cmd_seq() -> None:
-    sensor_id = bytes.fromhex("aabbccddeeff")
+@pytest.mark.parametrize(
+    "pack",
+    [
+        lambda sensor_id: pack_cmd_identify(sensor_id, cmd_seq=-1, duration_ms=500),
+        lambda sensor_id: pack_cmd_sync_clock(sensor_id, cmd_seq=-5, server_time_us=1_000_000),
+        lambda sensor_id: pack_ack(sensor_id, cmd_seq=-1),
+    ],
+    ids=["cmd-identify", "cmd-sync-clock", "ack"],
+)
+def test_pack_rejects_negative_cmd_seq(pack: Callable[[bytes], bytes]) -> None:
     with pytest.raises(ValueError, match="cmd_seq must be non-negative"):
-        pack_cmd_identify(sensor_id, cmd_seq=-1, duration_ms=500)
-
-
-def test_pack_cmd_sync_clock_rejects_negative_cmd_seq() -> None:
-    sensor_id = bytes.fromhex("aabbccddeeff")
-    with pytest.raises(ValueError, match="cmd_seq must be non-negative"):
-        pack_cmd_sync_clock(sensor_id, cmd_seq=-5, server_time_us=1_000_000)
-
-
-def test_pack_ack_rejects_negative_cmd_seq() -> None:
-    sensor_id = bytes.fromhex("aabbccddeeff")
-    with pytest.raises(ValueError, match="cmd_seq must be non-negative"):
-        pack_ack(sensor_id, cmd_seq=-1)
+        pack(bytes.fromhex("aabbccddeeff"))

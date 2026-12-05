@@ -21,8 +21,16 @@ export const spectra = signal<SpectrumFrameData>({ sensors: {} });
 
 /** Link to the server's live feed (also set by demo mode). */
 export const wsState = signal<WsUiState>("connecting");
-/** Why the last live payload was rejected, until a valid one arrives. */
-export const payloadError = signal<string | null>(null);
+/**
+ * Why the last live frame carried no usable data, until a valid one arrives:
+ * the server reported it could not build the payload, or the UI rejected it.
+ */
+export interface LivePayloadProblem {
+  kind: "server_build_failed" | "invalid_payload";
+  /** Technical English for the log, not for display. */
+  detail: string;
+}
+export const payloadError = signal<LivePayloadProblem | null>(null);
 export const hasReceivedPayload = signal(false);
 
 /** Location codes a sensor can be assigned to. */

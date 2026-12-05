@@ -41,25 +41,65 @@ def _build_uplink_provisioner(
     return provisioner, runner, status
 
 
-def test_ssid_security_modes_handles_escaped_ssids() -> None:
-    scan_output = "Cafe\\:Guest:WPA2 WPA3\nOpenNet:--\n"
+def _nmcli_terse(ssid: str, security: str) -> str:
+    """A ``nmcli -t -f SSID,SECURITY`` line: terse mode escapes ``\\`` and ``:`` with ``\\``."""
+    return ssid.replace("\\", "\\\\").replace(":", "\\:") + ":" + security
 
-    assert ssid_security_modes(scan_output, "Cafe:Guest") == {"WPA2 WPA3"}
+
+@pytest.mark.parametrize(
+    "ssid",
+    ["HomeNet", "Cafe:Guest", "Cafe\\Guest", "Guest\\", "a\\:b", ":Lobby:"],
+    ids=["plain", "colon", "backslash", "trailing-backslash", "backslash-colon", "edge-colons"],
+)
+def test_a_secured_network_is_recognised_whatever_its_ssid_contains(ssid: str) -> None:
+    """Missing this would skip the password check and try to join a WPA network open."""
+    scan_output = "\n".join(
+        [_nmcli_terse("Other\\", "WPA1"), _nmcli_terse(ssid, "WPA2 WPA3"), "OpenNet:--"]
+    )
+
+    assert ssid_security_modes(scan_output, ssid) == {"WPA2 WPA3"}
     assert ssid_security_modes(scan_output, "OpenNet") == set()
+    assert ssid_security_modes(scan_output, ssid + "x") == set()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ssid", ["HomeNet", "Home\\Net\\"])
 async def test_prepare_uplink_connection_requires_password_for_secured_network(
     tmp_path: Path,
+    ssid: str,
 ) -> None:
     provisioner, runner, _status = _build_uplink_provisioner(tmp_path)
-    runner.set_response("dev wifi list", 0, "HomeNet:WPA2 WPA3\n")
+    runner.set_response("dev wifi list", 0, _nmcli_terse(ssid, "WPA2 WPA3") + "\n")
 
     with pytest.raises(
         UpdateTransportStepError,
         match="Wi-Fi password required for secured network",
     ):
-        await provisioner.prepare_uplink_connection("HomeNet", "")
+        await provisioner.prepare_uplink_connection(ssid, "")
+
+    assert not [args for args, _ in runner.calls if "connect" in args or "add" in args]
+
+
+@pytest.mark.asyncio
+async def test_only_stale_uplink_profiles_are_deleted_before_a_new_one_is_made(
+    tmp_path: Path,
+) -> None:
+    provisioner, runner, _status = _build_uplink_provisioner(tmp_path)
+    # nmcli -t -f UUID,NAME: a profile name's ":" is escaped as "\\:".
+    runner.set_response(
+        "UUID,NAME",
+        0,
+        "u-1:VibeSensor-Uplink\nu-2:VibeSensor-AP\nu-3:VibeSensor-Uplink\\:old\nu-4:VibeSensor-Uplink\n",
+    )
+
+    await provisioner.prepare_uplink_connection("OpenNet", "")
+
+    deleted = [
+        args[-1]
+        for args, _ in runner.calls
+        if args[:4] == ["nmcli", "connection", "delete", "uuid"]
+    ]
+    assert deleted == ["u-1", "u-4"]
 
 
 def test_psk_passwd_file_escapes_what_nmcli_would_unescape_or_strip() -> None:

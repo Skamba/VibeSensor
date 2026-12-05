@@ -105,11 +105,3 @@ def test_concurrent_writer_and_reader_threads_converge(db: HistoryDB) -> None:
     run = db.get_run(run_id)
     assert run is not None
     assert run.sample_count == 200
-
-
-def test_operations_after_close_raise(db: HistoryDB) -> None:
-    db.close()
-    with pytest.raises(RuntimeError, match="closed"):
-        db.list_runs()
-    with pytest.raises(RuntimeError, match="closed"):
-        db.create_run("run-closed", "2026-01-01T00:00:00Z", _metadata("run-closed"))

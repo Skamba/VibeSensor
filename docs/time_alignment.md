@@ -22,16 +22,21 @@ processing buffer or alignment logic.
 
 ### 1. Sensor Clock Synchronisation (`CMD_SYNC_CLOCK`)
 
-The server periodically broadcasts a `CMD_SYNC_CLOCK` command (every
-2 seconds) to every connected sensor.  The command carries the
-server's monotonic time in microseconds.
+The server measures each sensor's clock offset and tells the sensor which
+offset to apply; the sensor never computes one itself. Every exchange is a
+`CMD_SYNC_CLOCK` command answered by an ACK carrying the sensor's raw device
+time when it received the command and when it answered. From those and its own
+send and receive times the server estimates the offset (server minus device
+time) and the round trip, and keeps or replaces its current offset as described
+below.
 
-| Layer | Change |
-|-------|--------|
-| Protocol | New `CMD_SYNC_CLOCK = 2` command type with 8-byte `server_time_us` payload. |
-| Firmware (ESP) | On receipt, compute `offset = server_time_us − esp_timer_get_time()` and store.  Apply offset to every subsequent `t0_us` in DATA frames. |
-| Server control plane | `UDPControlPlane.broadcast_sync_clock()` sends the command to every active sensor; `send_sync_clock()` sends it to one. A HELLO or DATA from a sensor that is not on the server clock, or a HELLO from one that was silent for over 1 s, starts an exchange at once, and the ACK of its first (measuring) exchange triggers the exchange that carries the offset. |
-| Processing loop | Calls `broadcast_sync_clock()` every `CLOCK_SYNC_INTERVAL_S` (2 s) of monotonic time, independent of the tick rate. |
+| Layer | Behaviour |
+|-------|-----------|
+| Protocol | `CMD_SYNC_CLOCK = 2`, 33 bytes: the 13-byte command header, then `server_time_us` (u64, the server's monotonic time at send), `applied_offset_us` (i64, the offset the sensor is to add to its clock) and `round_trip_us` (u32, the round trip behind that offset; zero for an exchange that only measures). Its ACK (29 bytes) adds `device_receive_us` and `device_send_us`, raw device time (see `docs/protocol.md`). |
+| Firmware (ESP) | On receipt it notes its device time, applies `applied_offset_us` to every `t0_us` it stamps from then on only when `round_trip_us > 0` (`firmware/esp/src/runtime_transport.cpp`), and answers with the two device timestamps. |
+| Server registry | `SensorRegistry.update_from_ack()` turns the ACK into an offset estimate and round trip, rejects slow exchanges, slews the applied offset, and marks the sensor clock-synced once it acknowledges a command that carried an offset with a round trip above zero. |
+| Server control plane | `UDPControlPlane.broadcast_sync_clock()` sends the command to every active sensor; `send_sync_clock()` sends it to one, carrying the current offset and its round trip. A HELLO or DATA from a sensor that is not on the server clock, or a HELLO from one that was silent for over 1 s, starts an exchange at once, and the ACK of its first (measuring) exchange triggers the exchange that carries the offset. |
+| Processing loop | Calls `broadcast_sync_clock()` every `CLOCK_SYNC_INTERVAL_S` (2 s) of monotonic time, independent of the tick rate, on the event loop like every other send on the control transport: the transport is not thread-safe, and an exchange is marked as pending before the sensor's ACK, handled on the loop, can arrive. |
 
 After synchronisation all sensors report `t0_us` relative to the
 server's monotonic clock, making timestamps directly comparable across
@@ -57,7 +62,7 @@ more than 2 s larger, which only a reboot explains, so the registry starts a new
 session and sends the fresh offset at once, before the sensor's first frame. The 2 s broadcast interval leaves room under the two age limits that depend on it: the registry's 8 s
 slow-exchange hold (about three slow exchanges in a row are skipped before an
 old estimate is replaced) and the 15 s sync-age limit of the raw-capture proof
-(several lost exchanges in a row still leave a sensor `verified` at finalize).
+(several lost exchanges in a row still leave a sensor `verified` at its latest chunk).
 Only the server schedules exchanges; firmware and simulator just answer them,
 so the interval changes without re-flashing sensors. The loop used to count
 ticks for a nominal ≈5 s, which the 10 Hz low-load fast path (up to 8 sensors)
@@ -129,7 +134,8 @@ from its first fix:
 Post-stop raw replay now uses the persisted raw chunk timeline instead
 of assuming that summary-sample `t_s` starts at raw sample index zero.
 Raw-capture manifests store the run anchor plus **per-sensor clock-sync
-proof** captured at finalize time:
+proof** as it stood when each sensor's latest chunk arrived (silence
+between a sensor's last chunk and Stop, or its eviction, does not count):
 
 - whether the sensor `t0_us` was proven to be in the server monotonic
   clock domain,

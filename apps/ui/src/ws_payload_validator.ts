@@ -10,7 +10,10 @@ import type {
   WsSpectraPayload,
   WsSpectrumSeries,
 } from "./contracts/ws_payload_types";
-import { parseRuntimeBoundary } from "./runtime_boundary_validation";
+import {
+  type AcceptsEveryContractValue,
+  parseRuntimeBoundary,
+} from "./runtime_boundary_validation";
 
 function isFiniteNumberArray(input: unknown): input is number[] {
   if (!Array.isArray(input)) {
@@ -136,3 +139,35 @@ void (rotationalSpeedsSchema satisfies v.GenericSchema<WsRotationalSpeeds>);
 void (spectrumSeriesSchema satisfies v.GenericSchema<WsSpectrumSeries>);
 void (spectraSchema satisfies v.GenericSchema<WsSpectraPayload>);
 void (liveWsPayloadSchema satisfies v.GenericSchema<LiveWsPayload>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof strengthPeakSchema,
+  StrengthMetricPeak
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof strengthMetricsSchema,
+  StrengthMetricsPayload
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof wsSensorSchema,
+  WsSensorInfo
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof rotationalSpeedValueSchema,
+  WsRotationalSpeedValue
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof rotationalSpeedsSchema,
+  WsRotationalSpeeds
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof spectrumSeriesSchema,
+  WsSpectrumSeries
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof spectraSchema,
+  WsSpectraPayload
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof liveWsPayloadSchema,
+  LiveWsPayload
+>);

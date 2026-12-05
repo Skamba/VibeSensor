@@ -160,15 +160,19 @@ def test_commit_rejects_results_from_replaced_reset_or_older_buffer_state(
     assert buf.latest_metrics["combined"]["peaks"] == [{"hz": 12.0, "amp": 1.0}]
 
 
-def test_set_sample_rate_clamps_and_optionally_resizes(caplog: pytest.LogCaptureFixture) -> None:
-    buf = _buffer(capacity=4)
-    buf.set_sample_rate(100, resize_to_seconds=None)
-    assert (buf.sample_rate_hz, buf.capacity) == (100, 4)
+def test_a_sensor_rate_resizes_its_buffer_and_is_clamped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    proc = _processor()  # waveform_seconds=2
+    proc.ingest("c", _noise(4), sample_rate_hz=100)
+    proc.ingest("c", _noise(300, seed=1), sample_rate_hz=100)
+    assert proc.buffer_overflow_drops() == 100  # holds 2 s at 100 Hz
 
     with caplog.at_level("WARNING"):
-        buf.set_sample_rate(250_000, resize_to_seconds=2)
-    assert buf.sample_rate_hz == MAX_SENSOR_SAMPLE_RATE_HZ
-    assert buf.capacity == MAX_SENSOR_SAMPLE_RATE_HZ * 2
+        proc.compute_metrics("c", sample_rate_hz=250_000)
+    assert proc.latest_sample_rate_hz("c") == MAX_SENSOR_SAMPLE_RATE_HZ
+    proc.ingest("c", _noise(MAX_SENSOR_SAMPLE_RATE_HZ * 2, seed=2), sample_rate_hz=250_000)
+    assert proc.buffer_overflow_drops() == 100  # a rate learned by compute resized too
     assert "Clamped sensor sample_rate_hz from 250000" in caplog.text
 
 
@@ -357,3 +361,48 @@ def test_spectrum_is_computed_from_the_newest_fft_block() -> None:
     peaks = axis_peaks_from_spectrum(freq_slice=x_spectrum["freq"], amp_slice=x_spectrum["amp"])
     # The peak frequency is placed between bins, to well within a bin (1.56 Hz).
     assert peaks[0]["hz"] == pytest.approx(9.375, abs=0.05)
+
+
+@pytest.mark.parametrize("rate_first_seen_by", ["ingest", "compute"])
+def test_a_low_rate_sensor_still_fills_an_fft_block(rate_first_seen_by: str) -> None:
+    """Firmware can be built for 25 Hz: waveform_seconds of samples (2 s x 25 Hz
+    here) is fewer than one FFT block, yet the sensor must still get a spectrum,
+    whichever of ingest or compute learns its rate first."""
+    proc = _processor()  # fft_n=128, waveform_seconds=2
+    rate_hz = 25
+    n = 160
+    block = np.zeros((n, 3), dtype=np.float32)
+    block[:, 0] = 0.5 * np.sin(2 * np.pi * 5.0 * np.arange(n) / rate_hz)
+
+    if rate_first_seen_by == "compute":
+        proc.ingest("c", block[:8])
+        proc.compute_metrics("c", sample_rate_hz=rate_hz)
+        rest = block[8:]
+    else:
+        rest = block
+    for start in range(0, rest.shape[0], 16):
+        proc.ingest("c", rest[start : start + 16], sample_rate_hz=rate_hz)
+
+    x_spectrum = proc.compute_metrics("c", sample_rate_hz=rate_hz)["x"]
+    peaks = axis_peaks_from_spectrum(freq_slice=x_spectrum["freq"], amp_slice=x_spectrum["amp"])
+    assert peaks[0]["hz"] == pytest.approx(5.0, abs=0.1)
+    assert proc.buffer_overflow_drops() == 0
+
+
+def test_a_synced_sensor_back_after_a_gap_longer_than_its_buffer_keeps_streaming() -> None:
+    """A Wi-Fi reconnect can take 25 s: more lost samples than the buffer holds.
+
+    The buffer fills with lost (NaN) samples up to its capacity and the new chunk
+    lands newest, at its own time.
+    """
+    processor = _processor()  # 200 Hz, 2 s: a 400-sample buffer
+    chunk = _noise(50)
+    processor.ingest("s", chunk, sample_rate_hz=200, t0_us=1_000_000_000)
+    processor.ingest("s", chunk, sample_rate_hz=200, t0_us=1_025_000_000)
+
+    assert processor.latest_sample_xyz("s") == pytest.approx(tuple(chunk[-1]))
+    processor.compute_metrics("s", sample_rate_hz=200)
+    time_range = processor.latest_analysis_time_range("s")
+    assert time_range is not None
+    assert time_range.synced is True
+    assert time_range.end_s == pytest.approx(1_025.25)

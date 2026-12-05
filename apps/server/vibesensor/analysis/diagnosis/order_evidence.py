@@ -45,12 +45,14 @@ def order_hz_per_kmh(candidate: Finding | None) -> float | None:
 
 
 def _speed_band_bounds(band: str | None) -> tuple[float, float] | None:
+    """``"60-70 km/h"`` as (60, 70); a steady drive's ``"50 km/h"`` as (50, 50)."""
     if not band:
         return None
     bounds = band.split(" ", 1)[0].split("-", 1)
     try:
-        return float(bounds[0]), float(bounds[1])
-    except (IndexError, ValueError):
+        low = float(bounds[0])
+        return low, float(bounds[1]) if len(bounds) > 1 else low
+    except ValueError:
         return None
 
 
@@ -86,7 +88,9 @@ def _reference_points(candidate: Finding) -> list[OrderMatchObservation]:
     bounds = _speed_band_bounds(candidate.strongest_speed_band)
     if bounds is not None:
         in_band = [
-            point for point in points if bounds[0] <= cast(float, point.speed_kmh) < bounds[1]
+            point
+            for point in points
+            if bounds[0] <= cast(float, point.speed_kmh) < bounds[1] or point.speed_kmh == bounds[0]
         ]
         if in_band:
             return in_band

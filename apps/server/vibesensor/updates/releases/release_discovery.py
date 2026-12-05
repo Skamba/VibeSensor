@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from packaging.version import InvalidVersion, Version
+
 from vibesensor.updates.releases.github_api import GitHubApiReleaseRecord
 from vibesensor.updates.releases.models import (
     GitHubRelease,
@@ -56,6 +58,13 @@ def find_latest_server_release(
         tag = release.tag_name
         if not tag.startswith("server-v"):
             continue
+        version = tag.removeprefix("server-v")
+        try:
+            # The version names the venv slot directory and is compared with
+            # the installed one: a tag without a real version is no release.
+            Version(version)
+        except InvalidVersion:
+            continue
         asset = find_server_wheel_asset(release)
         if asset is None:
             continue
@@ -66,7 +75,7 @@ def find_latest_server_release(
         wheelhouse = find_wheelhouse_asset(release)
         return ReleaseInfo(
             tag=tag,
-            version=tag.removeprefix("server-v"),
+            version=version,
             asset_name=asset.name,
             asset_url=asset.url,
             sha256=asset.sha256,

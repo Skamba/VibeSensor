@@ -3,7 +3,6 @@ from __future__ import annotations
 import csv
 import io
 import json
-import re
 import subprocess
 import sys
 import time
@@ -61,23 +60,23 @@ def api_request(
     req = Request(f"{base_url}{path}", data=payload, method=method, headers=headers)
     try:
         with urlopen(req, timeout=timeout) as resp:
-            if resp.status not in expected_statuses:
-                raise AssertionError(
-                    f"{method} {path} returned {resp.status}, expected {expected_statuses}"
-                )
-            return ApiResponse(
+            response = ApiResponse(
                 status=resp.status,
                 body=resp.read(),
                 headers={k.lower(): v for k, v in resp.headers.items()},
             )
     except HTTPError as exc:
-        if exc.code not in expected_statuses:
-            raise
-        return ApiResponse(
+        response = ApiResponse(
             status=exc.code,
             body=exc.read(),
             headers={k.lower(): v for k, v in exc.headers.items()},
         )
+    if response.status not in expected_statuses:
+        preview = response.body[:300].decode("utf-8", errors="replace")
+        raise AssertionError(
+            f"{method} {path} returned {response.status}, expected {expected_statuses}: {preview}"
+        )
+    return response
 
 
 def api_json(
@@ -100,25 +99,6 @@ def api_json(
     return json.loads(resp.body) if resp.body else {}
 
 
-def api_bytes(
-    base_url: str,
-    path: str,
-    *,
-    method: str = "GET",
-    body: dict | None = None,
-    expected_status: int | tuple[int, ...] = 200,
-    timeout: int = 30,
-) -> ApiResponse:
-    return api_request(
-        base_url,
-        path,
-        method=method,
-        body=body,
-        expected_status=expected_status,
-        timeout=timeout,
-    )
-
-
 def recording_status(base_url: str) -> dict:
     return api_json(base_url, "/api/recording/status")
 
@@ -128,46 +108,35 @@ def pdf_text(pdf_bytes: bytes) -> str:
     return "\n".join(filter(None, (page.extract_text() for page in reader.pages))).lower()
 
 
-def normalize_location(text: str) -> str:
-    """Lowercase and collapse whitespace/hyphens/underscores to a single space."""
-    return re.sub(r"[\s\-_]+", " ", str(text).strip().lower())
-
-
-def non_ref_findings(data: dict) -> list[dict]:
-    """Return non-reference findings from a payload containing a findings list."""
-    return [
-        finding
-        for finding in data.get("findings", [])
-        if isinstance(finding, dict) and not str(finding.get("finding_id", "")).startswith("REF_")
-    ]
-
-
 def simulator_command(
+    env: dict[str, str],
     *,
-    base_url: str,
-    sim_host: str,
-    sim_data_port: str,
-    sim_control_port: str,
-    gps_port: str | None,
     duration_s: float,
     count: int = 4,
     names: str = "front-left,front-right,rear-left,rear-right",
     scenario: str = "one-wheel-mild",
     fault_wheel: str = "rear-left",
     speed_kmh: float = 0.0,
+    gps: bool = True,
 ) -> list[str]:
+    """``vibesensor-sim`` against the server of *env* (an ``e2e_env``-style dict).
+
+    With a ``speed_kmh`` the simulator switches the server's speed source: to its
+    GPS feed with *gps*, otherwise to a typed-in (manual) speed. A test that passes
+    a speed uses the ``restore_speed_source`` fixture.
+    """
     return [
         sys.executable,
         "-m",
         "vibesensor.simulator.sim_sender",
         "--server-host",
-        sim_host,
+        env["sim_host"],
         "--server-data-port",
-        sim_data_port,
+        env["sim_data_port"],
         "--server-control-port",
-        sim_control_port,
+        env["sim_control_port"],
         "--server-http-port",
-        base_url.rsplit(":", 1)[-1],
+        env["base_url"].rsplit(":", 1)[-1],
         "--count",
         str(count),
         "--names",
@@ -182,13 +151,28 @@ def simulator_command(
         str(duration_s),
         "--no-auto-server",
         "--no-interactive",
-        *(["--gps-port", gps_port] if gps_port is not None else []),
+        *(["--gps-port", env["sim_gps_port"]] if gps else []),
     ]
 
 
-def run_simulator(**kwargs: Any) -> None:
+def run_simulator(env: dict[str, str], **kwargs: Any) -> None:
     """Run ``vibesensor-sim`` to completion; ``kwargs`` are ``simulator_command``'s."""
-    subprocess.run(simulator_command(**kwargs), cwd=str(ROOT), check=True)
+    subprocess.run(simulator_command(env, **kwargs), cwd=str(ROOT), check=True)
+
+
+def start_simulator(env: dict[str, str], **kwargs: Any) -> subprocess.Popen[bytes]:
+    """Start ``vibesensor-sim`` in the background; end it with ``finish_simulator``."""
+    return subprocess.Popen(simulator_command(env, **kwargs), cwd=str(ROOT))
+
+
+def finish_simulator(process: subprocess.Popen[bytes], *, timeout_s: float) -> int:
+    """Wait for a background simulator to exit; kill it if it overruns *timeout_s*."""
+    try:
+        return process.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise
 
 
 def sim_sensor_ids(count: int) -> list[str]:
@@ -287,85 +271,15 @@ def history_run_ids(base_url: str) -> set[str]:
     return {str(item["run_id"]) for item in api_json(base_url, "/api/history").get("runs", [])}
 
 
-def _artifact_wait_state(
-    base_url: str,
-    run_id: str,
-    *,
-    last_response: ApiResponse | None,
-) -> dict[str, object]:
-    run = api_json(base_url, f"/api/history/{run_id}", expected_status=(200, 404))
-    state = {
-        "run_id": run_id,
-        "history_status": run.get("status"),
-        "error_message": run.get("error_message"),
-        "sample_count": run.get("sample_count"),
-    }
-    if last_response is not None:
-        state["artifact_status"] = last_response.status
-        state["artifact_body_preview"] = last_response.body[:160].decode(
-            "utf-8",
-            errors="replace",
-        )
-    return state
+def fetch_export(base_url: str, run_id: str) -> ApiResponse:
+    """The run's ZIP export; the server builds it as soon as the run exists."""
+    return api_request(base_url, f"/api/history/{run_id}/export")
 
 
-def wait_export_ready(base_url: str, run_id: str, *, timeout_s: float = 30.0) -> ApiResponse:
-    last_response: ApiResponse | None = None
-
-    def _check() -> ApiResponse | None:
-        nonlocal last_response
-        last_response = api_bytes(
-            base_url,
-            f"/api/history/{run_id}/export",
-            expected_status=(200, 404, 422),
-        )
-        return last_response if last_response.status == 200 else None
-
-    return wait_for(
-        _check,
-        timeout_s=timeout_s,
-        interval_s=0.5,
-        message=f"Export for run {run_id} did not become available",
-        state=lambda: _artifact_wait_state(
-            base_url,
-            run_id,
-            last_response=last_response,
-        ),
-    )
-
-
-def wait_report_pdf_ready(
-    base_url: str,
-    run_id: str,
-    *,
-    lang: str | None = None,
-    timeout_s: float = 30.0,
-) -> ApiResponse:
-    path = f"/api/history/{run_id}/report.pdf"
-    if lang:
-        path = f"{path}?lang={lang}"
-    last_response: ApiResponse | None = None
-
-    def _check() -> ApiResponse | None:
-        nonlocal last_response
-        last_response = api_bytes(
-            base_url,
-            path,
-            expected_status=(200, 404, 422),
-        )
-        return last_response if last_response.status == 200 else None
-
-    return wait_for(
-        _check,
-        timeout_s=timeout_s,
-        interval_s=0.5,
-        message=f"Report PDF for run {run_id} did not become available",
-        state=lambda: _artifact_wait_state(
-            base_url,
-            run_id,
-            last_response=last_response,
-        ),
-    )
+def fetch_report_pdf(base_url: str, run_id: str, *, lang: str | None = None) -> ApiResponse:
+    """The run's PDF report; the server renders it as soon as the run is ``complete``."""
+    query = f"?lang={lang}" if lang else ""
+    return api_request(base_url, f"/api/history/{run_id}/report.pdf{query}")
 
 
 def parse_export_zip(raw: bytes) -> tuple[dict, list[dict[str, str]], set[str]]:
@@ -389,15 +303,3 @@ def assert_export_entries(names: set[str], run_id: str) -> None:
     assert any(name.endswith(".raw.i16le") for name in raw_names)
     assert any(name.endswith(".index.jsonl") for name in raw_names)
     assert names == raw_names | {f"{run_id}.json", f"{run_id}_analysis_windows.csv"}
-
-
-def run_cleanup_steps(*steps: tuple[str, Callable[[], object]]) -> None:
-    errors: list[Exception] = []
-    for label, step in steps:
-        try:
-            step()
-        except Exception as exc:
-            exc.add_note(f"cleanup step failed: {label}")
-            errors.append(exc)
-    if errors:
-        raise ExceptionGroup("one or more E2E cleanup steps failed", errors)

@@ -6,7 +6,10 @@ import type {
   UpdateStatusPayload,
   UsbInternetStatusPayload,
 } from "./types";
-import { parseRuntimeBoundary } from "../runtime_boundary_validation";
+import {
+  type AcceptsEveryContractValue,
+  parseRuntimeBoundary,
+} from "../runtime_boundary_validation";
 
 const finiteNumberSchema = v.pipe(v.number(), v.finite());
 const integerSchema = v.pipe(finiteNumberSchema, v.integer());
@@ -15,6 +18,18 @@ const nullableFiniteNumberSchema = v.nullable(finiteNumberSchema);
 
 const updateStateSchema = v.picklist(["idle", "running", "success", "failed"]);
 const updateTransportSchema = v.picklist(["wifi", "usb_internet"]);
+const updatePhaseSchema = v.picklist([
+  "idle",
+  "validating",
+  "stopping_hotspot",
+  "connecting_wifi",
+  "connecting_usb_internet",
+  "checking",
+  "downloading",
+  "installing",
+  "restoring_hotspot",
+  "done",
+]);
 const healthStatusSchema = v.picklist(["ok", "warn", "degraded"]);
 const expectedFrameLossSchema = v.nullable(
   v.picklist(["stream_start", "bluetooth_scan", "bluetooth_pairing"]),
@@ -58,7 +73,7 @@ const updateStatusPayloadSchema = v.looseObject({
   issues: v.array(updateIssueSchema),
   last_success_at: v.optional(nullableFiniteNumberSchema),
   log_tail: v.array(v.string()),
-  phase: v.string(),
+  phase: updatePhaseSchema,
   phase_elapsed_s: v.optional(nullableFiniteNumberSchema),
   phase_started_at: v.optional(nullableFiniteNumberSchema),
   runtime: updateRuntimeSchema,
@@ -271,3 +286,19 @@ void (updateIssueSchema satisfies v.GenericSchema<UpdateIssue>);
 void (updateStatusPayloadSchema satisfies v.GenericSchema<UpdateStatusPayload>);
 void (usbInternetStatusPayloadSchema satisfies v.GenericSchema<UsbInternetStatusPayload>);
 void (healthStatusPayloadSchema satisfies v.GenericSchema<HealthStatusPayload>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof updateIssueSchema,
+  UpdateIssue
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof updateStatusPayloadSchema,
+  UpdateStatusPayload
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof usbInternetStatusPayloadSchema,
+  UsbInternetStatusPayload
+>);
+void (true satisfies AcceptsEveryContractValue<
+  typeof healthStatusPayloadSchema,
+  HealthStatusPayload
+>);

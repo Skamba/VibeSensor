@@ -118,17 +118,21 @@ const statusPoll = poll({
   onData: (next) => {
     batch(() => {
       applyStatus(next);
-      loggingError.value = null;
+      // An answer ends "unavailable", but a refused Start or Stop stays
+      // explained until the user acts again: the poll does not answer it.
+      if (loggingError.peek()?.kind === "unavailable") {
+        loggingError.value = null;
+      }
     });
   },
+  // `pending` stays: the Start or Stop request owns it and always settles it,
+  // so a poll failing meanwhile never re-enables the button (a second Start
+  // would end the run the first one started).
   onError: () => {
-    batch(() => {
-      pending.value = null;
-      loggingError.value = {
-        kind: "unavailable",
-        message: t("status.unavailable"),
-      };
-    });
+    loggingError.value = {
+      kind: "unavailable",
+      message: t("status.unavailable"),
+    };
   },
 });
 
@@ -264,6 +268,8 @@ export async function advanceGuidedTest(
       applyStatus(next);
       loggingError.value = null;
     });
+    // Drops a status poll already on its way with the previous step.
+    void statusPoll.refresh();
   } catch (error) {
     loggingError.value = {
       kind: "error",

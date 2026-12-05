@@ -67,9 +67,7 @@ class TestRunMetadata:
         )
         d = run_metadata_to_json_object(rm)
         rm2 = run_metadata_from_mapping(d)
-        assert rm2.run_id == rm.run_id
-        assert rm2.sensor_model == rm.sensor_model
-        assert rm2.raw_sample_rate_hz == rm.raw_sample_rate_hz
+        assert rm2 == rm
         assert rm2.strength_algorithm_version == "strength-db-scalar-v1"
         assert rm2.peak_detector_version == "peak-band-rms-v1"
         assert rm2.calibration_profile_id == "noise-floor-p20-v1"
@@ -119,14 +117,10 @@ class TestSensorFrame:
         assert sf.speed_kmh is None
         assert sf.accel_x_g is None
 
-    def test_vibration_strength_db_zero_preserved(self) -> None:
-        """0.0 is a valid measurement (signal at noise floor) and must not become None."""
+    def test_vibration_strength_db_zero_roundtrip(self) -> None:
+        """0.0 is a valid measurement (signal at noise floor): it is decoded and round-trips."""
         sf = self._frame(vibration_strength_db=0.0)
         assert sf.vibration_strength_db == 0.0
-
-    def test_vibration_strength_db_zero_roundtrip(self) -> None:
-        """0.0 must survive from_dict → to_dict → from_dict."""
-        sf = self._frame(vibration_strength_db=0.0)
         d = sensor_frame_to_json_object(sf)
         sf2 = sensor_frame_from_mapping(d)
         assert sf2.vibration_strength_db == 0.0
@@ -147,15 +141,13 @@ class TestSensorFrame:
     def test_top_peaks_capped_at_10(self) -> None:
         peaks = [{"hz": float(i + 1), "amp": 0.01} for i in range(20)]
         sf = self._frame(top_peaks=peaks)
-        assert len(sf.top_peaks) <= 10
+        assert [peak.hz for peak in sf.top_peaks] == [float(i) for i in range(1, 11)]
 
     def test_roundtrip(self) -> None:
         sf = self._frame()
         d = sensor_frame_to_json_object(sf)
         sf2 = sensor_frame_from_mapping(d)
-        assert sf2.run_id == sf.run_id
-        assert sf2.speed_kmh == sf.speed_kmh
-        assert len(sf2.top_peaks) == len(sf.top_peaks)
+        assert sf2 == sf
 
     def test_missing_optional_fields(self) -> None:
         """Minimal record with most fields missing should still parse."""

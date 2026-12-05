@@ -460,13 +460,24 @@ describe("overlay", () => {
   });
 
   test("explains the most important problem first", () => {
-    expect(message({ chartLoadError: "x", payloadError: "bad" })).toBe(
+    const invalid = { kind: "invalid_payload", detail: "bad" } as const;
+    expect(message({ chartLoadError: "x", payloadError: invalid })).toBe(
       'spectrum.chart_load_error:{"message":"x"}',
     );
-    expect(message({ prepareError: "y", payloadError: "bad" })).toBe(
+    expect(message({ prepareError: "y", payloadError: invalid })).toBe(
       'spectrum.frame_prepare_error:{"message":"y"}',
     );
-    expect(message({ payloadError: "bad", wsState: "stale" })).toBe("bad");
+    // The validator's detail (English, technical) stays in the log.
+    expect(message({ payloadError: invalid, wsState: "stale" })).toBe(
+      "ws.payload_error",
+    );
+    // A payload the server failed to build is its fault, not a bad payload.
+    expect(
+      message({
+        payloadError: { kind: "server_build_failed", detail: "bad" },
+        wsState: "stale",
+      }),
+    ).toBe("ws.payload_build_failed");
     expect(message({ wsState: "connecting", hasReceivedPayload: false })).toBe(
       "spectrum.loading",
     );

@@ -117,6 +117,12 @@ class UpdateStatusTracker:
             self._status.phase_started_at = now
         return now
 
+    def _finish_time(self, now: float) -> float:
+        # The wall clock can step back mid-update (NTP correcting a clock set
+        # from the browser); a finish before the start would not load again.
+        started_at = self._status.started_at
+        return now if started_at is None else max(now, started_at)
+
     # -- job lifecycle -----------------------------------------------------
 
     def start_job(self, request: UpdateRequest) -> None:
@@ -183,7 +189,7 @@ class UpdateStatusTracker:
     def mark_interrupted(self, message: str, detail: str = "") -> None:
         self.add_issue("startup", message, detail)
         self._status.state = UpdateState.failed
-        self._status.finished_at = time.time()
+        self._status.finished_at = self._finish_time(time.time())
         self._touch()
         self.persist()
 
@@ -210,7 +216,7 @@ class UpdateStatusTracker:
 
     def finish_cleanup(self) -> None:
         now = time.time()
-        self._status.finished_at = self._status.finished_at or now
+        self._status.finished_at = self._status.finished_at or self._finish_time(now)
         if self._status.state == UpdateState.running:
             self._status.state = UpdateState.failed
         if self._status.state != UpdateState.failed:
@@ -256,7 +262,8 @@ class UpdateStatusTracker:
     # -- log and issues ----------------------------------------------------
 
     def log(self, message: str) -> None:
-        sanitized = self.redact(sanitize_log_line(message))
+        # Redact before the line is capped: a cut secret no longer matches.
+        sanitized = sanitize_log_line(self.redact(message))
         self._status.log_tail.append(sanitized)
         if len(self._status.log_tail) > _LOG_TAIL_MAX:
             del self._status.log_tail[:-_LOG_TAIL_TRIM_TO]
@@ -268,7 +275,7 @@ class UpdateStatusTracker:
             UpdateIssue(
                 phase=phase_name,
                 message=self.redact(message),
-                detail=self.redact(sanitize_log_line(detail)),
+                detail=sanitize_log_line(self.redact(detail)),
             ),
         )
         self._touch()

@@ -33,8 +33,9 @@ class TestParseWifiDiagnostics:
         log_dir = _wifi_log_dir(tmp_path)
         (log_dir / "summary.txt").write_text("status=FAILED psk=hunter2\n")
         issues = parse_wifi_diagnostics(str(log_dir))
-        for issue in issues:
-            assert "hunter2" not in (issue.detail or "")
+        assert [(issue.message, issue.detail) for issue in issues] == [
+            ("Hotspot summary reports failure", "status=FAILED psk=***"),
+        ]
 
     def test_hotspot_log_errors(self, tmp_path) -> None:
         log_dir = _wifi_log_dir(tmp_path)
@@ -51,9 +52,9 @@ class TestParseWifiDiagnostics:
         log_dir.mkdir()
         (log_dir / "hotspot.log").write_text("ERROR psk=hunter2 failed\n")
         issues = parse_wifi_diagnostics(str(log_dir))
-        for issue in issues:
-            assert "hunter2" not in issue.detail
-            assert "hunter2" not in issue.message
+        assert [(issue.message, issue.detail) for issue in issues] == [
+            ("Hotspot log issue", "ERROR psk=*** failed"),
+        ]
 
     def test_read_errors_are_ignored(self, tmp_path, monkeypatch) -> None:
         log_dir = tmp_path / "wifi"

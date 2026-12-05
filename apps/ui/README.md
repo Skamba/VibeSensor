@@ -61,13 +61,14 @@ The UI's backend contracts are generated TypeScript, committed to the repo:
 - `src/contracts/ws_payload_types.ts` (from the `LiveWsPayload` JSON Schema)
 - `src/constants.ts` (from backend-owned shared constants)
 - `tests/generated/history_fixtures.ts` (the History car diagrams and workshop checks the UI tests mock, built by `vibesensor.report`)
+- `src/generated/health_codes.ts` (every degradation reason, subsystem and processing state `/api/health` can send, from `vibesensor.health.verdict` via `tools/config/generate_health_codes.py`; `tests/update_model.spec.ts` fails for a code without English and Dutch catalog text)
 
 `make sync-contracts` (repo root) is the only regeneration entrypoint. It
 exports the OpenAPI/JSON Schema documents, renders their schemas as
 `components["schemas"][Name]` types in Python (`tools/config/sync_contracts.py`),
 and rewrites the files above plus `docs/protocol.md`. It needs only the backend
-venv (`make setup`). Run it after changing backend API payloads, WS payloads, or
-shared constants, and commit the result. CI's `integration` job
+venv (`make setup`). Run it after changing backend API payloads, WS payloads,
+shared constants, or the health verdict's codes, and commit the result. CI's `integration` job
 reruns it and fails on `git diff --exit-code`.
 
 UI typecheck, tests, and builds use the committed files and need only Node.
@@ -116,6 +117,11 @@ The build is one JS bundle plus the lazily loaded Dutch catalog.
   or finishes so History reloads). Pure helpers sit beside them
   (`vehicle_settings.ts`, `car_selection.ts`, `speed_source.ts`,
   `sensor_locations.ts`, `live_sync.ts`).
+- **Modals** — the confirmation and the add-car wizard are native `<dialog>`s
+  shown through `useModalDialog()` (`src/modal_dialog.ts`): `showModal()`
+  makes the page behind inert, Escape arrives as the dialog's `cancel` event,
+  and focus returns to the element that opened it, or to a fallback when that
+  element is gone or hidden (the wizard opened from Live returns to Add Car).
 - **Text** — `src/i18n.ts` owns the single `t()` and the `lang` signal; the
   English catalog ships in the bundle and the Dutch one loads on demand.
   Components call `t()` while rendering, so a language switch re-renders them.
@@ -127,7 +133,9 @@ wrappers directly. Polling goes through `src/poll.ts`: `poll({ active,
 intervalMs, load, onData, onError })` loads when `active` turns true and the
 page is visible, re-polls after each result, and only delivers the latest
 request's result, so a slow older response never overwrites newer data. Call
-`refresh()` after a mutation instead of patching a cache.
+`refresh()` after a mutation instead of patching a cache. A failed request
+throws `ApiError` (`src/api/http.ts`): `message` is the server's detail and
+`status` the HTTP status, so callers branch on the status, not on the text.
 
 ### Live transport
 
@@ -257,7 +265,12 @@ live in `tests/smoke.<page>.spec.ts`; `tests/smoke.critical.spec.ts` keeps the
 cross-page boot/record/history flows (`npx playwright install chromium` once,
 then `npm run test:smoke`). The journeys start a Vite dev server on port 4173,
 or reuse one already there; set `PLAYWRIGHT_SMOKE_PORT` to run several
-worktrees side by side.
+worktrees side by side. Journeys import `test` and `expect` from
+`tests/smoke.helpers.ts`: its common routes answer every `/api` call a page
+makes on boot with contract-shaped defaults, and an `/api` call that no route
+answers fails the journey that made it, so nothing reaches a backend behind
+the dev server's proxy. A journey handler answers what it owns and calls
+`route.fallback()` for the rest.
 
 ## Unit tests
 

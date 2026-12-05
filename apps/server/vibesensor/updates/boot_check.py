@@ -13,8 +13,9 @@ While ``boot-pending.json`` names the active slot as the candidate:
   (the candidate kept crashing) it flips ``current`` back to ``previous`` and
   runs that slot instead,
 - a detached supervisor polls the health URL; when the server works (see
-  :func:`not_working_reason`: started, no failed startup task, database intact,
-  processing loop running; sensor and device warnings do not count) it deletes
+  :func:`not_working_reason`: started, no failed startup task, database intact
+  unless it was already damaged before the update, processing loop running;
+  sensor and device warnings do not count) it deletes
   the marker (confirmed), and when ``deadline_s`` passes first it flips
   back, records ``boot-reverted.json``, and SIGKILLs the server so systemd
   (``Restart=on-failure``) restarts into the previous slot.
@@ -29,6 +30,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from http.client import HTTPException
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -55,6 +57,10 @@ class PendingBoot:
     health_url: str
     starts: int = 0
     deadline_s: float = HEALTH_DEADLINE_S
+    db_corrupt_before: bool = False
+    """The running version already reported the history DB corrupt when it armed
+    this check. The previous version would find it corrupt too, so corruption
+    alone is then no reason to revert."""
 
 
 def _log(message: str) -> None:
@@ -99,9 +105,22 @@ def read_pending(root: Path) -> PendingBoot | None:
             and isinstance(data.get("previous"), str)
         ):
             return None
-        return PendingBoot(**data)
+        pending = PendingBoot(**data)
     except (OSError, ValueError, TypeError):
         return None
+    # A wrong type would crash every start (comparing starts, polling the URL).
+    if not (
+        _is_number(pending.starts, int)
+        and _is_number(pending.deadline_s, (int, float))
+        and isinstance(pending.health_url, str)
+        and isinstance(pending.db_corrupt_before, bool)
+    ):
+        return None
+    return pending
+
+
+def _is_number(value: object, kinds: type | tuple[type, ...]) -> bool:
+    return isinstance(value, kinds) and not isinstance(value, bool)
 
 
 def revert(root: Path, pending: PendingBoot, reason: str) -> None:
@@ -142,11 +161,13 @@ def prepare_boot(root: Path, slot: str) -> tuple[str, PendingBoot | None]:
     return slot, started
 
 
-def not_working_reason(payload: object) -> str | None:
+def not_working_reason(payload: object, *, db_corrupt_before: bool = False) -> str | None:
     """Why an ``/api/health`` payload shows a server that does not work yet, or None.
 
     Judges only the new version itself: it finished starting, no startup task
-    failed, its database is intact, and its processing loop runs. It ignores
+    failed, its database is intact, and its processing loop runs. A database
+    that was already corrupt before the update (*db_corrupt_before*) does not
+    count: the previous version would find it corrupt too. It ignores
     the overall ``status``, because ``warn`` and ``degraded`` also cover sensors
     and the device (dropped frames, no GPS receiver, a sensor still to be
     flashed, an outdated root side), and going back to the previous version
@@ -163,21 +184,23 @@ def not_working_reason(payload: object) -> str | None:
         return f"startup failed: {payload['startup_error']}"
     if payload.get("background_task_failures"):
         return f"startup tasks failed: {payload['background_task_failures']}"
-    if payload.get("db_corruption_detected"):
+    if payload.get("db_corruption_detected") and not db_corrupt_before:
         return "the history database is corrupt"
     if payload.get("processing_state", "ok") != "ok":
         return f"the processing loop is {payload['processing_state']}"
     return None
 
 
-def is_healthy(url: str) -> bool:
+def is_healthy(url: str, *, db_corrupt_before: bool = False) -> bool:
     """True when the server at *url* answers and :func:`not_working_reason` finds nothing."""
     try:
         with urlopen(url, timeout=3.0) as response:
             payload = json.load(response)
-    except (OSError, ValueError):
+    # HTTPException (a body cut short, a garbled status line) is not an OSError;
+    # escaping here it would end the supervisor and leave the update unconfirmed.
+    except (OSError, ValueError, HTTPException):
         return False
-    return not_working_reason(payload) is None
+    return not_working_reason(payload, db_corrupt_before=db_corrupt_before) is None
 
 
 def _alive(pid: int, kill: Callable[[int, int], None]) -> bool:
@@ -193,12 +216,21 @@ def supervise(
     pending: PendingBoot,
     server_pid: int,
     *,
-    probe: Callable[[str], bool] = is_healthy,
+    probe: Callable[[str], bool] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     kill: Callable[[int, int], None] = os.kill,
 ) -> str:
-    """Confirm the candidate once healthy, or revert it at the deadline."""
+    """Confirm the candidate once healthy, or revert it at the deadline.
+
+    *probe* defaults to :func:`is_healthy` with the marker's ``db_corrupt_before``.
+    """
+    if probe is None:
+        db_corrupt_before = pending.db_corrupt_before
+
+        def probe(url: str) -> bool:
+            return is_healthy(url, db_corrupt_before=db_corrupt_before)
+
     deadline = clock() + pending.deadline_s
     while clock() < deadline:
         if not _alive(server_pid, kill):

@@ -1,9 +1,8 @@
-"""Domain value-object tests for configuration snapshots and sensors."""
+"""Domain value-object tests for configuration snapshots."""
 
 from __future__ import annotations
 
 from vibesensor.domain.run_capture import ConfigurationSnapshot
-from vibesensor.domain.sensor import Sensor, SensorPlacement
 from vibesensor.recording.run_capture_codec import configuration_snapshot_from_run_metadata
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 
@@ -72,32 +71,7 @@ class TestConfigurationSnapshot:
         assert snap.feature_interval_s == 0.5
         assert snap.final_drive_ratio == 3.73
 
-    def test_empty_snapshot_equality(self) -> None:
-        assert ConfigurationSnapshot() == ConfigurationSnapshot()
-
     def test_from_metadata_ignores_non_configuration_fields(self) -> None:
         md = _metadata(sensor_model="MPU6050", custom_key="custom_value")
         snap = configuration_snapshot_from_run_metadata(run_metadata_from_mapping(md))
-        assert snap.sensor_model == "MPU6050"
-
-
-class TestSensor:
-    def test_from_location_codes_creates_sensors(self) -> None:
-        sensors = Sensor.from_location_codes(["front_left_wheel", "rear_axle"])
-        assert len(sensors) == 2
-        assert sensors[0].sensor_id == "front_left_wheel"
-        assert sensors[0].placement is not None
-        assert sensors[0].placement.code == "front_left_wheel"
-        assert sensors[1].sensor_id == "rear_axle"
-        assert sensors[1].placement is not None
-        assert sensors[1].placement.code == "rear_axle"
-
-    def test_from_location_codes_empty(self) -> None:
-        sensors = Sensor.from_location_codes([])
-        assert sensors == ()
-
-    def test_sensor_equality(self) -> None:
-        placement = SensorPlacement.from_code("front_left_wheel")
-        a = Sensor(sensor_id="front_left_wheel", placement=placement)
-        b = Sensor(sensor_id="front_left_wheel", placement=placement)
-        assert a == b
+        assert snap == ConfigurationSnapshot(sensor_model="MPU6050")

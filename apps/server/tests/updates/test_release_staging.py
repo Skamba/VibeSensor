@@ -23,11 +23,16 @@ from vibesensor.updates.status.tracker import UpdateStatusTracker
 _WHEEL = b"wheel-bytes"
 
 
-def _tar(entries: dict[str, bytes]) -> bytes:
+def _tar(entries: dict[str, bytes | tuple[bytes, str]]) -> bytes:
+    """A tar of regular files (``bytes``), or members of a type: ``(type, linkname)``."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as tar:
         for name, data in entries.items():
             info = tarfile.TarInfo(name)
+            if isinstance(data, tuple):
+                info.type, info.linkname = data
+                tar.addfile(info)
+                continue
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
     return buffer.getvalue()
@@ -158,12 +163,17 @@ async def test_stage_refuses_unverified_assets_and_cleans_up(
         {"nested/dir.whl": b"x"},
         {"README.txt": b"x"},
         {},
+        # Only top-level regular .whl files: no links, directories or hidden names.
+        {"anyio.whl": b"a", "numpy.whl": (tarfile.SYMTYPE, "anyio.whl")},
+        {"anyio.whl": b"a", "numpy.whl": (tarfile.LNKTYPE, "anyio.whl")},
+        {"anyio.whl": b"a", "numpy.whl": (tarfile.DIRTYPE, "")},
+        {"anyio.whl": b"a", ".hidden.whl": b"x"},
     ],
 )
 @pytest.mark.asyncio
 async def test_stage_rejects_unsafe_wheelhouse_archives(
     tmp_path: Path,
-    entries: dict[str, bytes],
+    entries: dict[str, bytes | tuple[bytes, str]],
 ) -> None:
     archive = _tar(entries)
     stager, staging_parent = _stager(tmp_path, _Fetcher(wheelhouse=archive))

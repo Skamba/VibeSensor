@@ -1,6 +1,7 @@
 import {
   EXPECTED_SCHEMA_VERSION,
   type LiveWsPayload,
+  type WsErrorPayload,
 } from "./contracts/ws_payload_types";
 import type {
   AdaptedSensor,
@@ -73,9 +74,32 @@ function warnOnUnknownSchemaVersion(schemaVersion: string): void {
   }
 }
 
+/** The server sent its error frame in place of a payload it failed to build. */
+export class ServerPayloadBuildError extends Error {
+  readonly code: WsErrorPayload["error"];
+
+  constructor(code: WsErrorPayload["error"]) {
+    super(`The server could not build the live payload (${code}).`);
+    this.name = "ServerPayloadBuildError";
+    this.code = code;
+  }
+}
+
+const WS_ERROR_CODES: ReadonlySet<string> = new Set<WsErrorPayload["error"]>([
+  "payload_build_failed",
+] satisfies WsErrorPayload["error"][]);
+
+function isWsErrorPayload(payload: object): payload is WsErrorPayload {
+  const code: unknown = (payload as { error?: unknown }).error;
+  return typeof code === "string" && WS_ERROR_CODES.has(code);
+}
+
 export function adaptServerPayload(payload: unknown): AdaptedPayload {
   if (payload === null || typeof payload !== "object") {
     throw new Error("Missing websocket payload.");
+  }
+  if (isWsErrorPayload(payload)) {
+    throw new ServerPayloadBuildError(payload.error);
   }
 
   const validatedPayload = validateLiveWsPayload(payload);

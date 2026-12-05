@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -89,8 +90,27 @@ inline uint32_t esp_random() { return arduino_test::random_value_ref(); }
 struct HardwareSerial {
   void begin(unsigned long) {}
 
+  // Keeps the last formatted line so tests can read status output.
   template <typename... Args>
-  void printf(const char*, Args...) {}
+  void printf(const char* format, Args... args) {
+    char line[1024];
+    snprintf(line, sizeof(line), format, args...);
+    last_line = line;
+    lines_printed++;
+  }
+
+  void printf(const char* text) {
+    last_line = text;
+    lines_printed++;
+  }
+
+  void reset() {
+    last_line.clear();
+    lines_printed = 0;
+  }
+
+  std::string last_line;
+  size_t lines_printed = 0;
 };
 
 static HardwareSerial Serial;

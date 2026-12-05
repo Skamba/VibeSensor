@@ -42,6 +42,18 @@ from vibesensor.speed.gps_speed import MAX_MANUAL_SPEED_KMH, GPSSpeedMonitor
         ),
         pytest.param(False, None, 22.0, 30.0, "connected", 5.0, None, "none", False),
         pytest.param(
+            False,
+            11.0,
+            22.0,
+            999.0,
+            "connected",
+            None,
+            11.0,
+            "fallback_manual",
+            True,
+            id="stale-under-the-default-timeout-falls-back",
+        ),
+        pytest.param(
             True,
             True,
             None,
@@ -133,3 +145,16 @@ def test_speed_override_kmh_clamps_above_manual_limit(
     assert applied_kmh == MAX_MANUAL_SPEED_KMH
     assert monitor.override_speed_mps == MAX_MANUAL_SPEED_KMH * KMH_TO_MPS
     assert "exceeds cap" not in caplog.text
+
+
+def test_settings_switch_the_typed_speed_between_primary_and_fallback() -> None:
+    monitor = GPSSpeedMonitor(gps_enabled=True)
+    assert monitor.manual_source_selected is True
+
+    monitor.apply_speed_source_settings(effective_speed_kmh=36.0, manual_source_selected=False)
+    assert monitor.manual_source_selected is False
+    assert monitor.resolve_speed().source == "fallback_manual"
+
+    monitor.apply_speed_source_settings(effective_speed_kmh=36.0, manual_source_selected=True)
+    assert monitor.manual_source_selected is True
+    assert monitor.resolve_speed().source == "manual"

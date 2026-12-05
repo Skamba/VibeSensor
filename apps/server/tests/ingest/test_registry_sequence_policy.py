@@ -32,7 +32,7 @@ def test_registry_sequence_gap() -> None:
     registry.update_from_data(msg0, ("10.4.0.2", 50000), now=2.0)
     registry.update_from_data(msg1, ("10.4.0.2", 50000), now=3.0)
 
-    row = snapshot_for_api(registry, now=3.0)[0]
+    row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 2
     assert row["dropped_frames"] == 1
     assert row["mac_address"] == "aa:bb:cc:dd:ee:ff"
@@ -119,7 +119,7 @@ def test_registry_detects_sensor_reset_on_large_sequence_backstep() -> None:
         now=3.0,
     )
     assert result.reset_detected is True
-    row = snapshot_for_api(registry, now=3.0)[0]
+    row = snapshot_for_api(registry)[0]
     assert row["dropped_frames"] == 0
 
 
@@ -136,7 +136,7 @@ def test_duplicate_does_not_inflate_frames_total() -> None:
         msg = _data_msg(sensor_id, seq, seq * 10000)
         registry.update_from_data(msg, ("10.4.0.2", 50000), now=10.0 + seq)
 
-    row = snapshot_for_api(registry, now=15.0)[0]
+    row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 5
     assert registry.get(sensor_id.hex()).duplicates_received == 2
     assert row["dropped_frames"] == 0
@@ -156,7 +156,7 @@ def test_out_of_order_packet_is_marked_late_without_rewinding_live_state() -> No
     assert r.is_duplicate is False
     assert r.is_late is True
 
-    row = snapshot_for_api(registry, now=5.0)[0]
+    row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 2
     assert row["dropped_frames"] == 1
     assert registry.get(sensor_id.hex()).duplicates_received == 0
@@ -183,7 +183,7 @@ def test_reset_clears_seen_seqs() -> None:
     r2 = registry.update_from_data(msg_1, ("10.4.0.2", 50000), now=4.0)
     assert r2.is_duplicate is False
 
-    row = snapshot_for_api(registry, now=4.0)[0]
+    row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 3
     assert registry.get(sensor_id.hex()).duplicates_received == 0
 
@@ -235,7 +235,7 @@ def test_short_session_restart_beyond_dedup_window_not_flagged_as_duplicate() ->
         msg = _data_msg(sensor_id, seq, seq * 10000)
         registry.update_from_data(msg, ("10.4.0.2", 50000), now=2.0 + seq * 0.01)
 
-    row = snapshot_for_api(registry, now=3.0)[0]
+    row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 200
     assert registry.get(sensor_id.hex()).duplicates_received == 0
 
@@ -245,7 +245,7 @@ def test_short_session_restart_beyond_dedup_window_not_flagged_as_duplicate() ->
         r = registry.update_from_data(msg, ("10.4.0.2", 50000), now=5.0 + seq * 0.01)
         assert r.is_duplicate is False, f"seq={seq} wrongly flagged as duplicate"
 
-    row2 = snapshot_for_api(registry, now=6.0)[0]
+    row2 = snapshot_for_api(registry)[0]
     assert row2["frames_total"] == 250
     assert registry.get(sensor_id.hex()).duplicates_received == 0
 
@@ -258,7 +258,7 @@ def test_ultra_short_session_restart_not_flagged_as_duplicate() -> None:
         msg = _data_msg(sensor_id, seq, seq * 10_000)
         registry.update_from_data(msg, ("10.4.0.2", 50000), now=2.0 + seq * 0.01)
 
-    row = snapshot_for_api(registry, now=3.0)[0]
+    row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 4
     assert registry.get(sensor_id.hex()).duplicates_received == 0
 
@@ -267,6 +267,78 @@ def test_ultra_short_session_restart_not_flagged_as_duplicate() -> None:
         r = registry.update_from_data(msg, ("10.4.0.2", 50000), now=5.0 + seq * 0.01)
         assert r.is_duplicate is False, f"seq={seq} wrongly flagged as duplicate"
 
-    row2 = snapshot_for_api(registry, now=6.0)[0]
+    row2 = snapshot_for_api(registry)[0]
     assert row2["frames_total"] == 8
     assert registry.get(sensor_id.hex()).duplicates_received == 0
+
+
+def test_a_sequence_counter_wrapping_past_32_bits_is_one_unbroken_stream() -> None:
+    registry = SensorRegistry()
+    sensor_id = bytes.fromhex("aabbccddeeff")
+    registry.update_from_hello(
+        HelloMessage(
+            sensor_id=sensor_id,
+            control_port=9010,
+            sample_rate_hz=800,
+            name="node-1",
+            firmware_version="fw",
+        ),
+        ("10.4.0.2", 9010),
+        now=1.0,
+    )
+    samples = np.zeros((200, 3), dtype=np.int16)
+
+    def send(index: int):  # type: ignore[no-untyped-def]
+        seq = (0xFFFFFFFF - 199 + index) & 0xFFFFFFFF
+        message = DataMessage(
+            sensor_id=sensor_id, seq=seq, t0_us=index * 250_000, sample_count=200, samples=samples
+        )
+        return registry.update_from_data(message, ("10.4.0.2", 50000), now=2.0 + index * 0.25)
+
+    results = [send(index) for index in range(400)]
+    resent = send(398)  # an unacknowledged frame sent again, 200 frames past the wrap
+
+    assert not any(result.reset_detected for result in results)
+    assert resent.is_duplicate
+    row = snapshot_for_api(registry)[0]
+    assert row["frames_total"] == 400
+    assert row["dropped_frames"] == 0
+
+
+def test_a_restart_after_a_long_session_is_one_reset_not_one_per_frame() -> None:
+    """Counter back by more than 1000 with a t0 that did not rewind: one new session.
+
+    The restart flushes the live buffer and forgets the clock sync once; the new
+    session's next frames continue it.
+    """
+    registry, sensor_id = _make_registry_with_hello()
+    mono = 2.0
+    for seq in range(2000):
+        registry.update_from_data(
+            _data_msg(sensor_id, seq, 10_000_000 + seq * 250_000),
+            ("10.4.0.2", 50000),
+            now=mono,
+            now_mono=mono,
+        )
+        mono += 0.25
+    # The sender restarts 30 s later; its fresh clock reads later than its last frame.
+    mono += 30.0
+    t0_us = 10_000_000 + 2000 * 250_000 + 5_000_000
+    results = []
+    for seq in range(20):
+        results.append(
+            registry.update_from_data(
+                _data_msg(sensor_id, seq, t0_us + seq * 250_000),
+                ("10.4.0.2", 50000),
+                now=mono,
+                now_mono=mono,
+            )
+        )
+        mono += 0.25
+
+    record = registry.get(sensor_id.hex())
+    assert record is not None
+    assert [result.reset_detected for result in results] == [True] + [False] * 19
+    assert [result.is_late or result.is_duplicate for result in results] == [False] * 20
+    assert record.last_seq == 19
+    assert record.frames_dropped == 0

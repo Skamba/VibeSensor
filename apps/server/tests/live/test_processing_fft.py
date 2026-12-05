@@ -10,7 +10,6 @@ precise, deterministic inputs.
 from __future__ import annotations
 
 import numpy as np
-import pyfftw
 import pytest
 
 import vibesensor.dsp.fft_analysis as fft_module
@@ -225,56 +224,16 @@ class TestComputeFftSpectrum:
             abs=1.0,
         )
 
-    def test_get_rfft_plan_uses_estimate_planning(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        captured: dict[str, object] = {}
-        original_cache = fft_module._PLAN_CACHE.copy()
+    def test_get_rfft_plan_uses_estimate_planning(self) -> None:
+        # A shape no other test plans, so this sees a freshly built plan.
+        plan = fft_module._get_rfft_plan(3, 254)
 
-        class FakePlan:
-            def __init__(self, input_array: np.ndarray, output_array: np.ndarray) -> None:
-                self.input_array = input_array
-                self.output_array = output_array
-
-            def __call__(self) -> np.ndarray:
-                return self.output_array
-
-        def _fake_empty_aligned(
-            shape: tuple[int, ...],
-            *,
-            dtype: np.dtype[np.generic],
-        ) -> np.ndarray:
-            return np.empty(shape, dtype=dtype)
-
-        def _fake_fftw(
-            input_array: np.ndarray,
-            output_array: np.ndarray,
-            *,
-            axes: tuple[int, ...],
-            direction: str,
-            flags: tuple[str, ...],
-            threads: int,
-        ) -> FakePlan:
-            captured["axes"] = axes
-            captured["direction"] = direction
-            captured["flags"] = flags
-            captured["threads"] = threads
-            return FakePlan(input_array, output_array)
-
-        fft_module._PLAN_CACHE.clear()
-        monkeypatch.setattr(pyfftw, "empty_aligned", _fake_empty_aligned)
-        monkeypatch.setattr(pyfftw, "FFTW", _fake_fftw)
-        try:
-            plan = fft_module._get_rfft_plan(3, 256)
-        finally:
-            fft_module._PLAN_CACHE.clear()
-            fft_module._PLAN_CACHE.update(original_cache)
-
-        assert isinstance(plan, FakePlan)
-        assert captured == {
-            "axes": (1,),
-            "direction": "FFTW_FORWARD",
-            "flags": ("FFTW_ESTIMATE",),
-            "threads": 1,
-        }
+        assert plan.flags == ("FFTW_ESTIMATE",)
+        assert plan.axes == (1,)
+        assert plan.direction == "FFTW_FORWARD"
+        assert plan.input_shape == (3, 254)
+        assert plan.output_shape == (3, 128)
+        assert fft_module._get_rfft_plan(3, 254) is plan
 
     @pytest.mark.parametrize(
         ("block", "sample_rate_hz", "params", "expect_empty"),

@@ -32,8 +32,10 @@ struct SamplingStatusSnapshot {
   uint32_t sensor_bus_recovery_success = 0;
   uint32_t sensor_reinit_attempts = 0;
   uint32_t sensor_reinit_success = 0;
+  // Re-inits forced because the sensor answered but made no samples.
+  uint32_t sensor_no_data_reinits = 0;
   // Samples the sensor produced that were never read, and timeline restarts
-  // (see SampleClock in reliability.h).
+  // (see SampleClock in sample_timing.h).
   uint32_t sampling_lost_samples = 0;
   uint32_t sampling_clock_resyncs = 0;
   uint32_t sampling_handoff_overflow_drops = 0;

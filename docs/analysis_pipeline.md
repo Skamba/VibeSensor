@@ -78,6 +78,10 @@ analysis reads a sample's peaks there (through the drive table below).
 
 The summary analysis is the single diagnosis: the UI insights endpoint and the
 PDF report both read its `findings`, `top_causes`, and `most_likely_origin`.
+The stored `top_causes` and a History projection of the stored run follow one
+rule, `TestRun.effective_top_causes()`: the actionable top causes, else every
+one; a run whose analysis selected no top cause reports none, however many
+findings stayed under the surfacing threshold.
 
 ## Related deep dives
 

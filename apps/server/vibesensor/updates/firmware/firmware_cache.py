@@ -20,6 +20,7 @@ Cache directory structure::
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -50,6 +51,21 @@ def _manifest_stamp(bundle_dir: Path) -> _ManifestStamp:
     except OSError:
         return None
     return (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+
+
+def _fsync_path(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_tree(root: Path) -> None:
+    """Flush every file and directory under *root* (and *root*) to disk."""
+    for path in sorted(root.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+        _fsync_path(path)
+    _fsync_path(root)
 
 
 class FirmwareCache:
@@ -121,6 +137,26 @@ class FirmwareCache:
             LOGGER.warning("Firmware bundle at %s has no %s build", bundle, env_name)
             return ""
 
+    def _recover_interrupted_refresh(self) -> None:
+        """Undo what a refresh cut off by a power loss left behind.
+
+        Refreshes run one at a time (the updater's), so any staging directory
+        is a leftover. A ``current.old`` was cut off between the activation
+        renames (without ``current``) or before its removal (with it).
+        """
+        if not self._cache_dir.is_dir():
+            return
+        for staging in self._cache_dir.glob("fw-staging-*"):
+            shutil.rmtree(staging, ignore_errors=True)
+        old_current = self.current_dir.with_name("current.old")
+        if not old_current.is_dir():
+            return
+        if self.current_dir.exists():
+            shutil.rmtree(old_current, ignore_errors=True)
+        else:
+            old_current.rename(self.current_dir)
+            LOGGER.info("Restored the firmware cache from an interrupted refresh")
+
     def refresh(self, fetcher: GitHubReleaseFetcher | None = None) -> BundleMeta:
         """Download and activate the latest firmware bundle.
 
@@ -129,6 +165,7 @@ class FirmwareCache:
         """
         if fetcher is None:
             fetcher = GitHubReleaseFetcher(self._config)
+        self._recover_interrupted_refresh()
 
         release = fetcher.find_release()
         tag = release.tag_name
@@ -144,8 +181,19 @@ class FirmwareCache:
                     exc_info=True,
                 )
         if current_meta and current_meta.tag == tag:
-            LOGGER.info("Cache is already current (tag=%s). No download needed.", tag)
-            return current_meta
+            try:
+                validate_bundle(self.current_dir)
+            except ValueError:
+                # Every later refresh pins this same tag: skipping it would leave
+                # a bundle the flasher refuses in place for good.
+                LOGGER.warning(
+                    "Cached bundle of %s fails validation; downloading it again",
+                    tag,
+                    exc_info=True,
+                )
+            else:
+                LOGGER.info("Cache is already current (tag=%s). No download needed.", tag)
+                return current_meta
 
         asset = fetcher.find_firmware_asset(release)
         asset_name = asset.name or "bundle.zip"
@@ -172,6 +220,9 @@ class FirmwareCache:
                 source="downloaded",
             )
             write_meta(extract_dir, meta)
+            # The renames below must not reach the disk before the files they
+            # activate, or a power cut leaves an active bundle of empty images.
+            _fsync_tree(extract_dir)
 
             if target.exists():
                 old_current = target.with_name("current.old")
@@ -179,6 +230,7 @@ class FirmwareCache:
                     shutil.rmtree(old_current)
                 target.rename(old_current)
             extract_dir.rename(target)
+            _fsync_path(self._cache_dir)
 
             if old_current and old_current.exists():
                 shutil.rmtree(old_current)
@@ -230,3 +282,7 @@ def refresh_cache_cli() -> None:
             file=sys.stderr,
         )
         sys.exit(1)
+
+
+if __name__ == "__main__":
+    refresh_cache_cli()

@@ -62,8 +62,15 @@ def create_websocket_routes(broadcaster: LiveBroadcaster) -> APIRouter:
             with anyio.CancelScope() as receive_scope:
                 broadcaster.add(ws, selected, on_drop=receive_scope.cancel)
                 while True:
-                    message = await ws.receive_text()
-                    route_ws_message(broadcaster, ws, message)
+                    message = await ws.receive()
+                    if message["type"] == "websocket.disconnect":
+                        raise WebSocketDisconnect(message.get("code", 1000))
+                    text = message.get("text")
+                    if text is None:
+                        # receive_text() would raise KeyError and drop the client.
+                        LOGGER.debug("Ignoring binary WS message")
+                        continue
+                    route_ws_message(broadcaster, ws, text)
         except WebSocketDisconnect:
             LOGGER.debug("WebSocket client disconnected")
         finally:

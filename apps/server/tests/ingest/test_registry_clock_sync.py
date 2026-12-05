@@ -384,8 +384,11 @@ def test_a_sensor_that_applied_its_previous_boots_offset_is_resynced_at_once() -
     record = registry.get("aabbccddeeff")
     assert record is not None
     assert resync_now is True
-    assert stale.clock_synced is False
+    # The reboot the acknowledgement revealed reaches ingest with the first frame of
+    # the new boot, so its live FFT buffer is flushed of the previous boot's samples.
+    assert (stale.clock_synced, stale.reset_detected) == (False, True)
     assert (resynced.is_duplicate, resynced.is_late, resynced.clock_synced) == (False, False, True)
+    assert resynced.reset_detected is False
     assert _applied_offset(registry) == boot2_offset_us
 
 
@@ -405,3 +408,152 @@ def test_a_hello_after_the_sensor_went_silent_starts_a_sync_exchange() -> None:
 
     assert streaming_hello is False
     assert hello_after_silence is True
+
+
+def test_a_sensor_streaming_across_a_server_restart_is_synced_after_one_exchange() -> None:
+    """A sensor keeps the offset it applied before the server restarted, so its
+    first frames at the new server are already on the server clock, and the next
+    sync gives it about the same offset. Its frames must count as synced after
+    that sync, or raw capture skips every one of them for the whole drive."""
+    registry = _registry_with_sensor()
+    offset_us = 500_000_000
+    now_mono_s = 1_000.0
+    frame_us = 250_000
+
+    def frame(seq: int) -> bool:
+        receive_s = now_mono_s + seq * 0.25
+        # Stamped on the server clock (old offset), received ~10 ms later.
+        result = registry.update_from_data(
+            _data(seq, int(receive_s * 1e6) - frame_us - 10_000),
+            ("10.4.0.2", 50000),
+            now_mono=receive_s,
+        )
+        return result.clock_synced
+
+    assert frame(1) is False
+    complete_clock_sync(registry, "aabbccddeeff", offset_us=offset_us, now_mono_s=now_mono_s + 0.3)
+    assert [frame(seq) for seq in range(2, 42)] == [True] * 40
+
+
+def test_backlog_frames_before_the_first_hello_stay_on_device_time() -> None:
+    """DATA before any HELLO (server restart, sensor rebooted): frames the sensor
+    queued before applying the offset still carry device time and must not
+    enter raw capture as synced, even though no frame duration is known yet."""
+    registry = SensorRegistry()
+    offset_us = 1_500_000
+    now_mono_s = 1_000.0
+
+    def frame(seq: int, *, on_server_clock: bool) -> bool:
+        receive_s = now_mono_s + seq * 0.05
+        t0_us = int(receive_s * 1e6) - 30_000 - (0 if on_server_clock else offset_us)
+        return registry.update_from_data(
+            _data(seq, t0_us), ("10.4.0.2", 50000), now_mono=receive_s
+        ).clock_synced
+
+    assert frame(1, on_server_clock=False) is False
+    complete_clock_sync(registry, "aabbccddeeff", offset_us=offset_us, now_mono_s=now_mono_s)
+    assert [frame(seq, on_server_clock=False) for seq in range(2, 8)] == [False] * 6
+    assert [frame(seq, on_server_clock=True) for seq in range(8, 12)] == [True] * 4
+
+
+def test_a_slow_exchange_within_its_own_half_round_trip_is_slewed_not_stepped() -> None:
+    """An exchange can be off by half its round trip; a deviation that it explains
+    moves the applied offset by the slew limit only, so stamps do not step."""
+    registry = _registry_with_sensor()
+    offset_us = 500_000_000
+    _sync_exchange(
+        registry, 1, send_s=1_000.0, offset_us=offset_us, outbound_us=2_000, inbound_us=2_000
+    )
+    applied = _applied_offset(registry)
+    # 9 s later (past the 8 s outlier hold): a 30 ms round trip, nearly all of it
+    # on the way out, so its estimate is 14 ms off: within its 15 ms half trip.
+    _sync_exchange(
+        registry, 2, send_s=1_009.0, offset_us=offset_us, outbound_us=29_000, inbound_us=1_000
+    )
+
+    assert abs(_applied_offset(registry) - applied) <= 200
+
+
+def test_a_sensor_clock_within_5_ms_of_the_server_counts_as_synced_after_the_sync() -> None:
+    """With an offset this small its device and server timelines coincide: frames
+    after the applying acknowledgement continue both and count as synced."""
+    registry = _registry_with_sensor()
+    offset_us = 3_000
+    now_mono_s = 1_000.0
+    frame_us = 250_000
+
+    def frame(seq: int, *, applied: bool) -> bool:
+        receive_s = now_mono_s + seq * 0.25
+        t0_us = int(receive_s * 1e6) - frame_us - 20_000 - (0 if applied else offset_us)
+        return registry.update_from_data(
+            _data(seq, t0_us), ("10.4.0.2", 50000), now_mono=receive_s
+        ).clock_synced
+
+    assert frame(1, applied=False) is False
+    complete_clock_sync(registry, "aabbccddeeff", offset_us=offset_us, now_mono_s=now_mono_s + 0.3)
+    assert [frame(seq, applied=True) for seq in range(2, 10)] == [True] * 8
+
+
+def test_device_time_frames_are_recognised_within_8_sequence_steps() -> None:
+    """Past 8 sequence steps from the last device-time frame the prediction is too
+    loose to trust: the frame counts as synced (``docs/time_alignment.md``)."""
+    offset_us = 1_500_000
+    now_mono_s = 1_000.0
+    frame_us = 250_000
+    device_t0_us = int(now_mono_s * 1e6) - offset_us - 3_000_000
+
+    def steps_after(steps: int) -> bool:
+        registry = _registry_with_sensor()
+        registry.update_from_data(_data(1, device_t0_us), ("10.4.0.2", 50000), now_mono=now_mono_s)
+        complete_clock_sync(registry, "aabbccddeeff", offset_us=offset_us, now_mono_s=now_mono_s)
+        seq = 1 + steps
+        return registry.update_from_data(
+            _data(seq, device_t0_us + (seq - 1) * frame_us),
+            ("10.4.0.2", 50000),
+            now_mono=now_mono_s + 0.1,
+        ).clock_synced
+
+    assert steps_after(8) is False
+    assert steps_after(9) is True
+
+
+def test_an_estimate_that_jumps_before_any_offset_was_applied_is_not_a_reboot() -> None:
+    """Only a sensor stamping with an applied offset can stamp with a previous boot's
+    one; while its frames are bare device time a new estimate just replaces the old."""
+    registry = _registry_with_sensor()
+    addr = ("10.4.0.2", 50000)
+    for seq in range(1, 4):
+        registry.update_from_data(_data(seq, seq * 250_000), addr, now_mono=1_000.0 + seq * 0.25)
+    for cmd_seq, offset_us in ((1, 500_000_000), (2, 503_000_000)):
+        send_us = int((1_001.0 + cmd_seq) * 1_000_000)
+        registry.mark_sync_sent("aabbccddeeff", cmd_seq, sync_send_us=send_us)
+        registry.update_from_ack(
+            AckMessage(
+                sensor_id=bytes.fromhex("aabbccddeeff"),
+                cmd_seq=cmd_seq,
+                status=0,
+                device_receive_us=send_us - offset_us + 1_000,
+                device_send_us=send_us - offset_us + 1_000,
+            ),
+            now_mono=(send_us + 2_000) / 1_000_000,
+        )
+    after = registry.update_from_data(_data(4, 1_000_000), addr, now_mono=1_003.5)
+
+    assert (after.reset_detected, after.is_late, after.is_duplicate) == (False, False, False)
+    assert _applied_offset(registry) == 503_000_000
+
+
+def test_a_sensor_rebooted_seconds_after_its_last_frame_starts_a_new_session() -> None:
+    """Stamps 3 s behind the last frame with a lower counter: a reboot, not a late frame."""
+    registry = _registry_with_sensor()
+    complete_clock_sync(registry, "aabbccddeeff", now_mono_s=1_000.0)
+    for seq in range(10, 20):
+        registry.update_from_data(
+            _data(seq, 1_000_000_000 + seq * 250_000), ("10.4.0.2", 50000), now_mono=1_005.0
+        )
+
+    rebooted = registry.update_from_data(
+        _data(1, 1_000_000_000 + 19 * 250_000 - 3_000_000), ("10.4.0.2", 50000), now_mono=1_005.5
+    )
+
+    assert (rebooted.reset_detected, rebooted.is_late) == (True, False)

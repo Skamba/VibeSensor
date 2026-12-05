@@ -12,7 +12,6 @@ from _update_manager_test_helpers import (
     patch_validation_environment,
     publish_release,
     run_update,
-    seed_runtime_artifacts,
     setup_update_env,
 )
 from test_support.venv_slots import add_slot
@@ -31,7 +30,6 @@ from vibesensor.updates.status.payload_codec import (
     UpdateStateStore,
     update_status_to_builtins,
 )
-from vibesensor.updates.status.runtime_details import collect_runtime_details
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.transport.coordinator import UpdateTransportCoordinator
 from vibesensor.updates.venv_slots import VenvSlots
@@ -171,6 +169,7 @@ class TestUpdateManagerAsync:
         )
         await run_update(manager, "BadNet", "wrong")
         assert manager.status.state == UpdateState.failed
+        assert manager.status.issues[0].message == "Failed to connect to Wi-Fi 'BadNet'"
         _assert_hotspot_restore_logged(manager)
 
     async def test_wifi_ssid_not_found_retries_then_succeeds(self, tmp_path) -> None:
@@ -211,6 +210,9 @@ class TestUpdateManagerAsync:
             await run_update(manager)
             fetcher.find_latest_release.assert_not_called()
         assert manager.status.state == UpdateState.failed
+        assert (
+            manager.status.issues[0].message == "Connected to Wi-Fi, but internet/DNS is not ready"
+        )
 
     async def test_dns_probe_retries_then_update_continues(self, tmp_path) -> None:
         with (
@@ -239,6 +241,7 @@ class TestUpdateManagerAsync:
         runner.set_response("dev wifi list", 0, "HomeNet:WPA2\n")
         await run_update(manager, "HomeNet", "")
         assert manager.status.state == UpdateState.failed
+        assert manager.status.issues[0].message == "Wi-Fi password required for secured network"
 
     async def test_download_failure_still_restores_hotspot(self, tmp_path) -> None:
         with patch_release_fetcher(current_version="2025.6.14") as fetcher:
@@ -330,52 +333,9 @@ class TestUpdateManagerAsync:
         for issue in manager.status.issues:
             assert secret not in issue.message
             assert secret not in issue.detail
-
-    async def test_stale_public_assets_detected_in_runtime(self, tmp_path) -> None:
-        manager, _runner, repo = setup_update_env(tmp_path)
-        seed_runtime_artifacts(repo, manager, valid=False)
-        details = collect_runtime_details(repo)
-        assert details.assets_verified is False
-
-    async def test_runtime_details_report_current_package_version(self, tmp_path) -> None:
-        manager, _runner, repo = setup_update_env(tmp_path)
-        seed_runtime_artifacts(repo, manager)
-
-        with patch("vibesensor.__version__", "2026.3.29"):
-            details = collect_runtime_details(repo)
-
-        assert details.version == "2026.3.29"
-
-    async def test_runtime_details_ignore_corrupt_ui_build_metadata(self, tmp_path) -> None:
-        manager, _runner, repo = setup_update_env(tmp_path)
-        seed_runtime_artifacts(repo, manager)
-        metadata_path = (
-            repo / "apps" / "server" / "vibesensor" / "static" / ".vibesensor-ui-build.json"
-        )
-        metadata_path.write_text("{not-json", encoding="utf-8")
-
-        details = collect_runtime_details(repo)
-
-        assert details.static_build_source_hash == ""
-        assert details.static_build_commit == ""
-        assert details.assets_verified is False
-
-    async def test_runtime_details_default_blank_for_missing_ui_build_metadata_fields(
-        self,
-        tmp_path,
-    ) -> None:
-        manager, _runner, repo = setup_update_env(tmp_path)
-        seed_runtime_artifacts(repo, manager)
-        metadata_path = (
-            repo / "apps" / "server" / "vibesensor" / "static" / ".vibesensor-ui-build.json"
-        )
-        metadata_path.write_text('{"static_assets_hash":"assets-only"}\n', encoding="utf-8")
-
-        details = collect_runtime_details(repo)
-
-        assert details.static_build_source_hash == ""
-        assert details.static_build_commit == ""
-        assert details.assets_verified is False
+        persisted = (tmp_path / "update_status.json").read_text(encoding="utf-8")
+        assert '"ssid":"TestNet"' in persisted
+        assert secret not in persisted
 
     async def test_usb_internet_happy_path_skips_hotspot_handover(self, tmp_path) -> None:
         usb_service = _StaticUsbInternetService(
@@ -463,6 +423,8 @@ class TestUpdateManagerAsync:
             assert task is not None
             await asyncio.wait_for(task, timeout=3)
         assert manager.status.state == UpdateState.failed
+        assert manager.status.terminal_state == UpdateTerminalState.timeout
+        assert manager.status.issues[0].message == "Update timed out after 0.5s"
 
     async def test_run_update_marks_failed_when_cancellation_cleanup_reports_operational_error(
         self,
@@ -635,6 +597,10 @@ class TestUpdateManagerAsync:
             fetcher.find_latest_release.side_effect = OSError("API rate limit exceeded")
             await run_update(manager, "TestNet", "pass")
         assert manager.status.state == UpdateState.failed
+        assert (
+            manager.status.issues[0].message
+            == "Failed to check for updates: API rate limit exceeded"
+        )
 
     @pytest.mark.parametrize("missing_tool", ["nmcli", "python3"])
     async def test_missing_tool_fails_gracefully(self, tmp_path, missing_tool: str) -> None:
@@ -645,3 +611,4 @@ class TestUpdateManagerAsync:
 
         await run_update(manager, "TestNet", "pass", tool_lookup=which_without)
         assert manager.status.state == UpdateState.failed
+        assert manager.status.issues[0].message == f"Required tool not found: {missing_tool}"

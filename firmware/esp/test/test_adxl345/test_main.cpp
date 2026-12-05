@@ -199,8 +199,8 @@ void test_fifo_drain_returns_the_samples_read_before_a_bus_error() {
   bus.fifo_entries.push_back({1, 0, 2, 0, 3, 0});
   bus.fifo_entries.push_back({4, 0, 5, 0, 6, 0});
   bus.fifo_entries.push_back({7, 0, 8, 0, 9, 0});
-  // begin() made read 0 (DEVID); the drain makes reads 1, 2, 3. Read 2 comes up short.
-  bus.short_read = 2;
+  // begin() made read 0 (DEVID); the drain makes reads 1, 2, 3. Read 2 fails on the bus.
+  bus.failed_read = 2;
   int16_t xyz[9] = {};
   FailureKind failure = FailureKind::kNone;
 
@@ -211,7 +211,7 @@ void test_fifo_drain_returns_the_samples_read_before_a_bus_error() {
   const int16_t first[3] = {1, 2, 3};
   TEST_ASSERT_EQUAL_INT16_ARRAY(first, xyz, 3);
   // The third entry was never requested.
-  TEST_ASSERT_EQUAL_UINT32(1, bus.fifo_entries.size());
+  TEST_ASSERT_EQUAL_UINT32(3, bus.reads.size());
 }
 
 void test_fifo_drain_does_nothing_before_begin_or_without_a_buffer() {
@@ -238,7 +238,10 @@ void test_bus_recovery_restarts_the_bus_and_rechecks_the_identity() {
   TEST_ASSERT_TRUE(adxl.recover_bus(&failure));
 
   expect_failure(FailureKind::kNone, failure);
-  TEST_ASSERT_EQUAL_INT(2, bus.begin_calls);
+  // begin() on a started bus is a no-op in the core, so the driver must end
+  // the bus first for the I2C driver to really start again.
+  TEST_ASSERT_EQUAL_INT(2, bus.bus_inits);
+  TEST_ASSERT_TRUE(bus.started());
   TEST_ASSERT_EQUAL_UINT32(400000, bus.clock_hz);
   // Recovery is the cheap path: it does not reconfigure the sensor.
   TEST_ASSERT_EQUAL_UINT32(writes_after_begin, bus.register_writes.size());
@@ -246,6 +249,23 @@ void test_bus_recovery_restarts_the_bus_and_rechecks_the_identity() {
   bus.registers[kRegDevId] = 0x00;
   TEST_ASSERT_FALSE(adxl.recover_bus(&failure));
   expect_failure(FailureKind::kDeviceIdMismatch, failure);
+}
+
+// A full re-initialisation (the sampling task's reinit after repeated
+// failures) restarts the I2C driver too, at the sensor's clock.
+void test_a_second_begin_restarts_the_bus() {
+  TwoWire bus = make_bus();
+  ADXL345 adxl = make_driver(bus);
+  TEST_ASSERT_TRUE(adxl.begin());
+  TEST_ASSERT_EQUAL_INT(1, bus.bus_inits);
+
+  TEST_ASSERT_TRUE(adxl.begin());
+
+  TEST_ASSERT_EQUAL_INT(2, bus.bus_inits);
+  TEST_ASSERT_EQUAL_INT(kSdaPin, bus.sda_pin);
+  TEST_ASSERT_EQUAL_INT(kSclPin, bus.scl_pin);
+  TEST_ASSERT_EQUAL_UINT32(400000, bus.clock_hz);
+  TEST_ASSERT_EQUAL_UINT32(10, bus.register_writes.size());
 }
 
 int main(int argc, char** argv) {
@@ -261,5 +281,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_fifo_drain_returns_the_samples_read_before_a_bus_error);
   RUN_TEST(test_fifo_drain_does_nothing_before_begin_or_without_a_buffer);
   RUN_TEST(test_bus_recovery_restarts_the_bus_and_rechecks_the_identity);
+  RUN_TEST(test_a_second_begin_restarts_the_bus);
   return UNITY_END();
 }

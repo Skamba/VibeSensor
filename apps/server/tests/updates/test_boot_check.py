@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import signal
+import socket
 import subprocess
 import threading
 from collections.abc import Iterator
@@ -96,6 +97,29 @@ def test_missing_previous_slot_keeps_the_candidate_without_a_check(tmp_path: Pat
 
     assert prepare_boot(slots.root, "2.0") == ("2.0", None)
     assert slots.active_slot() == "2.0"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"starts": "1"}, id="starts-text"),
+        pytest.param({"starts": True}, id="starts-bool"),
+        pytest.param({"deadline_s": "150"}, id="deadline-text"),
+        pytest.param({"health_url": None}, id="health-url-null"),
+        pytest.param({"candidate": 2}, id="candidate-number"),
+        pytest.param({"previous": None}, id="previous-null"),
+        pytest.param({"db_corrupt_before": "yes"}, id="db-corrupt-before-text"),
+    ],
+)
+def test_a_marker_with_a_wrongly_typed_field_never_stops_the_server_starting(
+    tmp_path: Path, changes: dict[str, object]
+) -> None:
+    """A wrong type passed for a pending boot and crashed every start of the launcher."""
+    slots = _slots_with_candidate(tmp_path)
+    _write_pending(slots, **changes)
+
+    assert read_pending(slots.root) is None
+    assert prepare_boot(slots.root, "2.0") == ("2.0", None)
 
 
 class _Clock:
@@ -214,14 +238,20 @@ def _ready_payload(**changes: object) -> dict[str, object]:
     return payload
 
 
-def _supervise_against(slots: VenvSlots, url: str) -> str:
+def _supervise_against(slots: VenvSlots, url: str, *, db_corrupt_before: bool = False) -> str:
+    """Supervise with the real health probe, as the launcher's supervisor does."""
     clock = _Clock()
-    pending = PendingBoot(candidate="2.0", previous="1.0", health_url=url, starts=1)
+    pending = PendingBoot(
+        candidate="2.0",
+        previous="1.0",
+        health_url=url,
+        starts=1,
+        db_corrupt_before=db_corrupt_before,
+    )
     return supervise(
         slots.root,
         pending,
         4242,
-        probe=is_healthy,
         sleep=clock.sleep,
         clock=clock,
         kill=lambda _pid, _sig: None,
@@ -269,6 +299,35 @@ def test_update_whose_startup_failed_is_reverted(
 
 
 @pytest.mark.parametrize(
+    ("db_corrupt_before", "outcome", "active"),
+    [
+        pytest.param(False, "reverted", "1.0", id="corruption-came-with-the-update"),
+        pytest.param(True, "confirmed", "2.0", id="already-corrupt-before-the-update"),
+    ],
+)
+def test_a_corrupt_history_db_reverts_only_an_update_it_came_with(
+    tmp_path: Path,
+    health_server: tuple[str, dict[str, object]],
+    db_corrupt_before: bool,
+    outcome: str,
+    active: str,
+) -> None:
+    """The previous version opens the same corrupt file: going back repairs nothing."""
+    url, served = health_server
+    served.update(
+        _ready_payload(
+            status="degraded",
+            db_corruption_detected=True,
+            degradation_reasons=["db_corruption_detected"],
+        )
+    )
+    slots = _slots_with_candidate(tmp_path)
+
+    assert _supervise_against(slots, url, db_corrupt_before=db_corrupt_before) == outcome
+    assert slots.active_slot() == active
+
+
+@pytest.mark.parametrize(
     ("payload", "reason"),
     [
         pytest.param(_ready_payload(), None, id="works"),
@@ -279,6 +338,11 @@ def test_update_whose_startup_failed_is_reverted(
             id="device-disk-trouble",
         ),
         pytest.param(_ready_payload(startup_state="starting"), "startup_state", id="starting"),
+        pytest.param(
+            _ready_payload(startup_error="config unreadable"),
+            "startup failed: config unreadable",
+            id="startup-error",
+        ),
         pytest.param(
             _ready_payload(background_task_failures={"ingest": "boom"}),
             "startup tasks failed",
@@ -304,6 +368,61 @@ def test_only_a_version_that_does_not_work_is_rejected(payload: object, reason: 
 
 def test_unreachable_server_is_not_healthy() -> None:
     assert is_healthy(_HEALTH_URL) is False
+
+
+@pytest.fixture
+def broken_health_server(request: pytest.FixtureRequest) -> Iterator[str]:
+    """A listener that answers every request with ``request.param`` and hangs up."""
+    answer: bytes = request.param
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(0.2)
+    stopping = threading.Event()
+
+    def _serve() -> None:
+        while not stopping.is_set():
+            try:
+                connection, _address = listener.accept()
+            except TimeoutError:
+                continue
+            with connection:
+                connection.recv(4096)
+                connection.sendall(answer)
+
+    thread = threading.Thread(target=_serve, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}/api/health"
+    finally:
+        stopping.set()
+        thread.join(timeout=2.0)
+        listener.close()
+
+
+_BROKEN_ANSWERS = [
+    pytest.param(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n"
+        b'{"startup_state":',
+        id="body-cut-short",
+    ),
+    pytest.param(b"not http at all\r\n\r\n", id="not-an-http-status-line"),
+]
+
+
+@pytest.mark.parametrize("broken_health_server", _BROKEN_ANSWERS, indirect=True)
+def test_a_broken_health_response_is_not_healthy(broken_health_server: str) -> None:
+    """An http.client error is not an OSError; it used to escape and end the supervisor."""
+    assert is_healthy(broken_health_server) is False
+
+
+@pytest.mark.parametrize("broken_health_server", _BROKEN_ANSWERS[:1], indirect=True)
+def test_the_supervisor_outlives_a_broken_health_response(
+    tmp_path: Path, broken_health_server: str
+) -> None:
+    """It keeps polling and reverts at the deadline, instead of leaving the update unconfirmed."""
+    slots = _slots_with_candidate(tmp_path)
+
+    assert _supervise_against(slots, broken_health_server) == "reverted"
+    assert slots.active_slot() == "1.0"
 
 
 _APP = '#!/bin/sh\necho "LABEL $@"\n'
@@ -343,3 +462,34 @@ def test_launcher_kills_and_reverts_a_candidate_that_stays_unhealthy(tmp_path: P
     assert slots.active_slot() == "1.0"
     reverted = json.loads((slots.root / REVERTED_FILE).read_text())
     assert reverted["reason"] == "not healthy within 0.5 s of starting"
+
+
+def test_launcher_confirms_a_candidate_that_becomes_healthy_and_leaves_it_running(
+    tmp_path: Path, health_server: tuple[str, dict[str, object]]
+) -> None:
+    """The path every successful update takes: the detached supervisor confirms it."""
+    import time
+
+    url, payload = health_server
+    payload.update(_ready_payload())
+    slots = _slots_with_candidate(tmp_path, app_script='#!/bin/sh\necho "LABEL"\nexec sleep 30\n')
+    _write_pending(slots, health_url=url, deadline_s=20)
+
+    with subprocess.Popen(
+        [str(slots.root / "bin" / "vibesensor-server")], stdout=subprocess.PIPE, text=True
+    ) as server:
+        try:
+            assert server.stdout is not None
+            assert server.stdout.readline() == "candidate\n"
+            deadline = time.monotonic() + 20
+            while (slots.root / PENDING_FILE).exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+
+            assert not (slots.root / PENDING_FILE).exists()
+            assert server.poll() is None
+        finally:
+            server.kill()
+            server.wait()
+            server.stdout.close()
+    assert slots.active_slot() == "2.0"
+    assert not (slots.root / REVERTED_FILE).exists()

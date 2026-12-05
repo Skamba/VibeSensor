@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+import struct
 
 import pytest
 from test_support.polling import async_wait_until
@@ -235,3 +237,50 @@ async def test_gpsd_that_stops_answering_is_reconnected_with_backoff(
     warnings = [r for r in caplog.records if r.levelname == "WARNING"]
     assert [r.getMessage().split(";")[0] for r in warnings] == ["GPS unavailable (TimeoutError)"]
     assert any(r.getMessage().startswith("GPS data resumed after") for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_gpsd_that_resets_the_connection_is_reconnected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reset (gpsd killed with our ``?WATCH`` unread) is retried, not the end of the task.
+
+    Closing the reset writer re-raised the reset from ``wait_closed`` and ended
+    the GPS loop; the supervisor then restarted it with a growing delay.
+    """
+    monkeypatch.setattr("vibesensor.speed.gps_transport_lifecycle.GPS_RECONNECT_DELAY_S", 0.01)
+    monitor = GPSSpeedMonitor(gps_enabled=True)
+    sessions = 0
+    release = asyncio.Event()
+
+    async def _handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal sessions
+        sessions += 1
+        await reader.readline()
+        if sessions == 1:
+            sock = writer.get_extra_info("socket")
+            # Linger 0: close sends a reset instead of a clean end of stream.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            writer.transport.abort()
+            return
+        writer.write(b'{"class":"TPV","device":"/dev/ttyACM0","mode":3,"speed":10.0}\n')
+        await writer.drain()
+        await release.wait()
+        writer.close()
+
+    server = await asyncio.start_server(_handler, host="127.0.0.1", port=0)
+    host, port = server.sockets[0].getsockname()[:2]
+    task = asyncio.create_task(monitor.run(host=host, port=port))
+    try:
+        assert await async_wait_until(
+            lambda: task.done() or monitor.speed_mps == 10.0, timeout_s=5.0
+        )
+        assert not task.done(), task.exception()
+        assert monitor.speed_mps == 10.0
+        assert sessions == 2
+    finally:
+        release.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        server.close()
+        await server.wait_closed()

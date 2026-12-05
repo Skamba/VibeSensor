@@ -25,6 +25,7 @@ from vibesensor.common.failure_utils import bounded_failure_message
 from vibesensor.live.runtime_failures import ProcessingLoopFailure
 
 if TYPE_CHECKING:
+    from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
     from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.ingest.udp_control_tx import UDPControlPlane
     from vibesensor.live.processor import SignalProcessor
@@ -269,6 +270,7 @@ class ProcessingTickRunner:
     __slots__ = (
         "_control_plane",
         "_fft_n",
+        "_ingest_diagnostics",
         "_processor",
         "_registry",
         "_sample_rate_hz",
@@ -284,6 +286,7 @@ class ProcessingTickRunner:
         registry: SensorRegistry,
         processor: SignalProcessor,
         control_plane: UDPControlPlane | None = None,
+        ingest_diagnostics: IngestDiagnosticsCollector | None = None,
     ) -> None:
         self._state = state
         self._sample_rate_hz = sample_rate_hz
@@ -291,6 +294,7 @@ class ProcessingTickRunner:
         self._registry = registry
         self._processor = processor
         self._control_plane = control_plane
+        self._ingest_diagnostics = ingest_diagnostics
 
     async def run(self, *, sync_clock: bool) -> int:
         if sync_clock:
@@ -306,12 +310,18 @@ class ProcessingTickRunner:
         if self._control_plane is None:
             return
         try:
-            await anyio.to_thread.run_sync(self._control_plane.broadcast_sync_clock)
+            # On the event loop, like every other send on the control transport:
+            # asyncio transports are not thread-safe, and the sensor's ACK, handled
+            # on the loop, must find the exchange already recorded as pending. A few
+            # non-blocking UDP sends are cheap.
+            self._control_plane.broadcast_sync_clock()
         except OSError as exc:
             raise ProcessingTickFailure(ProcessingFailureCategory.SYNC_CLOCK, exc) from exc
 
     def _collect_compute_sensors(self) -> tuple[list[str], dict[str, int]]:
-        self._registry.evict_stale()
+        evicted_ids = self._registry.evict_stale()
+        if self._ingest_diagnostics is not None and evicted_ids:
+            self._ingest_diagnostics.forget_sensors(evicted_ids)
         active_ids = self._registry.active_sensor_ids()
         fresh_ids = self._processor.sensors_with_recent_data(
             active_ids,
@@ -417,6 +427,7 @@ class ProcessingLoop:
         registry: SensorRegistry,
         processor: SignalProcessor,
         control_plane: UDPControlPlane | None = None,
+        ingest_diagnostics: IngestDiagnosticsCollector | None = None,
     ) -> None:
         self.state = state
         self._fft_update_hz = fft_update_hz
@@ -428,6 +439,7 @@ class ProcessingLoop:
             registry=registry,
             processor=processor,
             control_plane=control_plane,
+            ingest_diagnostics=ingest_diagnostics,
         )
 
     async def _run_tick(self, *, sync_clock: bool) -> int:

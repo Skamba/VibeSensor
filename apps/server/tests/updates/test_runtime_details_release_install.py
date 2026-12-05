@@ -1,10 +1,13 @@
-"""Update status names the build on a release install (no .git, no UI sources)."""
+"""Update status names the build and verifies its UI assets (release and source installs)."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
+from _update_manager_test_helpers import seed_runtime_artifacts
 
 from vibesensor.updates.status.runtime_details import (
     UI_BUILD_METADATA_FILE,
@@ -64,4 +67,50 @@ def test_a_wheel_without_its_build_record_is_not_verified(tmp_path: Path) -> Non
 
     assert (details.commit, details.static_build_commit, details.ui_source_hash) == ("", "", "")
     assert details.has_packaged_static is True
+    assert details.assets_verified is False
+
+
+_SOURCE_BUILD_RECORD = Path("apps/server/vibesensor/static") / UI_BUILD_METADATA_FILE
+
+
+@pytest.mark.parametrize("valid", [True, False], ids=["current-build", "stale-build"])
+def test_a_source_install_verifies_assets_only_when_built_from_the_current_sources(
+    tmp_path: Path, valid: bool
+) -> None:
+    repo = tmp_path / "repo"
+    seed_runtime_artifacts(repo, valid=valid)
+
+    details = collect_runtime_details(repo)
+
+    assert details.assets_verified is valid
+
+
+def test_runtime_details_report_current_package_version(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    seed_runtime_artifacts(repo)
+
+    with patch("vibesensor.__version__", "2026.3.29"):
+        details = collect_runtime_details(repo)
+
+    assert details.version == "2026.3.29"
+
+
+@pytest.mark.parametrize(
+    "record_text",
+    [
+        pytest.param("{not-json", id="corrupt-json"),
+        pytest.param('{"static_assets_hash":"assets-only"}\n', id="missing-fields"),
+    ],
+)
+def test_an_unusable_ui_build_record_leaves_the_build_unverified(
+    tmp_path: Path, record_text: str
+) -> None:
+    repo = tmp_path / "repo"
+    seed_runtime_artifacts(repo)
+    (repo / _SOURCE_BUILD_RECORD).write_text(record_text, encoding="utf-8")
+
+    details = collect_runtime_details(repo)
+
+    assert details.static_build_source_hash == ""
+    assert details.static_build_commit == ""
     assert details.assets_verified is False

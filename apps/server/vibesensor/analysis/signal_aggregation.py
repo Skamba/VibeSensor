@@ -126,8 +126,10 @@ def sensor_intensity_by_location(
     grouped_amp: dict[str, list[float]] = {}
     observed_sample_counts: dict[str, int] = {}
     usable_sample_counts: dict[str, int] = {}
-    dropped_totals: dict[str, list[tuple[float | None, float]]] = {}
-    overflow_totals: dict[str, list[tuple[float | None, float]]] = {}
+    # Each location's sensors' cumulative counters, sensor by sensor: two
+    # sensors' counters interleaved in time would read as increases.
+    dropped_totals: dict[str, list[list[tuple[float | None, float]]]] = {}
+    overflow_totals: dict[str, list[list[tuple[float | None, float]]]] = {}
     strength_bucket_counts: dict[str, dict[str, int]] = {}
     strength_bucket_totals: dict[str, int] = {}
     phase_amp: dict[str, dict[str, list[float]]] = {}
@@ -142,6 +144,7 @@ def sensor_intensity_by_location(
     strength_db = samples.vibration_strength_db
     usable = ~np.isnan(strength_db)
     times = optional_floats(samples.t_s)
+    sensor_id_of, sensor_ids = samples.sensor_ids()
     for location, group_rows in zip(labels, rows_of_groups(label_of, len(labels)), strict=True):
         if not location:
             continue
@@ -158,19 +161,31 @@ def sensor_intensity_by_location(
                 for row, amp in zip(used.tolist(), amps, strict=True):
                     by_phase[phase_keys[row]].append(amp)
                 phase_amp[location] = by_phase
-        row_list = group_rows.tolist()
-        dropped_totals[location] = [
-            (times[row], dropped)
-            for row, dropped in zip(
-                row_list, samples.frames_dropped_total[group_rows].tolist(), strict=True
+        dropped_totals[location] = []
+        overflow_totals[location] = []
+        for sensor_rows in rows_of_groups(sensor_id_of[group_rows], len(sensor_ids)):
+            if not sensor_rows.size:
+                continue
+            of_sensor = group_rows[sensor_rows]
+            row_list = of_sensor.tolist()
+            dropped_totals[location].append(
+                list(
+                    zip(
+                        [times[row] for row in row_list],
+                        samples.frames_dropped_total[of_sensor].tolist(),
+                        strict=True,
+                    )
+                )
             )
-        ]
-        overflow_totals[location] = [
-            (times[row], overflow)
-            for row, overflow in zip(
-                row_list, samples.queue_overflow_drops[group_rows].tolist(), strict=True
+            overflow_totals[location].append(
+                list(
+                    zip(
+                        [times[row] for row in row_list],
+                        samples.queue_overflow_drops[of_sensor].tolist(),
+                        strict=True,
+                    )
+                )
             )
-        ]
         bucketed = samples.strength_bucket_of[used]
         bucketed = bucketed[bucketed >= 0]
         if bucketed.size:
@@ -199,8 +214,8 @@ def sensor_intensity_by_location(
         values_sorted = sorted(values)
         dropped_vals = dropped_totals.get(location, [])
         overflow_vals = overflow_totals.get(location, [])
-        dropped_delta = _counter_delta(dropped_vals)
-        overflow_delta = _counter_delta(overflow_vals)
+        dropped_delta = sum(_counter_delta(sensor_vals) for sensor_vals in dropped_vals)
+        overflow_delta = sum(_counter_delta(sensor_vals) for sensor_vals in overflow_vals)
         bucket_counts = strength_bucket_counts.get(location, _EMPTY_BUCKET_COUNTS)
         bucket_total = max(0, strength_bucket_totals.get(location, 0))
         bucket_distribution = StrengthBucketDistribution(

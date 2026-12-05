@@ -24,7 +24,12 @@ void set_failure(ADXL345::FailureKind* out, ADXL345::FailureKind failure) {
   }
 }
 
+// (Re)starts the I2C driver. In the Arduino-ESP32 core, begin() on a bus that
+// is already started only logs "Bus already started" and keeps the old driver
+// (Wire.cpp:299-303 in 3.3.12), so a restart has to end() it first; end() on a
+// bus that was never started does nothing (Wire.cpp:325-352).
 void configure_bus(TwoWire& wire, int sda_pin, int scl_pin) {
+  wire.end();
   wire.begin(sda_pin, scl_pin);
   wire.setClock(kI2cClockHz);
 }

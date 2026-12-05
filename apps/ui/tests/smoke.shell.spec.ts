@@ -1,7 +1,21 @@
-import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
-import type { CarsPayload, SpeedSourcePayload } from "../src/api/types";
-import { bootLiveDashboard, fulfillJson, requestPath } from "./smoke.helpers";
+import type {
+  AnalysisSettingsPayload,
+  CarsPayload,
+  LanguagePayload,
+  SpeedSourcePayload,
+} from "../src/api/types";
+import { defaultAnalysisSettings } from "../src/constants";
+import {
+  ACTIVE_CAR_SETTINGS,
+  bootLiveDashboard,
+  expect,
+  fulfillJson,
+  openAnalysisTab,
+  requestPath,
+  test,
+} from "./smoke.helpers";
 
 test.describe.configure({ timeout: 20_000 });
 
@@ -66,7 +80,7 @@ test("journey: tabs follow the keyboard and the status pills stay in the header"
   await expect(page.locator("#updateTab")).toBeHidden();
 });
 
-test("journey: a view that fails to load keeps the current view and shows the error", async ({
+test("journey: a settings tab that fails to load shows the failure inside it and the rest of Settings opens", async ({
   page,
 }) => {
   let speedSourceFailures = 0;
@@ -100,25 +114,143 @@ test("journey: a view that fails to load keeps the current view and shows the er
         });
         return;
       }
-      await fulfillJson(route, {});
+      await route.fallback();
     },
   });
   // Let the dashboard's startup load succeed, then fail the Settings load.
   await startupLoad;
   speedSourceFailures = 1;
   await page.locator("#tab-settings").click();
-  await expect(page.locator("#appErrorBanner")).toContainText(
-    "settings store locked",
-  );
-  await expect(page.locator("#dashboardView")).toBeVisible();
-  await expect(page.locator("#tab-dashboard")).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(page.locator("#settingsView")).toBeVisible();
 
-  // Retrying loads the view.
+  await page.locator('[data-settings-tab="speedSourceTab"]').click();
+  const failure = page.locator("#speedSourceLoadFailed");
+  await expect(failure).toContainText("These settings could not be loaded");
+  await expect(failure).toContainText("settings store locked");
+  await expect(page.locator("#saveSpeedSourceBtn")).toHaveCount(0);
+
+  // Retrying loads the tab.
+  await failure.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator("#speedSourceLoadFailed")).toHaveCount(0);
+  await expect(page.locator("#saveSpeedSourceBtn")).toBeVisible();
+});
+
+test("journey: Update and ESP Flash stay reachable when the analysis settings fail to load", async ({
+  page,
+}) => {
+  await bootLiveDashboard(page, {
+    settingsHandler: async (route) => {
+      if (requestPath(route) === "/api/settings/analysis") {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "analysis store locked" }),
+        });
+        return;
+      }
+      await route.fallback();
+    },
+  });
   await page.locator("#tab-settings").click();
   await expect(page.locator("#settingsView")).toBeVisible();
+  await page.locator('[data-settings-tab="advancedTab"]').click();
+  await page.locator('[data-settings-subtab="updateTab"]').click();
+  await expect(page.locator("#updateTab")).toBeVisible();
+  await expect(page.locator("#updateStartBtn")).toBeVisible();
+  await page.locator('[data-settings-subtab="espFlashTab"]').click();
+  await expect(page.locator("#espFlashTab")).toBeVisible();
+
+  await page.locator('[data-settings-subtab="analysisTab"]').click();
+  await expect(page.locator("#analysisLoadFailed")).toContainText(
+    "analysis store locked",
+  );
+  await expect(page.locator("#saveAnalysisBtn")).toHaveCount(0);
+});
+
+/** Where keyboard focus is: inside the open dialog, on the page behind it, or nowhere. */
+function focusPlace(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const element = document.activeElement;
+    if (!element || element === document.body) {
+      return "none";
+    }
+    return element.closest('[aria-modal="true"]')
+      ? "dialog"
+      : `page:${element.id || element.tagName}`;
+  });
+}
+
+test("journey: a confirmation keeps the keyboard inside it and hands focus back", async ({
+  page,
+}) => {
+  await bootLiveDashboard(page, {
+    settingsHandler: async (route) => {
+      const path = requestPath(route);
+      if (path.startsWith("/api/settings/cars")) {
+        await fulfillJson<CarsPayload>(route, ACTIVE_CAR_SETTINGS);
+        return;
+      }
+      if (path === "/api/settings/analysis") {
+        await fulfillJson<AnalysisSettingsPayload>(route, {
+          ...defaultAnalysisSettings,
+          default_axle_for_speed: "average",
+        });
+        return;
+      }
+      await route.fallback();
+    },
+  });
+  await openAnalysisTab(page);
+  const reset = page.locator("#resetAnalysisBtn");
+  await reset.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("button", { name: "Confirm" })).toBeFocused();
+
+  // Tabbing either way never reaches the page behind the dialog.
+  const places: string[] = [];
+  for (const key of ["Shift+Tab", "Shift+Tab", "Shift+Tab", "Tab", "Tab"]) {
+    await page.keyboard.press(key);
+    places.push(await focusPlace(page));
+  }
+  expect(places.filter((place) => place.startsWith("page:"))).toEqual([]);
+
+  // Escape cancels, and focus returns to the button that asked.
+  await dialog.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(reset).toBeFocused();
+
+  // So does a choice made with the keyboard.
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Confirm" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(reset).toBeFocused();
+});
+
+test("journey: back on the page, a quiet live link reconnects once, not again while connecting", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await bootLiveDashboard(page, {
+    fakeWebSocket: { payload: { sensors: [], spectra: { sensors: {} } } },
+  });
+  const link = page.locator("#linkState");
+  await expect(link).toHaveText("Connected");
+
+  // The phone slept: no message for a while, the socket may be dead. Coming
+  // back reconnects at once; a second visibility event while that new socket
+  // is still connecting keeps it.
+  await page.clock.fastForward(5_000);
+  const sockets = await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    return (window as unknown as { liveSocketCount: number }).liveSocketCount;
+  });
+  expect(sockets).toBe(2);
+  await expect(link).toHaveText("Connected");
 });
 
 test("journey: the first-load hotspot hint stays dismissed after a reload", async ({
@@ -152,7 +284,7 @@ test.describe("on a phone in Dutch", () => {
       settingsHandler: async (route) => {
         const path = requestPath(route);
         if (path === "/api/settings/language") {
-          await fulfillJson(route, { language: "nl" });
+          await fulfillJson<LanguagePayload>(route, { language: "nl" });
           return;
         }
         if (path.startsWith("/api/settings/cars")) {
@@ -162,10 +294,14 @@ test.describe("on a phone in Dutch", () => {
           });
           return;
         }
-        await fulfillJson(route, {});
+        await route.fallback();
       },
     });
     await expect(page.locator("#tab-history")).toHaveText("Geschiedenis");
+    // The tab row's accessible name is Dutch as well.
+    await expect(page.getByRole("tablist", { name: "Hoofdmenu" })).toHaveCount(
+      1,
+    );
     const overflow = () =>
       page.evaluate(() => {
         const width = document.documentElement.clientWidth;
@@ -203,10 +339,10 @@ test.describe("on a phone in Dutch", () => {
       fakeWebSocket: { payload: { sensors: [], spectra: { sensors: {} } } },
       settingsHandler: async (route) => {
         if (requestPath(route) === "/api/settings/language") {
-          await fulfillJson(route, { language: "nl" });
+          await fulfillJson<LanguagePayload>(route, { language: "nl" });
           return;
         }
-        await fulfillJson(route, {});
+        await route.fallback();
       },
     });
     await expect(page.locator("#tab-history")).toHaveText("Geschiedenis");

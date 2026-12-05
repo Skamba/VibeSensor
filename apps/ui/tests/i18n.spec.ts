@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { lang, normalizeLang, setLanguage, t, translate } from "../src/i18n";
 
@@ -19,6 +19,23 @@ test("loads the Dutch catalog before switching language", async () => {
   expect(lang.value).toBe("nl");
   expect(t("settings.language")).toBe("Taal");
   expect(document.documentElement.getAttribute("lang")).toBe("nl");
+});
+
+test("the last language picked wins when the Dutch catalog loads after it", async () => {
+  // A fresh module: the Dutch catalog is not loaded yet, so "nl" waits on it.
+  vi.resetModules();
+  const fresh = await import("../src/i18n");
+  const dutch = fresh.setLanguage("nl");
+  await fresh.setLanguage("en");
+  await dutch;
+  expect(fresh.lang.value).toBe("en");
+  expect(document.documentElement.getAttribute("lang")).toBe("en");
+  expect(fresh.t("settings.language")).toBe("Language");
+
+  // Once loaded, a later pick still applies.
+  await fresh.setLanguage("nl");
+  expect(fresh.lang.value).toBe("nl");
+  await fresh.setLanguage("en");
 });
 
 test("falls back to English, then to the key", async () => {
@@ -71,4 +88,41 @@ test("no counted text hedges its plural with (s) or (en)", async () => {
     );
     expect(offenders, language).toEqual([]);
   }
+});
+
+test("the Dutch and English catalogs hold the same keys and placeholders", async () => {
+  // A key missing in Dutch would show English silently (the lookup falls
+  // back); a missing placeholder would drop a value or show "{name}".
+  const en = (await import("../src/i18n/catalogs/en.json")).default as Record<
+    string,
+    string
+  >;
+  const nl = (await import("../src/i18n/catalogs/nl.json")).default as Record<
+    string,
+    string
+  >;
+  const placeholders = (text: string) =>
+    [...text.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+  expect(
+    Object.keys(nl).filter((key) => !(key in en)),
+    "only in nl",
+  ).toEqual([]);
+  expect(
+    Object.keys(en).filter((key) => !(key in nl)),
+    "only in en",
+  ).toEqual([]);
+  const mismatched = Object.keys(en)
+    .filter((key) => key in nl)
+    .filter(
+      (key) => placeholders(en[key]).join() !== placeholders(nl[key]).join(),
+    )
+    .map(
+      (key) =>
+        `${key}: en {${placeholders(en[key])}} nl {${placeholders(nl[key])}}`,
+    );
+  expect(mismatched).toEqual([]);
+  // An empty Dutch text falls back to English as silently as a missing key.
+  const empty = (catalog: Record<string, string>) =>
+    Object.keys(catalog).filter((key) => !catalog[key].trim());
+  expect([...empty(en), ...empty(nl)], "empty texts").toEqual([]);
 });

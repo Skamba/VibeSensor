@@ -59,6 +59,9 @@ build_ui_bundle() {
 
   echo "Syncing UI bundle into apps/server/vibesensor/static"
   sync_dir_contents "${ui_dir}/dist" "${server_static_dir}"
+  # The sync drops any earlier record. Without one the server reports the
+  # packaged assets as unverified ("Mismatch" on the Update page).
+  "${VS_PYTHON_BIN:-python3}" "${REPO_ROOT}/tools/build_ui_static.py" --record-only
 }
 
 compute_app_build_version() {

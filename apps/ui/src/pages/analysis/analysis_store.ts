@@ -28,6 +28,12 @@ import {
 export const drafts = signal<Drafts>(draftsFrom(analysisTuning.value));
 export const fieldErrors = signal<Partial<Record<FieldKey, string>>>({});
 export const saveFeedback = signal<Feedback | null>(null);
+/**
+ * Why the saved tuning could not be loaded, or `null`. The Analysis tab shows
+ * it (and hides the form, so defaults are never saved over the car's tuning);
+ * the rest of Settings stays usable.
+ */
+export const loadFailure = signal<string | null>(null);
 /** Bumped to open the guidance disclosure. */
 export const guidanceRequest = signal(0);
 export const focusRequest = signal<{ field: FieldKey; seq: number } | null>(
@@ -65,11 +71,65 @@ function apply(payload: AnalysisSettingsPayload): void {
   resetDrafts();
 }
 
+/** Bumped by every load and car switch: only the latest load applies. */
+let analysisRequest = 0;
+/** Settings were asked for once, so a car switch must load them again. */
+let requested = false;
 let loaded = false;
-onViewEnter("settingsView", async () => {
-  if (!loaded) {
-    apply(await getAnalysisSettings());
+
+/** Loads the active car's tuning (the server words it per active car). */
+async function loadAnalysis(): Promise<void> {
+  requested = true;
+  const request = ++analysisRequest;
+  try {
+    const payload = await getAnalysisSettings();
+    if (request === analysisRequest) {
+      apply(payload);
+      loadFailure.value = null;
+    }
+  } catch (error) {
+    if (request === analysisRequest) {
+      loadFailure.value = errorMessage(error, t("status.view_load_failed"));
+    }
+    throw error;
+  }
+}
+
+/**
+ * Loads the tuning once per Settings visit until it succeeds. A failure never
+ * rejects: Settings still opens (Update and ESP Flash must stay reachable) and
+ * the Analysis tab shows `loadFailure` with a retry.
+ */
+export async function retryLoad(): Promise<void> {
+  if (loaded) {
+    return;
+  }
+  try {
+    await loadAnalysis();
     loaded = true;
+  } catch {
+    // `loadFailure` holds the reason; the next visit or a retry tries again.
+  }
+}
+
+onViewEnter("settingsView", retryLoad);
+
+// Another active car has its own tuning: what is shown (and would be saved)
+// must be that car's, never the previous one's.
+let seenCarId = activeCarId.peek();
+effect(() => {
+  const carId = activeCarId.value;
+  if (carId === seenCarId) {
+    return;
+  }
+  seenCarId = carId;
+  analysisRequest += 1;
+  if (requested) {
+    loadAnalysis().catch((error: unknown) => {
+      // The next visit to Settings tries again.
+      loaded = false;
+      showError(errorMessage(error, t("status.view_load_failed")));
+    });
   }
 });
 

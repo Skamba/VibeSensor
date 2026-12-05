@@ -28,6 +28,8 @@ import {
   EMPTY_MANUAL_INPUTS,
   editRequest,
   editTarget,
+  fieldRange,
+  fieldRangeMessage,
   firstInvalidField,
   gearboxParts,
   INITIAL_WIZARD_STATE,
@@ -104,6 +106,8 @@ test("car rows show each reference's source and what the car can test", () => {
         id: "active",
         name: "Ready Car",
         aspects: complete,
+        drive_layout: "FWD",
+        engine_profile: { layout: "inline", cylinders: 6 },
         order_reference_status: {
           tire_dimensions_confidence: "official_exact",
           final_drive_ratio_confidence: "reputable_secondary_crosschecked",
@@ -144,12 +148,23 @@ test("car rows show each reference's source and what the car can test", () => {
       engine: "estimated_top_gear",
     },
   });
-  expect(rows[0].metrics.map((metric) => [metric.value, metric.tier])).toEqual([
-    ["225/45R18", "exact"],
-    ["3.08", "checked"],
-    ["0.64", "user"],
-    ["settings.car.drive_layout.unknown", undefined],
-    ["settings.car.engine.unknown", undefined],
+  // The drive layout and engine show as given; they carry no confidence.
+  expect(
+    rows[0].metrics.map((metric) => [metric.label, metric.value, metric.tier]),
+  ).toEqual([
+    ["settings.car.col_tires", "225/45R18", "exact"],
+    ["settings.car.col_drive", "3.08", "checked"],
+    ["settings.car.col_gear", "0.64", "user"],
+    [
+      "settings.car.col_drive_layout",
+      "settings.car.drive_layout.FWD",
+      undefined,
+    ],
+    [
+      "settings.car.col_engine",
+      'settings.car.engine.inline:{"count":6}',
+      undefined,
+    ],
   ]);
   // Library estimates are flagged on the row, with what they mean for a run.
   expect(rows[1]).toMatchObject({
@@ -435,6 +450,57 @@ const TYPED = {
   finalDrive: "",
   topGear: "",
 };
+
+test("the wizard refuses values outside the range the server accepts", () => {
+  // Typos the server used to clamp and save: each is refused here.
+  const typos = {
+    tireWidth: "2255",
+    rim: "8",
+    finalDrive: "25",
+    topGear: "0.05",
+  };
+  for (const [field, value] of Object.entries(typos)) {
+    const inputs = { ...TYPED, [field]: value };
+    expect(firstInvalidField(inputs)).toBe(field);
+    expect(canFinish(specs(), inputs)).toBe(false);
+    expect(carRequest(specs(), inputs)).toEqual({ ok: false, focus: field });
+  }
+  // The bounds themselves are accepted.
+  const edges = { tireWidth: "100", tireAspect: "90", rim: "30" };
+  expect(firstInvalidField({ ...TYPED, ...edges })).toBeNull();
+  expect(
+    firstInvalidField({ ...TYPED, finalDrive: "0.1", topGear: "20" }),
+  ).toBeNull();
+  // The server's ANALYSIS_SETTINGS_BOUNDS, through the generated constants.
+  expect(fieldRange("tireWidth")).toEqual({ min: 100, max: 500 });
+  expect(fieldRange("tireAspect")).toEqual({ min: 10, max: 90 });
+  expect(fieldRange("rim")).toEqual({ min: 10, max: 30 });
+  expect(fieldRange("finalDrive")).toEqual({ min: 0.1, max: 20 });
+  expect(fieldRange("topGear")).toEqual({ min: 0.1, max: 20 });
+});
+
+test("an out-of-range field says which range, and the hint points at it", () => {
+  const inputs = { ...TYPED, tireWidth: "2255", finalDrive: "25" };
+
+  expect(fieldRangeMessage(inputs, "tireWidth", fmt, t)).toBe(
+    'settings.car.range.tire_width:{"min":"100","max":"500"}',
+  );
+  expect(fieldRangeMessage(inputs, "finalDrive", fmt, t)).toBe(
+    'settings.car.range.ratio:{"min":"0.1","max":"20"}',
+  );
+  expect(fieldRangeMessage(inputs, "rim", fmt, t)).toBeNull();
+  // Empty or unreadable is not a range problem: the existing hints cover it.
+  expect(fieldRangeMessage(EMPTY_MANUAL_INPUTS, "rim", fmt, t)).toBeNull();
+  expect(
+    fieldRangeMessage({ ...TYPED, topGear: "abc" }, "topGear", fmt, t),
+  ).toBeNull();
+  expect(actionHint(specs(), inputs, 0, t)).toBe(
+    "settings.car.finish_value_out_of_range",
+  );
+  expect(actionHint(specs(), { ...TYPED, finalDrive: "25" }, 0, t)).toBe(
+    "settings.car.finish_value_out_of_range",
+  );
+});
 
 test("the specs step needs a tire size; the ratios are optional but must be readable", () => {
   expect(firstInvalidField(EMPTY_MANUAL_INPUTS)).toBe("tireWidth");
@@ -868,31 +934,6 @@ test("the editor sets or changes a saved car's drive layout", () => {
   );
 });
 
-test("car rows show the drive layout, or that it was not given", () => {
-  const rows = carRows(
-    [
-      makeCar({ id: "fwd", aspects: complete, drive_layout: "FWD" }),
-      makeCar({ id: "unknown", aspects: complete }),
-    ],
-    "fwd",
-    null,
-    fmt,
-    t,
-  );
-  const layout = (index: number) =>
-    rows[index].metrics.find(
-      (metric) => metric.label === "settings.car.col_drive_layout",
-    );
-  expect(layout(0)).toEqual({
-    label: "settings.car.col_drive_layout",
-    value: "settings.car.drive_layout.FWD",
-  });
-  expect(layout(1)).toEqual({
-    label: "settings.car.col_drive_layout",
-    value: "settings.car.drive_layout.unknown",
-  });
-});
-
 test("the wizard asks the engine only where the library does not say, never for an EV", () => {
   // A library variant names its engine: nothing to ask, the library's is saved.
   const sixCylinder = {
@@ -964,37 +1005,6 @@ test("the editor sets or changes a saved car's engine", () => {
       engineProfile: { layout: "inline", cylinders: 6 },
     },
   );
-});
-
-test("car rows show the engine, or that it was not given; an EV has none", () => {
-  const rows = carRows(
-    [
-      makeCar({
-        id: "six",
-        aspects: complete,
-        engine_profile: { layout: "inline", cylinders: 6 },
-      }),
-      makeCar({ id: "unknown", aspects: complete }),
-      makeCar({ id: "ev", aspects: complete, fuel_type: "EV" }),
-    ],
-    "six",
-    null,
-    fmt,
-    t,
-  );
-  const engine = (index: number) =>
-    rows[index].metrics.find(
-      (metric) => metric.label === "settings.car.col_engine",
-    );
-  expect(engine(0)).toEqual({
-    label: "settings.car.col_engine",
-    value: 'settings.car.engine.inline:{"count":6}',
-  });
-  expect(engine(1)).toEqual({
-    label: "settings.car.col_engine",
-    value: "settings.car.engine.unknown",
-  });
-  expect(engine(2)).toBeUndefined();
 });
 
 test("the model filter matches every typed word, ignoring case and accents", () => {

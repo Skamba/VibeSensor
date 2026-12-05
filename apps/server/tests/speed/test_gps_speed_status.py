@@ -13,7 +13,9 @@ from vibesensor.speed.gps_speed import (
     MIN_STALE_TIMEOUT_S,
     GPSSpeedMonitor,
 )
-from vibesensor.speed.speed_source_config import SpeedSourceConfig
+
+# Seconds since the GPS speed the snapshot reports; ``None`` when there is none.
+_FRESH = pytest.approx(0.0, abs=0.5)
 
 
 @pytest.mark.parametrize(
@@ -32,6 +34,7 @@ from vibesensor.speed.speed_source_config import SpeedSourceConfig
                 "fallback_active": False,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": None,
             },
             id="disabled-monitor",
         ),
@@ -53,6 +56,7 @@ from vibesensor.speed.speed_source_config import SpeedSourceConfig
                 "fallback_active": False,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": _FRESH,
             },
             id="connected-fresh-gps-with-fix-quality",
         ),
@@ -69,6 +73,7 @@ from vibesensor.speed.speed_source_config import SpeedSourceConfig
                 "fallback_active": False,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": _FRESH,
             },
             id="connected-2d-fix-without-accuracy-is-low-confidence",
         ),
@@ -85,6 +90,7 @@ from vibesensor.speed.speed_source_config import SpeedSourceConfig
                 "fallback_active": False,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": _FRESH,
             },
             id="connected-3d-fix-is-high-confidence",
         ),
@@ -101,6 +107,7 @@ from vibesensor.speed.speed_source_config import SpeedSourceConfig
                 "fallback_active": True,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": 5.0,
+                "last_update_age_s": pytest.approx(20.0, abs=0.5),
             },
             id="stale-gps-falls-back-to-manual-speed",
         ),
@@ -117,6 +124,7 @@ from vibesensor.speed.speed_source_config import SpeedSourceConfig
                 "fallback_active": False,
                 "reconnect_delay_s": 4.0,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": None,
             },
             id="disconnected-monitor-shows-reconnect-delay",
         ),
@@ -133,8 +141,6 @@ def test_status_snapshot_user_visible_contract(
 
     for field, value in expected.items():
         assert getattr(status, field) == value
-    if status.raw_speed_kmh is not None:
-        assert isinstance(status.last_update_age_s, float)
 
 
 def _configure_connected_fix(monitor: GPSSpeedMonitor) -> None:
@@ -224,23 +230,3 @@ def test_stale_timeout_settings_contract(
     )
 
     assert monitor.stale_timeout_s == expected_timeout_s
-
-
-@pytest.mark.parametrize(
-    ("payload", "expected_timeout_s"),
-    [
-        pytest.param({}, 10.0, id="default"),
-        pytest.param({"speedSource": "gps", "staleTimeoutS": 30}, 30.0, id="camel-case"),
-        pytest.param({"staleTimeoutS": 0.1}, 3.0, id="clamped-low"),
-        pytest.param({"staleTimeoutS": 999}, 120.0, id="clamped-high"),
-    ],
-)
-def test_speed_source_config_stale_timeout_contract(
-    payload: dict[str, object],
-    expected_timeout_s: float,
-) -> None:
-    cfg = SpeedSourceConfig.from_dict(payload)
-    assert cfg.stale_timeout_s == expected_timeout_s
-
-    cfg.apply_update({"staleTimeoutS": 45})
-    assert cfg.to_dict()["staleTimeoutS"] == 45.0

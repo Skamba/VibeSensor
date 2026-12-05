@@ -135,3 +135,40 @@ def test_validate_bundle_fails_checksum_mismatch(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Checksum mismatch"):
         validate_bundle(bundle_dir)
+
+
+def _corrupt_first_segment(bundle_dir: Path, **changes: object) -> None:
+    manifest_path = bundle_dir / "flash.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    segment = manifest["environments"][0]["segments"][0]
+    for key, value in changes.items():
+        if value is None:
+            del segment[key]
+        else:
+            segment[key] = value
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        pytest.param({"offset": None}, "no flash offset", id="offset-missing"),
+        pytest.param({"offset": 4096}, "corrupt", id="offset-not-a-string"),
+        pytest.param({"offset": "bootloader"}, "not a flash offset", id="offset-not-a-number"),
+        pytest.param({"file": None}, "no file", id="file-missing"),
+        pytest.param({"file": "../outside.bin"}, "outside the bundle", id="file-outside"),
+        pytest.param({"file": "/etc/hostname"}, "outside the bundle", id="file-absolute"),
+    ],
+)
+def test_a_bundle_with_a_broken_segment_is_never_flashed_without_it(
+    tmp_path: Path, changes: dict[str, object], message: str
+) -> None:
+    """A segment the manifest names but cannot place was skipped, so the flash
+    went ahead without that image (a bootloader or partition table)."""
+    bundle_dir = tmp_path / "bundle"
+    write_firmware_bundle(bundle_dir)
+    (tmp_path / "outside.bin").write_bytes(b"not part of the bundle")
+    _corrupt_first_segment(bundle_dir, **changes)
+
+    with pytest.raises(ValueError, match=message):
+        validate_bundle(bundle_dir)

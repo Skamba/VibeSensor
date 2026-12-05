@@ -78,4 +78,8 @@ test("a stored location (code or English label) shows in the UI language", () =>
   );
   expect(locationLabel("engine-bay", t)).toBe("location.engine_bay");
   expect(locationLabel("Roof rack", t)).toBe("Roof rack");
+  // A spread-out origin lists its alternatives; each is translated.
+  expect(locationLabel("Front Left Wheel / trunk", t)).toBe(
+    "location.front_left_wheel / Trunk",
+  );
 });

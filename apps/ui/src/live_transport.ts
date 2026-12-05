@@ -3,7 +3,6 @@ import { batch, effect } from "@preact/signals";
 import { isDemoMode } from "./app_store";
 import { createClockReporter } from "./clock_report";
 import { DEMO_CAR, demoPayload } from "./demo";
-import { t } from "./i18n";
 import {
   sensors,
   hasReceivedPayload,
@@ -16,8 +15,9 @@ import {
   wsState,
 } from "./live_store";
 import { createSelectionSender, mergeSpectra } from "./live_sync";
-import { adaptServerPayload } from "./server_payload";
+import { adaptServerPayload, ServerPayloadBuildError } from "./server_payload";
 import { analysisTuning, applyCars } from "./settings_store";
+import { uiLogger } from "./ui_logger";
 import { createWsClient } from "./ws";
 
 /** Applies at most one payload per frame and every 100 ms. */
@@ -33,8 +33,17 @@ function apply(payload: unknown): void {
   try {
     adapted = adaptServerPayload(payload);
   } catch (error) {
-    payloadError.value =
-      error instanceof Error ? error.message : t("ws.payload_error");
+    const detail = error instanceof Error ? error.message : String(error);
+    const kind =
+      error instanceof ServerPayloadBuildError
+        ? "server_build_failed"
+        : "invalid_payload";
+    // Once per distinct problem: a broken feed repeats it every frame.
+    const previous = payloadError.peek();
+    if (previous?.kind !== kind || previous.detail !== detail) {
+      uiLogger.warn("Rejected a live payload", error);
+      payloadError.value = { kind, detail };
+    }
     return;
   }
   batch(() => {

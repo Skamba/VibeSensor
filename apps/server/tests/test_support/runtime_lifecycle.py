@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, create_autospec
 
@@ -27,84 +25,6 @@ from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.speed.obd.service import ObdService
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.manager import UpdateManager
-
-
-@dataclass(slots=True)
-class FakeHelloMessage:
-    sensor_id: bytes
-    control_port: int
-    sample_rate_hz: int
-    name: str
-    firmware_version: str
-    frame_samples: int = 0
-    queue_overflow_drops: int = 0
-
-
-@dataclass(slots=True)
-class FakeDataMessage:
-    sensor_id: bytes
-    seq: int
-    t0_us: int
-    sample_count: int
-
-
-@dataclass(slots=True)
-class FakeAckMessage:
-    sensor_id: bytes
-    cmd_seq: int
-    status: int
-
-
-@dataclass(slots=True)
-class StubProcessingConfig:
-    fft_update_hz: int = 10
-    sample_rate_hz: int = 800
-    fft_n: int = 2048
-    ui_push_hz: int = 10
-    ui_heavy_push_hz: int = 4
-    waveform_seconds: int = 8
-    waveform_display_hz: int = 120
-    spectrum_max_hz: int = 200
-    sensor_live_ttl_seconds: int = 10
-    sensor_ttl_seconds: int = 120
-    accel_scale_g_per_lsb: float | None = None
-    spectrum_min_hz: int = 5
-
-
-@dataclass(slots=True)
-class StubUDPConfig:
-    data_host: str = "0.0.0.0"
-    data_port: int = 5005
-    control_host: str = "0.0.0.0"
-    control_port: int = 5006
-
-
-@dataclass(slots=True)
-class StubStorageConfig:
-    shutdown_analysis_timeout_s: float = 5.0
-    history_db_path: str = ":memory:"
-
-
-@dataclass(slots=True)
-class StubGpsConfig:
-    gps_enabled: bool = True
-    gpsd_port: int = 2947
-
-
-@dataclass(slots=True)
-class StubConfig:
-    processing: StubProcessingConfig
-    udp: StubUDPConfig | None = None
-    storage: StubStorageConfig | None = None
-    gps: StubGpsConfig | None = None
-
-    def __post_init__(self) -> None:
-        if self.udp is None:
-            self.udp = StubUDPConfig()
-        if self.storage is None:
-            self.storage = StubStorageConfig()
-        if self.gps is None:
-            self.gps = StubGpsConfig()
 
 
 class StubRecord:
@@ -143,10 +63,6 @@ class StubProcessor:
 
     def evict_sensors(self, active: set[str]) -> None:
         pass
-
-
-def build_history_db(tmp_path: Path) -> HistoryDB:
-    return HistoryDB(tmp_path / "history.db")
 
 
 def build_registry(
@@ -213,7 +129,6 @@ def fail_on_process_exit(reason: str) -> None:
 
 
 def build_runtime(**overrides: Any):
-    config = overrides.pop("config", StubConfig(processing=StubProcessingConfig()))
     registry = overrides.pop("registry", StubRegistry())
     processor = overrides.pop("processor", StubProcessor())
     control_plane = overrides.pop("control_plane", create_autospec(UDPControlPlane, instance=True))
@@ -239,19 +154,19 @@ def build_runtime(**overrides: Any):
     health_state = RuntimeHealthState()
     lifecycle_runtime = LifecycleRuntime(
         health_state=health_state,
-        history_db_path=config.storage.history_db_path,
-        udp_data_host=config.udp.data_host,
-        udp_data_port=config.udp.data_port,
-        shutdown_analysis_timeout_s=config.storage.shutdown_analysis_timeout_s,
+        history_db_path=":memory:",
+        udp_data_host="0.0.0.0",
+        udp_data_port=5005,
+        shutdown_analysis_timeout_s=5.0,
         registry=registry,
         processor=processor,
         ingest_diagnostics=ingest_diagnostics,
         control_plane=control_plane,
         processing_loop=ProcessingLoop(
             state=processing_state,
-            fft_update_hz=config.processing.fft_update_hz,
-            sample_rate_hz=config.processing.sample_rate_hz,
-            fft_n=config.processing.fft_n,
+            fft_update_hz=10,
+            sample_rate_hz=800,
+            fft_n=2048,
             registry=registry,
             processor=processor,
             control_plane=control_plane,
@@ -261,7 +176,7 @@ def build_runtime(**overrides: Any):
         ),
         run_recorder=diagnostics,
         gps_monitor=gps_monitor,
-        gpsd_port=config.gps.gpsd_port,
+        gpsd_port=2947,
         obd_runner=obd_runner,
         update_manager=update_manager,
         esp_flash_manager=esp_flash_manager,

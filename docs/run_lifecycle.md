@@ -184,9 +184,32 @@ During recording:
 A run that collected no samples is still analysed: post-analysis stores it in
 History with the error "No samples collected during run", so it never vanishes.
 
-If `finalize_run()` fails, `RunRecorder` still schedules post-analysis when the
-run was otherwise ready. The persistence layer handles that fallback path by
-storing the later analysis result or analysis error explicitly.
+Stop never waits long for the raw-capture finalize in step 2. If the writer's
+queue has no room within 1 s (status `enqueue_timeout`) or the finalize does not
+finish within 5 s (status `timeout`), the stage records `degraded`, the resolve
+stage records `raw_capture_finalize_unsettled`, and the run is finalized in
+history without scheduling analysis. A finalize that could not be queued is
+queued by a background thread once the queue has room, so the writer still
+closes the run's streams and stores the manifest. In both cases the finished
+finalize is reported late: `RawCaptureFinalizeRegistry.record_late_result()`
+replaces the pending status, the recorder writes the result into the run's
+metadata and only then schedules post-analysis, so the analysis sees the stored
+manifest. If the writer shuts down first, it runs every finalize still waiting
+for room before it stops. A run whose late result never arrives (the server
+was killed before the writer finished) stays `analyzing` and is queued again at
+the next start.
+
+A raw chunk whose write the disk cuts short (a full disk) is removed again from
+both the data file and the index, back to the sizes the stream last wrote in
+full, so later chunks of the same sensor still line up; a write that stores
+nothing fails the chunk instead of retrying.
+
+If the history `finalize_run()` fails (an SQLite error, a full disk), the run is
+not queued: it stays `recording`, its finalization stages record
+`history_finalize_failed` and the resolve reason `persistence_finalize_unsettled`,
+and the next start recovers it like a run cut off before Stop (section 4), ending
+at its last saved sample and marked `interrupted`. Queuing it at once would store
+the analysis without the end time finalize was to write.
 
 ### 4. Cut off before Stop (power lost, server killed)
 
@@ -254,6 +277,13 @@ before sample rows are appended.
 - the cooldown grows from the `2.0s` base up to `10.0s`
 - while the history run is still missing, incoming sample rows are dropped and
   counted as dropped samples instead of being queued forever
+- on a history DB that failed its startup `quick_check` (writes disabled,
+  `db_corruption_detected` in `/api/health`) Start still runs a recording, but
+  creating its history run fails every time, so all its rows are dropped and
+  `persistence_write_error` is reported. No raw capture is written there
+  either: `RunRawCaptureWriter` is created without the DB, as for a recorder
+  without persistence, and `HistoryDB` refuses raw-capture appends, because
+  files without a run row could never be found, analysed or pruned again
 
 `append_rows()` has a separate retry budget:
 
@@ -279,6 +309,13 @@ because there is nothing persistent to close.
   FFT peaks from raw capture when it is available, calls the injected summary
   analysis runner, and stores either analysis output or an analysis error
   record
+- a raw capture whose data file holds no whole samples (a write cut short) is
+  treated like one with an unreadable manifest: the run is analysed from its
+  summary rows without it
+- an exception outside the expected failures (database, file, memory, a run too
+  short for one analysis window) fails only that run: it is stored as `error`
+  with "Unexpected post-analysis worker bug: …", reported in the health
+  surface, and the worker goes on with the next queued run
 - each analysis start is recorded in the `unfinished_analyses` table with the
   boot id (`/proc/sys/kernel/random/boot_id`) before any work, and the row is
   cleared when a result or error is stored. A row left behind from the same boot
@@ -290,7 +327,8 @@ because there is nothing persistent to close.
   shows, instead of crashing the restarted server again
 - to stay within the Pi's memory, loading reads only `id`, `t_s` and the
   loudness columns of every summary row first, picks the rows to analyse (at most
-  12,000: evenly spaced plus the loudest of each stretch) and decodes only those;
+  12,000: evenly spaced ticks, every sensor's row at each, plus the loudest of
+  each stretch) and decodes only those;
   the raw waveform is memory-mapped read-only rather than copied, and both are
   released once the analysis input is built
 

@@ -1,10 +1,12 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import {
   bootLiveDashboard,
+  expect,
   fulfillJson,
   openEspFlashTab,
   requestPath,
+  test,
 } from "./smoke.helpers";
 import type {
   EspFlashCancelPayload,
@@ -127,7 +129,7 @@ async function bootWithFlashServer(page: Page, server: FlashServer) {
         await fulfillJson<EspFlashCancelPayload>(route, { cancelled: true });
         return;
       }
-      await fulfillJson(route, {});
+      await route.fallback();
     },
   });
 }
@@ -158,7 +160,10 @@ test("journey: ESP flash detects a board, flashes it, and records the attempt", 
   server.ports = [{ port: "/dev/ttyUSB0", description: "CP2102 USB to UART" }];
   await page.locator("#espFlashRefreshPortsBtn").click();
   const portSelect = page.locator("#espFlashPortSelect");
-  await expect(portSelect.locator("option")).toHaveCount(2);
+  await expect(portSelect.locator("option")).toHaveText([
+    "Auto-detect",
+    "/dev/ttyUSB0 — CP2102 USB to UART",
+  ]);
   await expect(startButton).toBeEnabled();
   await expect(startButton).toHaveText("Flash latest");
   await portSelect.selectOption("/dev/ttyUSB0");

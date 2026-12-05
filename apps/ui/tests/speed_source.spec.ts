@@ -324,11 +324,41 @@ describe("OBD adapters", () => {
 
 describe("diagnostics", () => {
   test("shows placeholders until the first status arrives", () => {
-    expect(
-      gpsDiagnostics(null, "kmh", t).every((row) => row.value === "--"),
-    ).toBe(true);
-    expect(obdDiagnostics(null, t).every((row) => row.value === "--")).toBe(
-      true,
+    const values = (rows: Array<{ id: string; value: string }>) =>
+      Object.fromEntries(rows.map((row) => [row.id, row.value]));
+    const placeholders = (ids: string[]) =>
+      Object.fromEntries(ids.map((id) => [id, "--"]));
+    expect(values(gpsDiagnostics(null, "kmh", t))).toEqual(
+      placeholders([
+        "gpsStatusState",
+        "gpsStatusDevice",
+        "gpsStatusLastUpdate",
+        "gpsStatusRawSpeed",
+        "gpsStatusEffectiveSpeed",
+        "gpsStatusLastError",
+        "gpsStatusReconnect",
+        "gpsStatusFallback",
+      ]),
+    );
+    expect(values(obdDiagnostics(null, t))).toEqual(
+      placeholders([
+        "obdStatusConfiguredDevice",
+        "obdStatusPairing",
+        "obdStatusTrusted",
+        "obdStatusConnected",
+        "obdStatusRfcommChannel",
+        "obdStatusLastRpm",
+        "obdStatusRpmAge",
+        "obdStatusTargetCadence",
+        "obdStatusEffectiveCadence",
+        "obdStatusRequestRtt",
+        "obdStatusTimeouts",
+        "obdStatusErrors",
+        "obdStatusMode",
+        "obdStatusBackoff",
+        "obdStatusRawResponse",
+        "obdStatusDebugHint",
+      ]),
     );
   });
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import shutil
@@ -55,6 +56,10 @@ class _OpenSensorStream:
     # crash loses nothing; a power cut loses what was not yet synced.
     data_handle: BinaryIO
     index_handle: BinaryIO
+    # The files' sizes after the last stored chunk: a failed chunk is cut back to
+    # them. Not the handles' positions, which a cut leaves past the end.
+    data_file_bytes: int = 0
+    index_file_bytes: int = 0
     sample_count: int = 0
     chunk_count: int = 0
     bytes_written: int = 0
@@ -116,20 +121,30 @@ class HistoryRawCaptureStore:
                     f"{stream.sample_rate_hz} != {chunk.sample_rate_hz}"
                 )
             byte_offset = stream.bytes_written
-            stream.data_handle.write(chunk.samples_i16le)
-            stream.index_handle.write(
-                (
-                    safe_json_dumps(
-                        RawCaptureChunkIndex(
-                            sample_start=stream.sample_count,
-                            sample_count=chunk.sample_count,
-                            t0_us=chunk.t0_us,
-                            byte_offset=byte_offset,
-                        ).to_json_object()
-                    )
-                    + "\n"
-                ).encode("utf-8")
-            )
+            index_line = (
+                safe_json_dumps(
+                    RawCaptureChunkIndex(
+                        sample_start=stream.sample_count,
+                        sample_count=chunk.sample_count,
+                        t0_us=chunk.t0_us,
+                        byte_offset=byte_offset,
+                    ).to_json_object()
+                )
+                + "\n"
+            ).encode("utf-8")
+            # An unbuffered write may store only part of the chunk (a full disk):
+            # write the rest, or cut both files back to where the last stored chunk
+            # ended, so neither holds a partial sample or index line that misplaces
+            # the rest, however many chunks in a row fail.
+            try:
+                _write_all(stream.data_handle, chunk.samples_i16le)
+                _write_all(stream.index_handle, index_line)
+            except OSError:
+                _truncate_after_failed_write(stream.data_handle, stream.data_file_bytes)
+                _truncate_after_failed_write(stream.index_handle, stream.index_file_bytes)
+                raise
+            stream.data_file_bytes += len(chunk.samples_i16le)
+            stream.index_file_bytes += len(index_line)
             stream.sample_count += chunk.sample_count
             stream.chunk_count += 1
             stream.bytes_written += len(chunk.samples_i16le)
@@ -393,16 +408,41 @@ class HistoryRawCaptureStore:
         run_dir.mkdir(parents=True, exist_ok=True)
         data_path = run_dir / f"{sensor_id}{_DATA_SUFFIX}"
         index_path = run_dir / f"{sensor_id}{_INDEX_SUFFIX}"
+        data_handle = data_path.open("ab", buffering=0)
+        try:
+            index_handle = index_path.open("ab", buffering=0)
+        except BaseException:
+            data_handle.close()
+            raise
         stream = _OpenSensorStream(
             sensor_id=sensor_id,
             sample_rate_hz=sample_rate_hz,
             data_path=data_path,
             index_path=index_path,
-            data_handle=data_path.open("ab", buffering=0),
-            index_handle=index_path.open("ab", buffering=0),
+            data_handle=data_handle,
+            index_handle=index_handle,
+            data_file_bytes=os.fstat(data_handle.fileno()).st_size,
+            index_file_bytes=os.fstat(index_handle.fileno()).st_size,
         )
         run_streams[sensor_id] = stream
         return stream
+
+
+def _write_all(handle: BinaryIO, payload: bytes) -> None:
+    """Write all of *payload*; an unbuffered handle may take only part per call."""
+    view = memoryview(payload)
+    while view:
+        written = handle.write(view)
+        if not written:
+            raise OSError(errno.EIO, f"wrote nothing of {len(view)} remaining byte(s)")
+        view = view[written:]
+
+
+def _truncate_after_failed_write(handle: BinaryIO, size: int) -> None:
+    try:
+        handle.truncate(size)
+    except OSError:
+        LOGGER.warning("Could not cut %s back after a failed write", handle.name, exc_info=True)
 
 
 def _derive_sensor_sample_rate(

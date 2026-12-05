@@ -4,10 +4,7 @@ from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.domain.vibration_origin import VibrationOrigin
-from vibesensor.summary.origin_fields import (
-    origin_payload_from_finding,
-    vibration_origin_from_payload,
-)
+from vibesensor.summary.origin_fields import origin_payload, vibration_origin_from_payload
 
 
 def test_origin_exposes_its_hotspot_locations() -> None:
@@ -52,51 +49,49 @@ def test_vibration_origin_from_payload_uses_boundary_decode() -> None:
     assert origin.reason == "payload rationale"
 
 
-def test_origin_payload_from_finding_projects_canonical_boundary_shape() -> None:
-    finding = Finding(
-        finding_id="F001",
+def test_origin_payload_projects_canonical_boundary_shape() -> None:
+    origin = VibrationOrigin(
         suspected_source=VibrationSource.WHEEL_TIRE,
-        strongest_location="front_left",
-        strongest_speed_band="80-90 km/h",
-        dominance_ratio=1.05,
-        weak_spatial_separation=True,
-        location=LocationHotspot.from_analysis_inputs(
+        hotspot=LocationHotspot.from_analysis_inputs(
             strongest_location="front_left",
             ambiguous=True,
             alternative_locations=["front_right"],
             dominance_ratio=1.05,
         ),
-        origin=VibrationOrigin(
-            suspected_source=Finding(suspected_source=VibrationSource.WHEEL_TIRE).suspected_source,
-            hotspot=LocationHotspot.from_analysis_inputs(
-                strongest_location="front_left",
-                ambiguous=True,
-                alternative_locations=["front_right"],
-                dominance_ratio=1.05,
-            ),
-            dominance_ratio=1.05,
-            speed_band="80-90 km/h",
-            dominant_phase="acceleration",
-            reason="domain rationale",
-        ),
+        dominance_ratio=1.05,
+        speed_band="80-90 km/h",
+        dominant_phase="acceleration",
+        reason="domain rationale",
     )
 
-    payload = origin_payload_from_finding(finding)
+    payload = origin_payload(origin)
 
-    assert payload["location"] == "Front Left / Front Right"
+    # Locations as analysis names them; the explanation is translatable.
+    assert payload["location"] == "front_left / front_right"
     assert payload["alternative_locations"] == ["front_right"]
     assert payload["suspected_source"] == "wheel/tire"
     assert payload["speed_band"] == "80-90 km/h"
     assert payload["dominant_phase"] == "acceleration"
-    assert payload["explanation"] == (
-        "domain rationale; speed band 80-90 km/h; dominant phase acceleration"
-    )
+    assert payload["weak_spatial_separation"] is True
+    assert payload["explanation"] == [
+        {
+            "_i18n_key": "ORIGIN_EXPLANATION_FINDING_1",
+            "source": "wheel/tire",
+            "speed_band": "80-90 km/h",
+            "location": "front_left / front_right",
+            "dominance": "1.05x",
+        },
+        {"_i18n_key": "WEAK_SPATIAL_SEPARATION_INSPECT_NEARBY"},
+        {"_i18n_key": "ORIGIN_PHASE_ONSET_NOTE", "phase": "acceleration"},
+    ]
 
 
-def test_origin_payload_from_finding_returns_empty_when_no_origin() -> None:
-    finding = Finding(finding_id="F002", suspected_source=VibrationSource.UNKNOWN)
-    payload = origin_payload_from_finding(finding)
-    assert payload == {}
+def test_origin_payload_without_an_origin_says_none_was_ranked() -> None:
+    payload = origin_payload(None)
+
+    assert payload["location"] == "unknown"
+    assert payload["weak_spatial_separation"] is True
+    assert payload["explanation"] == {"_i18n_key": "ORIGIN_NO_RANKED_FINDING_AVAILABLE"}
 
 
 def test_from_finding_returns_existing_origin() -> None:

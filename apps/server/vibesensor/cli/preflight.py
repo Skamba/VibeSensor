@@ -82,21 +82,33 @@ def _ensure_writable_directory(
         raise _not_writable(check, f"{relation} {directory} is not writable")
 
 
+def _nearest_existing_ancestor(path: Path) -> Path:
+    for ancestor in path.parents:
+        if ancestor.exists():
+            return ancestor
+    return Path(path.anchor or ".")
+
+
 def _validate_writable_path(check: _WritablePathCheck) -> None:
     path = check.path
     if check.expects_directory:
         if path.exists():
             _ensure_writable_directory(check, path, relation="directory")
-        elif path.parent.exists():
-            _ensure_writable_directory(check, path.parent, relation="parent directory")
-        return
-    if path.exists():
+            return
+    elif path.exists():
         if path.is_dir():
             raise _not_writable(check, f"path {path} exists but is a directory")
         if not os.access(path, os.W_OK):
             raise _not_writable(check, f"file {path} exists but is not writable")
-    elif path.parent.exists():
+        return
+    if path.parent.exists():
         _ensure_writable_directory(check, path.parent, relation="parent directory")
+        return
+    # Missing directories are created later (by install_pi.sh as root, or by the
+    # server), so only a file in the way makes the path impossible for anyone.
+    ancestor = _nearest_existing_ancestor(path)
+    if not ancestor.is_dir():
+        raise _not_writable(check, f"{ancestor} on the path is a file, not a directory")
 
 
 def _validate_writable_runtime_paths(cfg: AppConfig) -> None:

@@ -114,6 +114,23 @@ def test_a_sources_orders_add_in_power_and_a_shared_line_counts_once() -> None:
     assert [c.share for c in causes] == pytest.approx([0.5, 0.5])
 
 
+def test_an_order_too_weak_to_surface_adds_nothing_to_its_sources_level() -> None:
+    # The wheels' T2 reads 50 mg at the trunk, but at 10 % confidence it is no
+    # finding the report acts on: the wheels are felt by their T1 alone.
+    wheel = _cause("W", "wheel/tire", "wheel_1x", {"Trunk": 0.03})
+    weak_t2 = _cause("W2", "wheel/tire", "wheel_2x", {"Trunk": 0.05}, confidence=0.1)
+    engine = _cause("E", "engine", "engine_2x", {"Trunk": 0.04}, confidence=0.6)
+    findings = (wheel, weak_t2, engine)
+
+    causes = felt_ranking((wheel, engine), findings).causes
+
+    assert [(c.finding.finding_id, c.order_levels_g) for c in causes] == [
+        ("E", (("E2", 0.04),)),
+        ("W", (("T1", 0.03),)),
+    ]
+    assert [f.finding_id for f in rank_by_felt((wheel, engine), findings)] == ["E", "W"]
+
+
 def test_a_source_the_diagnosis_rules_out_is_no_felt_cause() -> None:
     wheel = _cause("W", "wheel/tire", "wheel_1x", {"Trunk": 0.05})
     engine = _cause("E", "engine", "engine_1x", {"Trunk": 0.03})

@@ -5,11 +5,13 @@ from __future__ import annotations
 import logging
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from test_support.history_db_lifecycle import (
     create_analyzing_run,
+    create_corrupted_history_db,
     create_recording_run,
     run_samples,
 )
@@ -28,19 +30,6 @@ from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
-
-
-def _create_corrupted_history_db(tmp_path: Path, *, truncate_bytes: int = 100) -> Path:
-    db_path = tmp_path / "history.db"
-    db = HistoryDB(db_path)
-    create_recording_run(db, "run-corrupt")
-    db.append_samples(
-        "run-corrupt",
-        [sensor_frame_from_mapping({"i": i, "x": 0.1}) for i in range(1000)],
-    )
-    db.close()
-    db_path.write_bytes(db_path.read_bytes()[:-truncate_bytes])
-    return db_path
 
 
 def test_append_samples_large_batch_persists_all_rows(db: HistoryDB) -> None:
@@ -137,34 +126,33 @@ def test_create_run_does_not_auto_recover_recording(db: HistoryDB) -> None:
     assert old_run is not None and old_run.status.value == "recording"
 
 
-def test_startup_quick_check_logs_corruption(
+def _quick_check_findings(db_path: Path) -> str:
+    """What ``PRAGMA quick_check`` finds in *db_path*, read without HistoryDB."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        rows = [str(row[0]) for row in conn.execute("PRAGMA quick_check")]
+    finally:
+        conn.close()
+    return "; ".join(row for row in rows if row != "ok")
+
+
+def test_startup_quick_check_reports_and_logs_what_it_found(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    db_path = _create_corrupted_history_db(tmp_path)
+    reported: list[str] = []
+    db_path = create_corrupted_history_db(tmp_path)
+    findings = _quick_check_findings(db_path)
+    assert "page" in findings  # the fixture's damage, as SQLite words it
 
     with caplog.at_level(logging.CRITICAL, logger="vibesensor.history"):
-        db = HistoryDB(db_path)
-    try:
-        assert "quick_check reported corruption" in caplog.text
-        assert db.corruption_detected is True
-    finally:
-        db.close()
-
-
-def test_startup_quick_check_reports_corruption_via_callback(
-    tmp_path: Path,
-) -> None:
-    reported: list[str] = []
-    db_path = _create_corrupted_history_db(tmp_path)
-    db = HistoryDB(
-        db_path,
-        corruption_reporter=reported.append,
-    )
+        db = HistoryDB(db_path, corruption_reporter=reported.append)
     try:
         assert db.corruption_detected is True
-        assert len(reported) == 1
-        assert reported[0]
+        assert reported == [findings]
+        assert caplog.messages == [
+            f"History DB quick_check reported corruption for {db_path}: {findings}"
+        ]
     finally:
         db.close()
 
@@ -172,7 +160,7 @@ def test_startup_quick_check_reports_corruption_via_callback(
 def test_startup_quick_check_blocks_future_writes(
     tmp_path: Path,
 ) -> None:
-    db_path = _create_corrupted_history_db(tmp_path)
+    db_path = create_corrupted_history_db(tmp_path)
     db = HistoryDB(db_path)
 
     try:
@@ -268,13 +256,13 @@ def test_append_samples_rolls_back_when_metadata_update_fails(
 
 
 def test_finalize_run_returns_false_when_already_analyzing(db: HistoryDB) -> None:
-    create_recording_run(db, "run-finalize")
+    create_recording_run(db, "run-finalize", tire_width_mm=245.0)
 
     assert (
         db.finalize_run(
             "run-finalize",
             "2026-01-01T00:05:00Z",
-            metadata=_metadata("run-finalize"),
+            metadata=_metadata("run-finalize", tire_width_mm=245.0),
         )
         is True
     )
@@ -282,19 +270,44 @@ def test_finalize_run_returns_false_when_already_analyzing(db: HistoryDB) -> Non
         db.finalize_run(
             "run-finalize",
             "2026-01-01T00:06:00Z",
-            metadata=_metadata("run-finalize"),
+            metadata=_metadata("run-finalize", tire_width_mm=285.0),
         )
         is False
     )
 
+    # The refused second finalize leaves the run, its end time and its metadata alone.
+    run = db.get_run("run-finalize")
+    assert run is not None
+    assert run.status.value == "analyzing"
+    assert run.end_time_utc == "2026-01-01T00:05:00Z"
+    assert run.metadata.analysis_settings.tire_width_mm == 245.0
+
 
 def test_analyzing_run_health_reports_oldest_age(db: HistoryDB) -> None:
+    idle = db.analyzing_run_health()
+    assert (idle.analyzing_run_count, idle.analyzing_oldest_age_s) == (0, None)
+
     create_analyzing_run(db, "run-an")
+    create_analyzing_run(db, "run-older")
+    now = datetime.now(UTC)
+    oldest_started_at = (now - timedelta(hours=1)).isoformat()
+    _execute_statements(
+        db,
+        (
+            "UPDATE runs SET analysis_started_at = ? WHERE run_id = ?",
+            ((now - timedelta(minutes=5)).isoformat(), "run-an"),
+        ),
+        (
+            "UPDATE runs SET analysis_started_at = ? WHERE run_id = ?",
+            (oldest_started_at, "run-older"),
+        ),
+    )
 
     health = db.analyzing_run_health()
 
-    assert health.analyzing_run_count == 1
-    assert isinstance(health.analyzing_oldest_age_s, float)
+    assert health.analyzing_run_count == 2
+    assert health.analyzing_oldest_started_at == oldest_started_at
+    assert health.analyzing_oldest_age_s == pytest.approx(3600.0, abs=60.0)
 
 
 def test_update_run_metadata_overwrites_stored_metadata(db: HistoryDB) -> None:
@@ -334,12 +347,11 @@ def test_get_run_metadata_non_dict_json_returns_none_and_warns(
     assert "metadata_json" in caplog.text
 
 
-def test_close_is_idempotent(db: HistoryDB) -> None:
+def test_a_closed_database_can_be_closed_again_and_refuses_work(db: HistoryDB) -> None:
     db.close()
     db.close()
 
-
-def test_operations_after_close_raise(db: HistoryDB) -> None:
-    db.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        db.list_runs()
     with pytest.raises(RuntimeError, match="closed"):
         create_recording_run(db, "run-x")

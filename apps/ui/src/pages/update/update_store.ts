@@ -1,5 +1,6 @@
 import { batch, computed, effect, signal } from "@preact/signals";
 
+import { ApiError } from "../../api/http";
 import { getHealthStatus } from "../../api/system";
 import {
   cancelUpdate as cancelUpdateApi,
@@ -24,6 +25,8 @@ import {
 } from "../../config";
 import { t } from "../../i18n";
 import { poll } from "../../poll";
+import { RuntimeBoundaryError } from "../../runtime_boundary_validation";
+import { uiLogger } from "../../ui_logger";
 import {
   activeTransport,
   canStart,
@@ -89,7 +92,15 @@ const snapshots = poll({
       }
     });
   },
-  onError: (error) => showError(errorMessage(error, t("status.unavailable"))),
+  onError: (error) => {
+    if (error instanceof RuntimeBoundaryError) {
+      // The validator's detail is for developers; the driver gets catalog text.
+      uiLogger.warn("Rejected a maintenance status response", error);
+      showError(t("settings.update.invalid_response"));
+      return;
+    }
+    showError(errorMessage(error, t("status.unavailable")));
+  },
 });
 
 // While a job runs, the form follows the transport it actually uses.
@@ -129,11 +140,10 @@ export async function startUpdate(): Promise<void> {
     password.value = "";
     await snapshots.refresh();
   } catch (error) {
-    const message = errorMessage(error, String(error));
     showError(
-      message.includes("409")
+      error instanceof ApiError && error.status === 409
         ? t("settings.update.already_running")
-        : `${t("settings.update.start_failed")}\n${message}`,
+        : `${t("settings.update.start_failed")}\n${errorMessage(error, String(error))}`,
     );
   } finally {
     startInFlight = false;

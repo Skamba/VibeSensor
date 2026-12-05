@@ -9,10 +9,13 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from test_support.clock_sync import complete_clock_sync
 
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
+from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
-from vibesensor.ingest.registry import DataUpdateResult
+from vibesensor.ingest.protocol_wire import DATA_ACK_STRUCT
+from vibesensor.ingest.registry import DataUpdateResult, SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 
 
@@ -31,7 +34,9 @@ class RecordingRegistry:
         self.queue_drops: list[str | None] = []
         self.parse_errors: list[str | None] = []
 
-    def update_from_data(self, msg, addr: tuple[str, int], now_ts: float) -> DataUpdateResult:
+    def update_from_data(
+        self, msg, addr: tuple[str, int], now_ts: float, *, now_mono: float | None = None
+    ) -> DataUpdateResult:
         self.update_calls.append((msg, addr, now_ts))
         if self._update_error is not None:
             raise self._update_error
@@ -53,6 +58,8 @@ class RecordingProcessor:
     def __init__(self) -> None:
         self.ingested: list[tuple[str, np.ndarray, int | None, int]] = []
         self.flushed: list[str] = []
+        # Ingest and flush calls in the order they happened.
+        self.events: list[tuple[str, str]] = []
 
     def ingest(
         self,
@@ -63,9 +70,11 @@ class RecordingProcessor:
         t0_us: int,
     ) -> None:
         self.ingested.append((sensor_id, samples, sample_rate_hz, t0_us))
+        self.events.append(("ingest", sensor_id))
 
     def flush_sensor_buffer(self, sensor_id: str) -> None:
         self.flushed.append(sensor_id)
+        self.events.append(("flush", sensor_id))
 
 
 class RecordingRawCaptureSink:
@@ -172,8 +181,21 @@ async def test_frames_before_clock_sync_reach_live_processing_but_not_raw_captur
     fake_transport,
     drain_queue,
 ) -> None:
-    registry = RecordingRegistry(
-        results=[DataUpdateResult(clock_synced=False), DataUpdateResult(clock_synced=True)],
+    """A frame on bare device time feeds the live view without its stamp (the
+    buffer places it by arrival); only frames on the server clock carry their
+    stamp to the live buffer and enter raw capture."""
+    sensor_id = bytes.fromhex("010203040506")
+    registry = SensorRegistry()
+    registry.update_from_hello(
+        HelloMessage(
+            sensor_id=sensor_id,
+            control_port=9010,
+            sample_rate_hz=800,
+            frame_samples=4,
+            name="node",
+            firmware_version="fw",
+        ),
+        ("h", 1),
     )
     processor = RecordingProcessor()
     raw_capture_sink = RecordingRawCaptureSink()
@@ -184,16 +206,30 @@ async def test_frames_before_clock_sync_reach_live_processing_but_not_raw_captur
         queue_maxsize=8,
     )
     proto.connection_made(fake_transport)
-    sensor_id = bytes.fromhex("010203040506")
     samples = np.zeros((4, 3), dtype=np.int16)
-    proto.datagram_received(pack_data(sensor_id, seq=1, t0_us=5_000, samples=samples), ("h", 1))
-    proto.datagram_received(pack_data(sensor_id, seq=2, t0_us=9_000_000, samples=samples), ("h", 1))
+    # The device clock runs 500 s ahead of the server's (server minus device time
+    # is negative), so its bare stamp stays a valid u64 whatever the host's uptime.
+    offset_us = -500_000_000
+    now_us = int(real_time.monotonic() * 1_000_000)
+    device_t0_us = now_us - offset_us - 5_000
+    server_t0_us = now_us + 5_000  # stamped as it went out, 5 ms after the first
 
+    proto.datagram_received(
+        pack_data(sensor_id, seq=1, t0_us=device_t0_us, samples=samples), ("h", 1)
+    )
+    await drain_queue(proto, timeout=1.0)
+    complete_clock_sync(registry, sensor_id.hex(), offset_us=offset_us, now_mono_s=now_us / 1e6)
+    proto.datagram_received(
+        pack_data(sensor_id, seq=2, t0_us=server_t0_us, samples=samples), ("h", 1)
+    )
     await drain_queue(proto, timeout=1.0)
 
-    assert len(processor.ingested) == 2
+    assert [(sid, t0_us) for sid, _samples, _rate, t0_us in processor.ingested] == [
+        ("010203040506", None),
+        ("010203040506", server_t0_us),
+    ]
     assert raw_capture_sink.presync_chunks == ["010203040506"]
-    assert [record[2] for record in raw_capture_sink.captured] == [9_000_000]
+    assert [record[2] for record in raw_capture_sink.captured] == [server_t0_us]
 
 
 @pytest.mark.asyncio
@@ -413,22 +449,26 @@ async def test_reset_detected_flushes_buffer_before_ingest(
     drain_queue,
 ) -> None:
     registry = RecordingRegistry(
-        results=[DataUpdateResult(reset_detected=True)],
+        results=[DataUpdateResult(), DataUpdateResult(reset_detected=True)],
         sample_rate_hz=1600,
     )
     processor = RecordingProcessor()
     proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=8)
     proto.connection_made(fake_transport)
 
-    pkt = pack_data(
-        bytes.fromhex("010203040506"),
-        seq=10,
-        t0_us=321,
-        samples=np.zeros((2, 3), dtype=np.int16),
-    )
-    proto.datagram_received(pkt, ("127.0.0.1", 12345))
+    sensor_id = bytes.fromhex("010203040506")
+    for seq in (5000, 10):
+        proto.datagram_received(
+            pack_data(sensor_id, seq=seq, t0_us=321, samples=np.zeros((2, 3), dtype=np.int16)),
+            ("127.0.0.1", 12345),
+        )
     await drain_queue(proto)
 
-    assert processor.flushed == ["010203040506"]
-    assert len(processor.ingested) == 1
-    assert len(fake_transport.sent) == 1
+    # No flush for the normal frame; the reset frame flushes before its samples land.
+    assert processor.events == [
+        ("ingest", "010203040506"),
+        ("flush", "010203040506"),
+        ("ingest", "010203040506"),
+    ]
+    assert [rate for _sid, _samples, rate, _t0 in processor.ingested] == [1600, 1600]
+    assert [DATA_ACK_STRUCT.unpack(data)[-1] for data, _addr in fake_transport.sent] == [5000, 10]

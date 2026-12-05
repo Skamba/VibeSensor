@@ -75,6 +75,26 @@ class TestUpdateWithRollback:
 
         assert state == {"value": 1}, "state must be restored after failure"
 
+    def test_rollback_on_any_other_persist_failure(self) -> None:
+        # An encoder error (a ValueError) left the change in memory but not on
+        # disk, and every later write re-encoded it and failed as well.
+        state = _make_state()
+
+        def bad_persist() -> None:
+            raise UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed")
+
+        with pytest.raises(UnicodeEncodeError):
+            update_with_rollback(
+                lock=RLock(),
+                persist=bad_persist,
+                snapshot=lambda: dict(state),
+                apply=_apply_state_value(state, 99),
+                restore=lambda prev: state.update(prev),
+                result=lambda: state["value"],
+            )
+
+        assert state == {"value": 1}
+
     def test_audit_log_not_called_on_failure(self) -> None:
         audit_calls: list[object] = []
 

@@ -2,11 +2,17 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 from test_support.clock_sync import complete_clock_sync
+from test_support.history_db_lifecycle import create_recording_run
 
+from vibesensor.history.history_db import HistoryDB
+from vibesensor.history.raw_capture_store import RAW_CAPTURE_DIR_NAME
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
 from vibesensor.ingest.registry import SensorRegistry
@@ -294,21 +300,28 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
         registry=registry, processor=MagicMock(), raw_capture_sink=writer
     )
     addr = ("10.4.0.2", 50123)
-    offset_us = 90_000_000
+    # The sensor ran on while the server restarted, so its clock is ahead of
+    # the server's (server minus device time is negative), whatever the host's uptime.
+    offset_us = -90_000_000
+    # Synced frames are stamped on the server's monotonic clock, as the
+    # registry sees it; the first frame is still on bare device time.
+    server_base_us = int(time.monotonic() * 1_000_000)
     seq = 0
 
     def stream(count: int, *, synced: bool = True) -> None:
         nonlocal seq
         for _ in range(count):
             seq += 1
-            t0_us = seq * 250_000 + (offset_us if synced else 0)
+            t0_us = server_base_us + seq * 250_000 - (0 if synced else offset_us)
             samples = np.full((frame_samples, 3), seq, dtype=np.int16)
             data_rx._process_datagram(
                 pack_data(bytes.fromhex(sensor_id), seq, t0_us, samples), addr
             )
 
     stream(1, synced=False)
-    complete_clock_sync(registry, sensor_id, offset_us=offset_us)
+    complete_clock_sync(
+        registry, sensor_id, offset_us=offset_us, now_mono_s=server_base_us / 1_000_000
+    )
     stream(7)
     registry.update_from_hello(
         HelloMessage(
@@ -328,7 +341,7 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
     assert result.manifest.sensor_loss(sensor_id) is None
     chunks = history_db.stored_chunks[sensor_id]
     assert [chunk.t0_us for chunk in chunks] == [
-        frame * 250_000 + offset_us for frame in range(2, 14)
+        server_base_us + frame * 250_000 for frame in range(2, 14)
     ]
     assert {chunk.sample_rate_hz for chunk in chunks} == {800}
     assert writer.shutdown()
@@ -436,7 +449,9 @@ def test_raw_capture_writer_notifies_late_finalize_after_timeout() -> None:
     assert writer.shutdown(timeout_s=1.0) is True
 
 
-def test_raw_capture_writer_finalize_returns_enqueue_timeout_when_queue_stays_full() -> None:
+def test_raw_capture_writer_finalize_returns_enqueue_timeout_when_queue_stays_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     history_db = _FirstAppendBlocksHistoryDb()
     writer = RunRawCaptureWriter(
         history_db=history_db,
@@ -452,11 +467,16 @@ def test_raw_capture_writer_finalize_returns_enqueue_timeout_when_queue_stays_fu
     assert history_db.first_started.wait(timeout=2.0)
     _overfill_capture_queue(writer, sensor_id="sensor-b", start_t0_us=1100)
 
-    result = writer.finalize_run("run-enqueue-timeout")
+    with monkeypatch.context() as patch:
+        # Give up on the full queue after the shortest wait instead of the default second.
+        patch.setattr(
+            "vibesensor.recording.raw_capture_writer._CONTROL_REQUEST_ENQUEUE_TIMEOUT_S", 0.1
+        )
+        result = writer.finalize_run("run-enqueue-timeout")
 
     assert result.status == "enqueue_timeout"
     assert result.manifest is None
-    assert result.error is not None
+    assert result.error == "raw capture finalize enqueue timed out for run-enqueue-timeout"
     history_db.block_append.set()
     assert writer.shutdown(timeout_s=5.0) is True
 
@@ -515,3 +535,228 @@ def test_raw_capture_writer_shutdown_returns_false_when_queue_stays_full() -> No
 
     history_db.block_append.set()
     assert writer.shutdown(timeout_s=5.0) is True
+
+
+def test_a_chunk_racing_stop_is_written_before_the_run_is_finalized(
+    history_db, tmp_path: Path
+) -> None:
+    """A chunk whose capture started before Stop lands in the run, not after its manifest.
+
+    Stop's finalize may arrive while a sensor's chunk is being queued. If the
+    chunk were queued behind the finalize request, the worker would reopen the
+    finished run's files with a fresh stream: an index entry at sample 0 that
+    points at an earlier chunk's bytes, a data file longer than the manifest,
+    and two file handles left open.
+    """
+    create_recording_run(history_db, "run-race")
+    writer = RunRawCaptureWriter(history_db=history_db, logger=logging.getLogger(__name__))
+    writer.start_run("run-race", run_start_monotonic_us=0)
+
+    def block(value: int) -> np.ndarray:
+        return np.full((200, 3), value, dtype=np.int16)
+
+    for index in range(2):
+        writer.capture_raw_samples(
+            sensor_id="aabbccddeeff",
+            sample_rate_hz=800,
+            t0_us=index * 250_000,
+            samples=block(index + 1),
+        )
+
+    queue_ = writer._queue
+    original_put_nowait = queue_.put_nowait
+    original_put = queue_.put
+    racing = threading.Event()
+    finalize_queued = threading.Event()
+
+    def put_nowait(item: object) -> None:
+        if not racing.is_set():
+            racing.set()
+            # Give Stop's finalize the chance to queue ahead of this chunk.
+            finalize_queued.wait(timeout=0.3)
+        original_put_nowait(item)
+
+    def put(item: object, *args: object, **kwargs: object) -> None:
+        original_put(item, *args, **kwargs)
+        finalize_queued.set()
+
+    queue_.put_nowait = put_nowait  # type: ignore[method-assign]
+    queue_.put = put  # type: ignore[method-assign]
+    capture = threading.Thread(
+        target=writer.capture_raw_samples,
+        kwargs={
+            "sensor_id": "aabbccddeeff",
+            "sample_rate_hz": 800,
+            "t0_us": 500_000,
+            "samples": block(3),
+        },
+    )
+    capture.start()
+    assert racing.wait(timeout=2.0)
+    result = writer.finalize_run("run-race")
+    capture.join(timeout=2.0)
+    assert writer.shutdown(timeout_s=2.0)
+
+    assert result.completed and result.manifest is not None
+    capture_ = history_db.load_raw_capture("run-race")
+    assert capture_ is not None
+    (sensor,) = capture_.sensors
+    assert sensor.chunks.sample_start.tolist() == [0, 200, 400]
+    assert sensor.chunks.t0_us.tolist() == [0, 250_000, 500_000]
+    assert result.manifest.total_samples == 600
+    data_path = tmp_path / RAW_CAPTURE_DIR_NAME / "run-race" / "aabbccddeeff.raw.i16le"
+    assert data_path.stat().st_size == result.manifest.total_bytes
+    assert sensor.samples_i16[400].tolist() == [3, 3, 3]
+
+
+def test_a_sensor_that_never_announces_its_rate_holds_at_most_20_chunks() -> None:
+    """Chunks wait for the sensor's rate (its HELLO) in a bounded hold; past it they
+    count as invalid, and the held ones are written once the rate is known."""
+    history_db = _StoringHistoryDb()
+    writer = RunRawCaptureWriter(history_db=history_db, logger=logging.getLogger(__name__))
+    writer.start_run("run-hold")
+
+    for index in range(25):
+        writer.capture_raw_samples(
+            sensor_id="sensor-x", sample_rate_hz=None, t0_us=index, samples=_samples()
+        )
+    writer.capture_raw_samples(
+        sensor_id="sensor-x", sample_rate_hz=800, t0_us=25, samples=_samples()
+    )
+    result = writer.finalize_run("run-hold")
+
+    assert result.manifest is not None
+    loss = result.manifest.sensor_loss("sensor-x")
+    assert loss is not None
+    assert loss.losses.invalid_chunk_count == 5
+    assert [chunk.t0_us for chunk in history_db.stored_chunks["sensor-x"]] == [
+        *range(20),
+        25,
+    ]
+    assert writer.shutdown()
+
+
+def test_chunks_of_a_stopped_run_written_after_the_next_started_stay_with_their_run() -> None:
+    """Stop's finalize timed out behind a slow write and the next run started: the
+    stopped run's remaining chunks neither count as the new run's raw samples nor
+    save a checkpoint (which would carry the new run's start)."""
+
+    class _SlowHistoryDb(_FirstAppendBlocksHistoryDb):
+        def __init__(self) -> None:
+            super().__init__()
+            self.checkpoints: list[tuple[str, object]] = []
+
+        def checkpoint_raw_capture(self, run_id: str, **anchors: object) -> None:
+            self.checkpoints.append((run_id, anchors.get("run_start_monotonic_us")))
+
+    history_db = _SlowHistoryDb()
+    writer = RunRawCaptureWriter(history_db=history_db, logger=logging.getLogger(__name__))
+    writer.start_run("run-a", run_start_monotonic_us=1_000)
+    for index in range(3):
+        writer.capture_raw_samples(
+            sensor_id="aabbccddeeff", sample_rate_hz=800, t0_us=index, samples=_samples()
+        )
+    assert history_db.first_started.wait(timeout=2.0)
+    assert writer.finalize_run("run-a", timeout_s=0.1).status == "timeout"
+    writer.start_run("run-b", run_start_monotonic_us=2_000)
+
+    history_db.block_append.set()
+    assert writer.shutdown(timeout_s=2.0)
+
+    assert writer.written_sample_count == 0
+    assert history_db.checkpoints == []
+
+
+class _StalledDiskHistoryDB(HistoryDB):
+    """A real HistoryDB whose raw-capture appends wait until ``disk_back`` is set."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.first_append = threading.Event()
+        self.disk_back = threading.Event()
+
+    def append_raw_capture_chunk(self, run_id: str, chunk: RawCaptureChunk) -> None:
+        self.first_append.set()
+        self.disk_back.wait(timeout=10.0)
+        super().append_raw_capture_chunk(run_id, chunk)
+
+
+def _finalize_into_a_full_queue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[_StalledDiskHistoryDB, RunRawCaptureWriter, list[tuple[str, object]]]:
+    """Stop a run while its chunks fill the writer's queue (the disk stalled)."""
+    db = _StalledDiskHistoryDB(tmp_path / "history.db")
+    create_recording_run(db, "run-full-queue")
+    late: list[tuple[str, object]] = []
+    writer = RunRawCaptureWriter(
+        history_db=db,
+        logger=logging.getLogger(__name__),
+        late_finalize_callback=lambda run_id, result: late.append((run_id, result)),
+    )
+    writer.start_run("run-full-queue", run_start_monotonic_us=0)
+    writer.capture_raw_samples(
+        sensor_id="sensor-a", sample_rate_hz=800, t0_us=0, samples=_samples()
+    )
+    assert db.first_append.wait(timeout=2.0)
+    _overfill_capture_queue(writer, sensor_id="sensor-a", start_t0_us=2500)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "vibesensor.recording.raw_capture_writer._CONTROL_REQUEST_ENQUEUE_TIMEOUT_S", 0.1
+        )
+        result = writer.finalize_run("run-full-queue")
+    assert result.status == "enqueue_timeout"
+    return db, writer, late
+
+
+def _assert_finalized_late(
+    db: HistoryDB, writer: RunRawCaptureWriter, late: list[tuple[str, object]]
+) -> None:
+    ((run_id, result),) = late
+    assert run_id == "run-full-queue"
+    assert result.status == "completed"  # type: ignore[attr-defined]
+    manifest = db.get_raw_capture_manifest("run-full-queue")
+    assert manifest is not None
+    assert manifest == result.manifest  # type: ignore[attr-defined]
+    # Every chunk that got into the queue is in the stored capture.
+    assert manifest.total_samples == writer.written_sample_count
+    capture = db.load_raw_capture("run-full-queue")
+    assert capture is not None
+    (sensor,) = capture.sensors
+    assert sensor.samples_i16.shape == (manifest.total_samples, 3)
+
+
+def test_a_finalize_that_could_not_be_queued_completes_once_the_queue_drains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop gets ``enqueue_timeout`` at once; the manifest is stored and reported late.
+
+    Before, the request was dropped: the run's files stayed open until the server
+    stopped and no manifest was ever stored, so neither analysis nor export found
+    the waveform.
+    """
+    db, writer, late = _finalize_into_a_full_queue(tmp_path, monkeypatch)
+    try:
+        db.disk_back.set()
+        deadline = time.monotonic() + 10.0
+        while not late and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        _assert_finalized_late(db, writer, late)
+        assert writer.shutdown(timeout_s=5.0) is True
+    finally:
+        db.close()
+
+
+def test_a_finalize_still_waiting_for_room_runs_when_the_writer_shuts_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shutdown that gets into the queue first finalizes the run before the worker ends."""
+    monkeypatch.setattr(RunRawCaptureWriter, "_queue_when_room", lambda _self, _request: None)
+    db, writer, late = _finalize_into_a_full_queue(tmp_path, monkeypatch)
+    try:
+        db.disk_back.set()
+        assert writer.shutdown(timeout_s=10.0) is True
+
+        _assert_finalized_late(db, writer, late)
+    finally:
+        db.close()

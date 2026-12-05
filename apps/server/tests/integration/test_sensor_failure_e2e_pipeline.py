@@ -2,43 +2,37 @@
 
 from __future__ import annotations
 
-import io
-import math
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from pathlib import Path
 from types import SimpleNamespace
 
 import anyio
-import numpy as np
-import pytest
-from pypdf import PdfReader
-from test_support.core import TEST_CAR_ASPECTS
+from test_support.core import wheel_hz
+from test_support.ingest_pipeline import (
+    FRAME_N,
+    SAMPLE_RATE_HZ,
+    build_processor,
+    build_recorder,
+    ready_health_state,
+    wheel_fault_packet,
+)
+from test_support.pdf import extract_pdf_text
 from test_support.power import unknown_power
-from test_support.speed import observed_speed
 from test_support.udp_transports import DiscardTransport
 
-from vibesensor.common.units import KMH_TO_MPS
-from vibesensor.domain.tire_spec import TireSpec
-from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
-from vibesensor.ingest.protocol_packing import pack_data, pack_hello
+from vibesensor.ingest.protocol_packing import pack_hello
 from vibesensor.ingest.protocol_parsing import parse_hello
 from vibesensor.ingest.registry import STREAM_START_GRACE_S, SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.live.processing_loop import ProcessingLoopState, ProcessingTickRunner
-from vibesensor.live.processor import SignalProcessor
-from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.view_model import QualityCheck, ReportView, build_report_view
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.web.health_snapshot import build_system_health_snapshot
 
-_FRAME_N = 256
-_SAMPLE_RATE_HZ = 800
-_ACCEL_SCALE = 0.0005
 _STEPS = 70
 
 
@@ -47,9 +41,6 @@ class _SensorConfig:
     sensor_id: bytes
     location: str
     amplitude: float
-    advertised_sample_rate_hz: int = _SAMPLE_RATE_HZ
-    signal_sample_rate_hz: int = _SAMPLE_RATE_HZ
-    frame_samples: int = _FRAME_N
     queue_overflow_drops: int = 0
 
 
@@ -73,13 +64,6 @@ SENSORS: tuple[_SensorConfig, ...] = (
 )
 
 
-@pytest.fixture
-def history_db(tmp_path: Path) -> Iterator[HistoryDB]:
-    db = HistoryDB(tmp_path / "history.db")
-    yield db
-    db.close()
-
-
 def _register_sensor(
     registry: SensorRegistry,
     sensor: _SensorConfig,
@@ -90,9 +74,9 @@ def _register_sensor(
         pack_hello(
             sensor.sensor_id,
             control_port=9001,
-            sample_rate_hz=sensor.advertised_sample_rate_hz,
+            sample_rate_hz=SAMPLE_RATE_HZ,
             name=f"{sensor.location}-node",
-            frame_samples=sensor.frame_samples,
+            frame_samples=FRAME_N,
             firmware_version="fw-test",
             queue_overflow_drops=sensor.queue_overflow_drops,
         ),
@@ -100,41 +84,10 @@ def _register_sensor(
     registry.update_from_hello(hello, ("127.0.0.1", 9001), now_mono=now_mono)
 
 
-def _build_sensor_packet(
-    sensor: _SensorConfig,
-    *,
-    step: int,
-    seq: int,
-    wheel_hz: float,
-) -> bytes:
-    sample_rate_hz = float(sensor.signal_sample_rate_hz)
-    t = (np.arange(_FRAME_N) + step * _FRAME_N) / sample_rate_hz
-    rng = np.random.default_rng(seed=(step << 8) + int.from_bytes(sensor.sensor_id, "big"))
-    sig = (
-        sensor.amplitude * 0.45 * np.sin(2 * math.pi * wheel_hz * t)
-        + sensor.amplitude * 0.20 * np.sin(2 * math.pi * (2.0 * wheel_hz) * t + 0.4)
-        + 0.04 * rng.normal(size=_FRAME_N)
-    )
-    raw_x = np.clip(np.round(sig / _ACCEL_SCALE), -32768, 32767).astype(np.int16)
-    samples_i16 = np.stack([raw_x, np.zeros_like(raw_x), np.zeros_like(raw_x)], axis=1)
-    return pack_data(
-        sensor.sensor_id,
-        seq=seq,
-        t0_us=int((step * _FRAME_N / sample_rate_hz) * 1_000_000),
-        samples=samples_i16,
-    )
-
-
-def _build_pdf_text(pdf_bytes: bytes) -> str:
-    return "\n".join(
-        filter(None, (page.extract_text() for page in PdfReader(io.BytesIO(pdf_bytes)).pages)),
-    ).lower()
-
-
-def _ready_health_state() -> RuntimeHealthState:
-    health_state = RuntimeHealthState()
-    health_state.mark_ready()
-    return health_state
+def _stream_start_mono(registry: SensorRegistry, sensor: _SensorConfig) -> float:
+    record = registry.get(sensor.sensor_id.hex())
+    assert record is not None and record.stream_start_mono is not None
+    return record.stream_start_mono
 
 
 def _run_tick(runner: ProcessingTickRunner) -> int:
@@ -163,36 +116,30 @@ def _run_pipeline(
     before_step: _BeforeStepHook | None = None,
 ) -> _PipelineArtifacts:
     registry = SensorRegistry()
-    processor = SignalProcessor(
-        sample_rate_hz=_SAMPLE_RATE_HZ,
-        waveform_seconds=4,
-        waveform_display_hz=100,
-        fft_n=_FRAME_N,
-        spectrum_max_hz=200,
-        accel_scale_g_per_lsb=_ACCEL_SCALE,
-    )
+    processor = build_processor()
     gps_monitor = GPSSpeedMonitor(gps_enabled=False)
-    logger = RunRecorder(
-        RunRecorderConfig(
-            metrics_log_hz=20,
-            sensor_model="ADXL345",
-            default_sample_rate_hz=_SAMPLE_RATE_HZ,
-            fft_window_size_samples=_FRAME_N,
-            persist_history_db=True,
-        ),
+    logger = build_recorder(
         registry=registry,
-        gps_monitor=observed_speed(gps_monitor),
         processor=processor,
+        gps_monitor=gps_monitor,
         history_db=history_db,
-        ui_preferences=SimpleNamespace(language="en", time_zone=None),
+        # Recording needs placed sensors: each sensor's location code.
+        sensor_metadata_reader=SimpleNamespace(
+            get_sensors=lambda: {
+                sensor.sensor_id.hex(): {
+                    "location_code": f"{sensor.location}_wheel".replace("-", "_")
+                }
+                for sensor in sensors
+            }
+        ),
     )
     proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=256)
     proto.connection_made(DiscardTransport())
     loop_state = ProcessingLoopState()
     tick_runner = ProcessingTickRunner(
         state=loop_state,
-        sample_rate_hz=_SAMPLE_RATE_HZ,
-        fft_n=_FRAME_N,
+        sample_rate_hz=SAMPLE_RATE_HZ,
+        fft_n=FRAME_N,
         registry=registry,
         processor=processor,
     )
@@ -200,18 +147,8 @@ def _run_pipeline(
     for sensor in sensors:
         _register_sensor(registry, sensor)
 
-    tire = TireSpec.from_aspects(
-        TEST_CAR_ASPECTS, deflection_factor=TEST_CAR_ASPECTS["tire_deflection_factor"]
-    )
-    assert tire is not None
-    tire_circ = tire.circumference_m
-
-    logger.start_recording()
-    snapshot = logger._lifecycle.snapshot()
-    assert snapshot is not None
-    run_id = snapshot.run_id
-    start_utc = snapshot.start_time_utc
-    start_mono = snapshot.start_mono_s
+    run_id = logger.start_recording().run_id
+    assert run_id is not None
     seq_by_sensor = {sensor.sensor_id.hex(): 1 for sensor in sensors}
 
     for step in range(_STEPS):
@@ -224,22 +161,21 @@ def _run_pipeline(
         gps_monitor.apply_speed_source_settings(
             effective_speed_kmh=speed_kmh, manual_source_selected=True
         )
-        wheel_hz = speed_kmh * KMH_TO_MPS / tire_circ
-        assert wheel_hz > 0
 
         for sensor in sensors:
             sensor_id = sensor.sensor_id.hex()
-            packet = _build_sensor_packet(
-                sensor,
+            packet = wheel_fault_packet(
+                sensor.sensor_id,
+                sensor.amplitude,
                 step=step,
                 seq=seq_by_sensor[sensor_id],
-                wheel_hz=wheel_hz,
+                wheel_hz=wheel_hz(speed_kmh),
             )
             proto._process_datagram(packet, ("127.0.0.1", 5005))
             seq_by_sensor[sensor_id] += 1
 
         _run_tick(tick_runner)
-        logger._sample_flush.append_records(run_id, start_utc, start_mono)
+        logger.flush_tick()
 
     logger.stop_recording()
     assert logger.post_analysis.wait(timeout_s=20.0)
@@ -254,7 +190,7 @@ def _run_pipeline(
     pdf_bytes = render_report_pdf(report_view)
     health = build_system_health_snapshot(
         loop_state,
-        _ready_health_state(),
+        ready_health_state(),
         processor,
         registry,
         logger,
@@ -266,7 +202,7 @@ def _run_pipeline(
         analysis=analysis,
         health=health,
         pdf_bytes=pdf_bytes,
-        pdf_text=_build_pdf_text(pdf_bytes),
+        pdf_text=extract_pdf_text(pdf_bytes).lower(),
         report_view=report_view,
     )
 
@@ -304,7 +240,8 @@ def test_sensor_queue_overflow_counter_reaches_report_data_trust(
     assert not frame_integrity.passed
     assert "0 dropped frames" in frame_integrity.detail
     assert "7 queue overflows" in frame_integrity.detail
-    assert "front-left" in artifacts.pdf_text
+    # The PDF wraps its lines anywhere: compare its words.
+    assert "7 queue overflows detected" in " ".join(artifacts.pdf_text.split())
 
 
 def test_overflow_from_before_a_server_restart_is_no_warning_and_no_run_loss(
@@ -319,8 +256,13 @@ def test_overflow_from_before_a_server_restart_is_no_warning_and_no_run_loss(
 
     def _before_step(step: int, registry: SensorRegistry, _seq_by_sensor: dict[str, int]) -> None:
         if step == 2:
-            # Its next HELLO: one more drop while its backlog drained.
-            _register_sensor(registry, replace(overflow_sensor, queue_overflow_drops=32))
+            # Its next HELLO, a second into its stream: one more drop while its
+            # backlog drained.
+            _register_sensor(
+                registry,
+                replace(overflow_sensor, queue_overflow_drops=32),
+                now_mono=_stream_start_mono(registry, overflow_sensor) + 1.0,
+            )
 
     artifacts = _run_pipeline(history_db, sensors=sensors, before_step=_before_step)
 

@@ -45,7 +45,7 @@ describe("apiJson", () => {
           .then(() => "resolved")
           .catch((err) => err.name || String(err)),
       ]);
-      expect(outcomes).toEqual(["AbortError", "AbortError"]);
+      expect(outcomes).toEqual(["TimeoutError", "TimeoutError"]);
     } finally {
       globalThis.setTimeout = originalSetTimeout;
       globalThis.clearTimeout = originalClearTimeout;
@@ -223,5 +223,37 @@ describe("apiJson", () => {
     await expect(apiJson("/error-json")).rejects.toThrow("bad request detail");
     expect(payload204).toBeUndefined();
     expect(payloadText).toBe("plain-text");
+  });
+
+  test("a non-2xx error carries its HTTP status beside the server's detail", async () => {
+    server.use(
+      route("POST /conflict", () =>
+        json(
+          { detail: "Update already in progress" },
+          { status: 409, statusText: "Conflict" },
+        ),
+      ),
+      route(
+        "GET /plain-error",
+        () =>
+          new Response("gateway down", {
+            status: 502,
+            statusText: "Bad Gateway",
+          }),
+      ),
+    );
+
+    const conflict = await apiJson("/conflict", { method: "POST" }).catch(
+      (error: unknown) => error,
+    );
+    expect(conflict).toBeInstanceOf(Error);
+    expect(conflict).toMatchObject({
+      message: "Update already in progress",
+      status: 409,
+    });
+    await expect(apiJson("/plain-error")).rejects.toMatchObject({
+      message: "502 Bad Gateway: gateway down",
+      status: 502,
+    });
   });
 });

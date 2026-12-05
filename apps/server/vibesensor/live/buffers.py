@@ -120,11 +120,10 @@ class SensorBuffer:
         self.write_idx = latest.shape[1] % new_capacity
         self.count = min(latest.shape[1], new_capacity)
 
-    def set_sample_rate(self, sample_rate_hz: int, *, resize_to_seconds: int | None) -> None:
+    def set_sample_rate(self, sample_rate_hz: int) -> bool:
         """Apply a sensor-reported sample rate clamped to ``[1, MAX_SENSOR_SAMPLE_RATE_HZ]``.
 
-        When *resize_to_seconds* is given, a rate change also resizes the buffer to
-        hold that many seconds of samples.
+        Returns whether the rate changed, so the owner can resize the buffer.
         """
         requested = int(sample_rate_hz)
         rate = max(1, min(MAX_SENSOR_SAMPLE_RATE_HZ, requested))
@@ -135,10 +134,9 @@ class SensorBuffer:
                 rate,
             )
         if rate == self.sample_rate_hz:
-            return
+            return False
         self.sample_rate_hz = rate
-        if resize_to_seconds is not None:
-            self.resize(rate * resize_to_seconds)
+        return True
 
     def append(self, chunk: FloatArray, *, t0_us: int | None) -> None:
         """Write an ``(N, 3)`` chunk (``N <= capacity``) and advance the sensor-clock anchor.

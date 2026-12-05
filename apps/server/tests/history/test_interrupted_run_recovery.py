@@ -173,3 +173,27 @@ def test_closing_the_db_closes_the_raw_files_of_a_run_still_recording(tmp_path: 
     db.close()
 
     assert _open_files_under(tmp_path / "raw-runs") == []
+
+
+@pytest.mark.parametrize("metadata_json", ["{torn", "[]"], ids=["torn", "not-object"])
+def test_a_cut_off_run_with_unreadable_metadata_is_still_recovered(
+    tmp_path: Path, metadata_json: str
+) -> None:
+    """Recovery runs at every start: one bad row must not stop the server starting."""
+    import sqlite3
+
+    db_path = tmp_path / "history.db"
+    _record_until_the_power_cut(db_path, "run-cut")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE runs SET metadata_json = ? WHERE run_id = 'run-cut'", (metadata_json,))
+    conn.close()
+
+    db = HistoryDB(db_path)
+    assert db.recover_interrupted_runs() == ["run-cut"]
+
+    run = db.get_run("run-cut")
+    assert run is not None
+    assert run.status == "analyzing"
+    assert run.metadata.interrupted
+    assert run.metadata.start_time_utc == _START
+    db.close()

@@ -12,7 +12,7 @@ from vibesensor.web.router import create_router
 _UNSAFE_METHODS = {"DELETE", "PATCH", "POST", "PUT"}
 
 
-def _test_client() -> TestClient:
+def _test_client(base_url: str = "http://vibesensor.local") -> TestClient:
     app = FastAPI()
     install_local_mutation_safety_middleware(app)
 
@@ -36,7 +36,7 @@ def _test_client() -> TestClient:
     async def delete_state() -> dict[str, bool]:
         return {"ok": True}
 
-    return TestClient(app, base_url="http://vibesensor.local")
+    return TestClient(app, base_url=base_url)
 
 
 @pytest.mark.parametrize("method", sorted(_UNSAFE_METHODS))
@@ -70,12 +70,106 @@ def test_local_mutation_safety_allows_same_origin_mutations(
     assert response.status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("base_url", "header_name", "header_value", "status_code"),
+    [
+        pytest.param(
+            "http://vibesensor.local",
+            "Origin",
+            "http://vibesensor.local:8080",
+            403,
+            id="other-port-same-host",
+        ),
+        pytest.param(
+            "http://10.4.0.1:8000",
+            "Referer",
+            "http://10.4.0.1/settings",
+            403,
+            id="default-port-page-against-dev-port",
+        ),
+        pytest.param(
+            "http://10.4.0.1:8000",
+            "Origin",
+            "http://10.4.0.1:8000",
+            200,
+            id="same-host-and-port",
+        ),
+    ],
+)
+def test_local_mutation_safety_counts_the_port_as_part_of_the_origin(
+    base_url: str, header_name: str, header_value: str, status_code: int
+) -> None:
+    """Another port on the same host is another origin: another app could send it."""
+    with _test_client(base_url) as client:
+        response = client.post("/state", headers={header_name: header_value})
+
+    assert response.status_code == status_code
+
+
 @pytest.mark.parametrize("header_value", ["not a url", "ftp://vibesensor.local"])
 def test_local_mutation_safety_rejects_malformed_browser_origin(header_value: str) -> None:
     with _test_client() as client:
         response = client.post("/state", headers={"Origin": header_value})
 
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize("method", sorted(_UNSAFE_METHODS))
+def test_local_mutation_safety_blocks_a_page_rebound_onto_the_device(method: str) -> None:
+    """DNS rebinding: the attacker's name now resolves to the Pi.
+
+    The page and the request share that name, so Origin matches Host; only the
+    name itself shows the request does not come from the VibeSensor UI.
+    """
+    with _test_client("http://attacker.example") as client:
+        response = client.request(method, "/state", headers={"Origin": "http://attacker.example"})
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Mutating local API requests must be same-origin.",
+    }
+
+
+@pytest.mark.parametrize(
+    "header_name", ["Origin", "Referer"], ids=["origin", "referer-without-origin"]
+)
+def test_local_mutation_safety_blocks_a_rebound_page_by_its_referer_too(
+    header_name: str,
+) -> None:
+    with _test_client("http://attacker.example:8000") as client:
+        response = client.post("/state", headers={header_name: "http://attacker.example:8000/page"})
+
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        pytest.param("http://10.4.0.1", id="hotspot-address"),
+        pytest.param("http://10.4.0.1:8000", id="hotspot-address-dev-port"),
+        pytest.param("http://192.168.1.23", id="uplink-lan-address"),
+        pytest.param("http://127.0.0.1:8000", id="loopback"),
+        pytest.param("http://[::1]:8000", id="ipv6-loopback"),
+        pytest.param("http://localhost:5173", id="localhost-dev-server"),
+        pytest.param("http://ui.localhost:5173", id="localhost-subdomain"),
+        pytest.param("http://vibesensor.local", id="mdns-name"),
+        pytest.param("http://captive.apple.com", id="captive-probe-host"),
+    ],
+)
+def test_local_mutation_safety_allows_the_names_the_ui_is_reached_by(origin: str) -> None:
+    """An IP literal (a rebound page always names its domain), localhost, mDNS or a probe host."""
+    with _test_client(origin) as client:
+        response = client.post("/state", headers={"Origin": origin})
+
+    assert response.status_code == 200
+
+
+def test_local_mutation_safety_allows_a_non_browser_client_by_any_name() -> None:
+    """The simulator or curl, pointed at the Pi by a LAN name, sends no Origin."""
+    with _test_client("http://pi.example.lan") as client:
+        response = client.post("/state")
+
+    assert response.status_code == 200
 
 
 def test_local_mutation_safety_allows_non_browser_local_clients() -> None:

@@ -120,20 +120,6 @@ class TestSyncedClockTimeRange:
     the sensor-clock timestamps (more precise than arrival time).
     """
 
-    @pytest.mark.parametrize(
-        ("t0_us", "expected"),
-        [
-            pytest.param(100_000_000, True, id="with_t0_us"),
-            pytest.param(None, False, id="without_t0_us"),
-        ],
-    )
-    def test_synced_flag(self, t0_us: int | None, expected: bool) -> None:
-        proc = _make_processor(sample_rate_hz=200, waveform_seconds=2)
-        _fill_sensor(proc, "s1", n_samples=400, mono_time=100.0, t0_us=t0_us)
-        time_range = _time_range(proc, "s1")
-        assert time_range is not None
-        assert time_range.synced is expected
-
     def test_range_ends_at_newest_sensor_sample(self) -> None:
         proc = _make_processor()
         _fill_sensor(proc, "s1", n_samples=100, mono_time=42.0, t0_us=99_000_000)

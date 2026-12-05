@@ -62,8 +62,10 @@ LOGGER = logging.getLogger(__name__)
 # Builds the stored analysis of one run; the worker tests inject their own.
 PostAnalysisRunner = Callable[[PostAnalysisRunInput], PersistedAnalysis]
 
-# MissingStrengthMetricsError is a data outcome (recording shorter than one
-# analysis window), so it fails the run instead of halting the worker.
+# Expected per-run failures, stored as the run's error (a retryable one only
+# after its retries). MissingStrengthMetricsError is a data outcome (recording
+# shorter than one analysis window). Anything else is stored as an "unexpected
+# post-analysis worker bug" for that run; the worker goes on with the next run.
 _STEP_ERRORS = (sqlite3.Error, OSError, MemoryError, MissingStrengthMetricsError)
 
 
@@ -243,7 +245,7 @@ def _store_load_error(
 ) -> PostAnalysisExecutionResult:
     try:
         db.store_analysis_error(run_id, completed_error)
-    except sqlite3.Error:
+    except sqlite3.Error as store_exc:
         LOGGER.warning(
             "Failed to store analysis error for run %s",
             run_id,
@@ -251,11 +253,15 @@ def _store_load_error(
             extra=log_extra(
                 event="post_analysis_error_persist_failed",
                 run_id=run_id,
+                error_message=str(store_exc),
             ),
         )
+        # Reported like a failed store after a failed analysis, so the run that
+        # stays 'analyzing' (startup re-queues it) shows up in write_error.
         return PostAnalysisExecutionPersistenceFailure(
             run_id=run_id,
             completed_error=completed_error,
+            callback_errors=(f"history store_analysis_error failed for run {run_id}: {store_exc}",),
         )
 
     if kind == "missing_metadata":

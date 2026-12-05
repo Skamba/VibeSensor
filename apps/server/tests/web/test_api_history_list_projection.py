@@ -4,22 +4,10 @@ from _history_endpoint_helpers import make_app_and_state, make_metadata, sample
 from fastapi.testclient import TestClient
 from test_support.analysis import summarize_mappings
 
-
-def test_history_list_includes_recorded_car_name() -> None:
-    metadata = make_metadata(active_car_snapshot={"name": "Track Car"})
-    samples = [sample(i) for i in range(3)]
-    analysis = summarize_mappings(metadata, samples, lang="en")
-    app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
-    )
-
-    with TestClient(app) as client:
-        response = client.get("/api/history")
-
-    assert response.json()["runs"][0]["car_name"] == "Track Car"
+from vibesensor.history.history_db import HistoryDB
 
 
-def test_history_list_includes_degraded_raw_capture_finalize_state() -> None:
+def test_history_list_includes_degraded_raw_capture_finalize_state(history_db: HistoryDB) -> None:
     metadata = make_metadata(
         raw_capture_finalize={
             "status": "timeout",
@@ -30,7 +18,7 @@ def test_history_list_includes_degraded_raw_capture_finalize_state() -> None:
     samples = [sample(i) for i in range(3)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:
@@ -51,7 +39,7 @@ def test_history_list_includes_degraded_raw_capture_finalize_state() -> None:
     }
 
 
-def test_history_list_uses_nested_active_car_snapshot_name() -> None:
+def test_history_list_uses_nested_active_car_snapshot_name(history_db: HistoryDB) -> None:
     metadata = make_metadata(
         active_car_snapshot={
             "id": "car-1",
@@ -62,7 +50,7 @@ def test_history_list_uses_nested_active_car_snapshot_name() -> None:
     samples = [sample(i) for i in range(3)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:

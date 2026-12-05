@@ -2,7 +2,11 @@ import { useEffect, useRef } from "preact/hooks";
 
 import type { SpeedSourceKind } from "../../api/types";
 import { speedUnit } from "../../app_store";
-import { FeedbackBlock, FeedbackSlot } from "../../components/feedback";
+import {
+  FeedbackBlock,
+  FeedbackSlot,
+  LoadFailedNotice,
+} from "../../components/feedback";
 import { formatIntLocale, speedUnitKey } from "../../format";
 import { lang, t } from "../../i18n";
 import {
@@ -31,11 +35,13 @@ import {
   editManualSpeed,
   editStaleTimeout,
   focusRequest,
+  loadFailure,
   manualSpeedFeedback,
   manualSpeedInput,
   obdSelectionError,
   pairDevice,
   pairingMac,
+  retryLoad,
   savedMode,
   saveFeedback,
   saveSpeedSource,
@@ -454,6 +460,19 @@ export function SpeedSource() {
       refs.current[focus.field]?.focus();
     }
   }, [focus]);
+  const failure = loadFailure.value;
+  if (failure !== null) {
+    return (
+      <div class="panel card">
+        <strong>{t("settings.speed.title")}</strong>
+        <LoadFailedNotice
+          id="speedSourceLoadFailed"
+          message={failure}
+          onRetry={() => void retryLoad()}
+        />
+      </div>
+    );
+  }
   const mode = selectedMode.value;
   return (
     <>

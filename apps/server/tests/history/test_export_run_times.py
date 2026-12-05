@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from test_support.analysis import sensor_frames_from_mappings
 from test_support.history_db_lifecycle import create_recording_run
-from test_support.report_helpers import report_sample
+from test_support.report_record_builders import report_sample
 
 from vibesensor.clock.run_times import RunTimeCorrector
 from vibesensor.common.time_utils import parse_iso8601

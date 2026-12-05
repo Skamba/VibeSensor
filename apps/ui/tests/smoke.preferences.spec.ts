@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import type {
   CarsPayload,
@@ -6,11 +6,13 @@ import type {
   SpeedUnitPayload,
 } from "../src/api/types";
 import {
+  expect,
   fulfillJson,
   installCommonRoutes,
   installFakeWebSocket,
   requestPath,
   selectPreference,
+  test,
 } from "./smoke.helpers";
 
 test.describe.configure({ timeout: 20_000 });
@@ -67,7 +69,7 @@ async function installPreferenceRoutes(
         });
         return;
       }
-      await fulfillJson(route, {});
+      await route.fallback();
     },
   });
   await installFakeWebSocket(page, {

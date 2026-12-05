@@ -20,12 +20,19 @@ LOGGER = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from vibesensor.updates.status.tracker import UpdateStatusTracker
 
+# A stopped command first gets SIGTERM, so it can clean up what it started
+# (the smoke validator stops its server, up to 15 s); SIGKILL after this.
+COMMAND_TERM_GRACE_S = 20.0
 COMMAND_KILL_WAIT_S = 5.0
 COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES = 64 * 1024
+# Least time left to read a command's remaining output once it has exited.
+COMMAND_OUTPUT_DRAIN_MIN_S = 0.5
 
 __all__ = [
     "COMMAND_KILL_WAIT_S",
+    "COMMAND_TERM_GRACE_S",
     "COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES",
+    "COMMAND_OUTPUT_DRAIN_MIN_S",
     "CommandExecutionResult",
     "CommandRunner",
     "UpdateCommandExecutor",
@@ -65,6 +72,17 @@ async def _kill_process(
     *,
     wait_timeout_s: float | None = None,
 ) -> None:
+    with contextlib.suppress(ProcessLookupError, OSError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=COMMAND_TERM_GRACE_S)
+        return
+    except ProcessLookupError:
+        return
+    except TimeoutError:
+        LOGGER.warning(
+            "Command did not exit within %.1fs of SIGTERM; killing.", COMMAND_TERM_GRACE_S
+        )
     with contextlib.suppress(ProcessLookupError, OSError):
         proc.kill()
     kill_wait_s = COMMAND_KILL_WAIT_S if wait_timeout_s is None else wait_timeout_s
@@ -122,6 +140,18 @@ async def _cancel_output_tasks(
         await asyncio.gather(*pending_tasks, return_exceptions=True)
 
 
+def _close_output_pipes(proc: asyncio.subprocess.Process) -> None:
+    """Close the command's output pipes after a timeout or cancellation.
+
+    A child the command left running still holds their write ends, so they
+    would never reach EOF: unclosed, their read ends leak for the server's
+    lifetime. asyncio's Process has no public close, hence its transport.
+    """
+    transport = getattr(proc, "_transport", None)
+    if transport is not None:
+        transport.close()
+
+
 class CommandRunner:
     """Execute shell commands.  Override for testing."""
 
@@ -164,9 +194,16 @@ class CommandRunner:
                     limit_bytes=COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES,
                 ),
             )
+            deadline = asyncio.get_running_loop().time() + timeout
             await asyncio.wait_for(proc.wait(), timeout=timeout)
-            stdout_bytes, stdout_truncated = await stdout_task
-            stderr_bytes, stderr_truncated = await stderr_task
+            # A child the command left running can hold its output open after it
+            # exits (and wait() returns at once for an exit asyncio already saw):
+            # the timeout bounds reading the output too, not that child's lifetime.
+            drain_s = max(deadline - asyncio.get_running_loop().time(), COMMAND_OUTPUT_DRAIN_MIN_S)
+            (
+                (stdout_bytes, stdout_truncated),
+                (stderr_bytes, stderr_truncated),
+            ) = await asyncio.wait_for(asyncio.gather(stdout_task, stderr_task), timeout=drain_s)
             return (
                 proc.returncode if proc.returncode is not None else 0,
                 _decode_command_output(
@@ -184,6 +221,8 @@ class CommandRunner:
             if proc is not None:
                 await _kill_process(proc)
             await _cancel_output_tasks(stdout_task, stderr_task)
+            if proc is not None:
+                _close_output_pipes(proc)
             # The command line may carry credentials; the status reporter logs a redacted copy.
             LOGGER.warning("Updater command timed out after %.0fs", timeout)
             return (124, "", "Command timed out")
@@ -192,6 +231,8 @@ class CommandRunner:
             if proc is not None:
                 await _kill_process(proc)
             await _cancel_output_tasks(stdout_task, stderr_task)
+            if proc is not None:
+                _close_output_pipes(proc)
             raise
         except FileNotFoundError:
             LOGGER.warning("Updater command not found", exc_info=True)
@@ -252,7 +293,8 @@ class UpdateCommandExecutor:
         env: dict[str, str] | None = None,
     ) -> CommandExecutionResult:
         if (status := self._status) is not None:
-            command = " ".join(status.redacted_args(args, set(_SENSITIVE_KEYS)))
+            # Redact before capping: a secret cut by the cap no longer matches.
+            command = status.redact(" ".join(status.redacted_args(args, set(_SENSITIVE_KEYS))))
             if len(command) > 500:
                 command = f"{command[:497]}..."
             status.log(f"[{phase}] $ {command or '<empty>'}")
@@ -261,9 +303,9 @@ class UpdateCommandExecutor:
         )
         result = CommandExecutionResult(returncode=rc, stdout=stdout, stderr=stderr)
         if status is not None:
-            if stdout_s := stdout.strip():
+            if stdout_s := status.redact(stdout.strip()):
                 status.log(f"[{phase}] stdout: {stdout_s[:500]}")
-            if stderr_s := stderr.strip():
+            if stderr_s := status.redact(stderr.strip()):
                 status.log(f"[{phase}] stderr: {stderr_s[:500]}")
             if rc != 0:
                 status.log(f"[{phase}] exit code: {rc}")

@@ -329,6 +329,8 @@ button[hidden],
   color: var(--variant-text);
 }
 
+/* A native <dialog> opened with showModal(): it fills the viewport and paints
+   its own backdrop, so the browser's frame and ::backdrop are cleared. */
 .app-modal-layer {
   position: fixed;
   inset: 0;
@@ -336,7 +338,21 @@ button[hidden],
   display: grid;
   align-items: start;
   justify-items: center;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
   padding: clamp(1rem, 8vh, 4rem) 1rem 1rem;
+  background: transparent;
+  color: inherit;
+}
+.app-modal-layer:not([open]) {
+  display: none;
+}
+.app-modal-layer::backdrop {
+  background: transparent;
 }
 
 .app-modal-backdrop {

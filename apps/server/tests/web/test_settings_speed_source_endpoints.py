@@ -102,9 +102,26 @@ class TestSpeedSourceEndpoint:
         response = client.get("/api/settings/speed-source/status")
 
         assert response.status_code == 200
-        result = response.json()
-        assert result["speed_source"] == "gps"
-        assert result["fix_dimension"] == "3d"
+        assert response.json() == {
+            "gps_enabled": True,
+            "connection_state": "connected",
+            "device": "/dev/ttyUSB0",
+            "fix_wait_s": None,
+            "fix_mode": 3,
+            "fix_dimension": "3d",
+            "speed_confidence": "high",
+            "epx_m": 1.2,
+            "epy_m": 1.3,
+            "epv_m": 2.4,
+            "last_update_age_s": 0.5,
+            "raw_speed_kmh": 48.2,
+            "effective_speed_kmh": 48.2,
+            "last_error": None,
+            "reconnect_delay_s": None,
+            "fallback_active": False,
+            "speed_source": "gps",
+            "stale_timeout_s": 8.0,
+        }
 
 
 @pytest.mark.parametrize(
@@ -120,3 +137,22 @@ def test_out_of_range_speed_source_values_are_rejected(_speed_source_client, bod
     client, _state = _speed_source_client
 
     assert client.put("/api/settings/speed-source", json=body).status_code == 422
+
+
+@pytest.mark.parametrize("bad_mac", ["zz:bb:cc:dd:ee:ff", "aabb ccdd ee", "aa:bb:cc"])
+def test_an_invalid_obd_mac_is_rejected_and_keeps_the_paired_adapter(
+    _speed_source_client, bad_mac
+) -> None:
+    client, _state = _speed_source_client
+    paired = client.put(
+        "/api/settings/speed-source",
+        json={"speed_source": "obd2", "obd_device_mac": "aa:bb:cc:dd:ee:ff"},
+    )
+    assert paired.status_code == 200
+    before = paired.json()
+    assert before["obd_device_mac"] == "aabbccddeeff"
+
+    response = client.put("/api/settings/speed-source", json={"obd_device_mac": bad_mac})
+
+    assert response.status_code == 400
+    assert client.get("/api/settings/speed-source").json() == before

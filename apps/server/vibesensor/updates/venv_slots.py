@@ -65,6 +65,10 @@ class VenvSlots:
         self.root = root
 
     def slot_dir(self, name: str) -> Path:
+        # A name that is not one directory would put the slot, or its removal,
+        # on the slots directory itself and with it the live slot.
+        if name in {"", ".", ".."} or Path(name).name != name or "\\" in name:
+            raise ValueError(f"Invalid venv slot name {name!r}")
         return self.root / SLOTS_DIR / name
 
     def slot_python(self, name: str) -> Path:
@@ -149,10 +153,12 @@ class VenvSlots:
         *,
         health_url: str,
         deadline_s: float = HEALTH_DEADLINE_S,
+        db_corrupt_before: bool = False,
     ) -> None:
         """Arm the boot check for *candidate*, then make it the active slot.
 
-        The candidate is reverted unless it works within *deadline_s* of starting.
+        The candidate is reverted unless it works within *deadline_s* of starting;
+        with *db_corrupt_before* a corrupt history DB alone does not count.
         """
         previous = self.active_slot()
         if previous is None:
@@ -162,6 +168,7 @@ class VenvSlots:
             previous=previous,
             health_url=health_url,
             deadline_s=deadline_s,
+            db_corrupt_before=db_corrupt_before,
         )
         write_json_atomic(self.root / PENDING_FILE, asdict(pending))
         try:

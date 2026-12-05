@@ -54,7 +54,18 @@ def test_empty_put_changes_nothing(analysis_client) -> None:
     [
         pytest.param({"tire_deflection_factor": 0.84}, id="deflection-below-0.85"),
         pytest.param({"tire_deflection_factor": 1.01}, id="deflection-above-1"),
+        pytest.param({"tire_width_mm": 2255.0}, id="width-above-500"),
+        pytest.param({"rim_in": 8.0}, id="rim-below-10"),
+        pytest.param({"final_drive_ratio": 25.0}, id="final-drive-above-20"),
+        pytest.param({"gear_uncertainty_pct": 101.0}, id="uncertainty-above-100"),
     ],
 )
 def test_out_of_range_request_values_are_rejected(analysis_client, body: dict) -> None:
-    assert analysis_client.put("/api/settings/analysis", json=body).status_code == 422
+    before = analysis_client.get("/api/settings/analysis").json()
+
+    response = analysis_client.put("/api/settings/analysis", json=body)
+
+    assert response.status_code == 422
+    assert [error["loc"] for error in response.json()["detail"]] == [["body", *body]]
+    # Refused, not clamped to the nearest bound.
+    assert analysis_client.get("/api/settings/analysis").json() == before

@@ -750,23 +750,18 @@ def vibration_strength_db_scalar(
     *,
     peak_band_rms_amp_g: float,
     floor_amp_g: float,
-    epsilon_g: float | None = None,
 ) -> float:
     """Compute vibration strength in dB: ``20*log10((peak+eps)/(floor+eps))``.
 
-    *epsilon_g* defaults to ``max(1e-9, floor * 0.05)`` to avoid log(0)
-    and to set a meaningful dynamic range floor. Non-finite or negative inputs
-    are clamped to ``0.0`` before epsilon is applied.
+    The epsilon, ``max(1e-9, floor * 0.05)``, avoids log(0) and sets a
+    meaningful dynamic range floor. Non-finite or negative inputs are clamped
+    to ``0.0`` before epsilon is applied.
     """
     _floor_raw = float(floor_amp_g)
     _band_raw = float(peak_band_rms_amp_g)
     floor = max(0.0, _floor_raw) if isfinite(_floor_raw) else 0.0
     band = max(0.0, _band_raw) if isfinite(_band_raw) else 0.0
-    eps = (
-        max(STRENGTH_EPSILON_MIN_G, floor * STRENGTH_EPSILON_FLOOR_RATIO)
-        if epsilon_g is None
-        else max(STRENGTH_EPSILON_MIN_G, float(epsilon_g))
-    )
+    eps = max(STRENGTH_EPSILON_MIN_G, floor * STRENGTH_EPSILON_FLOOR_RATIO)
     return 20.0 * log10((band + eps) / (floor + eps))
 
 

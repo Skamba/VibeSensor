@@ -48,19 +48,3 @@ def test_sensor_frame_mapping_payload_keeps_strict_and_lenient_scalar_decode_mod
 
     with pytest.raises(SensorFrameDecodeError, match="sample_rate_hz"):
         sensor_frame_from_mapping(payload, strict=True)
-
-
-def test_sensor_frame_row_payload_reports_invalid_scalar_field_names() -> None:
-    frame = sensor_frame_from_mapping(
-        make_sample(
-            t_s=1.5,
-            speed_kmh=72.0,
-            sensor_name="FL",
-            top_peaks=[{"hz": 31.0, "amp": 0.11}],
-        )
-    )
-    row = list(sensor_frame_to_row(frame))
-    row[SENSOR_FRAME_FIELD_NAMES.index("sample_rate_hz")] = "fast"
-
-    with pytest.raises(SensorFrameDecodeError, match="sample_rate_hz"):
-        sensor_frame_from_row(tuple(row))

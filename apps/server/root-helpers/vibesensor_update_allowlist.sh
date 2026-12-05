@@ -50,15 +50,19 @@ allowed_command_name_for_path() {
 }
 
 # The uplink password reaches nmcli as a passwd-file in the server's memory
-# (/proc/<pid>/fd/<fd>, never in argv); refuse any other passwd-file so root
-# nmcli cannot be pointed at files on disk.
+# (/proc/<pid>/fd/<fd>, never in argv). Accept only a descriptor of the process
+# that sent the request: vibesensor_privileged_helper.py puts its process ID
+# (SO_PEERCRED of the socket) in VIBESENSOR_PEER_PID. So root's nmcli can be
+# pointed neither at files on disk nor at another process's open files.
 passwd_file_is_server_memfd() {
   local args=("$@")
   local idx
   for idx in "${!args[@]}"; do
-    if [ "${args[${idx}]}" = "passwd-file" ] && \
-      ! [[ "${args[$((idx + 1))]:-}" =~ ^/proc/[0-9]+/fd/[0-9]+$ ]]; then
-      return 1
+    if [ "${args[${idx}]}" = "passwd-file" ]; then
+      if ! [[ "${VIBESENSOR_PEER_PID:-}" =~ ^[1-9][0-9]*$ ]] || \
+        ! [[ "${args[$((idx + 1))]:-}" =~ ^/proc/${VIBESENSOR_PEER_PID}/fd/[0-9]+$ ]]; then
+        return 1
+      fi
     fi
   done
   return 0

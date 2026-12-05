@@ -5,10 +5,13 @@ globalThis.document?.addEventListener("visibilitychange", () => {
   pageVisible.value = document.visibilityState !== "hidden";
 });
 
+/**
+ * A poll lives as long as the page: the stores create theirs at module level,
+ * and `active` turning false is what pauses one.
+ */
 export interface Poll {
   /** Loads now (even while inactive) and restarts the interval. */
   refresh(): Promise<void>;
-  stop(): void;
 }
 
 /**
@@ -51,19 +54,12 @@ export function poll<T>(options: {
     }
   }
 
-  const stopEffect = effect(() => {
+  effect(() => {
     if (options.active.value && pageVisible.value) {
       void refresh();
     } else {
       clearTimeout(timer);
     }
   });
-  return {
-    refresh,
-    stop() {
-      stopEffect();
-      clearTimeout(timer);
-      latest += 1;
-    },
-  };
+  return { refresh };
 }

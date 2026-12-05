@@ -7,8 +7,7 @@ from collections.abc import Mapping
 from vibesensor.common.json_types import JsonValue
 from vibesensor.common.json_utils import as_float_or_none as _as_float
 from vibesensor.common.json_utils import as_int_or_none as _as_int
-from vibesensor.common.json_utils import i18n_ref
-from vibesensor.domain.finding import Finding
+from vibesensor.common.json_utils import i18n_ref, payload_value_from_json
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.domain.vibration_origin import VibrationOrigin
@@ -39,7 +38,7 @@ def location_hotspot_from_payload(payload: Mapping[str, object]) -> LocationHots
     )
 
 
-__all__ = ["origin_payload_from_finding", "vibration_origin_from_payload"]
+__all__ = ["origin_payload", "vibration_origin_from_payload"]
 
 
 def _source_from_payload(
@@ -92,24 +91,43 @@ def vibration_origin_from_payload(
     )
 
 
-def origin_payload_from_finding(
-    finding: Finding,
-) -> SuspectedVibrationOriginPayload:
-    """Project a domain finding's origin into the canonical boundary payload shape."""
-    origin = VibrationOrigin.from_finding(finding)
-
+def origin_payload(origin: VibrationOrigin | None) -> SuspectedVibrationOriginPayload:
+    """The ``most_likely_origin`` payload of *origin*, as analysis and History write it."""
     if origin is None:
-        return {}
+        return {
+            "location": "unknown",
+            "alternative_locations": [],
+            "suspected_source": "unknown",
+            "dominance_ratio": None,
+            "weak_spatial_separation": True,
+            "explanation": payload_value_from_json(i18n_ref("ORIGIN_NO_RANKED_FINDING_AVAILABLE")),
+        }
+
+    location = origin.summary_location
+    source = str(origin.suspected_source)
+    speed_band = origin.speed_band or ""
+    dominant_phase = origin.dominant_phase or ""
+    dominance = origin.hotspot.dominance_ratio if origin.hotspot else origin.dominance_ratio
+    weak = origin.weak_spatial_separation
 
     return {
-        "location": origin.projected_location,
+        "location": location,
         "alternative_locations": list(origin.alternative_locations),
-        "suspected_source": str(origin.suspected_source),
-        "dominance_ratio": origin.dominance_ratio,
-        "weak_spatial_separation": origin.weak_spatial_separation,
-        "speed_band": origin.speed_band,
-        "dominant_phase": origin.dominant_phase,
-        "explanation": origin.explanation,
+        "suspected_source": source,
+        "dominance_ratio": dominance,
+        "weak_spatial_separation": weak,
+        "speed_band": speed_band or None,
+        "dominant_phase": dominant_phase or None,
+        "explanation": payload_value_from_json(
+            build_origin_explanation(
+                source=source,
+                speed_band=speed_band,
+                location=location,
+                dominance=dominance,
+                weak=weak,
+                dominant_phase=dominant_phase,
+            ),
+        ),
     }
 
 

@@ -142,7 +142,10 @@ class ObdConnectionExecutor:
                 state,
                 reconnect_delay_s=self._next_reconnect_delay(state.reconnect_delay_s),
             )
-        self._obd.mark_connected(device)
+        if not self._obd.mark_connected(device):
+            # OBD was deselected while connecting: hang up the adapter's one link.
+            await asyncio.to_thread(session.close)
+            return ObdConnectionLoopState()
         return ObdConnectionLoopState(
             session=session,
             session_device_mac=device.mac_address,

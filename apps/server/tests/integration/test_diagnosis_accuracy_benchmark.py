@@ -3126,6 +3126,8 @@ def test_diagnosis_accuracy(case: Case, car_key: str, tmp_path: Path) -> None:
 
 
 @pytest.mark.diagnostic_matrix
+# The hang guard is per pipeline run (120 s); this test runs one per seed.
+@pytest.mark.timeout(120 * len(MATRIX_SEEDS))
 @pytest.mark.parametrize(("case", "car_key"), CASE_PARAMS)
 def test_diagnosis_accuracy_across_seeds(case: Case, car_key: str, tmp_path: Path) -> None:
     failures: list[str] = []
@@ -3133,7 +3135,8 @@ def test_diagnosis_accuracy_across_seeds(case: Case, car_key: str, tmp_path: Pat
         try:
             _run_case(case, car_key, seed, tmp_path / f"seed-{seed}")
         except AssertionError as exc:
-            failures.append(f"seed {seed}: {str(exc).splitlines()[0]}")
+            # A helper's bare assert can carry no message: name the error then.
+            failures.append(f"seed {seed}: {(str(exc).splitlines() or [repr(exc)])[0]}")
     passes = len(MATRIX_SEEDS) - len(failures)
     assert passes >= MATRIX_MIN_PASSES, "\n".join(failures)
 
@@ -3961,7 +3964,8 @@ def test_clean_drive_report_passes_every_data_check(tmp_path: Path) -> None:
     )
     try:
         quality = result.report.quality
-        assert all(check.passed for check in quality.checks)
+        assert quality.checks
+        assert [check.label for check in quality.checks if not check.passed] == []
         assert quality.all_passed, quality.warnings
     finally:
         result.history_db.close()
@@ -4060,7 +4064,13 @@ def test_recording_stops_at_the_configured_cap_and_is_still_analysed(tmp_path: P
     )
     try:
         assert result.stop_reason == "max_duration"
-        assert result.analysis.payload["duration_s"] == pytest.approx(20.0, abs=1.0)
+        payload = result.analysis.payload
+        assert payload["duration_s"] == pytest.approx(20.0, abs=1.0)
+        # The report is dated by the stop, not by when post-analysis ran.
+        run = result.history_db.get_run(result.run_id)
+        assert run is not None and run.end_time_utc is not None
+        assert payload["end_time_utc"] == run.end_time_utc
+        assert payload["report_date"] == run.end_time_utc
         diagnosis = result.diagnosis
         assert (diagnosis["verdict"], diagnosis["source"], diagnosis["zone"]) == (
             "fault",
@@ -4100,7 +4110,9 @@ def test_a_live_speed_dropout_is_recorded_as_unknown_not_as_the_fallback_speed(
         rows = _rows(result)
         assert {row.speed_source for row in rows} == {speed_source, f"{speed_source}_unaligned"}
         lost = [row for row in rows if 26.0 <= row.t_s <= 31.0]
-        assert lost and all(row.speed_kmh is None for row in lost), lost[0]
+        assert lost and all(row.speed_kmh is None for row in lost), [
+            (row.t_s, row.speed_kmh) for row in lost
+        ]
         assert all(row.speed_source == f"{speed_source}_unaligned" for row in lost)
         diagnosis = result.diagnosis
         assert (diagnosis["verdict"], diagnosis["source"], diagnosis["zone"]) == (
@@ -4138,7 +4150,9 @@ def test_a_drive_started_before_the_gps_has_a_fix_records_no_speed_until_it_has(
     try:
         rows = _rows(result)
         early = [row for row in rows if row.t_s <= 8.0]
-        assert early and all(row.speed_kmh is None for row in early), early[0]
+        assert early and all(row.speed_kmh is None for row in early), [
+            (row.t_s, row.speed_kmh) for row in early
+        ]
         assert all(row.speed_source == "gps_unaligned" for row in early)
         assert all(row.speed_kmh is not None for row in rows if row.t_s >= 10.0)
     finally:

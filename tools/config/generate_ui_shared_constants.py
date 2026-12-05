@@ -75,6 +75,25 @@ def _load_numeric_dict_constant(
     return dict(value)
 
 
+def _load_bounds_dict_constant(
+    module_path: Path, constant_name: str
+) -> dict[str, dict[str, int | float]]:
+    value = _load_literal_constant(module_path, constant_name)
+    if not isinstance(value, dict) or not all(
+        isinstance(key, str)
+        and isinstance(bounds, tuple)
+        and len(bounds) == 2
+        and all(
+            isinstance(item, (int, float)) and not isinstance(item, bool)
+            for item in bounds
+        )
+        for key, bounds in value.items()
+    ):
+        msg = f"{module_path}::{constant_name} must be a dict[str, (min, max)] literal"
+        raise ValueError(msg)
+    return {key: {"min": bounds[0], "max": bounds[1]} for key, bounds in value.items()}
+
+
 def _load_number_constant(module_path: Path, constant_name: str) -> int | float:
     value = _load_literal_constant(module_path, constant_name)
     if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -175,6 +194,14 @@ def render_ui_shared_constants_module() -> str:
         + _render_export("defaultLocationCodes", list(location_codes.keys()))
         + "\n"
         + _render_export("defaultAnalysisSettings", analysis_settings)
+        + "\n"
+        # The range the server accepts for each setting; a request outside is refused.
+        + _render_export(
+            "analysisSettingsBounds",
+            _load_bounds_dict_constant(
+                ANALYSIS_SETTINGS_PATH, "ANALYSIS_SETTINGS_BOUNDS"
+            ),
+        )
         + "\n"
         + _render_export("defaultLiveAnalysisConfig", live_analysis_config)
         + "\n"

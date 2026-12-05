@@ -27,6 +27,9 @@ struct SamplingState {
   uint32_t poll_rng_state = 1;
   // The sampling task is enrolled in the task watchdog (see run_sampling_poll).
   bool watchdog_subscribed = false;
+  // When a poll last found samples in the FIFO, or the sensor was last
+  // (re)started (esp_timer us); see kSensorNoDataTimeoutUs.
+  int64_t last_fifo_data_us = 0;
   // The next published sample follows missing samples (lost or dropped).
   bool pending_gap = false;
   PendingSample handoff_storage[kSampleHandoffQueueSamples] = {};

@@ -26,13 +26,19 @@ constexpr const char* kFirmwareVersion =
 static_assert(sizeof(VIBESENSOR_FIRMWARE_VERSION) - 1 <= 32,
               "VIBESENSOR_FIRMWARE_VERSION must fit the 32-byte HELLO field");
 
-// Conservative UDP payload cap that avoids IP fragmentation on MTU-1500 paths.
-// 1500 (link MTU) - 20 (IP header) - 8 (UDP header) = 1472 safe payload bytes.
-// Override via build_flags: -D VIBESENSOR_MAX_UDP_PAYLOAD=<bytes>
+// Largest DATA datagram. Arduino-ESP32's WiFiUDP (NetworkUDP) buffers at most
+// 1460 bytes per packet and sends a longer one as several datagrams, which the
+// server rejects (`if (tx_buffer_len == 1460) { endPacket(); ... }` in
+// NetworkUdp.cpp). 1460 is also below the 1472-byte UDP payload of an
+// MTU-1500 path, so DATA packets are never IP-fragmented.
+// Override (smaller only) via build_flags: -D VIBESENSOR_MAX_UDP_PAYLOAD=<bytes>
+constexpr size_t kWifiUdpPacketBufferBytes = 1460;
 #ifndef VIBESENSOR_MAX_UDP_PAYLOAD
-#define VIBESENSOR_MAX_UDP_PAYLOAD 1472
+#define VIBESENSOR_MAX_UDP_PAYLOAD 1460
 #endif
 constexpr size_t kMaxDatagramBytes = static_cast<size_t>(VIBESENSOR_MAX_UDP_PAYLOAD);
+static_assert(kMaxDatagramBytes <= kWifiUdpPacketBufferBytes,
+              "VIBESENSOR_MAX_UDP_PAYLOAD must fit WiFiUDP's 1460-byte packet buffer");
 
 #ifndef VIBESENSOR_SAMPLE_RATE_HZ
 #define VIBESENSOR_SAMPLE_RATE_HZ 800
@@ -142,6 +148,14 @@ constexpr uint32_t kSamplingPollJitterUs = static_cast<uint32_t>(VIBESENSOR_SAMP
 // The sampling task waits at most this long for its poll timer before it polls
 // anyway and re-arms the timer (see run_sampling_poll in runtime_sampling.cpp).
 constexpr uint32_t kSamplingPollWaitTimeoutMs = 250;
+// A sensor that answers I2C but puts nothing in its FIFO for this long has
+// stopped sampling: an ADXL345 that browned out on its own (a loose cable)
+// comes back from power-on reset in standby with the FIFO bypassed, and reads
+// as an empty FIFO with no error. The sampling task then re-initialises it.
+// At least 250 ms and 10 sample periods, far beyond the first sample after a
+// (re)start (one period plus 1.1 ms) and the longest poll interval.
+constexpr uint32_t kSensorNoDataTimeoutUs =
+    (10U * (1000000U / kSampleRateHz)) > 250000U ? (10U * (1000000U / kSampleRateHz)) : 250000U;
 // Task watchdog timeout for the loop task and the sampling task: a task that
 // stops for this long resets the sensor.
 constexpr uint32_t kTaskWatchdogTimeoutMs = 15000;
@@ -200,6 +214,10 @@ static_assert(static_cast<uint64_t>(kSamplingPollWaitTimeoutMs) * 1000ULL >=
               "the sampling poll wait timeout must stay well above the longest poll interval");
 static_assert(kSamplingPollWaitTimeoutMs * 4U <= kTaskWatchdogTimeoutMs,
               "the sampling poll wait timeout must stay well below the task watchdog timeout");
+static_assert(static_cast<uint64_t>(kSensorNoDataTimeoutUs) >=
+                  4ULL * (kSamplingPollIntervalUs + kSamplingPollJitterUs) +
+                      4ULL * (1000000ULL / kSampleRateHz),
+              "the no-data timeout must stay well above a poll interval and a sample period");
 static_assert(kSampleHandoffQueueSamples >= static_cast<size_t>(kFrameSamples),
               "sample handoff queue must hold at least one frame of samples");
 

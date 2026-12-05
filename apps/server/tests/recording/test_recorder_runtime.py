@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -160,3 +161,32 @@ def test_next_tick_deadline() -> None:
     assert deadline(10.0, 0.25, 10.4) == 10.25
     assert deadline(10.0, 0.25, 10.5) == 10.25
     assert deadline(10.0, 0.25, 10.6) == 10.6
+
+
+@pytest.mark.asyncio
+async def test_a_tick_stuck_on_the_db_is_reported_until_a_good_tick_clears_it(
+    make_logger, history_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make_logger(history_db=history_db)
+    monkeypatch.setattr(recorder_module, "_DB_THREAD_TIMEOUT_S", 0.05)
+    db_released = threading.Event()
+
+    def _stuck_flush_tick() -> tuple[None, None]:
+        db_released.wait(1.0)
+        return None, None
+
+    monkeypatch.setattr(logger, "flush_tick", _stuck_flush_tick)
+    try:
+        await logger._run_tick()
+    finally:
+        db_released.set()
+    assert logger.status().write_error == "metrics logger DB call timed out"
+
+    monkeypatch.setattr(logger, "flush_tick", lambda: (None, None))
+    await logger._run_tick()
+    assert logger.status().write_error is None
+
+    # A good tick clears only its own timeout, not a write that failed.
+    logger._persistence.set_last_write_error("disk full")
+    await logger._run_tick()
+    assert logger.status().write_error == "disk full"

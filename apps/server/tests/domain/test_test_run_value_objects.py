@@ -71,14 +71,30 @@ class TestTestRunQueries:
     def test_effective_top_causes_prefer_actionable_top_causes(self) -> None:
         actionable = _make_test_run_finding("F001")
         other = _make_test_run_finding("F002", suspected_source="engine", confidence=0.5)
+        placeholder = _make_test_run_finding(
+            "F003", suspected_source="unknown", strongest_location=None
+        )
         assert _make_test_run(
-            findings=(actionable, other), top_causes=(actionable,)
+            findings=(actionable, other, placeholder), top_causes=(placeholder, actionable)
         ).effective_top_causes() == (actionable,)
+        # With no actionable one, every top cause stays.
+        assert _make_test_run(
+            findings=(placeholder, other), top_causes=(placeholder,)
+        ).effective_top_causes() == (placeholder,)
+
+    def test_effective_top_causes_never_turn_findings_into_top_causes(self) -> None:
+        # Findings under the surfacing threshold were selected as no top cause:
+        # the stored analysis and its History projection both report none.
+        weak = _make_test_run_finding("F001", confidence=0.1)
+        assert _make_test_run(findings=(weak,), top_causes=()).effective_top_causes() == ()
 
         reference_only = _make_test_run_finding("REF_SPEED", suspected_source="unknown")
-        assert _make_test_run(
-            findings=(reference_only,), top_causes=(reference_only,)
-        ).effective_top_causes() == (reference_only,)
+        assert (
+            _make_test_run(
+                findings=(reference_only,), top_causes=(reference_only,)
+            ).effective_top_causes()
+            == ()
+        )
 
     def test_run_analysis_builds_the_test_run(self) -> None:
         metadata = {

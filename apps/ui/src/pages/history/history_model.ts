@@ -259,8 +259,15 @@ function locationText(
   summary: HistoryInsightsPayload,
   t: Translate,
 ): string {
+  // A near tie stores English display text ("ambiguous location: A / B") as
+  // its location; its hotspot lists the corners it names.
+  const tied = finding.location_hotspot?.ambiguous_location
+    ? (finding.location_hotspot.ambiguous_locations ?? [])
+    : [];
   const location =
-    finding.strongest_location || summary.most_likely_origin?.location;
+    tied.length > 1
+      ? tied.join(" / ")
+      : finding.strongest_location || summary.most_likely_origin?.location;
   return location ? locationLabel(location, t) : t("report.missing");
 }
 
@@ -392,7 +399,7 @@ function rawCaptureWarnings(
       severity: "warn",
       title: t("history.raw_capture_degraded_title"),
       detail: t(`history.raw_capture_degraded_${status}_detail`, {
-        queueDepth: finalize.queue_depth ?? "unknown",
+        queueDepth: finalize.queue_depth ?? t("history.not_reported"),
         errorSummary: finalize.error_summary ?? t("history.not_reported"),
       }),
     },

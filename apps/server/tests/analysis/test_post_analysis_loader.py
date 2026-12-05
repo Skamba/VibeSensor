@@ -146,6 +146,39 @@ def test_light_pass_picks_the_rows_a_full_decode_would(
     assert result.summary_duration_s == pytest.approx(0.25 * 299)
 
 
+def test_thinning_keeps_every_sensor_across_the_whole_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows interleave the sensors tick by tick. When the thinning step is a
+    multiple of the sensor count, picking every n-th row would keep one sensor
+    for the whole run (or each sensor for one stretch of it), and the analysis
+    would compare sensors that were never heard at the same speeds."""
+    cap = 30
+    monkeypatch.setattr(post_analysis_loader, "_MAX_POST_ANALYSIS_SAMPLES", cap)
+    sensors = ("front-left", "front-right", "rear-left", "rear-right")
+    # 20 evenly spaced picks over 80 rows: a step of about 4 rows.
+    rows = [
+        {"t_s": 0.5 * (index // 4), "sensor_id": sensors[index % 4], "vibration_strength_db": 20.0}
+        for index in range(80)
+    ]
+    db = build_history_db(tmp_path)
+    _store_run(db, "run-interleaved", rows)
+
+    result = _loaded(db, "run-interleaved")
+
+    assert len(result.samples) <= cap
+    run_end_s = 0.5 * 19
+    loaded = sample_column_values(result.samples)
+    for sensor in sensors:
+        times = [
+            t_s
+            for t_s, sensor_id in zip(loaded["t_s"], loaded["sensor_id"], strict=True)
+            if sensor_id == sensor
+        ]
+        assert len(times) >= 5, sensor
+        assert min(times) <= 0.25 * run_end_s and max(times) >= 0.75 * run_end_s, sensor
+
+
 def test_a_run_under_the_cap_loads_every_row_in_order(tmp_path: Path) -> None:
     db = build_history_db(tmp_path)
     _store_run(db, "run-short", [_varied_row(index) for index in range(1, 51)])

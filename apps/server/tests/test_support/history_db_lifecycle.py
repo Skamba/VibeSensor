@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -14,12 +15,39 @@ from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
+from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
 from vibesensor.summary.contracts import AnalysisSummary
 
 
 def build_history_db(tmp_path: Path) -> HistoryDB:
     return HistoryDB(tmp_path / "history.db")
+
+
+def create_corrupted_history_db(
+    tmp_path: Path,
+    *,
+    truncate_bytes: int = 100,
+    prepare: Callable[[HistoryDB], None] | None = None,
+) -> Path:
+    """A history DB whose startup ``quick_check`` reports damage, so it opens write-disabled.
+
+    It holds one recording run, ``run-corrupt``, with 1000 samples; the cut file
+    tail leaves a page's free-space count wrong. *prepare* stores more runs
+    first: the samples come last, so the cut lands in their pages.
+    """
+    db_path = tmp_path / "history.db"
+    db = HistoryDB(db_path)
+    if prepare is not None:
+        prepare(db)
+    create_recording_run(db, "run-corrupt")
+    db.append_samples(
+        "run-corrupt",
+        [sensor_frame_from_mapping({"i": i, "x": 0.1}) for i in range(1000)],
+    )
+    db.close()
+    db_path.write_bytes(db_path.read_bytes()[:-truncate_bytes])
+    return db_path
 
 
 def make_stored_run(
@@ -105,8 +133,10 @@ def create_analyzing_run(
     started_at: str = "2026-01-01T00:00:00Z",
     finalized_at: str = "2026-01-01T00:01:00Z",
     metadata: RunMetadata | None = None,
+    samples: Sequence[SensorFrame] = (),
     **metadata_overrides: object,
 ) -> RunMetadata:
+    """A run stopped at *finalized_at* after recording *samples*."""
     metadata_obj = create_recording_run(
         db,
         run_id,
@@ -114,6 +144,7 @@ def create_analyzing_run(
         metadata=metadata,
         **metadata_overrides,
     )
+    db.append_samples(run_id, list(samples))
     db.finalize_run(run_id, finalized_at, metadata=metadata_obj)
     return metadata_obj
 
@@ -128,6 +159,7 @@ def create_completed_run(
     analysis: AnalysisSummary | None = None,
     metadata_overrides: dict[str, object] | None = None,
     analysis_overrides: dict[str, object] | None = None,
+    samples: Sequence[SensorFrame] = (),
 ) -> AnalysisSummary:
     create_analyzing_run(
         db,
@@ -135,6 +167,7 @@ def create_completed_run(
         started_at=started_at,
         finalized_at=finalized_at,
         metadata=metadata,
+        samples=samples,
         **(metadata_overrides or {}),
     )
     analysis_obj = analysis or make_analysis_summary(run_id, **(analysis_overrides or {}))

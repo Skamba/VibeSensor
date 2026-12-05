@@ -71,8 +71,19 @@ def list_quarantined_databases(db_path: Path) -> list[str]:
 def _quarantine(db_path: Path, reason: str, *, now: datetime) -> Path:
     """Move the database, its WAL files and its raw captures into a new quarantine directory."""
     quarantine_dir = db_path.parent / QUARANTINE_DIR_NAME
-    target = quarantine_dir / f"{db_path.stem}.{reason}-{now.strftime('%Y%m%dT%H%M%SZ')}"
-    target.mkdir(parents=True, exist_ok=True)
+    quarantine_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"{db_path.stem}.{reason}-{now.strftime('%Y%m%dT%H%M%SZ')}"
+    # Its own directory even when the last quarantine was in the same second:
+    # moving into that one would overwrite the database it holds.
+    target = quarantine_dir / stem
+    attempt = 1
+    while True:
+        try:
+            target.mkdir()
+            break
+        except FileExistsError:
+            attempt += 1
+            target = quarantine_dir / f"{stem}-{attempt}"
     for suffix in _SQLITE_SIDECAR_SUFFIXES:
         source = db_path.with_name(db_path.name + suffix)
         if source.exists():
@@ -80,7 +91,10 @@ def _quarantine(db_path: Path, reason: str, *, now: datetime) -> Path:
     raw_capture_dir = db_path.parent / RAW_CAPTURE_DIR_NAME
     if raw_capture_dir.is_dir():
         raw_capture_dir.replace(target / RAW_CAPTURE_DIR_NAME)
-    for name in list_quarantined_databases(db_path)[:-MAX_QUARANTINED_DATABASES]:
+    # The one just made is always kept: modification times follow the wall
+    # clock, which on a Pi without an RTC can be behind the older ones'.
+    older = [name for name in list_quarantined_databases(db_path) if name != target.name]
+    for name in older[: max(0, len(older) - (MAX_QUARANTINED_DATABASES - 1))]:
         stale = quarantine_dir / name
         LOGGER.warning("Deleting old quarantined history database %s", stale)
         if stale.is_dir():

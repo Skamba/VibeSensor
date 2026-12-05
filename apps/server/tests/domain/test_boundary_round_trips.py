@@ -49,7 +49,7 @@ def test_finding_payload_round_trips_domain_summary_boundary() -> None:
         dominant_phase="cruise",
         ranking_score=0.91,
         dominance_ratio=1.8,
-        diffuse_excitation=False,
+        diffuse_excitation=True,
         weak_spatial_separation=True,
         vibration_strength_db=16.4,
         cruise_fraction=0.67,

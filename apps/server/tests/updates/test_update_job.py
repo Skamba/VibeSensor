@@ -506,12 +506,12 @@ async def test_run_cleans_up_the_transport_and_refreshes_runtime_details(
     tmp_path: Path,
 ) -> None:
     harness = _harness(tmp_path)
-    runtime_before = harness.status.status.runtime
+    assert harness.status.status.runtime.version == ""
 
     await harness.job.run(_request())
 
     assert harness.transport.cleaned == [harness.transport.prepared]
-    assert harness.status.status.runtime is not runtime_before
+    assert harness.status.status.runtime.version == CURRENT_VERSION
 
 
 @pytest.mark.asyncio

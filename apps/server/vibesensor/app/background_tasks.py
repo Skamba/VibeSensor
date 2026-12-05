@@ -38,6 +38,8 @@ _TASK_RESTART_MAX_ATTEMPTS = 3
 _TASK_RESTART_BASE_DELAY_S = 1.0
 _TASK_RESTART_MAX_DELAY_S = 60.0
 _TASK_RESTART_RESET_AFTER_S = 60.0
+_TASK_RESTART_MAX_EXPONENT = 32
+"""Doubling past this is far beyond any ``max_delay_s``; it keeps ``2**n`` a small float."""
 
 
 def task_failure_message(exc: BaseException) -> str:
@@ -93,7 +95,9 @@ class TaskSupervisor:
         self._monotonic = monotonic
 
     def _restart_delay_s(self, restart_count: int) -> float:
-        exponent = max(0, restart_count - 1)
+        # The exponent is capped, not the count (the log names the real restart):
+        # a task failing for days would otherwise overflow a float at 2**1024.
+        exponent = min(max(0, restart_count - 1), _TASK_RESTART_MAX_EXPONENT)
         return float(min(self._max_delay_s, self._base_delay_s * (2**exponent)))
 
     async def run(

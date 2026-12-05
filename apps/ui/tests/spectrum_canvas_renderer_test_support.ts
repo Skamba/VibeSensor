@@ -8,6 +8,7 @@ import type {
   SpectrumRenderer,
   SpectrumRendererDeps,
 } from "../src/pages/spectrum/spectrum_renderer";
+import type { SpectrumChart } from "../src/spectrum_chart";
 import type {
   AdaptedSensor,
   SpectrumFrameData,
@@ -128,6 +129,25 @@ export function getRequiredSensorSpectrum(
     throw new Error(`Expected spectrum for ${sensorId}`);
   }
   return spectrum;
+}
+
+/** A chart module whose charts copy every `setData` call into `snapshots`. */
+export function recordingChartModule(
+  snapshots: number[][][],
+): SpectrumRendererDeps["loadChartModule"] {
+  return async () => ({
+    createSpectrumChart(): SpectrumChart {
+      return {
+        destroy() {},
+        redraw() {},
+        resize() {},
+        setData(data) {
+          snapshots.push((data as readonly number[][]).map((row) => [...row]));
+        },
+        setSeriesIsolation() {},
+      };
+    },
+  });
 }
 
 export async function withSpectrumRendererHarness(

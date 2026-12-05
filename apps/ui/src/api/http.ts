@@ -15,6 +15,29 @@ function formatBodySnippet(text: string): string {
   return compact.slice(0, 160);
 }
 
+/**
+ * A non-2xx answer: `message` is the server's `detail` (else the status line
+ * and a body snippet), as every caller shows it; `status` is the HTTP status
+ * for callers that react to one (409: already running).
+ */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+/**
+ * A 2xx answer whose JSON body does not parse. `message` keeps the status and
+ * a body snippet for the console; the UI words it from the catalog.
+ */
+export class InvalidResponseError extends Error {
+  override name = "InvalidResponseError";
+}
+
 export interface ApiJsonResponse<T> {
   status: number;
   body: T | undefined;
@@ -37,7 +60,7 @@ export async function apiJsonResponse<T = unknown>(
   const timeoutId = globalThis.setTimeout(
     () =>
       timeoutController.abort(
-        new DOMException(DEFAULT_TIMEOUT_MESSAGE, "AbortError"),
+        new DOMException(DEFAULT_TIMEOUT_MESSAGE, "TimeoutError"),
       ),
     timeoutMs,
   );
@@ -63,7 +86,7 @@ export async function apiJsonResponse<T = unknown>(
         if (bodyText.trim())
           detail = `${detail}: ${formatBodySnippet(bodyText)}`;
       }
-      throw new Error(detail);
+      throw new ApiError(response.status, detail);
     }
     if (response.status === 204 || !bodyText.trim()) {
       return { status: response.status, body: undefined };
@@ -78,7 +101,7 @@ export async function apiJsonResponse<T = unknown>(
       return { status: response.status, body: JSON.parse(bodyText) as T };
     } catch {
       const status = `${response.status} ${response.statusText}`;
-      throw new Error(
+      throw new InvalidResponseError(
         `Invalid JSON response (${status}): ${formatBodySnippet(bodyText)}`,
       );
     }

@@ -151,8 +151,17 @@ class RunRecorder:
             analysis_runner=build_post_analysis_summary,
             after_run=after_analysis,
         )
+        # A write-disabled DB (failed quick_check at open) stores no run, so a raw
+        # capture written beside it could never be found again: record none there.
+        raw_capture_db = (
+            history_db
+            if history_db is not None
+            and config.persist_history_db
+            and not history_db.corruption_detected
+            else None
+        )
         self.raw_capture = RunRawCaptureWriter(
-            history_db=history_db if config.persist_history_db else None,
+            history_db=raw_capture_db,
             logger=LOGGER,
             ingest_diagnostics=ingest_diagnostics,
             sensor_sync_snapshotter=lambda sensor_ids: _snapshot_raw_capture_sensor_sync(
@@ -227,12 +236,13 @@ class RunRecorder:
         session = self._recording_session
         finalize_registry = self._raw_capture_finalize_registry
         run_context = session.run_context_snapshot(run_id)
+        run_sensors = session.run_sensor_snapshots_for_run(run_id)
         return build_run_metadata(
             run_id=run_id,
             start_time_utc=start_time_utc,
             analysis_settings_snapshot=run_context.analysis_settings,
             sensor_model=self.sensor_model,
-            firmware_version=firmware_version_for_run(self.registry),
+            firmware_version=firmware_version_for_run(self.registry, run_sensors),
             default_sample_rate_hz=self.default_sample_rate_hz,
             metrics_log_hz=self.metrics_log_hz,
             fft_window_size_samples=self.fft_window_size_samples,
@@ -241,7 +251,7 @@ class RunRecorder:
             raw_capture_manifest=finalize_registry.manifest_for_run(run_id),
             raw_capture_finalize=finalize_registry.finalize_for_run(run_id),
             ui_preferences=self._ui_preferences,
-            sensor_snapshots=session.run_sensor_snapshots_for_run(run_id),
+            sensor_snapshots=run_sensors,
             guided_phases=session.guided_phases_for_run(run_id),
             start_time_unverified=session.start_time_unverified(run_id),
             start_clock=session.unverified_start_clock(run_id),
@@ -664,8 +674,8 @@ def _raw_capture_clock_proof_state(
 ) -> RawCaptureClockProofState:
     if sync_offset_us is None or sync_rtt_us is None or last_sync_monotonic_us is None:
         return "missing_sync"
-    if observed_monotonic_us < last_sync_monotonic_us:
-        return "stale_sync"
+    # A sync acknowledged after the proof's clock reading (the ACK, on the event
+    # loop, can land while a finalize thread takes the proof) is the freshest there is.
     if (observed_monotonic_us - last_sync_monotonic_us) > _RAW_CAPTURE_MAX_SYNC_AGE_US:
         return "stale_sync"
     if sync_rtt_us > _RAW_CAPTURE_MAX_SYNC_RTT_US:

@@ -155,7 +155,10 @@ class UDPControlPlane:
     def broadcast_sync_clock(self) -> int:
         """Send a clock-sync command to every active sensor.
 
-        Returns the number of sensors that received the message.
+        Returns the number of sensors that received the message. Call it on the
+        event loop, as every send on the control transport: the transport is not
+        thread-safe, and a sensor's ACK (handled on the loop) is matched only to
+        an exchange already marked as sent.
         """
         sensor_ids = self.registry.active_sensor_ids()
         return sum(self.send_sync_clock(sensor_id) for sensor_id in sensor_ids)

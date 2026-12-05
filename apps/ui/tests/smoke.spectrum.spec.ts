@@ -1,14 +1,20 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import {
+  activeCarSettings,
   bootLiveDashboard,
   buildCaptureReadiness,
+  expect,
   fulfillJson,
+  fulfillSensorAction,
   installCommonRoutes,
   type LiveSensorFixture,
-  requestPath,
+  liveSensor,
+  openSensorsTab,
+  recordingStatus,
+  test,
 } from "./smoke.helpers";
-import type { CarsPayload, RecordingStatusPayload } from "../src/api/types";
+import type { RecordingStatusPayload } from "../src/api/types";
 import {
   EXPECTED_SCHEMA_VERSION,
   type WsSpectrumSeries,
@@ -51,58 +57,24 @@ function sensor(
   name: string,
   locationCode: string,
 ): LiveSensorFixture {
-  return {
-    id,
-    name,
-    connected: true,
-    sample_rate_hz: 1000,
-    last_seen_age_ms: 10,
-    dropped_frames: 0,
-    frames_total: 100,
-    location_code: locationCode,
-    mac_address: id,
-    firmware_version: "fw-1.0.0",
-    firmware_status: "unknown",
-  };
+  return liveSensor(id, { name, location_code: locationCode });
 }
 
 // An active car and ready capture readiness: the order bands can draw.
 async function installReadyDashboardRoutes(page: Page): Promise<void> {
-  await installCommonRoutes(page, {
-    settingsHandler: async (route: Route) => {
-      if (requestPath(route).startsWith("/api/settings/cars")) {
-        await fulfillJson<CarsPayload>(route, {
-          cars: [
-            { id: "car-1", name: "Test Hatch", type: "sedan", aspects: {} },
-          ],
-          active_car_id: "car-1",
-        });
-        return;
-      }
-      await fulfillJson(route, {});
-    },
-  });
+  await installCommonRoutes(page, { settingsHandler: activeCarSettings });
   await page.route("**/api/recording/status", async (route) => {
-    await fulfillJson<RecordingStatusPayload>(route, {
-      enabled: false,
-      run_id: null,
-      write_error: null,
-      analysis_in_progress: false,
-      start_time_utc: null,
-      samples_written: 0,
-      raw_samples_written: 0,
-      samples_dropped: 0,
-      last_completed_run_id: null,
-      last_completed_run_error: null,
-      guided_brake_stops: 0,
-      no_data_timeout_s: 60,
-      capture_readiness: buildCaptureReadiness({
-        isReady: true,
-        sensors: { state: "pass", reasonKey: "sensors_ready" },
-        reference: { state: "pass", reasonKey: "reference_ready" },
-        speed: { state: "pass", reasonKey: "speed_stable" },
+    await fulfillJson<RecordingStatusPayload>(
+      route,
+      recordingStatus({
+        capture_readiness: buildCaptureReadiness({
+          isReady: true,
+          sensors: { state: "pass", reasonKey: "sensors_ready" },
+          reference: { state: "pass", reasonKey: "reference_ready" },
+          speed: { state: "pass", reasonKey: "speed_stable" },
+        }),
       }),
-    });
+    );
   });
 }
 
@@ -179,13 +151,17 @@ test("journey: live spectrum renders sensor traces, legend focus, and order band
   await expect.poll(() => paintedPixelCount(page)).toBeGreaterThan(500);
 
   const legend = page.locator("#legend");
-  await expect(legend.locator(".legend-item--interactive")).toHaveCount(3);
+  await expect(legend.getByRole("button")).toHaveText([
+    "All sensor traces",
+    "Front Left Wheel31 dB above floor",
+    "Rear Right Wheel22 dB above floor",
+  ]);
   const frontLeft = legend.getByRole("button", { name: /Front Left/ });
-  await expect(frontLeft).toContainText("31");
+  await expect(frontLeft).toContainText("31 dB above floor");
   await frontLeft.click();
   await expect(frontLeft).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#spectrumInspector")).toContainText("Front Left");
-  await legend.locator(".legend-item--reset").click();
+  await legend.getByRole("button", { name: "All sensor traces" }).click();
   await expect(frontLeft).toHaveAttribute("aria-pressed", "false");
 
   // The band status names what each family needs.
@@ -289,32 +265,42 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
   page,
 }) => {
   await installReadyDashboardRoutes(page);
-  await page.route("**/api/sensors/**", (route) => fulfillJson(route, {}));
+  await page.route("**/api/sensors/**", fulfillSensorAction);
   await page.addInitScript(() => {
     const live = window as unknown as {
       emitLive(payload: unknown): void;
       sentLive: unknown[];
     };
     live.sentLive = [];
+    // CONNECTING until it opens a task later, like a real socket.
     class ControlledWebSocket {
+      static CONNECTING = 0;
       static OPEN = 1;
-      readyState = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      readyState = ControlledWebSocket.CONNECTING;
       onopen: ((event: Event) => void) | null = null;
       onmessage: ((event: MessageEvent<string>) => void) | null = null;
       onclose: ((event: CloseEvent) => void) | null = null;
       onerror: ((event: Event) => void) | null = null;
       constructor() {
-        queueMicrotask(() => this.onopen?.(new Event("open")));
+        setTimeout(() => {
+          this.readyState = ControlledWebSocket.OPEN;
+          this.onopen?.(new Event("open"));
+        }, 0);
         live.emitLive = (payload) =>
           this.onmessage?.(
             new MessageEvent("message", { data: JSON.stringify(payload) }),
           );
       }
       send(data: string) {
+        if (this.readyState !== ControlledWebSocket.OPEN) {
+          throw new DOMException("Still in CONNECTING state.");
+        }
         live.sentLive.push(JSON.parse(data));
       }
       close() {
-        this.readyState = 3;
+        this.readyState = ControlledWebSocket.CLOSED;
       }
     }
     window.WebSocket = ControlledWebSocket as unknown as typeof WebSocket;
@@ -351,9 +337,20 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
   };
 
   await emit({ ...valid([sensorA]), sensors: "not a list" });
-  await expect(page.locator("#spectrumOverlay")).toContainText(
-    "Invalid websocket payload",
+  await expect(page.locator("#spectrumOverlay")).toHaveText(
+    "Invalid server payload.",
   );
+  await expect(page.locator(".wrap")).toHaveAttribute(
+    "data-connection-state",
+    "degraded",
+  );
+
+  // The server's own error frame is its failure, not a malformed payload.
+  await emit({ error: "payload_build_failed" });
+  await expect(page.locator("#spectrumOverlay")).toHaveText(
+    "The server could not prepare live data. It tries again with the next update.",
+  );
+  await expect(page.getByText("Server error", { exact: true })).toBeVisible();
   await expect(page.locator(".wrap")).toHaveAttribute(
     "data-connection-state",
     "degraded",
@@ -373,11 +370,11 @@ test("journey: a bad live payload is reported, a good one recovers, and the sele
     .toEqual([{ sensor_id: null }, { sensor_id: sensorA.id }]);
 
   // Removing the selected sensor moves the selection, and the server hears about it.
-  await page.locator("#tab-settings").click();
-  await page.locator('[data-settings-tab="sensorsTab"]').click();
+  await openSensorsTab(page);
   await page.locator('.car-spot[data-code="front_left_wheel"]').click();
-  await page.locator("#sensorSelection .sensor-more__summary").click();
-  await page.locator("#sensorSelection .sensor-remove").click();
+  const selection = page.locator("#sensorSelection");
+  await selection.locator("summary", { hasText: "More" }).click();
+  await selection.getByRole("button", { name: "Remove sensor" }).click();
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "Confirm" })

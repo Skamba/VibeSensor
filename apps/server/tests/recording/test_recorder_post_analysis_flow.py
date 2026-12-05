@@ -52,19 +52,17 @@ def test_stop_recording_does_not_block_on_post_analysis(
     snapshot = _started_snapshot_with_sample(logger)
     run_id = snapshot.run_id
 
-    started = time.monotonic()
-    logger.stop_recording()
-    elapsed = time.monotonic() - started
-
-    # stop_recording() must return quickly; summary runs in a worker thread.
-    # 5.0s threshold guards against blocking; not a performance target.
-    assert elapsed < 5.0, f"stop_recording() blocked for {elapsed:.2f}s (expected < 5.0s)"
-    assert summary_started.wait(timeout=2.0)
-    allow_summary_finish.set()
-
     def _status():
         run = history_db.get_run(run_id)
         return run.status.value if run is not None else None
+
+    logger.stop_recording()
+
+    # The summary cannot finish until it is released below, so a stop that waited
+    # for it would hang until the runner timed out and the run would not be pending.
+    assert _status() == "analyzing"
+    assert summary_started.wait(timeout=2.0)
+    allow_summary_finish.set()
 
     assert wait_until(lambda: _status() == "complete", timeout_s=5.0)
 

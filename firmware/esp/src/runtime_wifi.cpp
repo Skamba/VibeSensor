@@ -18,6 +18,12 @@ namespace {
 constexpr uint32_t kWifiScanTimeoutMs = 6000;
 constexpr unsigned long kWifiDisconnectWaitMs = 0;
 
+// last_error codes (HARDENING.md "Status" lists every code). 11 and 12 are the
+// transport's frame drops.
+constexpr uint8_t kWifiErrorScanStart = 13;
+constexpr uint8_t kWifiErrorConnectFailed = 15;
+constexpr uint8_t kWifiErrorReconnectAttempt = 16;
+
 void consume_scan_results(WifiState& state, int found) {
   state.has_target_bssid = false;
   state.target_channel = 0;
@@ -51,7 +57,7 @@ void start_ap_scan(WifiState& state, RuntimeStatus& status) {
   if (rc == WIFI_SCAN_RUNNING) {
     state.scan_in_progress = true;
   } else {
-    set_last_error(status, 13);
+    set_last_error(status, kWifiErrorScanStart);
   }
 }
 
@@ -127,7 +133,7 @@ bool connect_wifi(WifiState& state, RuntimeStatus& status) {
       return true;
     }
     status.wifi_connect_failures++;
-    set_last_error(status, 11);
+    set_last_error(status, kWifiErrorConnectFailed);
     WiFi.disconnect(true, true, kWifiDisconnectWaitMs);
     delay(kWifiRetryBackoffMs);
   }
@@ -154,16 +160,18 @@ void service_wifi(WifiState& state, RuntimeStatus& status) {
   }
   state.last_wifi_retry_ms = now;
   status.wifi_reconnect_attempts++;
-  set_last_error(status, 12);
+  set_last_error(status, kWifiErrorReconnectAttempt);
   WiFi.disconnect(true, false, kWifiDisconnectWaitMs);
   begin_target_wifi(state);
-  state.wifi_retry_failures =
-      vibesensor::reliability::saturating_inc_u8(state.wifi_retry_failures);
+  // The wait after the n-th attempt (n = 0 first) is kWifiRetryIntervalMs << n,
+  // capped: 4 s, 8 s, then 10 s.
   state.wifi_next_retry_ms =
       now + vibesensor::reliability::compute_retry_delay_ms(kWifiRetryIntervalMs,
                                                             kWifiRetryIntervalMaxMs,
                                                             state.wifi_retry_failures,
                                                             esp_random());
+  state.wifi_retry_failures =
+      vibesensor::reliability::saturating_inc_u8(state.wifi_retry_failures);
 }
 
 }  // namespace vibesensor::runtime

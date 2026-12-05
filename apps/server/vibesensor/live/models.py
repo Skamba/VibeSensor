@@ -22,9 +22,10 @@ class ProcessorConfig:
     spectrum_max_hz: float
     accel_scale_g_per_lsb: float | None
 
-    @property
-    def max_samples(self) -> int:
-        return self.sample_rate_hz * self.waveform_seconds
+    def buffer_capacity(self, sample_rate_hz: int) -> int:
+        """Samples a sensor's buffer holds: ``waveform_seconds`` of them, never
+        fewer than one FFT block, or a low-rate sensor never gets a spectrum."""
+        return max(sample_rate_hz * self.waveform_seconds, self.fft_n)
 
 
 @dataclass(slots=True)

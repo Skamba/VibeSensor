@@ -1,4 +1,4 @@
-"""ReportLab renderer: one function per page, drawing a ``ReportView`` with built-in Helvetica.
+"""ReportLab renderer: one function per page, drawing a ``ReportView`` (text: ``pdf_text``).
 
 Layout only. Every string and number comes from ``report/view_model.py``.
 """
@@ -13,10 +13,10 @@ from math import ceil, floor, inf, log10
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm as _mm
-from reportlab.lib.utils import simpleSplit
 from reportlab.pdfgen.canvas import Canvas
 
 from vibesensor.report.car_diagram import DiagramBox, car_diagram_layout
+from vibesensor.report.pdf_text import BOLD, FONT, ReportCanvas, text_lines
 from vibesensor.report.view_model import (
     CarDiagram,
     Fact,
@@ -35,8 +35,6 @@ MM: float = float(_mm)
 PAGE_W, PAGE_H = float(A4[0]), float(A4[1])
 MARGIN = 14 * MM
 CONTENT_W = PAGE_W - 2 * MARGIN
-FONT = "Helvetica"
-BOLD = "Helvetica-Bold"
 GAP = 4 * MM
 _CONTENT_BOTTOM = MARGIN + 4 * MM  # keeps clear of the footer line
 _CHART_H = 52 * MM
@@ -73,7 +71,7 @@ def render_report_pdf(view: ReportView) -> bytes:
     footer_line = view.quality.footer_line if view.quality.all_passed else None
 
     buffer = BytesIO()
-    canvas = Canvas(buffer, pagesize=A4, pageCompression=1)
+    canvas = ReportCanvas(buffer, pagesize=A4, pageCompression=1)
     canvas.setTitle(view.title)
     canvas.setAuthor("VibeSensor")
     canvas.setCreator("VibeSensor")
@@ -97,10 +95,6 @@ def render_report_pdf(view: ReportView) -> bytes:
 # -- text primitives ---------------------------------------------------------------
 
 
-def _lines(text: str, font: str, size: float, width: float) -> list[str]:
-    return simpleSplit(text, font, size, width) or [""]
-
-
 def _paragraph(
     canvas: Canvas,
     text: str,
@@ -117,14 +111,14 @@ def _paragraph(
     leading = leading or size * 1.32
     canvas.setFont(font, size)
     canvas.setFillColor(color)
-    for line in _lines(text, font, size, width):
+    for line in text_lines(text, font, size, width):
         canvas.drawString(x, y, line)
         y -= leading
     return y
 
 
 def _paragraph_height(text: str, width: float, *, font: str = FONT, size: float = 9) -> float:
-    return len(_lines(text, font, size, width)) * size * 1.32
+    return len(text_lines(text, font, size, width)) * size * 1.32
 
 
 def _section_title(canvas: Canvas, text: str, x: float, y: float) -> float:
@@ -226,7 +220,9 @@ def _table(
 
     def draw_row(cells: Sequence[str], top: float, *, header_row: bool, shade: bool) -> float:
         wrapped = [
-            _lines(cell, BOLD if header_row or column.bold else FONT, size, column.width - 2 * pad)
+            text_lines(
+                cell, BOLD if header_row or column.bold else FONT, size, column.width - 2 * pad
+            )
             for cell, column in zip(cells, columns, strict=True)
         ]
         height = max(len(lines) for lines in wrapped) * leading + 2 * pad - (leading - size)
@@ -258,7 +254,7 @@ def _footer(canvas: Canvas, view: ReportView, page: int, total: int, line: str |
     canvas.setFillColor(MUTED)
     y = MARGIN - 6 * MM
     if line:
-        lines = _lines(line, FONT, 7, CONTENT_W - 30 * MM)
+        lines = text_lines(line, FONT, 7, CONTENT_W - 30 * MM)
         canvas.drawString(MARGIN, y + 3.2 * MM if len(lines) > 1 else y, lines[0])
         if len(lines) > 1:
             canvas.drawString(MARGIN, y, lines[1])
@@ -502,7 +498,7 @@ def _mechanic_tables(canvas: Canvas, page: MechanicPage) -> float:
 
     y = _section_title(canvas, page.worksheet_title, MARGIN, y - 1 * MM)
     if page.worksheet:
-        widths = (0.24, 0.15, 0.13, 0.17, 0.08, 0.13, 0.10)
+        widths = (0.23, 0.15, 0.13, 0.15, 0.10, 0.13, 0.11)
         y = _table(
             canvas,
             page.worksheet_header,
@@ -593,7 +589,7 @@ def _charts_fit_on_workshop_page(page: MechanicPage) -> bool:
     """Lay the page-2 tables out on a scratch canvas to see whether the charts still fit."""
     if page.spectrum is None and page.speed_chart is None:
         return True
-    y = _mechanic_tables(Canvas(BytesIO(), pagesize=A4), page)
+    y = _mechanic_tables(ReportCanvas(BytesIO(), pagesize=A4), page)
     return _chart_room(page, y) >= _CHART_MIN_H
 
 

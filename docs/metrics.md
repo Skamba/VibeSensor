@@ -468,7 +468,8 @@ judgement, or because no score depends on where they sit:
   and the per-location split of a wheel finding with a second corner within
   2× dominance (the split-off corner scores the main finding ÷ dominance, at
   most half of it at the edge, far under the 15-point drop-off for a second
-  top cause).
+  top cause). A near tie (under 1.15×) names both corners in the main
+  finding and is not split: neither corner gets a copy of its own.
 
 A non-order peak finding's caps ramp the same way (`_compute_peak_confidence`
 in `analysis/peaks/scoring.py`): the cap for a peak spread over the sensors

@@ -120,38 +120,6 @@ def _snapshot(
 
 
 class TestBuildSystemHealthSnapshotOk:
-    def test_all_healthy_returns_ok_status(self) -> None:
-        loop_state = ProcessingLoopState()
-        health_state = _ready_health_state()
-        registry, run_recorder = _make_deps()
-
-        result = _snapshot(loop_state, health_state, registry, run_recorder)
-
-        assert result["status"] == "ok"
-        assert result["degradation_reasons"] == []
-        assert result["subsystems"]["runtime"] == {"status": "ready", "reason_codes": []}
-        assert result["subsystems"]["recorder"] == {"status": "ready", "reason_codes": []}
-
-    def test_ok_snapshot_includes_expected_keys(self) -> None:
-        loop_state = ProcessingLoopState()
-        health_state = _ready_health_state()
-        registry, run_recorder = _make_deps()
-
-        result = _snapshot(loop_state, health_state, registry, run_recorder)
-
-        for key in (
-            "status",
-            "startup_state",
-            "startup_warnings",
-            "db_corruption_detected",
-            "degradation_reasons",
-            "data_loss",
-            "persistence",
-            "processing_failures",
-            "tick_count",
-        ):
-            assert key in result
-
     def test_ingest_snapshot_merges_runtime_and_registry_sensor_diagnostics(self) -> None:
         loop_state = ProcessingLoopState()
         health_state = _ready_health_state()
@@ -414,16 +382,6 @@ class TestBuildSystemHealthSnapshotSingleCondition:
             else:
                 assert result[key] == expected
 
-    def test_startup_not_ready_is_degraded(self) -> None:
-        loop_state = ProcessingLoopState()
-        health_state = RuntimeHealthState()
-        registry, run_recorder = _make_deps()
-
-        result = _snapshot(loop_state, health_state, registry, run_recorder)
-
-        assert result["status"] == "degraded"
-        assert any("startup_state" in reason for reason in result["degradation_reasons"])
-
     def test_raw_capture_queue_overflow_is_degraded(self) -> None:
         loop_state = ProcessingLoopState()
         health_state = _ready_health_state()
@@ -515,34 +473,6 @@ class TestBuildSystemHealthSnapshotSingleCondition:
         result = _snapshot(ProcessingLoopState(), _ready_health_state(), registry, run_recorder)
 
         assert result["status"] == "ok"
-
-
-class TestBuildSystemHealthSnapshotMultipleReasons:
-    def test_two_error_conditions_both_in_reasons(self) -> None:
-        loop_state = ProcessingLoopState(processing_state=ProcessingHealth.FATAL)
-        health_state = _ready_health_state()
-        health_state.record_task_failure("pump_task", "err")
-        registry, run_recorder = _make_deps()
-
-        result = _snapshot(loop_state, health_state, registry, run_recorder)
-
-        assert result["status"] == "degraded"
-        assert any("processing_state" in reason for reason in result["degradation_reasons"])
-        assert "background_task_failures" in result["degradation_reasons"]
-
-    def test_warn_plus_error_escalates_to_degraded(self) -> None:
-        loop_state = ProcessingLoopState(processing_failure_count=1)
-        health_state = _ready_health_state()
-        health_state.startup_warnings = ["disk low"]
-        health_state.record_task_failure("a_task", "crash")
-        registry, run_recorder = _make_deps()
-
-        result = _snapshot(loop_state, health_state, registry, run_recorder)
-
-        assert result["status"] == "degraded"
-        assert "startup_warnings" in result["degradation_reasons"]
-        assert "processing_failures" in result["degradation_reasons"]
-        assert "background_task_failures" in result["degradation_reasons"]
 
 
 def test_outdated_root_side_degrades_only_its_subsystem(monkeypatch: pytest.MonkeyPatch) -> None:

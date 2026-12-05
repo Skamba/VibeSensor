@@ -177,13 +177,17 @@ def _split_multi_location_findings(
     from the primary. The secondary finding receives a confidence scaled by
     ``1 / dominance_ratio`` so the weaker corner ranks below the stronger one
     while still surfacing in the findings list.
+
+    A near tie (an ambiguous hotspot) is not split: its finding already names
+    both corners ("ambiguous location: A / B"), and they are its only
+    alternatives, so a split could only repeat one of them on its own.
     """
     result: list[tuple[float, DomainFinding]] = list(findings)
     for score, finding in findings:
         if finding.suspected_source is not VibrationSource.WHEEL_TIRE:
             continue
         hotspot = finding.location
-        if hotspot is None:
+        if hotspot is None or hotspot.ambiguous:
             continue
         dom = finding.dominance_ratio
         if dom is None or dom >= _MULTI_LOCATION_SPLIT_DOMINANCE:

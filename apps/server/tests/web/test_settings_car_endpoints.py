@@ -223,9 +223,55 @@ def test_a_library_awd_car_keeps_the_axle_of_its_final_drive(car_client) -> None
     cleared = car_client.put(url, json={"aspects": {"final_drive_ratio": None}}).json()["cars"][0]
     assert "final_drive_ratio" not in cleared["aspects"]
     assert cleared["final_drive_axle"] == "front"
-    # A new layout drops the library's axle.
+    # A new layout drops the library's axle: back to AWD, the old one is not reused.
     rwd = car_client.put(url, json={"drive_layout": "RWD"}).json()["cars"][0]
     assert (rwd["drive_layout"], rwd["final_drive_axle"]) == ("RWD", "rear")
+    awd = car_client.put(url, json={"drive_layout": "AWD"}).json()["cars"][0]
+    assert awd["drive_layout"] == "AWD"
+    assert awd.get("final_drive_axle") is None
+
+
+def test_out_of_range_references_are_refused_not_clamped(car_client) -> None:
+    """A typed value is saved as the user's: one the analysis cannot use is refused."""
+    car = _add(car_client, name="Golf", aspects={"tire_width_mm": 225.0, "rim_in": 17.0})["cars"][0]
+    out_of_range = {
+        "tire_width_mm": 2255.0,
+        "tire_aspect_pct": 9.0,
+        "rim_in": 8.0,
+        "final_drive_ratio": 25.0,
+        "current_gear_ratio": 0.05,
+    }
+
+    created = car_client.post("/api/settings/cars", json={"name": "Typo", "aspects": out_of_range})
+    edited = car_client.put(f"/api/settings/cars/{car['id']}", json={"aspects": out_of_range})
+
+    for response in (created, edited):
+        assert response.status_code == 422
+        errors = {error["loc"][-1]: error for error in response.json()["detail"]}
+        assert sorted(errors) == sorted(out_of_range)
+        assert errors["tire_width_mm"]["ctx"] == {"le": 500.0}
+        assert errors["rim_in"]["ctx"] == {"ge": 10.0}
+    assert car_client.get("/api/settings/cars").json()["cars"] == [car]
+
+
+def test_references_at_the_bounds_are_saved_as_typed(car_client) -> None:
+    lowest = {
+        "tire_width_mm": 100.0,
+        "tire_aspect_pct": 10.0,
+        "rim_in": 10.0,
+        "final_drive_ratio": 0.1,
+        "current_gear_ratio": 0.1,
+    }
+    highest = {
+        "tire_width_mm": 500.0,
+        "tire_aspect_pct": 90.0,
+        "rim_in": 30.0,
+        "final_drive_ratio": 20.0,
+        "current_gear_ratio": 20.0,
+    }
+    for aspects in (lowest, highest):
+        car = _add(car_client, name="Edge", aspects=aspects)["cars"][-1]
+        assert {key: car["aspects"][key] for key in aspects} == aspects
 
 
 def test_an_unknown_drive_layout_is_rejected(car_client) -> None:

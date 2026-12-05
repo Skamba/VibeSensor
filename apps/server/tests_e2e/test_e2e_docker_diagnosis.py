@@ -10,15 +10,16 @@ import pytest
 from tests_e2e._docker_edge_helpers import _cleanup_run, _simulate, _wait_complete
 from tests_e2e.e2e_helpers import (
     api_json,
+    fetch_report_pdf,
     pdf_text,
     remove_all_sensors,
     run_simulator,
     sim_sensor_ids,
     wait_for,
-    wait_report_pdf_ready,
 )
 
-pytestmark = pytest.mark.e2e
+# Every test records through ``_record``, whose simulator puts the server on its GPS feed.
+pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("restore_speed_source")]
 
 # Covers the first clock-sync exchanges plus several analysis windows at speed.
 _SIM_DURATION_S = 18.0
@@ -51,11 +52,7 @@ def _record(
         remove_all_sensors(base)
     run_id = str(api_json(base, "/api/recording/start", method="POST")["run_id"])
     run_simulator(
-        base_url=base,
-        sim_host=e2e_env["sim_host"],
-        sim_data_port=e2e_env["sim_data_port"],
-        sim_control_port=e2e_env["sim_control_port"],
-        gps_port=e2e_env["sim_gps_port"],
+        e2e_env,
         duration_s=duration_s,
         count=4,
         scenario=scenario,
@@ -79,8 +76,7 @@ def _record(
     if before_stop is not None:
         before_stop(status)
     api_json(base, "/api/recording/stop", method="POST")
-    run = _wait_complete(base, run_id)
-    assert run["status"] == "complete", run
+    _wait_complete(base, run_id)
     return run_id, api_json(base, f"/api/history/{run_id}/insights")
 
 
@@ -93,7 +89,7 @@ def test_fault_free_run_reports_no_significant_vibration_e2e(e2e_env: dict[str, 
         assert diagnosis["source"] is None
         assert diagnosis["amplitude_basis"] == "overall"
         assert len(diagnosis["location_amplitudes"]) == 4
-        pdf = pdf_text(wait_report_pdf_ready(e2e_env["base_url"], run_id).body)
+        pdf = pdf_text(fetch_report_pdf(e2e_env["base_url"], run_id).body)
         assert "no significant vibration found" in pdf
         assert "%" not in pdf.split("for the workshop")[0]
     finally:
@@ -167,12 +163,12 @@ def test_wheel_fault_run_names_corner_order_level_and_mg_amplitudes_e2e(
         assert metadata["raw_capture_mode"] in {"raw_backed", "partial_raw_backed"}
         assert metadata["raw_backed_sample_count"] > 0
 
-        pdf = " ".join(pdf_text(wait_report_pdf_ready(base, run_id).body).split())
+        pdf = " ".join(pdf_text(fetch_report_pdf(base, run_id).body).split())
         assert "likely cause: a wheel or tire problem at the rear-left wheel" in pdf, pdf[:400]
         assert diagnosis["confidence_level"] in pdf
         assert "once per wheel turn" in pdf
         assert " mg" in pdf
-        pdf_nl = " ".join(pdf_text(wait_report_pdf_ready(base, run_id, lang="nl").body).split())
+        pdf_nl = " ".join(pdf_text(fetch_report_pdf(base, run_id, lang="nl").body).split())
         assert "waarschijnlijke oorzaak: een wiel- of bandprobleem bij het wiel linksachter" in (
             pdf_nl
         ), pdf_nl[:400]
@@ -273,7 +269,7 @@ def test_guided_coast_down_classifies_what_the_vibration_follows_e2e(
         checks = {check["source"]: check["reason"] for check in diagnosis["source_checks"]}
         for excluded, reason in ruled_out.items():
             assert checks[excluded] == reason, checks
-        pdf = " ".join(pdf_text(wait_report_pdf_ready(e2e_env["base_url"], run_id).body).split())
+        pdf = " ".join(pdf_text(fetch_report_pdf(e2e_env["base_url"], run_id).body).split())
         assert sentence in pdf
         assert "neutral coast-down" in pdf
     finally:
@@ -304,7 +300,7 @@ def test_guided_brake_step_counts_its_stops_and_checks_the_brakes_e2e(
         # checked and ruled out, not left unchecked.
         brakes = next(c for c in diagnosis["source_checks"] if c["source"] == "brakes")
         assert brakes == {"source": "brakes", "status": "ruled_out", "reason": "no_matching_order"}
-        pdf = " ".join(pdf_text(wait_report_pdf_ready(e2e_env["base_url"], run_id).body).split())
+        pdf = " ".join(pdf_text(fetch_report_pdf(e2e_env["base_url"], run_id).body).split())
         assert "speed sweep, steady hold, firm stops" in pdf
     finally:
         _cleanup_run(e2e_env["base_url"], run_id)

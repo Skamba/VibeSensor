@@ -1,37 +1,31 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-
+import numpy as np
 import pytest
 from _history_endpoint_helpers import (
-    FakeHistoryDB,
     history_state,
     make_app_and_state,
     make_app_from_state,
     make_metadata,
     make_status_app,
     sample,
+    store_run,
+    stored_analysis,
 )
 from fastapi.testclient import TestClient
 from test_support.analysis import summarize_mappings
-from test_support.persisted_analysis import make_persisted_analysis
-from test_support.routes import iter_api_routes
+from test_support.history_db_lifecycle import create_recording_run
 
-from vibesensor.history.records import StoredHistoryRun
-from vibesensor.recording.raw_capture import (
-    RawCaptureLossStats,
-    RawCaptureManifest,
-    RawCaptureSensorLossStats,
-    RawCaptureSensorManifest,
-)
+from vibesensor.history.history_db import HistoryDB
+from vibesensor.recording.raw_capture import RawCaptureChunk, RawCaptureLossStats
 
 
-def test_history_run_includes_sample_count() -> None:
+def test_history_run_includes_sample_count(history_db: HistoryDB) -> None:
     metadata = make_metadata()
     samples = [sample(i) for i in range(3)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:
@@ -40,52 +34,40 @@ def test_history_run_includes_sample_count() -> None:
     assert response.json()["sample_count"] == 3
 
 
-def test_history_run_detail_includes_raw_capture_quality() -> None:
-    @dataclass
-    class RawManifestDB(FakeHistoryDB):
-        def get_run(self, run_id: str) -> StoredHistoryRun | None:
-            run = super().get_run(run_id)
-            if run is None:
-                return None
-            losses = RawCaptureLossStats(queue_overflow_chunk_count=120)
-            sensor = RawCaptureSensorManifest(
-                sensor_id="sensor-a",
-                sample_rate_hz=800,
-                data_file="sensor-a.raw.i16le",
-                index_file="sensor-a.index.jsonl",
-                sample_count=64_000,
-                chunk_count=1000,
-                bytes_written=384_000,
-            )
-            return replace(
-                run,
-                raw_capture_manifest=RawCaptureManifest(
-                    run_id=run_id,
-                    relative_dir=f"raw-runs/{run_id}",
-                    sensors=(sensor,),
-                    total_samples=64_000,
-                    total_bytes=384_000,
-                    created_at="2026-01-01T00:00:00Z",
-                    sensor_losses=(RawCaptureSensorLossStats(sensor_id="sensor-a", losses=losses),),
-                    losses=losses,
-                ),
-            )
-
-    metadata = make_metadata()
-    samples = [sample(i) for i in range(3)]
-    analysis = summarize_mappings(metadata, samples, lang="en")
-    app = make_app_from_state(history_state(RawManifestDB(metadata, samples, analysis)))
+def test_history_run_detail_includes_raw_capture_quality(history_db: HistoryDB) -> None:
+    create_recording_run(history_db, "run-1")
+    history_db.append_raw_capture_chunk(
+        "run-1",
+        RawCaptureChunk(
+            sensor_id="sensor-a",
+            sample_rate_hz=800,
+            t0_us=1000,
+            sample_count=1,
+            samples_i16le=np.asarray([[1, 2, 3]], dtype=np.int16).tobytes(order="C"),
+        ),
+    )
+    history_db.finalize_raw_capture(
+        "run-1",
+        sensor_losses={"sensor-a": RawCaptureLossStats(queue_overflow_chunk_count=120)},
+    )
+    history_db.finalize_run("run-1", "2026-01-01T00:01:00Z")
+    history_db.store_analysis_error("run-1", "failed")
+    app = make_app_from_state(history_state(history_db))
 
     with TestClient(app) as client:
         response = client.get("/api/history/run-1")
 
-    quality = response.json()["raw_capture_quality"]
+    payload = response.json()
+    assert payload["artifact_availability"]["raw_capture"] == "available"
+    quality = payload["raw_capture_quality"]
     assert quality["severity"] == "fatal"
     assert quality["reason"] == "raw_capture_queue_overflow_fatal"
     assert quality["queue_overflow_chunk_count"] == 120
 
 
-def test_history_run_detail_includes_degraded_raw_capture_finalize_state() -> None:
+def test_history_run_detail_includes_degraded_raw_capture_finalize_state(
+    history_db: HistoryDB,
+) -> None:
     metadata = make_metadata(
         raw_capture_finalize={
             "status": "timeout",
@@ -96,7 +78,7 @@ def test_history_run_detail_includes_degraded_raw_capture_finalize_state() -> No
     samples = [sample(i) for i in range(3)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:
@@ -116,7 +98,7 @@ def test_history_run_detail_includes_degraded_raw_capture_finalize_state() -> No
     }
 
 
-def test_history_run_detail_exposes_finalization_stage_metadata() -> None:
+def test_history_run_detail_exposes_finalization_stage_metadata(history_db: HistoryDB) -> None:
     metadata = make_metadata(
         finalization_stages=[
             {
@@ -140,7 +122,7 @@ def test_history_run_detail_exposes_finalization_stage_metadata() -> None:
     samples = [sample(i) for i in range(3)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:
@@ -167,7 +149,7 @@ def test_history_run_detail_exposes_finalization_stage_metadata() -> None:
     ]
 
 
-def test_history_run_projects_canonical_nested_run_context() -> None:
+def test_history_run_projects_canonical_nested_run_context(history_db: HistoryDB) -> None:
     metadata = make_metadata(
         analysis_settings_snapshot={
             "tire_width_mm": 275.0,
@@ -185,7 +167,7 @@ def test_history_run_projects_canonical_nested_run_context() -> None:
     samples = [sample(i) for i in range(3)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     app, _ = make_app_and_state(
-        language="en", metadata=metadata, samples=samples, analysis=analysis
+        history_db, language="en", metadata=metadata, samples=samples, analysis=analysis
     )
 
     with TestClient(app) as client:
@@ -207,12 +189,8 @@ def test_history_run_projects_canonical_nested_run_context() -> None:
     assert "tire_circumference_m" not in projected_metadata
 
 
-def test_history_run_includes_error_message_for_error_status() -> None:
-    app = make_status_app(
-        status="error",
-        analysis={"status": "error"},
-        include_error_message=True,
-    )
+def test_history_run_includes_error_message_for_error_status(history_db: HistoryDB) -> None:
+    app = make_status_app(history_db, status="error")
 
     with TestClient(app) as client:
         response = client.get("/api/history/run-1")
@@ -220,22 +198,14 @@ def test_history_run_includes_error_message_for_error_status() -> None:
     assert response.json()["error_message"] == "Analysis failed"
 
 
-def test_history_run_strips_internal_analysis_fields() -> None:
-    @dataclass
-    class InternalFieldDB(FakeHistoryDB):
-        def get_run(self, run_id: str) -> StoredHistoryRun | None:
-            if run_id != "run-1":
-                return None
-            result = super().get_run(run_id)
-            assert result is not None
-            analysis = dict(result.analysis.payload if result.analysis is not None else {})
-            analysis["_internal_secret"] = "should-not-appear"
-            analysis["_report_template_data"] = {"lang": "en"}
-            return replace(result, analysis=make_persisted_analysis(analysis))
-
+def test_history_run_strips_internal_analysis_fields(history_db: HistoryDB) -> None:
     metadata = make_metadata()
     samples = [sample(0)]
-    app = make_app_from_state(history_state(InternalFieldDB(metadata, samples, {})))
+    analysis = summarize_mappings(metadata, samples, lang="en")
+    analysis["_internal_secret"] = "should-not-appear"
+    analysis["_report_template_data"] = {"lang": "en"}
+    store_run(history_db, metadata=metadata, samples=samples, analysis=analysis)
+    app = make_app_from_state(history_state(history_db))
 
     with TestClient(app) as client:
         response = client.get("/api/history/run-1")
@@ -243,30 +213,27 @@ def test_history_run_strips_internal_analysis_fields() -> None:
     result = response.json()
     assert {"run_id", "status", "sample_count", "metadata", "analysis"}.issubset(result.keys())
     assert result.get("error_message") is None
-    analysis = result.get("analysis", {})
-    assert "_internal_secret" not in analysis
-    assert "_report_template_data" not in analysis
+    analysis_payload = result["analysis"]
+    assert "_internal_secret" not in analysis_payload
+    assert "_report_template_data" not in analysis_payload
+    # The stored analysis keeps them: only the response leaves them out.
+    assert stored_analysis(history_db)["_internal_secret"] == "should-not-appear"
 
 
-def test_history_run_preserves_missing_optional_analysis_fields() -> None:
+def test_history_run_preserves_missing_optional_analysis_fields(history_db: HistoryDB) -> None:
+    """A field the stored analysis lacks (or holds as null) is left out, not sent as null."""
     metadata = make_metadata()
     samples = [sample(0)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     analysis.pop("analysis_metadata", None)
-    db = FakeHistoryDB(metadata, samples, analysis)
-    app = make_app_from_state(history_state(db))
-    route = next(
-        route
-        for route in iter_api_routes(app.router.routes)
-        if getattr(route, "path", "") == "/api/history/{run_id}"
-        and "GET" in getattr(route, "methods", set())
-    )
+    store_run(history_db, metadata=metadata, samples=samples, analysis=analysis)
+    app = make_app_from_state(history_state(history_db))
 
     with TestClient(app) as client:
         response = client.get("/api/history/run-1")
 
     payload = response.json()["analysis"]
-    assert getattr(route, "response_model_exclude_unset", False) is True
-    assert "findings" in payload
-    assert "samples" not in payload
-    assert "analysis_metadata" not in payload
+    assert set(payload) == {key for key, value in analysis.items() if value is not None}
+    assert [finding["finding_id"] for finding in payload["findings"]] == [
+        finding["finding_id"] for finding in analysis["findings"]
+    ]

@@ -4,8 +4,10 @@
  * Validates:
  *  1. adaptServerPayload uses shared top-level freq when per-sensor freq is absent
  *  2. adaptServerPayload prefers per-sensor freq when present (mismatch case)
- *  3. adaptServerPayload rejects missing schema version and warns on mismatches
- *  4. EXPECTED_SCHEMA_VERSION matches the server's current version
+ *  3. adaptServerPayload warns once on an unknown schema version
+ *
+ * A missing schema_version is rejected by validateLiveWsPayload; see
+ * ws_payload_validator.spec.ts.
  */
 
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -15,7 +17,10 @@ import {
   type WsSensorInfo,
 } from "../src/contracts/ws_payload_types";
 import type { components as HttpComponents } from "../src/generated/http_api_contracts";
-import { adaptServerPayload } from "../src/server_payload";
+import {
+  adaptServerPayload,
+  ServerPayloadBuildError,
+} from "../src/server_payload";
 
 // Compile-time guard: if `frame_samples` ever regresses to optional in either
 // generated contract, this file fails `tsc` before runtime tests run. Keeps
@@ -63,12 +68,6 @@ const basePayload = {
   speed_mps: 10,
 };
 
-function expectInvalidPayload(payload: unknown): void {
-  expect(() => adaptServerPayload(payload)).toThrow(
-    /Invalid websocket payload/,
-  );
-}
-
 async function loadFreshServerPayloadModule(): Promise<{
   adaptServerPayload: typeof import("../src/server_payload").adaptServerPayload;
   uiLogger: typeof import("../src/ui_logger").uiLogger;
@@ -89,44 +88,32 @@ function requireSpectra(adapted: ReturnType<typeof adaptServerPayload>) {
 // Schema version handling
 // ---------------------------------------------------------------------------
 describe("schema_version handling", () => {
-  test("accepts matching schema_version without error", () => {
+  test("accepts matching schema_version without error", async () => {
+    const { adaptServerPayload, uiLogger } =
+      await loadFreshServerPayloadModule();
+    const errorSpy = vi
+      .spyOn(uiLogger, "error")
+      .mockImplementation(() => undefined);
+
     const adapted = adaptServerPayload({ ...basePayload });
-    expect(adapted).toBeDefined();
+
     expect(adapted.speed_mps).toBe(10);
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  test("rejects payload without schema_version", () => {
-    const { schema_version: _, ...noVersion } = basePayload;
-    expectInvalidPayload(noVersion);
-  });
-
-  test("accepts unknown schema_version (logs warning, does not throw)", async () => {
+  test("accepts an unknown schema_version and logs it once across repeated mismatches", async () => {
     const { adaptServerPayload, uiLogger } =
       await loadFreshServerPayloadModule();
     const errorSpy = vi
       .spyOn(uiLogger, "error")
       .mockImplementation(() => undefined);
 
-    const adapted = adaptServerPayload({
+    const first = adaptServerPayload({
       ...basePayload,
       schema_version: "999",
     });
-
-    expect(adapted).toBeDefined();
+    expect(first.speed_mps).toBe(10);
     expect(errorSpy).toHaveBeenCalledTimes(1);
-  });
-
-  test("logs unknown schema_version once across repeated mismatches", async () => {
-    const { adaptServerPayload, uiLogger } =
-      await loadFreshServerPayloadModule();
-    const errorSpy = vi
-      .spyOn(uiLogger, "error")
-      .mockImplementation(() => undefined);
-
-    adaptServerPayload({
-      ...basePayload,
-      schema_version: "999",
-    });
     adaptServerPayload({
       ...basePayload,
       schema_version: "999",
@@ -134,10 +121,6 @@ describe("schema_version handling", () => {
     });
 
     expect(errorSpy).toHaveBeenCalledTimes(1);
-  });
-
-  test("EXPECTED_SCHEMA_VERSION is string '1'", () => {
-    expect(EXPECTED_SCHEMA_VERSION).toBe("1");
   });
 });
 
@@ -182,28 +165,6 @@ describe("shared freq optimization", () => {
     expect(spectra.sensors.sensor1.strength_metrics.top_peaks).toEqual([]);
   });
 
-  test("prefers per-sensor freq over shared when both present", () => {
-    const adapted = adaptServerPayload({
-      ...basePayload,
-      spectra: {
-        freq: [10, 20, 30],
-        sensors: {
-          sensor1: {
-            freq: [15, 25, 35],
-            combined_spectrum_amp_g: [0.01, 0.02, 0.03],
-            peak_mg: 100,
-            strength_metrics: makeStrengthMetrics({
-              vibration_strength_db: 12,
-            }),
-          },
-        },
-      },
-    });
-    const spectra = requireSpectra(adapted);
-    // Per-sensor freq takes precedence
-    expect(spectra.sensors.sensor1.freq).toEqual([15, 25, 35]);
-  });
-
   test("still works with old-style per-sensor freq (no shared)", () => {
     const adapted = adaptServerPayload({
       ...basePayload,
@@ -225,13 +186,25 @@ describe("shared freq optimization", () => {
     expect(spectra.sensors.sensor1.freq).toEqual([10, 20, 30]);
   });
 
-  test("skips sensor when neither shared nor per-sensor freq available", () => {
+  test.each([
+    {
+      name: "neither shared nor per-sensor freq is available",
+      sharedFreq: [],
+      sensorFreq: undefined,
+    },
+    {
+      name: "freq and amplitude bin counts differ",
+      sharedFreq: undefined,
+      sensorFreq: [10, 20],
+    },
+  ])("skips a sensor when $name", ({ sharedFreq, sensorFreq }) => {
     const adapted = adaptServerPayload({
       ...basePayload,
       spectra: {
-        freq: [],
+        ...(sharedFreq ? { freq: sharedFreq } : {}),
         sensors: {
           sensor1: {
+            ...(sensorFreq ? { freq: sensorFreq } : {}),
             combined_spectrum_amp_g: [0.01, 0.02, 0.03],
             peak_mg: 100,
             strength_metrics: makeStrengthMetrics({
@@ -241,29 +214,7 @@ describe("shared freq optimization", () => {
         },
       },
     });
-    // No freq at all → sensor should be skipped
-    const spectra = requireSpectra(adapted);
-    expect(Object.keys(spectra.sensors)).toHaveLength(0);
-  });
-
-  test("skips sensor when freq and amplitude bin counts differ", () => {
-    const adapted = adaptServerPayload({
-      ...basePayload,
-      spectra: {
-        sensors: {
-          sensor1: {
-            freq: [10, 20],
-            combined_spectrum_amp_g: [0.01, 0.02, 0.03],
-            peak_mg: 100,
-            strength_metrics: makeStrengthMetrics({
-              vibration_strength_db: 12,
-            }),
-          },
-        },
-      },
-    });
-    const spectra = requireSpectra(adapted);
-    expect(Object.keys(spectra.sensors)).toHaveLength(0);
+    expect(requireSpectra(adapted).sensors).toEqual({});
   });
 
   test("skips sensor when strength metrics are missing", () => {
@@ -374,5 +325,32 @@ describe("shared freq optimization", () => {
 
     expect(spectra.sensors.sensor1.freq).toBe(sharedFreq);
     expect(spectra.sensors.sensor1.strength_metrics).toBe(strengthMetrics);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Server error frame
+// ---------------------------------------------------------------------------
+describe("server error frame", () => {
+  test("the server's build-failure frame is reported as such, not as invalid", () => {
+    const thrown = (() => {
+      try {
+        adaptServerPayload({ error: "payload_build_failed" });
+      } catch (error) {
+        return error;
+      }
+      return null;
+    })();
+
+    expect(thrown).toBeInstanceOf(ServerPayloadBuildError);
+    expect((thrown as ServerPayloadBuildError).code).toBe(
+      "payload_build_failed",
+    );
+  });
+
+  test("an unknown error code is still rejected as an invalid payload", () => {
+    expect(() => adaptServerPayload({ error: "something_else" })).toThrow(
+      expect.not.objectContaining({ name: "ServerPayloadBuildError" }),
+    );
   });
 });

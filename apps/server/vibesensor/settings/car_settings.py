@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 _ORDER_REFERENCE_ASPECT_KEYS = frozenset({"current_gear_ratio", "final_drive_ratio"})
 _FLAT_TIRE_ASPECT_KEYS = frozenset({"tire_width_mm", "tire_aspect_pct", "rim_in"})
-_AXLE_TIRE_ASPECT_KEYS = frozenset(
+_AXLE_TIRE_DIMENSION_KEYS = frozenset(
     {
         "front_tire_width_mm",
         "front_tire_aspect_pct",
@@ -46,9 +46,9 @@ _AXLE_TIRE_ASPECT_KEYS = frozenset(
         "rear_tire_width_mm",
         "rear_tire_aspect_pct",
         "rear_rim_in",
-        "default_axle_for_speed",
     }
 )
+_AXLE_TIRE_ASPECT_KEYS = _AXLE_TIRE_DIMENSION_KEYS | {"default_axle_for_speed"}
 _TIRE_REFERENCE_ASPECT_KEYS = _FLAT_TIRE_ASPECT_KEYS | _AXLE_TIRE_ASPECT_KEYS
 
 
@@ -412,16 +412,14 @@ def _merge_aspects_with_tire_setup(
     current: Mapping[str, object],
     updates: Mapping[str, object],
 ) -> AnalysisSettingsPayload:
-    merged = analysis_settings_payload_from_mapping(current)
-    if _FLAT_TIRE_ASPECT_KEYS.intersection(updates) and not _AXLE_TIRE_ASPECT_KEYS.intersection(
+    # One tire size for the whole car replaces the per-axle sizes unless the
+    # update gives those too; which axle the speed follows is no tire size.
+    if _FLAT_TIRE_ASPECT_KEYS.intersection(updates) and not _AXLE_TIRE_DIMENSION_KEYS.intersection(
         updates
     ):
-        merged.pop("front_tire_width_mm", None)
-        merged.pop("front_tire_aspect_pct", None)
-        merged.pop("front_rim_in", None)
-        merged.pop("rear_tire_width_mm", None)
-        merged.pop("rear_tire_aspect_pct", None)
-        merged.pop("rear_rim_in", None)
-        merged.pop("default_axle_for_speed", None)
+        current = {
+            key: value for key, value in current.items() if key not in _AXLE_TIRE_ASPECT_KEYS
+        }
+    merged = analysis_settings_payload_from_mapping(current)
     merged.update(analysis_settings_payload_from_mapping(updates))
     return merged

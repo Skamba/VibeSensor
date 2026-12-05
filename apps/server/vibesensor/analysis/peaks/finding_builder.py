@@ -54,6 +54,6 @@ def assemble_peak_finding(peak_bin: PeakBin) -> DomainFinding:
             spatial_concentration=peak_bin.spatial_concentration,
             spatial_uniformity=peak_bin.spatial_uniformity or 0.0,
             speed_uniformity=peak_bin.speed_uniformity or 0.0,
-            vibration_strength_db=max(0.0, peak_bin.peak_strength_db),
+            vibration_strength_db=peak_bin.peak_strength_db,
         ),
     )

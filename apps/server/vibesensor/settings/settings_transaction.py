@@ -10,7 +10,6 @@ from collections.abc import Callable
 from logging import Logger
 from threading import RLock
 
-from vibesensor.common.exceptions import PersistenceError
 from vibesensor.common.structured_logging import log_extra
 
 
@@ -53,7 +52,7 @@ def update_with_rollback[SnapshotT, ResultT](
     3. *apply* the change; if it returns ``False`` (no-op), return *result*
        immediately.
     4. *persist* the updated state.
-    5. On ``PersistenceError``, *restore* the previous snapshot and re-raise.
+    5. On any exception, *restore* the previous snapshot and re-raise.
     6. Call *audit_log* (if supplied) after successful persistence.
     7. Return *result*.
     """
@@ -64,10 +63,9 @@ def update_with_rollback[SnapshotT, ResultT](
             return result()
         try:
             persist()
-        except PersistenceError:
-            restore(previous)
-            raise
-        except (TypeError, AttributeError, KeyError):
+        except Exception:
+            # Any failure (a database error, an encoder that refuses a value)
+            # leaves the settings as they were: memory never differs from disk.
             restore(previous)
             raise
         if audit_log is not None:

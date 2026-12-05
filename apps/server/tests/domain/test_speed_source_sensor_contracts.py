@@ -96,16 +96,27 @@ def test_sensor_contract_tracks_unplaced_and_placed_state() -> None:
     assert placed.placement.display_name == "Rear Subframe"
 
 
-def test_sensor_from_location_codes_builds_roundtrip_ready_domain_objects() -> None:
-    sensors = Sensor.from_location_codes(["front_left_wheel", "custom_spot"])
-
-    assert sensors == (
-        Sensor(
-            sensor_id="front_left_wheel",
-            placement=SensorPlacement(code="front_left_wheel", label="Front Left Wheel"),
+@pytest.mark.parametrize(
+    ("codes", "expected"),
+    [
+        pytest.param(
+            ["front_left_wheel", "custom_spot"],
+            (
+                Sensor(
+                    sensor_id="front_left_wheel",
+                    placement=SensorPlacement(code="front_left_wheel", label="Front Left Wheel"),
+                ),
+                Sensor(
+                    sensor_id="custom_spot",
+                    placement=SensorPlacement(code="custom_spot", label="Custom Spot"),
+                ),
+            ),
+            id="known-and-custom",
         ),
-        Sensor(
-            sensor_id="custom_spot",
-            placement=SensorPlacement(code="custom_spot", label="Custom Spot"),
-        ),
-    )
+        pytest.param([], (), id="none"),
+    ],
+)
+def test_sensor_from_location_codes_builds_roundtrip_ready_domain_objects(
+    codes: list[str], expected: tuple[Sensor, ...]
+) -> None:
+    assert Sensor.from_location_codes(codes) == expected

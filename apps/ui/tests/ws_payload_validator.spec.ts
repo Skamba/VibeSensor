@@ -136,58 +136,22 @@ const requiredFieldCases: readonly RequiredFieldCase[] = [
 ];
 
 describe("validateLiveWsPayload", () => {
-  test("accepts a schema-valid payload", () => {
-    expect(
-      validateLiveWsPayload({
-        ...basePayload,
-        spectra: {
-          frame_fingerprint: "sensor-1:0:0:1",
-          freq: [10, 20, 30],
-          sensors: {
-            "sensor-1": {
-              combined_spectrum_amp_g: [0.1, 0.2, 0.3],
-              peak_mg: 100,
-              strength_metrics: makeStrengthMetrics(),
-            },
-          },
-        },
-      }),
-    ).toMatchObject({
-      schema_version: "1",
-      sensors: [{ id: "sensor-1" }],
-      spectra: { frame_fingerprint: "sensor-1:0:0:1" },
-    });
-  });
-
-  test("reports the failing sensor-row path", () => {
-    expect(() =>
-      validateLiveWsPayload({
-        ...basePayload,
-        sensors: [
-          {
-            ...basePayload.sensors[0],
-            frames_total: "10",
-          },
-        ],
-      }),
-    ).toThrow(/Invalid websocket payload: \/sensors\/0\/frames_total/);
-  });
-
-  test("reports malformed shared spectrum arrays", () => {
-    expect(() =>
-      validateLiveWsPayload({
-        ...basePayload,
-        spectra: {
-          freq: [10, "bad", 30],
-        },
-      }),
-    ).toThrow(/Invalid websocket payload: \/spectra\/freq/);
-  });
-
-  test("reports malformed strength peak fields through Valibot", () => {
-    expect(() =>
-      validateLiveWsPayload({
-        ...basePayload,
+  test.each([
+    {
+      name: "a sensor-row field",
+      patch: {
+        sensors: [{ ...basePayload.sensors[0], frames_total: "10" }],
+      },
+      path: "/sensors/0/frames_total",
+    },
+    {
+      name: "the shared spectrum frequencies",
+      patch: { spectra: { freq: [10, "bad", 30] } },
+      path: "/spectra/freq",
+    },
+    {
+      name: "a strength peak field",
+      patch: {
         spectra: {
           sensors: {
             "sensor-1": {
@@ -207,49 +171,38 @@ describe("validateLiveWsPayload", () => {
             },
           },
         },
-      }),
-    ).toThrow(
-      /Invalid websocket payload: \/spectra\/sensors\/sensor-1\/strength_metrics\/top_peaks\/0\/amp/,
-    );
-  });
-
-  test("reports malformed rotational-speed metadata", () => {
-    expect(() =>
-      validateLiveWsPayload({
-        ...basePayload,
+      },
+      path: "/spectra/sensors/sensor-1/strength_metrics/top_peaks/0/amp",
+    },
+    {
+      name: "rotational-speed metadata",
+      patch: {
         rotational_speeds: {
           basis_speed_source: null,
           wheel: { rpm: 10, mode: null, reason: null },
           driveshaft: { rpm: 20, mode: null, reason: null },
           engine: { rpm: 30, mode: null, reason: null },
           order_bands: [
-            {
-              key: "1x",
-              code: "T1",
-              center_hz: 40,
-              tolerance: "wide",
-            },
+            { key: "1x", code: "T1", center_hz: 40, tolerance: "wide" },
           ],
         },
-      }),
-    ).toThrow(
-      /Invalid websocket payload: \/rotational_speeds\/order_bands\/0\/tolerance/,
+      },
+      path: "/rotational_speeds/order_bands/0/tolerance",
+    },
+    {
+      name: "the spectrum frame fingerprint",
+      patch: { spectra: { frame_fingerprint: 123 } },
+      path: "/spectra/frame_fingerprint",
+    },
+  ])("reports the failing path of malformed $name", ({ patch, path }) => {
+    expect(() => validateLiveWsPayload({ ...basePayload, ...patch })).toThrow(
+      new RegExp(`Invalid websocket payload: ${path}`),
     );
-  });
-
-  test("reports malformed spectrum frame fingerprint", () => {
-    expect(() =>
-      validateLiveWsPayload({
-        ...basePayload,
-        spectra: {
-          frame_fingerprint: 123,
-        },
-      }),
-    ).toThrow(/Invalid websocket payload: \/spectra\/frame_fingerprint/);
   });
 
   test("accepts a representative payload built from schema-driven branches", () => {
     expect(validateLiveWsPayload(makeRepresentativePayload())).toMatchObject({
+      schema_version: "1",
       sensors: [{ id: "sensor-1" }],
       rotational_speeds: {
         order_bands: [{ key: "1x" }],

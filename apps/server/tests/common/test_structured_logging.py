@@ -4,43 +4,18 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 import pytest
 
 from vibesensor.common.structured_logging import (
-    StructuredLogFormatter,
     bind_request_id,
     configure_logging,
     log_extra,
     normalize_request_id,
     reset_request_id,
 )
-
-
-def test_formatter_serializes_extra_fields_to_json() -> None:
-    formatter = StructuredLogFormatter()
-    record = logging.makeLogRecord(
-        {
-            "name": "vibesensor.test",
-            "levelno": logging.INFO,
-            "levelname": "INFO",
-            "msg": "settings_change",
-        }
-    )
-    record.event = "settings_change"
-    record.request_id = "req-123"
-    record.before = {"language": "en"}
-    record.after = {"language": "nl"}
-
-    payload = json.loads(formatter.format(record))
-
-    assert payload["message"] == "settings_change"
-    assert payload["logger"] == "vibesensor.test"
-    assert payload["event"] == "settings_change"
-    assert payload["request_id"] == "req-123"
-    assert payload["before"] == {"language": "en"}
-    assert payload["after"] == {"language": "nl"}
 
 
 def test_log_extra_includes_bound_request_id() -> None:
@@ -54,9 +29,23 @@ def test_log_extra_includes_bound_request_id() -> None:
     assert extra["request_id"] == "client/request-42"
 
 
-def test_normalize_request_id_falls_back_when_header_is_invalid() -> None:
-    request_id = normalize_request_id(" \n\t ")
-    assert request_id
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param("  client/req-1.a:b \n", "client/req-1.a:b", id="stripped"),
+        pytest.param("a b!c", "abc", id="disallowed-characters-dropped"),
+        pytest.param("x" * 100, "x" * 64, id="truncated-to-64"),
+    ],
+)
+def test_normalize_request_id_sanitizes_the_header(raw: str, expected: str) -> None:
+    assert normalize_request_id(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [None, " \n\t ", "!!!"], ids=["missing", "blank", "all-invalid"])
+def test_normalize_request_id_falls_back_to_a_fresh_opaque_id(raw: str | None) -> None:
+    first = normalize_request_id(raw)
+    assert re.fullmatch(r"[0-9a-f]{32}", first)
+    assert normalize_request_id(raw) != first
 
 
 def test_configure_logging_preserves_non_managed_root_handlers(tmp_path: Path) -> None:

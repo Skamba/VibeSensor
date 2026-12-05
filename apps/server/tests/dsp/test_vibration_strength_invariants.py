@@ -44,21 +44,6 @@ def _valid_strength_value_strategy() -> st.SearchStrategy[float]:
     )
 
 
-def _epsilon_strategy() -> st.SearchStrategy[float | None]:
-    return st.one_of(
-        st.none(),
-        st.sampled_from((0.0, _MIN_SUBNORMAL, _MIN_NORMAL, 1e-12, 1e-6, 1.0)),
-        st.floats(
-            min_value=0.0,
-            max_value=1e6,
-            allow_nan=False,
-            allow_infinity=False,
-            allow_subnormal=True,
-            width=64,
-        ),
-    )
-
-
 @settings(deadline=None, max_examples=200)
 @given(floor=_valid_strength_value_strategy())
 def test_strength_db_scalar_is_zero_when_peak_equals_floor(floor: float) -> None:
@@ -116,42 +101,30 @@ def test_strength_db_scalar_is_non_increasing_as_floor_rises(
 @given(
     peak=_valid_strength_value_strategy(),
     floor=_valid_strength_value_strategy(),
-    epsilon_g=_epsilon_strategy(),
 )
 def test_strength_db_scalar_stays_finite_for_extreme_valid_inputs(
     peak: float,
     floor: float,
-    epsilon_g: float | None,
 ) -> None:
-    result = vibration_strength_db_scalar(
-        peak_band_rms_amp_g=peak,
-        floor_amp_g=floor,
-        epsilon_g=epsilon_g,
-    )
+    result = vibration_strength_db_scalar(peak_band_rms_amp_g=peak, floor_amp_g=floor)
     assert math.isfinite(result)
     assert abs(result) < 5000.0
 
 
 @pytest.mark.parametrize(
-    ("peak", "floor", "expected_sign"),
+    ("peak", "floor"),
     [
-        pytest.param(-0.0, 0.0, 0, id="negative-zero-equality"),
-        pytest.param(_MIN_SUBNORMAL, 0.0, 1, id="subnormal-above-zero-floor"),
-        pytest.param(0.0, _MIN_SUBNORMAL, -1, id="zero-below-subnormal-floor"),
-        pytest.param(math.nextafter(1.0, 2.0), 1.0, 1, id="nextafter-up-positive"),
-        pytest.param(1.0, math.nextafter(1.0, 2.0), -1, id="nextafter-down-negative"),
+        pytest.param(-0.0, 0.0, id="negative-zero-equality"),
+        pytest.param(_MIN_SUBNORMAL, 0.0, id="subnormal-above-zero-floor"),
+        pytest.param(0.0, _MIN_SUBNORMAL, id="zero-below-subnormal-floor"),
+        pytest.param(math.nextafter(1.0, 2.0), 1.0, id="nextafter-up"),
+        pytest.param(1.0, math.nextafter(1.0, 2.0), id="nextafter-down"),
     ],
 )
-def test_strength_db_scalar_handles_subnormal_and_boundary_cases(
+def test_strength_db_scalar_reads_no_level_between_values_a_rounding_apart(
     peak: float,
     floor: float,
-    expected_sign: int,
 ) -> None:
+    # Differences far below the epsilon (at least 1e-9 g) are no strength at all.
     result = vibration_strength_db_scalar(peak_band_rms_amp_g=peak, floor_amp_g=floor)
-    assert math.isfinite(result)
-    if expected_sign == 0:
-        assert result == pytest.approx(0.0, abs=1e-12)
-    elif expected_sign > 0:
-        assert result >= 0.0
-    else:
-        assert result <= 0.0
+    assert abs(result) < 1e-12

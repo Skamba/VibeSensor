@@ -760,3 +760,173 @@ def test_image_validation_requires_the_baseline_firmware_unless_opted_out(
 
     assert result.returncode == returncode, result.stdout
     assert message in result.stdout
+
+
+_STAGE_TEMPLATE = (
+    REPO_ROOT / "infra/pi-image/pi-gen/templates/stage-vibesensor/00-vibesensor/00-run.sh.template"
+)
+
+
+def _shell_commands(script: str) -> list[str]:
+    """The script's commands with backslash line continuations joined."""
+    return [" ".join(line.split()) for line in script.replace("\\\n", " ").splitlines()]
+
+
+def test_image_installs_the_dependency_versions_ci_tested() -> None:
+    """The image resolves the server's dependencies with ``constraints.txt``, the
+    pins CI and the release wheelhouse use, not the open ranges of the day.
+
+    The file reaches the chroot with the repository snapshot (stage_assembly.sh).
+    """
+    commands = _shell_commands(_STAGE_TEMPLATE.read_text(encoding="utf-8"))
+    app_installs = [
+        command
+        for command in commands
+        if re.search(r"/pip (?:wheel|install)\b", command)
+        and ("PREBUILT_WHEEL" in command or "VIBESENSOR_WHEEL" in command)
+    ]
+
+    assert 'CONSTRAINTS_FILE="/opt/VibeSensor/apps/server/constraints.txt"' in commands
+    assert len(app_installs) == 2, app_installs
+    for command in app_installs:
+        assert '--constraint "${CONSTRAINTS_FILE}"' in command, command
+
+
+# Stands in for rsync where it is not installed (CI installs it for the backend
+# tests): "rsync -a --delete --exclude P ... SRC/ DST/" with rsync's rules for
+# the patterns stage_assembly.sh uses. A trailing "/" matches directories only;
+# a pattern matches the last path components, "*" never crossing a "/".
+_RSYNC_SUBSET = r"""#!/usr/bin/env python3
+import fnmatch, os, shutil, sys
+
+args, excludes, paths = sys.argv[1:], [], []
+index = 0
+while index < len(args):
+    if args[index] == "--exclude":
+        excludes.append(args[index + 1])
+        index += 2
+        continue
+    if not args[index].startswith("-"):
+        paths.append(args[index])
+    index += 1
+src, dst = paths
+
+
+def excluded(rel, is_dir):
+    parts = rel.split("/")
+    for pattern in excludes:
+        if pattern.endswith("/") and not is_dir:
+            continue
+        pattern_parts = pattern.rstrip("/").split("/")
+        tail = parts[-len(pattern_parts):]
+        if len(tail) == len(pattern_parts) and all(
+            fnmatch.fnmatchcase(part, pat) for part, pat in zip(tail, pattern_parts)
+        ):
+            return True
+    return False
+
+
+for root, dirs, files in os.walk(src):
+    rel_root = os.path.relpath(root, src)
+    prefix = "" if rel_root == "." else rel_root + "/"
+    dirs[:] = [name for name in dirs if not excluded(prefix + name, True)]
+    for name in dirs:
+        os.makedirs(os.path.join(dst, prefix, name), exist_ok=True)
+    for name in files:
+        if not excluded(prefix + name, False):
+            shutil.copy2(os.path.join(root, name), os.path.join(dst, prefix, name))
+"""
+
+# What the image stage reads from the snapshot in the chroot (00-run.sh.template:
+# the dependency pins, the Python floor, the device config, the Wi-Fi tmpfiles
+# entry) and everything install_systemd_units.sh installs and stamps.
+_SNAPSHOT_NEEDS = (
+    "apps/server/constraints.txt",
+    "apps/server/pyproject.toml",
+    "apps/server/config.pi.yaml",
+    "infra/pi-image/pi-gen/assets/vibesensor-wifi.conf",
+)
+_SNAPSHOT_LEAVES_OUT = (
+    ".git/HEAD",
+    "apps/ui/package.json",
+    "apps/server/tests/test_x.py",
+    "apps/server/vibesensor/__pycache__/x.cpython-313.pyc",
+    "docs/x.md",
+    "firmware/esp/platformio.ini",
+)
+
+
+def test_the_image_snapshot_carries_what_the_chroot_reads(tmp_path: Path) -> None:
+    """sync_stage_repo_snapshot's exclude list keeps every file the image stage
+    and the root-side install read, and drops the trees the image must not carry."""
+    repo = tmp_path / "repo"
+    root_side = [
+        path.relative_to(REPO_ROOT).as_posix()
+        for directory in ("root-helpers", "scripts", "systemd")
+        for path in (REPO_ROOT / "apps/server" / directory).iterdir()
+        if path.is_file()
+    ]
+    for relative in (*_SNAPSHOT_NEEDS, *root_side, *_SNAPSHOT_LEAVES_OUT):
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_text(relative, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    path_dirs = os.environ["PATH"]
+    if shutil.which("rsync") is None:
+        (bin_dir / "rsync").write_text(_RSYNC_SUBSET, encoding="utf-8")
+        (bin_dir / "rsync").chmod(0o755)
+        path_dirs = f"{bin_dir}{os.pathsep}{path_dirs}"
+    stage_dir = tmp_path / "stage"
+    snapshot = tmp_path / "stage/00-vibesensor/files/opt/VibeSensor"
+    script = (
+        f'set -euo pipefail; source "{REPO_ROOT}/infra/pi-image/pi-gen/lib/stage_assembly.sh"; '
+        f'REPO_ROOT="{repo}" STAGE_DIR="{stage_dir}" STAGE_REPO_DIR="{snapshot}" '
+        "sync_stage_repo_snapshot"
+    )
+
+    subprocess.run(
+        ["bash", "-c", script], check=True, timeout=60, env={**os.environ, "PATH": path_dirs}
+    )
+
+    copied = sorted(
+        path.relative_to(snapshot).as_posix() for path in snapshot.rglob("*") if path.is_file()
+    )
+    assert copied == sorted((*_SNAPSHOT_NEEDS, *root_side))
+
+
+def _function_bodies() -> dict[str, str]:
+    """Every function image_validation.sh defines, as bash prints it (no comments)."""
+    listing = _run_image_validation_script(
+        "for name in $(declare -F | awk '{print $3}'); do "
+        'printf "\\0%s\\0" "${name}"; declare -f "${name}"; done'
+    ).stdout
+    parts = listing.split("\0")[1:]
+    defined = set(
+        re.findall(r"^([\w-]+)\(\) \{$", _IMAGE_VALIDATION_SCRIPT.read_text(encoding="utf-8"), re.M)
+    )
+    # The login shell's own functions (nvm, ...) are not the script's.
+    return {
+        name: body for name, body in zip(parts[0::2], parts[1::2], strict=True) if name in defined
+    }
+
+
+def test_image_validation_runs_every_assert_function_it_defines() -> None:
+    """An ``assert_*`` check that ``validate_image_artifact`` never reaches guards
+    nothing: each one the script defines must be called on the way from it."""
+    bodies = _function_bodies()
+    checks = {name for name in bodies if name.startswith("assert_")}
+    assert {"assert_packaged_ui_build_record", "assert_root_side_stamp_matches_app"} <= checks
+
+    reached: set[str] = set()
+    pending = ["validate_image_artifact"]
+    while pending:
+        name = pending.pop()
+        if name in reached:
+            continue
+        reached.add(name)
+        body = bodies[name].split("\n", 1)[1]  # Drop the "name ()" header line.
+        pending.extend(
+            callee for callee in bodies if re.search(rf"(?<![\w-]){callee}(?![\w-])", body)
+        )
+
+    assert sorted(checks - reached) == []

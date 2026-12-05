@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import logging
-from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -10,7 +8,8 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from vibesensor.common.operational_errors import ServiceUnavailableError
-from vibesensor.common.structured_logging import REQUEST_ID_HEADER, log_extra
+from vibesensor.common.structured_logging import REQUEST_ID_HEADER
+from vibesensor.settings.services import build_settings_services
 from vibesensor.web.error_boundary import install_http_exception_handlers
 from vibesensor.web.middleware import _request_log_level, install_request_logging_middleware
 from vibesensor.web.settings.preferences import create_ui_preferences_routes
@@ -18,28 +17,6 @@ from vibesensor.web.settings.preferences import create_ui_preferences_routes
 
 def _log_record(caplog: pytest.LogCaptureFixture, message: str):
     return next(rec for rec in caplog.records if rec.message == message)
-
-
-def _audited_ui_preferences() -> SimpleNamespace:
-    prefs = SimpleNamespace(language="en", speed_unit="kmh")
-    logger = logging.getLogger("vibesensor.tests.request_observability")
-
-    def _set_language(value: str) -> str:
-        before = prefs.language
-        prefs.language = value
-        logger.info(
-            "settings_change",
-            extra=log_extra(
-                settings_action="set_language",
-                before=before,
-                after=value,
-            ),
-        )
-        return value
-
-    prefs.set_language = _set_language
-    prefs.set_speed_unit = MagicMock(return_value="kmh")
-    return prefs
 
 
 def test_request_logging_middleware_sets_response_header_and_logs_request(
@@ -87,7 +64,7 @@ def test_request_log_level_keeps_mutations_errors_and_slow_requests(
 def test_request_id_flows_into_settings_audit_logs(caplog: pytest.LogCaptureFixture) -> None:
     app = FastAPI()
     install_request_logging_middleware(app)
-    app.include_router(create_ui_preferences_routes(_audited_ui_preferences()))
+    app.include_router(create_ui_preferences_routes(build_settings_services().ui_preferences))
 
     with caplog.at_level(logging.INFO):
         with TestClient(app) as client:

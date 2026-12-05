@@ -13,7 +13,7 @@ from vibesensor.history.helpers import (
     require_analysis_ready,
     strip_internal_fields,
 )
-from vibesensor.history.records import HistoryRunListEntry, StoredHistoryRun
+from vibesensor.history.records import HistoryRunListEntry, RunDeleteRefusal, StoredHistoryRun
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
@@ -62,8 +62,8 @@ class HistoryRunService:
         raise_delete_run_error(reason)
 
 
-def raise_delete_run_error(reason: str | None) -> Never:
-    """Raise the domain error for a failed delete attempt."""
+def raise_delete_run_error(reason: RunDeleteRefusal | None) -> Never:
+    """Raise the domain error for a refused delete (see ``HistoryDB.delete_run_if_safe``)."""
     if reason == "not_found":
         raise RunNotFoundError("Run not found")
     if reason == "active":
@@ -71,9 +71,8 @@ def raise_delete_run_error(reason: str | None) -> Never:
             "Cannot delete the active run; stop recording first",
             status="active",
         )
-    if reason == RunStatus.ANALYZING.value:
-        raise AnalysisNotReadyError(
-            "Cannot delete run while analysis is in progress",
-            status="in_progress",
-        )
-    raise AnalysisNotReadyError("Cannot delete run at this time", status="active")
+    # "analyzing": the only other refusal.
+    raise AnalysisNotReadyError(
+        "Cannot delete run while analysis is in progress",
+        status="in_progress",
+    )

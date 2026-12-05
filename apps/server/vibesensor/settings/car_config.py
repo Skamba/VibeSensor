@@ -18,12 +18,16 @@ from vibesensor.domain.engine_profile import (
     EngineProfilePayload,
     engine_profile_payload,
 )
+from vibesensor.domain.tire_spec import TireSpeedAxle
 from vibesensor.domain.vehicle_configuration import (
     VehicleDrivetrain,
     VehicleFieldConfidence,
     VehicleFuelType,
 )
-from vibesensor.settings.analysis_settings_schema import sanitize_analysis_settings
+from vibesensor.settings.analysis_settings_schema import (
+    analysis_setting_range,
+    sanitize_analysis_settings,
+)
 from vibesensor.settings.settings_types import (
     AnalysisSettingsPayload,
     analysis_settings_payload_from_mapping,
@@ -33,6 +37,7 @@ if TYPE_CHECKING:
     from vibesensor.domain.car import Car
 
 __all__ = [
+    "CarAspectsUpdatePayload",
     "CarConfigPayload",
     "CarConfigUpdatePayload",
     "CarOrderReferenceStatusPayload",
@@ -101,12 +106,42 @@ class CarConfigPayload(TypedDict):
     """Engine layout and cylinder count; absent when not known and for an EV."""
 
 
+class CarAspectsUpdatePayload(TypedDict, total=False):
+    """``AnalysisSettingsPayload`` as a car request sends it: each value within its bounds.
+
+    A value outside ``ANALYSIS_SETTINGS_BOUNDS`` is refused with a 422 that names
+    the field; it is never clamped and saved as if the user had typed it.
+    """
+
+    tire_width_mm: Annotated[float, analysis_setting_range("tire_width_mm")]
+    tire_aspect_pct: Annotated[float, analysis_setting_range("tire_aspect_pct")]
+    rim_in: Annotated[float, analysis_setting_range("rim_in")]
+    front_tire_width_mm: Annotated[float, analysis_setting_range("front_tire_width_mm")]
+    front_tire_aspect_pct: Annotated[float, analysis_setting_range("front_tire_aspect_pct")]
+    front_rim_in: Annotated[float, analysis_setting_range("front_rim_in")]
+    rear_tire_width_mm: Annotated[float, analysis_setting_range("rear_tire_width_mm")]
+    rear_tire_aspect_pct: Annotated[float, analysis_setting_range("rear_tire_aspect_pct")]
+    rear_rim_in: Annotated[float, analysis_setting_range("rear_rim_in")]
+    default_axle_for_speed: TireSpeedAxle
+    final_drive_ratio: Annotated[float, analysis_setting_range("final_drive_ratio")] | None
+    current_gear_ratio: Annotated[float, analysis_setting_range("current_gear_ratio")] | None
+    speed_uncertainty_pct: Annotated[float, analysis_setting_range("speed_uncertainty_pct")]
+    tire_diameter_uncertainty_pct: Annotated[
+        float, analysis_setting_range("tire_diameter_uncertainty_pct")
+    ]
+    final_drive_uncertainty_pct: Annotated[
+        float, analysis_setting_range("final_drive_uncertainty_pct")
+    ]
+    gear_uncertainty_pct: Annotated[float, analysis_setting_range("gear_uncertainty_pct")]
+    tire_deflection_factor: Annotated[float, analysis_setting_range("tire_deflection_factor")]
+
+
 class CarConfigUpdatePayload(TypedDict, total=False):
     """Create/update request body for one car profile; omitted or null fields stay unchanged."""
 
     name: _CarText | None
     type: _CarText | None
-    aspects: AnalysisSettingsPayload | None
+    aspects: CarAspectsUpdatePayload | None
     variant: _CarText | None
     order_reference_status: CarOrderReferenceStatusPayload | None
     fuel_type: VehicleFuelType | None

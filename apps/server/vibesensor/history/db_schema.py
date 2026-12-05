@@ -152,13 +152,10 @@ def ensure_schema(conn: sqlite3.Connection, db_path: Path) -> None:
                     f"incompatible with the current v{SCHEMA_VERSION} format."
                 ),
             )
-        conn.executescript(SCHEMA_SQL)
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        conn.commit()
+        _apply_schema(conn, set_version=True)
         return
     if version == SCHEMA_VERSION:
-        conn.executescript(SCHEMA_SQL)
-        conn.commit()
+        _apply_schema(conn, set_version=False)
         return
     if version > SCHEMA_VERSION:
         raise IncompatibleHistoryDatabaseError(
@@ -173,6 +170,22 @@ def ensure_schema(conn: sqlite3.Connection, db_path: Path) -> None:
         reason="unsupported-schema",
         message=f"Database schema v{version} is incompatible with current v{SCHEMA_VERSION}.",
     )
+
+
+def _apply_schema(conn: sqlite3.Connection, *, set_version: bool) -> None:
+    """Run ``SCHEMA_SQL`` (and stamp the version) as one transaction.
+
+    ``executescript`` would otherwise run each statement in autocommit: a power
+    cut after the tables but before ``user_version`` left a file every later
+    start rejects as ``unexpected-user-tables``.
+    """
+    version_sql = f"PRAGMA user_version = {SCHEMA_VERSION};\n" if set_version else ""
+    try:
+        conn.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA_SQL}{version_sql}COMMIT;\n")
+    except BaseException:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
 
 
 def quick_check_problems(conn: sqlite3.Connection) -> list[str]:

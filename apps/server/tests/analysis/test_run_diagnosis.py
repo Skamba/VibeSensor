@@ -162,11 +162,13 @@ def test_an_order_rows_db_is_over_its_locations_floor_as_every_other_db() -> Non
     the order's line (a wheel imbalance on a road's wheel hop read 6 dB there,
     34 dB live, while a healthy wheel's row read 40 dB)."""
     finding = _order_finding(
-        "wheel_1x", VibrationSource.WHEEL_TIRE, confidence=0.6, amps={"front-left": 0.1}
+        "wheel_1x", VibrationSource.WHEEL_TIRE, confidence=0.6, amps={"Front Left Wheel": 0.1}
     )
     finding = replace(
         finding,
-        sensor_levels=(SensorOrderLevel("front-left", level_g=0.1, floor_g=0.05, windows=40),),
+        sensor_levels=(
+            SensorOrderLevel("Front Left Wheel", level_g=0.1, floor_g=0.05, windows=40),
+        ),
     )
     metadata = run_metadata_from_mapping({"run_id": "run-1", **standard_metadata()})
     samples = [
@@ -402,8 +404,8 @@ def test_the_coast_down_is_judged_where_the_order_is_heard() -> None:
     assert diagnosis["source"] == "engine"
     assert diagnosis["speed_dependence"] == "engine_speed"
     presence = {row["location"]: row["presence_ratio"] for row in diagnosis["location_amplitudes"]}
-    assert presence["trunk"] == 0.0
-    assert presence["front-left"] > 0.5
+    assert presence["Trunk"] == 0.0
+    assert presence["Front Left Wheel"] > 0.5
 
 
 def test_an_unexplained_vibration_is_named_where_it_stood_out_not_by_the_strongest_peak() -> None:

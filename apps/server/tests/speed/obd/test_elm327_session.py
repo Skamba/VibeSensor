@@ -8,6 +8,8 @@ end answers each command the moment the session sends it.
 from __future__ import annotations
 
 import socket
+import threading
+import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 
@@ -132,6 +134,27 @@ def test_connect_failure_closes_the_socket_and_raises_a_transport_error(
         session.request("010D")
 
 
+def test_an_adapter_that_drops_the_link_right_after_connecting_leaves_no_socket_open(
+    link_factory: Callable[..., _AdapterLink],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The connect loop retries every few seconds; each failed try must free its socket."""
+    link = link_factory(_ok)
+
+    def _reset(_bufsize: int) -> bytes:
+        raise ConnectionResetError("Connection reset by peer")
+
+    monkeypatch.setattr(link, "recv", _reset)
+    session = Elm327Session(read_timeout_s=0.2)
+
+    with pytest.raises(ObdTransportError, match="Connection reset by peer"):
+        session.connect("aabbccddeeff", 1)
+
+    assert link.closed
+    with pytest.raises(ObdTransportError, match="not connected"):
+        session.request("010D")
+
+
 def test_initialize_resets_the_adapter_then_sets_the_protocol_options_in_order(
     link_factory: Callable[..., _AdapterLink],
     monkeypatch: pytest.MonkeyPatch,
@@ -139,7 +162,11 @@ def test_initialize_resets_the_adapter_then_sets_the_protocol_options_in_order(
     link = link_factory(lambda command: b"\r\rELM327 v1.5\r\r>" if command == "ATZ" else b"OK\r\r>")
     session = _connected(link)
     pauses: list[float] = []
-    monkeypatch.setattr(elm327, "time", SimpleNamespace(sleep=pauses.append))
+    monkeypatch.setattr(
+        elm327,
+        "time",
+        SimpleNamespace(sleep=pauses.append, monotonic=time.monotonic),
+    )
 
     session.initialize()
 
@@ -206,6 +233,47 @@ def test_response_without_a_prompt_times_out(
         session.request("010D", timeout_s=0.05)
 
 
+def test_an_adapter_that_keeps_talking_without_a_prompt_fails_when_the_request_time_is_up(
+    link_factory: Callable[..., _AdapterLink],
+) -> None:
+    """The request timeout bounds the whole exchange, not each read."""
+    link = link_factory(lambda _command: None)
+    session = _connected(link)
+    stop = threading.Event()
+
+    def _chatter() -> None:
+        # A paired GPS receiver: one NMEA line well inside every read timeout.
+        while not stop.wait(0.05):
+            link.adapter.sendall(b"$GPRMC,123519,A,4807.038,N,01131.000,E*6A\r\n")
+        link.adapter.close()
+
+    chatter = threading.Thread(target=_chatter)
+    stop_after = threading.Timer(3.0, stop.set)
+    chatter.start()
+    stop_after.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(ObdTransportError, match="Timed out waiting for OBD response prompt"):
+            session.request("010D", timeout_s=0.3)
+        elapsed_s = time.monotonic() - started
+    finally:
+        stop_after.cancel()
+        stop.set()
+        chatter.join()
+
+    assert elapsed_s < 1.5
+
+
+def test_an_adapter_flooding_bytes_without_a_prompt_is_cut_off(
+    link_factory: Callable[..., _AdapterLink],
+) -> None:
+    link = link_factory(lambda _command: b"41 0D 28 " * 1000)
+    session = _connected(link)
+
+    with pytest.raises(ObdTransportError, match="without a response prompt"):
+        session.request("010D", timeout_s=2.0)
+
+
 def test_adapter_dropping_the_link_mid_response_is_a_transport_error(
     link_factory: Callable[..., _AdapterLink],
 ) -> None:
@@ -235,41 +303,3 @@ def test_close_is_idempotent_and_a_closed_session_refuses_requests(
     assert link.closed
     with pytest.raises(ObdTransportError, match="not connected"):
         session.request("010D")
-
-
-@pytest.mark.parametrize(
-    ("response", "speed_kmh"),
-    [
-        # Two ECUs answer; both report the same speed, the first is used.
-        ("41 0D 28\n41 0D 28", 40.0),
-        # CAN headers switched on by another tool.
-        ("7E8 03 41 0D 3C", 60.0),
-        ("410D", None),  # truncated before the data byte
-        ("41 0D", None),
-        ("?", None),
-        ("", None),
-        ("CAN ERROR", None),
-        ("410C1AF8", None),  # the answer to a different PID
-        ("BUS BUSY\n410D28", None),
-        ("unable to connect", None),
-    ],
-)
-def test_parse_speed_from_awkward_adapter_output(response: str, speed_kmh: float | None) -> None:
-    assert elm327.parse_pid_010d_speed_kmh(response) == speed_kmh
-
-
-@pytest.mark.parametrize(
-    ("response", "rpm"),
-    [
-        ("41 0C 0B B8\n41 0C 0B B8", 750.0),
-        ("7E8 04 41 0C 0B B8", 750.0),
-        ("410C0B", None),  # one of two data bytes
-        ("410C", None),
-        ("?", None),
-        ("410D28", None),
-        ("BUFFER FULL", None),
-        ("DATA ERROR\n410C0BB8", None),
-    ],
-)
-def test_parse_rpm_from_awkward_adapter_output(response: str, rpm: float | None) -> None:
-    assert elm327.parse_pid_010c_rpm(response) == rpm

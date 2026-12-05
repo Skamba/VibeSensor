@@ -25,6 +25,7 @@ import {
 import { t } from "./i18n";
 import { loadLocationCodes, payloadError, wsState } from "./live_store";
 import { startLive } from "./live_transport";
+import { useModalDialog } from "./modal_dialog";
 import { Analysis } from "./pages/analysis/Analysis";
 import { Cars } from "./pages/cars/Cars";
 import { openWizard } from "./pages/cars/wizard_store";
@@ -128,7 +129,7 @@ function Header() {
           />
         </picture>
       </h1>
-      <div class="menu" aria-label="Primary" role="tablist">
+      <div class="menu" aria-label={t("nav.label")} role="tablist">
         {VIEW_IDS.map((id, index) => (
           <button
             key={id}
@@ -159,8 +160,16 @@ function Header() {
  * with its elapsed time, so the recording shows wherever the page is.
  */
 function StatusPills() {
-  const link = payloadError.value
-    ? { text: t("ws.payload_error_pill"), variant: "bad" }
+  const problem = payloadError.value;
+  const link = problem
+    ? {
+        text: t(
+          problem.kind === "server_build_failed"
+            ? "ws.payload_build_failed_pill"
+            : "ws.payload_error_pill",
+        ),
+        variant: "bad",
+      }
     : {
         text: t(WS_STATUS[wsState.value]?.key ?? "ws.connecting"),
         variant: WS_STATUS[wsState.value]?.variant ?? "muted",
@@ -233,66 +242,69 @@ function HotspotHint() {
 
 function ConfirmationDialog() {
   const pending = confirmation.value;
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  useModalDialog(dialogRef, pending !== null);
   useEffect(() => {
     confirmRef.current?.focus();
   }, [pending]);
-  if (pending === null) {
-    return null;
-  }
   return (
-    <div class="app-modal-layer">
-      <div
-        class="app-modal-backdrop"
-        aria-hidden="true"
-        onClick={() => settleConfirmation(false)}
-      />
-      <div
-        class="panel card confirmation-dialog"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirmationDialogTitle"
-        aria-describedby="confirmationDialogMessage"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            settleConfirmation(false);
-          }
-        }}
-      >
-        <div class="confirmation-dialog__body">
-          <strong
-            id="confirmationDialogTitle"
-            class="confirmation-dialog__title"
-          >
-            {t("actions.confirm_title")}
-          </strong>
-          <p
-            id="confirmationDialogMessage"
-            class="confirmation-dialog__message"
-          >
-            {pending.message}
-          </p>
-        </div>
-        <div class="confirmation-dialog__actions">
-          <button
-            type="button"
-            class="btn"
+    <dialog
+      class="app-modal-layer"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirmationDialogTitle"
+      aria-describedby="confirmationDialogMessage"
+      ref={dialogRef}
+      onCancel={(event) => {
+        // Escape: answer "no" here, so the dialog only closes through the store.
+        event.preventDefault();
+        settleConfirmation(false);
+      }}
+    >
+      {pending === null ? null : (
+        <>
+          <div
+            class="app-modal-backdrop"
+            aria-hidden="true"
             onClick={() => settleConfirmation(false)}
-          >
-            {t("actions.cancel")}
-          </button>
-          <button
-            type="button"
-            class="btn btn--danger"
-            onClick={() => settleConfirmation(true)}
-            ref={confirmRef}
-          >
-            {t("actions.confirm")}
-          </button>
-        </div>
-      </div>
-    </div>
+          />
+          <div class="panel card confirmation-dialog">
+            <div class="confirmation-dialog__body">
+              <strong
+                id="confirmationDialogTitle"
+                class="confirmation-dialog__title"
+              >
+                {t("actions.confirm_title")}
+              </strong>
+              <p
+                id="confirmationDialogMessage"
+                class="confirmation-dialog__message"
+              >
+                {pending.message}
+              </p>
+            </div>
+            <div class="confirmation-dialog__actions">
+              <button
+                type="button"
+                class="btn"
+                onClick={() => settleConfirmation(false)}
+              >
+                {t("actions.cancel")}
+              </button>
+              <button
+                type="button"
+                class="btn btn--danger"
+                onClick={() => settleConfirmation(true)}
+                ref={confirmRef}
+              >
+                {t("actions.confirm")}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </dialog>
   );
 }
 

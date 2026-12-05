@@ -2,17 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 from vibesensor.updates.models import UpdatePhase
+from vibesensor.updates.nmcli_output import nmcli_terse_fields
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.transport.failures import UpdateTransportStepError
 from vibesensor.updates.wifi.wifi_config import UpdateWifiConfig
 
-_UNESCAPED_COLON_RE = re.compile(r"(?<!\\):")
 _PASSWD_FILE_DIR = "/dev/shm"
 
 
@@ -24,13 +23,10 @@ def ssid_security_modes(scan_output: str, ssid: str) -> set[str]:
     if not target:
         return modes
     for line in scan_output.splitlines():
-        raw = line.strip()
-        if not raw or ":" not in raw:
+        fields = nmcli_terse_fields(line.strip())
+        if len(fields) != 2:
             continue
-        parts = _UNESCAPED_COLON_RE.split(raw, maxsplit=1)
-        if len(parts) != 2:
-            continue
-        candidate_ssid, security = parts[0].replace(r"\:", ":"), parts[1]
+        candidate_ssid, security = fields
         if candidate_ssid.strip() != target:
             continue
         sec = security.strip()
@@ -64,7 +60,8 @@ def in_memory_passwd_file(password: str) -> Iterator[str]:
     descriptor of this process; the path is that descriptor under /proc, which
     only this user and root can open. Older root-side helpers already allow
     ``nmcli connection up ... passwd-file <path>``, so this needs no new root
-    command.
+    command. The current allowlist accepts the path only when ``<pid>`` is the
+    process that sent the request (this one, which also talks to the helper).
     """
 
     fd = os.open(_PASSWD_FILE_DIR, os.O_TMPFILE | os.O_RDWR | os.O_CLOEXEC, 0o600)
@@ -217,7 +214,10 @@ class UpdateUplinkProvisioner:
         for line in connection_list.stdout.splitlines():
             if not line:
                 continue
-            uuid, _, name = line.partition(":")
+            fields = nmcli_terse_fields(line)
+            if len(fields) != 2:
+                continue
+            uuid, name = fields
             if name != self._config.uplink_connection_name or not uuid:
                 continue
             await self._commands.run(

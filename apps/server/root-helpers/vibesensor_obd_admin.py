@@ -52,9 +52,8 @@ class Device:
 def normalize_mac(value: str) -> str:
     """Return *value* as 12 lowercase hex chars (copy of ``normalize_sensor_id``)."""
     compact = value.replace(":", "").strip().lower()
-    if len(compact) != 12:
+    if len(compact) != 12 or not all(c in "0123456789abcdef" for c in compact):
         raise ValueError("sensor_id must be 12 hex chars")
-    bytes.fromhex(compact)
     return compact
 
 

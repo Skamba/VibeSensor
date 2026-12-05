@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import zipfile
+import zlib
 from dataclasses import dataclass
 from email.message import Message
 from email.parser import Parser
@@ -12,6 +13,17 @@ from pathlib import Path
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
+
+# What reading a damaged or unsupported archive member raises: zipfile lets
+# decompressor errors (zlib, EOF) and encrypted or unknown methods through.
+_ARCHIVE_ERRORS = (
+    OSError,
+    EOFError,
+    RuntimeError,
+    NotImplementedError,
+    zipfile.BadZipFile,
+    zlib.error,
+)
 
 __all__ = [
     "WheelMetadata",
@@ -43,7 +55,7 @@ def _metadata_message_from_archive(wheel_zip: zipfile.ZipFile) -> Message:
         raise ValueError("wheel archive is missing dist-info metadata")
     try:
         metadata_text = wheel_zip.read(metadata_name).decode("utf-8")
-    except (KeyError, UnicodeDecodeError) as exc:
+    except (KeyError, UnicodeDecodeError, *_ARCHIVE_ERRORS) as exc:
         raise ValueError(f"could not read wheel metadata: {exc}") from exc
     return Parser().parsestr(metadata_text)
 
@@ -86,7 +98,7 @@ def wheel_metadata_validation_errors(
     """Return human-readable wheel metadata problems for validation/reporting."""
     try:
         metadata = read_wheel_metadata(wheel_path)
-    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+    except (ValueError, *_ARCHIVE_ERRORS) as exc:
         return [f"{wheel_path}: {exc}"]
 
     errors: list[str] = []
@@ -130,7 +142,10 @@ def wheel_artifact_problem(wheel_path: Path) -> tuple[str, str] | None:
         return "Downloaded wheel is corrupt", f"{wheel_path} is not a valid wheel archive"
     try:
         with zipfile.ZipFile(wheel_path) as wheel_zip:
-            bad_member = wheel_zip.testzip()
+            try:
+                bad_member = wheel_zip.testzip()
+            except _ARCHIVE_ERRORS as exc:
+                return "Downloaded wheel is corrupt", f"{wheel_path} could not be read: {exc}"
             if bad_member is not None:
                 return (
                     "Downloaded wheel is corrupt",

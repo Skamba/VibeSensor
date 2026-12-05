@@ -39,6 +39,9 @@ jobs:
               - 'tools/**'
               - 'infra/pi-image/**'
               - 'docs/protocol.md'
+              # Read by backend hygiene tests (tests/hygiene/test_ci_path_filters.py).
+              - 'hardware/**'
+              - '.gitattributes'
               - '**/*.sh'
               - '**/*.sh.template'
               - '.githooks/**'
@@ -46,7 +49,8 @@ jobs:
               - '.python-version'
               - 'docker-compose*.yml'
               - '.github/actions/**'
-              - '.github/workflows/ci.yml'
+              # tests/hygiene/test_workflow_scripts.py reads every workflow.
+              - '.github/workflows/**'
             frontend:
               - 'apps/ui/**'
               - 'tools/ui/**'
@@ -141,6 +145,11 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-backend
+
+      # The image snapshot test runs the build's real rsync where it exists
+      # (tests/hygiene/test_pi_image_static_guardrails.py).
+      - name: Install rsync
+        run: command -v rsync || { sudo apt-get update && sudo apt-get install -y rsync; }
 
       - name: Tests
         env:

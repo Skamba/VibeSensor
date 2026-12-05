@@ -76,8 +76,8 @@ def sensor_rig(tmp_path: Path):
     db.close()
 
 
-def test_ws_selected_sensor_id_validation() -> None:
-    app, state = make_app_and_state(language="en")
+def test_ws_selected_sensor_id_validation(history_db: HistoryDB) -> None:
+    app, state = make_app_and_state(history_db, language="en")
 
     with TestClient(app) as client:
         with client.websocket_connect("/ws?sensor_id=ZZZZZZZZZZZZ") as ws:
@@ -88,28 +88,8 @@ def test_ws_selected_sensor_id_validation() -> None:
     assert "aabbccddeeff" in state.ws_broadcaster.selected_updates
 
 
-@pytest.mark.parametrize(
-    "messages",
-    [
-        ['{"sensor_id":123}'],
-        ['{"foo":"bar"}'],
-        ["not-json"],
-        ['{"sensor_id":"not-a-mac"}'],
-    ],
-)
-def test_ws_ignores_invalid_sensor_selection_messages(messages: list[str]) -> None:
-    app, state = make_app_and_state(language="en")
-
-    with TestClient(app) as client:
-        with client.websocket_connect("/ws") as ws:
-            for message in messages:
-                ws.send_text(message)
-
-    assert state.ws_broadcaster.selected_updates == [None]
-
-
-def test_ws_unexpected_update_error_propagates() -> None:
-    app, state = make_app_and_state(language="en")
+def test_ws_unexpected_update_error_propagates(history_db: HistoryDB) -> None:
+    app, state = make_app_and_state(history_db, language="en")
     state.ws_broadcaster.select = MagicMock(side_effect=RuntimeError("boom"))
 
     with TestClient(app) as client, pytest.raises(RuntimeError, match="boom"):

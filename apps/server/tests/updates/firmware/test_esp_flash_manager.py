@@ -402,6 +402,75 @@ async def test_multiple_ports_without_choice_fails_actionably(tmp_path: Path) ->
     assert "Multiple serial ports" in str(mgr.status.error)
 
 
+# What pyserial lists for the Pi's own UART (subsystem "amba"): its name, no USB ids.
+_PI_UART = SerialPortInfo(port="/dev/ttyAMA0", description="ttyAMA0")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+@pytest.mark.parametrize(
+    ("ports", "chosen", "error"),
+    [
+        pytest.param([_PI_UART], None, "No ESP board", id="pi-uart-only"),
+        pytest.param(
+            [_PI_UART, SerialPortInfo(port="/dev/ttyACM0", description="USB JTAG", vid=0x303A)],
+            "/dev/ttyACM0",
+            None,
+            id="pi-uart-and-esp",
+        ),
+    ],
+)
+async def test_auto_detect_never_flashes_the_pis_own_serial_port(
+    tmp_path: Path, ports: list[SerialPortInfo], chosen: str | None, error: str | None
+) -> None:
+    """With no ESP plugged in, the Pi's UART (its Bluetooth link) was flashed instead."""
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    mgr, runner = _build_manager(cache_dir, ports=ports)
+
+    mgr.start(port=None, auto_detect=True)
+    task = mgr.job_task
+    assert task is not None
+    await task
+
+    flashed_ports = {call[call.index("--port") + 1] for call in runner.calls if "--port" in call}
+    assert flashed_ports == ({chosen} if chosen else set())
+    if error is not None:
+        assert mgr.status.state.value == "failed"
+        assert error in str(mgr.status.error)
+
+
+_ESP = SerialPortInfo(port="/dev/ttyACM0", description="USB JTAG", vid=0x303A)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+@pytest.mark.parametrize(
+    ("selected", "chosen", "error"),
+    [
+        pytest.param("/dev/ttyACM0", "/dev/ttyACM0", None, id="listed"),
+        pytest.param(
+            "/dev/ttyUSB3", None, "Selected serial port /dev/ttyUSB3 not found", id="gone"
+        ),
+    ],
+)
+async def test_a_port_the_user_selected_is_flashed_only_while_it_is_there(
+    tmp_path: Path, selected: str, chosen: str | None, error: str | None
+) -> None:
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    mgr, runner = _build_manager(cache_dir, ports=[_PI_UART, _ESP])
+
+    mgr.start(port=selected, auto_detect=False)
+    task = mgr.job_task
+    assert task is not None
+    await task
+
+    flashed_ports = {call[call.index("--port") + 1] for call in runner.calls if "--port" in call}
+    assert flashed_ports == ({chosen} if chosen else set())
+    if error is not None:
+        assert mgr.status.state.value == "failed"
+        assert error in str(mgr.status.error)
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_patch_esptool_which")
 async def test_esp_flash_api_lifecycle(tmp_path: Path) -> None:
@@ -590,3 +659,262 @@ async def test_esp_flash_start_returns_400_on_configuration_error() -> None:
     with pytest.raises(HTTPException) as exc_info:
         await start_endpoint(req)
     assert exc_info.value.status_code == 400
+
+
+class _VerboseRunner(_FakeRunner):
+    """esptool printing *line_count* lines per command, a batch at a time."""
+
+    def __init__(self, line_count: int) -> None:
+        super().__init__()
+        self.line_count = line_count
+
+    async def run(self, args, *, cwd, line_cb, cancel_event, timeout_s=None) -> int:  # type: ignore[no-untyped-def]
+        command = "erase" if "erase_flash" in args else "write"
+        for index in range(self.line_count):
+            line_cb(f"{command} {index}")
+            if index % 50 == 49:
+                await asyncio.sleep(0)
+        return await super().run(
+            args, cwd=cwd, line_cb=line_cb, cancel_event=cancel_event, timeout_s=timeout_s
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_client_polling_a_long_flash_log_gets_every_line_in_order(
+    tmp_path: Path,
+) -> None:
+    """The log keeps its newest lines only; a client polling from its last
+    next_index must still get each line once, in order, past that trim."""
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    mgr, _runner = _build_manager(cache_dir, runner=_VerboseRunner(line_count=2500))
+    received: list[str] = []
+    next_indices: list[int] = []
+
+    def poll() -> None:
+        page = mgr.logs_since(next_indices[-1] if next_indices else 0)
+        received.extend(page["lines"])
+        next_indices.append(page["next_index"])
+
+    mgr.start(port=None, auto_detect=True)
+    task = mgr.job_task
+    assert task is not None
+    while not task.done():
+        poll()
+        await asyncio.sleep(0)
+    poll()
+
+    assert mgr.status.state.value == "success"
+    erase_lines = [line for line in received if line.startswith("erase ")]
+    write_lines = [line for line in received if line.startswith("write ")]
+    assert erase_lines == [f"erase {index}" for index in range(2500)]
+    assert write_lines == [f"write {index}" for index in range(2500)]
+    assert next_indices == sorted(next_indices)
+    assert mgr.status.log_count == next_indices[-1]
+
+
+@pytest.mark.asyncio
+async def test_pyserial_ports_keep_the_usb_ids_auto_detect_relies_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    from vibesensor.updates.firmware.esp_serial import PyserialPortProvider, resolve_selected_port
+
+    # pyserial's ListPortInfo attributes; pyserial itself comes with the [esp] extra.
+    rows = [
+        SimpleNamespace(
+            device="/dev/ttyAMA0", description="ttyAMA0", vid=None, pid=None, serial_number=None
+        ),
+        SimpleNamespace(device="", description="ghost", vid=None, pid=None, serial_number=None),
+        SimpleNamespace(
+            device="/dev/ttyACM0",
+            description="USB JTAG/serial debug unit",
+            vid=0x303A,
+            pid=0x1001,
+            serial_number="",
+        ),
+    ]
+    list_ports = ModuleType("serial.tools.list_ports")
+    list_ports.comports = lambda: rows  # type: ignore[attr-defined]
+    tools = ModuleType("serial.tools")
+    tools.list_ports = list_ports  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "serial", ModuleType("serial"))
+    monkeypatch.setitem(sys.modules, "serial.tools", tools)
+    monkeypatch.setitem(sys.modules, "serial.tools.list_ports", list_ports)
+
+    ports = await PyserialPortProvider().list_ports()
+
+    assert ports == [
+        SerialPortInfo(port="/dev/ttyAMA0", description="ttyAMA0"),
+        SerialPortInfo(
+            port="/dev/ttyACM0", description="USB JTAG/serial debug unit", vid=0x303A, pid=0x1001
+        ),
+    ]
+    assert resolve_selected_port(None, ports) == "/dev/ttyACM0"
+
+
+async def _flash(mgr: EspFlashManager) -> None:
+    mgr.start(port=None, auto_detect=True)
+    task = mgr.job_task
+    assert task is not None
+    await task
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_failed_firmware_write_fails_the_flash_after_the_erase(tmp_path: Path) -> None:
+    mgr, runner = _build_manager(
+        _make_cache(tmp_path, with_current=True), runner=_FakeRunner(fail_write=True)
+    )
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "failed"
+    assert (mgr.status.exit_code, mgr.status.error) == (1, "Firmware flash failed")
+    assert [step for call in runner.calls for step in call if step.endswith("_flash")] == [
+        "erase_flash",
+        "write_flash",
+    ]
+    assert mgr.history()[0].error == "Firmware flash failed"
+
+
+@pytest.mark.asyncio
+async def test_without_esptool_the_flash_fails_before_touching_the_board(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    monkeypatch.setattr("importlib.util.find_spec", lambda _name: None)
+    mgr, runner = _build_manager(_make_cache(tmp_path, with_current=True))
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "failed"
+    assert (mgr.status.exit_code, mgr.status.error) == (127, "esptool is not installed")
+    assert runner.calls == []
+    assert "Install esptool" in " ".join(mgr.logs_since(after=0)["lines"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_server_shutdown_mid_flash_records_the_flash_as_cancelled(tmp_path: Path) -> None:
+    mgr, runner = _build_manager(
+        _make_cache(tmp_path, with_current=True), runner=_FakeRunner(hang=True)
+    )
+    mgr.start(port=None, auto_detect=True)
+    task = mgr.job_task
+    assert task is not None
+    while not runner.calls:
+        await asyncio.sleep(0.01)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert mgr.status.state.value == "cancelled"
+    assert (mgr.status.exit_code, mgr.status.error) == (130, "Flash cancelled (server shutdown)")
+    assert mgr.history()[0].state == "cancelled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_flash_history_keeps_the_ten_latest_attempts_newest_first(tmp_path: Path) -> None:
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    mgr, runner = _build_manager(cache_dir)
+    for attempt in range(12):
+        runner.fail_write = attempt % 2 == 1
+        await _flash(mgr)
+
+    history = mgr.history()
+    assert len(history) == 10
+    # Attempt 11 (failed) is newest; attempts 0 and 1 have dropped off.
+    assert [entry.state for entry in history[:2]] == ["failed", "success"]
+    assert [entry.state for entry in history].count("failed") == 5
+
+
+@pytest.mark.parametrize(
+    ("keep", "error"),
+    [
+        (lambda _segment: False, "Firmware manifest has no segments to flash"),
+        (
+            lambda segment: not segment["file"].endswith("partitions.bin"),
+            "Firmware bundle has no partitions.bin to place the Wi-Fi settings",
+        ),
+    ],
+    ids=["no-segments", "no-partition-table"],
+)
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_bundle_that_cannot_be_flashed_whole_fails_before_the_board_is_erased(
+    tmp_path: Path, keep, error: str
+) -> None:
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    manifest_path = cache_dir / "current" / "flash.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for environment in manifest["environments"]:
+        environment["segments"] = [s for s in environment["segments"] if keep(s)]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    mgr, runner = _build_manager(cache_dir)
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "failed"
+    assert error in str(mgr.status.error)
+    assert runner.calls == []
+
+
+@pytest.mark.asyncio
+async def test_esptool_installed_without_the_py_suffix_is_used(tmp_path: Path, monkeypatch) -> None:
+    """Some installs provide the command only as ``esptool``."""
+    monkeypatch.setattr(
+        "shutil.which", lambda name: "/usr/local/bin/esptool" if name == "esptool" else None
+    )
+    mgr, runner = _build_manager(_make_cache(tmp_path, with_current=True))
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "success"
+    assert runner.calls and all(call[0] == "/usr/local/bin/esptool" for call in runner.calls)
+
+
+class _CancelDuringWriteRunner(_FakeRunner):
+    """The user presses Cancel while the final write is running."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.manager: EspFlashManager | None = None
+
+    async def run(self, args, *, cwd, line_cb, cancel_event, timeout_s=None) -> int:
+        if "write_flash" in args and self.manager is not None:
+            self.manager.cancel()
+        return await super().run(
+            args, cwd=cwd, line_cb=line_cb, cancel_event=cancel_event, timeout_s=timeout_s
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_cancel_during_the_final_write_is_reported_as_cancelled(tmp_path: Path) -> None:
+    runner = _CancelDuringWriteRunner()
+    mgr, _ = _build_manager(_make_cache(tmp_path, with_current=True), runner=runner)
+    runner.manager = mgr
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "cancelled"
+    assert (mgr.status.exit_code, mgr.status.error) == (130, "Flash cancelled by user")
+    assert mgr.history()[0].state == "cancelled"
+
+
+def test_the_manager_reports_the_sensor_firmware_version_it_would_flash(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "fw-cache"
+    write_firmware_bundle(
+        cache_dir / "current",
+        environments=(("m5stack_atom", "esp32"),),
+        firmware_version="fw-20261201.0900+0123456789ab",
+    )
+    mgr, _ = _build_manager(cache_dir)
+
+    assert mgr.bundled_firmware_version() == "fw-20261201.0900+0123456789ab"
+    assert _build_manager(tmp_path / "empty")[0].bundled_firmware_version() == ""

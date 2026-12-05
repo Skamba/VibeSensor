@@ -9,7 +9,6 @@ test in the runtime lifecycle cluster.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import get_type_hints
 from unittest.mock import MagicMock, patch
 
 from test_support.runtime_lifecycle import fail_on_process_exit
@@ -124,14 +123,3 @@ class TestValidateStartupDiskCheck:
 
         mock_usage.assert_not_called()
         assert health_state.startup_warnings == []
-
-
-def test_lifecycle_manager_uses_lifecycle_owned_runtime_contract() -> None:
-    import vibesensor.app.lifecycle as lifecycle_module
-
-    hints = get_type_hints(
-        LifecycleManager.__init__,
-        globalns=vars(lifecycle_module),
-    )
-
-    assert hints["runtime"] is lifecycle_module.LifecycleRuntime
