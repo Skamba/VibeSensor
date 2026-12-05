@@ -30,6 +30,24 @@ class TestHistoryDBAnalysisIdempotency:
         assert run.status.value == "error"
         assert run.error_message == "pipeline crash"
 
+    def test_an_analysis_error_keeps_the_end_time_the_run_was_finalized_with(
+        self, db: HistoryDB
+    ) -> None:
+        """The error marks when analysis gave up, not when the drive ended."""
+        create_recording_run(db, "r1")
+        db.finalize_run("r1", "2026-01-01T00:05:00Z")
+        assert db.store_analysis_error("r1", "pipeline crash") is True
+        run = db.get_run("r1")
+        assert run is not None
+        assert run.end_time_utc == "2026-01-01T00:05:00Z"
+
+    def test_an_analysis_error_gives_a_run_without_an_end_time_one(self, db: HistoryDB) -> None:
+        create_recording_run(db, "r1")
+        assert db.store_analysis_error("r1", "pipeline crash") is True
+        run = db.get_run("r1")
+        assert run is not None
+        assert run.end_time_utc is not None
+
     def test_get_run_analysis_returns_stored_analysis(self, db: HistoryDB) -> None:
         create_recording_run(db, "r1")
         run = db.get_run("r1")

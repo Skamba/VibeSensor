@@ -74,10 +74,16 @@ never deleted automatically.
 
 Mutating local HTTP calls (`POST`, `PUT`, `PATCH`, `DELETE`) are protected by a
 same-origin guard. Browser requests with an `Origin` or `Referer` for a different
-host than the request `Host` return `403`; same-origin UI requests and local
-tools such as `curl` without browser origin headers continue to work. If an
+host than the request `Host` return `403`. A browser request must also name the
+device by an IP address, `localhost` (or `*.localhost`), a `*.local` mDNS name,
+or one of the captive-portal probe hosts; any other host name returns `403` even
+when `Origin` matches it, because that is how a DNS-rebinding page looks (its
+own domain re-pointed at the Pi). Same-origin UI requests and local tools such
+as `curl` without browser origin headers continue to work under any name. If an
 operator reports a blocked settings/update/history action, compare the browser
-URL, proxy host, and request `Host` header before changing server config.
+URL, proxy host, and request `Host` header before changing server config; a
+browser that reaches the Pi through a custom DNS name must use its IP address
+instead.
 
 ## Read structured backend logs
 

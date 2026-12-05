@@ -79,8 +79,12 @@ keys are ignored with a warning.
 There is no YAML switch for the local HTTP safety boundary. The server always
 keeps read-only dashboard/API requests open, and it rejects mutating methods
 (`POST`, `PUT`, `PATCH`, `DELETE`) when a browser sends an `Origin` or `Referer`
-header for a different host than the request `Host`. Same-origin UI requests and
-non-browser local clients without those headers remain allowed. Treat this as a
+header for a different host than the request `Host`, or when such a browser
+request names the device by anything other than an IP address, `localhost` (or
+`*.localhost`), a `*.local` mDNS name, or a captive-portal probe host. The name
+check stops DNS rebinding, where an attacker's page re-points its own domain at
+the Pi so that `Origin` and `Host` match. Same-origin UI requests by those names
+and non-browser local clients without those headers remain allowed. Treat this as a
 CSRF/trusted-origin guard, not login/authentication; secure deployments should
 still set `ap.psk` and restrict who can join the local appliance network.
 

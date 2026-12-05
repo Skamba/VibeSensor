@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import signal
+import socket
 import subprocess
 import threading
 from collections.abc import Iterator
@@ -367,6 +368,61 @@ def test_only_a_version_that_does_not_work_is_rejected(payload: object, reason: 
 
 def test_unreachable_server_is_not_healthy() -> None:
     assert is_healthy(_HEALTH_URL) is False
+
+
+@pytest.fixture
+def broken_health_server(request: pytest.FixtureRequest) -> Iterator[str]:
+    """A listener that answers every request with ``request.param`` and hangs up."""
+    answer: bytes = request.param
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(0.2)
+    stopping = threading.Event()
+
+    def _serve() -> None:
+        while not stopping.is_set():
+            try:
+                connection, _address = listener.accept()
+            except TimeoutError:
+                continue
+            with connection:
+                connection.recv(4096)
+                connection.sendall(answer)
+
+    thread = threading.Thread(target=_serve, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}/api/health"
+    finally:
+        stopping.set()
+        thread.join(timeout=2.0)
+        listener.close()
+
+
+_BROKEN_ANSWERS = [
+    pytest.param(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n"
+        b'{"startup_state":',
+        id="body-cut-short",
+    ),
+    pytest.param(b"not http at all\r\n\r\n", id="not-an-http-status-line"),
+]
+
+
+@pytest.mark.parametrize("broken_health_server", _BROKEN_ANSWERS, indirect=True)
+def test_a_broken_health_response_is_not_healthy(broken_health_server: str) -> None:
+    """An http.client error is not an OSError; it used to escape and end the supervisor."""
+    assert is_healthy(broken_health_server) is False
+
+
+@pytest.mark.parametrize("broken_health_server", _BROKEN_ANSWERS[:1], indirect=True)
+def test_the_supervisor_outlives_a_broken_health_response(
+    tmp_path: Path, broken_health_server: str
+) -> None:
+    """It keeps polling and reverts at the deadline, instead of leaving the update unconfirmed."""
+    slots = _slots_with_candidate(tmp_path)
+
+    assert _supervise_against(slots, broken_health_server) == "reverted"
+    assert slots.active_slot() == "1.0"
 
 
 _APP = '#!/bin/sh\necho "LABEL $@"\n'

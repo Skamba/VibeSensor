@@ -353,18 +353,26 @@ def test_a_write_disabled_db_stores_no_raw_capture_and_leaves_no_files(tmp_path:
 
 
 class _DiskFillingFileIO(io.FileIO):
-    """A raw data file whose writes are short, as on a nearly full disk.
+    """A raw capture file whose writes are short, as on a nearly full disk.
 
     Each write stores at most ``max_bytes``; with ``fail_after`` set, the write
     that would pass that many bytes in total stores what fits and then raises
-    ENOSPC, as the next write after a short one does.
+    ENOSPC, as the next write after a short one does. With ``stores_nothing``
+    set, each write stores nothing and returns 0.
     """
 
     max_bytes = 5
     fail_after: int | None = None
+    stores_nothing = False
     total = 0
+    zero_writes = 0
 
     def write(self, data) -> int:
+        if type(self).stores_nothing:
+            type(self).zero_writes += 1
+            # A writer that keeps calling write() after a 0 never ends.
+            assert type(self).zero_writes < 100, "write() kept being called after it stored 0"
+            return 0
         view = memoryview(data)[: type(self).max_bytes]
         limit = type(self).fail_after
         if limit is not None and type(self).total + len(view) > limit:
@@ -378,22 +386,43 @@ class _DiskFillingFileIO(io.FileIO):
         return written
 
 
-@pytest.fixture
-def disk_filling_data_files(monkeypatch: pytest.MonkeyPatch) -> type[_DiskFillingFileIO]:
-    """Open every raw data file (``*.raw.i16le``) appended to as a ``_DiskFillingFileIO``."""
+def _open_as_disk_filling(monkeypatch: pytest.MonkeyPatch, suffix: str) -> type[_DiskFillingFileIO]:
+    """Open every raw capture file named ``*<suffix>`` appended to as a ``_DiskFillingFileIO``."""
 
     class _Files(_DiskFillingFileIO):
         total = 0
+        zero_writes = 0
 
     real_open = Path.open
 
     def _open(self: Path, mode: str = "r", *args, **kwargs):
-        if mode == "ab" and self.name.endswith(".raw.i16le"):
+        if mode == "ab" and self.name.endswith(suffix):
             return _Files(self, "ab")
         return real_open(self, mode, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", _open)
     return _Files
+
+
+@pytest.fixture
+def disk_filling_data_files(monkeypatch: pytest.MonkeyPatch) -> type[_DiskFillingFileIO]:
+    """The raw data files (``*.raw.i16le``) as ``_DiskFillingFileIO``."""
+    return _open_as_disk_filling(monkeypatch, ".raw.i16le")
+
+
+@pytest.fixture
+def disk_filling_index_files(monkeypatch: pytest.MonkeyPatch) -> type[_DiskFillingFileIO]:
+    """The chunk index files (``*.index.jsonl``) as ``_DiskFillingFileIO``."""
+    return _open_as_disk_filling(monkeypatch, ".index.jsonl")
+
+
+def _stored_sensor_a(db: HistoryDB, run_id: str):
+    assert db.finalize_raw_capture(run_id) is not None
+    loaded = db.load_raw_capture(run_id)
+    assert loaded is not None
+    sensor = loaded.sensor_data("sensor-a")
+    assert sensor is not None
+    return sensor
 
 
 def test_short_writes_still_store_every_sample_in_place(
@@ -455,3 +484,82 @@ def test_a_data_file_of_no_whole_samples_is_analysed_without(tmp_path: Path, db:
         handle.write(b"\x00")
 
     assert db.load_raw_capture("run-partial") is None
+
+
+@pytest.mark.parametrize("lost_chunks", [2, 3])
+def test_chunks_the_full_disk_cut_short_in_a_row_leave_later_chunks_in_place(
+    db: HistoryDB, disk_filling_data_files: type[_DiskFillingFileIO], lost_chunks: int
+) -> None:
+    """Each failed chunk is cut back to where the last stored one ended.
+
+    After a chunk cut short, the next failed one was cut back to the first one's
+    end of write, not to the last stored sample: a partial chunk (or a hole)
+    stayed in the file and every later chunk was read from the wrong place.
+    """
+    create_recording_run(db, "run-full")
+    first = np.arange(6, dtype=np.int16).reshape(2, 3)
+    later = np.full((1, 3), 9, dtype=np.int16)
+    _append_chunk(db, run_id="run-full", sensor_id="sensor-a", t0_us=1000, samples=first)
+    disk_filling_data_files.fail_after = first.nbytes + 7  # part of the next chunk fits
+    for index in range(lost_chunks):
+        with pytest.raises(OSError, match="No space left"):
+            _append_chunk(
+                db,
+                run_id="run-full",
+                sensor_id="sensor-a",
+                t0_us=3500 + 2500 * index,
+                samples=np.full((2, 3), 7, dtype=np.int16),
+            )
+    disk_filling_data_files.fail_after = None  # space freed again
+    _append_chunk(db, run_id="run-full", sensor_id="sensor-a", t0_us=20_000, samples=later)
+
+    sensor = _stored_sensor_a(db, "run-full")
+
+    assert sensor.chunks.sample_start.tolist() == [0, 2]
+    assert sensor.chunks.t0_us.tolist() == [1000, 20_000]
+    assert np.array_equal(sensor.samples_i16, np.vstack([first, later]))
+
+
+def test_a_chunk_whose_index_line_the_full_disk_cut_short_is_dropped_whole(
+    db: HistoryDB, disk_filling_index_files: type[_DiskFillingFileIO]
+) -> None:
+    """A partial index line would merge with the next one and hide that chunk."""
+    create_recording_run(db, "run-index")
+    first = np.arange(6, dtype=np.int16).reshape(2, 3)
+    later = np.full((1, 3), 9, dtype=np.int16)
+    _append_chunk(db, run_id="run-index", sensor_id="sensor-a", t0_us=1000, samples=first)
+    # The samples are stored, then only part of the index line fits.
+    disk_filling_index_files.fail_after = disk_filling_index_files.total + 20
+    with pytest.raises(OSError, match="No space left"):
+        _append_chunk(
+            db,
+            run_id="run-index",
+            sensor_id="sensor-a",
+            t0_us=3500,
+            samples=np.full((2, 3), 7, dtype=np.int16),
+        )
+    disk_filling_index_files.fail_after = None
+    _append_chunk(db, run_id="run-index", sensor_id="sensor-a", t0_us=6000, samples=later)
+
+    sensor = _stored_sensor_a(db, "run-index")
+
+    assert sensor.chunks.sample_start.tolist() == [0, 2]
+    assert sensor.chunks.t0_us.tolist() == [1000, 6000]
+    assert np.array_equal(sensor.samples_i16, np.vstack([first, later]))
+
+
+def test_a_write_that_stores_nothing_fails_the_chunk_instead_of_retrying_forever(
+    db: HistoryDB, disk_filling_data_files: type[_DiskFillingFileIO]
+) -> None:
+    create_recording_run(db, "run-zero")
+    first = np.arange(6, dtype=np.int16).reshape(2, 3)
+    disk_filling_data_files.stores_nothing = True
+    with pytest.raises(OSError, match="wrote nothing"):
+        _append_chunk(db, run_id="run-zero", sensor_id="sensor-a", t0_us=1000, samples=first)
+    disk_filling_data_files.stores_nothing = False
+    _append_chunk(db, run_id="run-zero", sensor_id="sensor-a", t0_us=3500, samples=first)
+
+    sensor = _stored_sensor_a(db, "run-zero")
+
+    assert sensor.chunks.t0_us.tolist() == [3500]
+    assert np.array_equal(sensor.samples_i16, first)

@@ -234,7 +234,8 @@ def finalize_active_run(
     run_id_to_analyze: str | None = None
     if run_id is None:
         resolve_reason = "no_active_run"
-    elif raw_capture_finalize_status == "timeout":
+    elif raw_capture_finalize_status in ("timeout", "enqueue_timeout"):
+        # The writer finishes it later and the late result queues the analysis.
         resolve_reason = "raw_capture_finalize_unsettled"
     elif not persistence_finalized:
         resolve_reason = "persistence_finalize_unsettled"

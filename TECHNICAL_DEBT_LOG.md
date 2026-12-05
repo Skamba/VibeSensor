@@ -774,6 +774,43 @@ ui-typecheck` and `make ui-test`.
     requires the gate's `if` to be absent or equal to the publish step's,
     and runs the action's script against a stub `gh` reporting 0 and 1
     successful runs.
+- Backend (each fix has a test that failed first; each gap's test kills a
+  mutant that survived before):
+  - Raw-capture chunk rollback now cuts the data and index files back to the
+    sizes the stream last wrote in full, instead of the position `tell()`
+    reports, which stays past the end of a file opened for appending after a
+    truncate. A second cut-short write in a row no longer leaves a partial
+    sample that misaligns every later chunk of that sensor. A write that
+    stores nothing fails the chunk, and a chunk whose index line is cut short
+    is dropped from both files.
+  - A raw-capture finalize that cannot be queued within 1 s is no longer
+    abandoned with its streams open and no manifest. Stop still returns
+    `enqueue_timeout` at once, a background thread queues the finalize when
+    there is room, and the result arrives through the late-finalize path,
+    which now replaces `enqueue_timeout` as well as `timeout` and schedules
+    the analysis only after the manifest is in the run's metadata. Writer
+    shutdown runs any finalize still waiting for room.
+  - The boot-check health probe now treats a malformed or truncated HTTP
+    answer (`http.client.HTTPException`) as unhealthy instead of crashing the
+    supervisor, so a broken new release is still reverted.
+  - The local mutation guard now also requires a browser's mutating request
+    to name the device by an IP address, `localhost`, a `.local` name or a
+    captive-portal probe host. That stops DNS rebinding, where Origin and
+    Host match because the attacker's own domain points at the Pi. Clients
+    that send no Origin or Referer are unaffected. Read-only GETs remain open
+    to a rebound page, and a browser that reaches the Pi by another DNS name
+    must use its IP address to make changes.
+  - Post-analysis now reports a failed error store for a run without
+    samples, or one abandoned after repeated crashes, as it already did for a
+    failed analysis, so a run left `analyzing` by a locked or full database
+    shows up as a write error instead of passing silently. The test that
+    asserted no report now asserts it.
+  - New tests pin behaviour no test covered: `db_corrupt_before` reaching the
+    boot-check marker through the real composition, the recorder offering no
+    raw chunks to a write-disabled database (no write-error count), and
+    storing an analysis error keeping the end time the run was finalized
+    with.
+
 
 ## 2026-11-29
 

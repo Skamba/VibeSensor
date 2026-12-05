@@ -184,6 +184,26 @@ During recording:
 A run that collected no samples is still analysed: post-analysis stores it in
 History with the error "No samples collected during run", so it never vanishes.
 
+Stop never waits long for the raw-capture finalize in step 2. If the writer's
+queue has no room within 1 s (status `enqueue_timeout`) or the finalize does not
+finish within 5 s (status `timeout`), the stage records `degraded`, the resolve
+stage records `raw_capture_finalize_unsettled`, and the run is finalized in
+history without scheduling analysis. A finalize that could not be queued is
+queued by a background thread once the queue has room, so the writer still
+closes the run's streams and stores the manifest. In both cases the finished
+finalize is reported late: `RawCaptureFinalizeRegistry.record_late_result()`
+replaces the pending status, the recorder writes the result into the run's
+metadata and only then schedules post-analysis, so the analysis sees the stored
+manifest. If the writer shuts down first, it runs every finalize still waiting
+for room before it stops. A run whose late result never arrives (the server
+was killed before the writer finished) stays `analyzing` and is queued again at
+the next start.
+
+A raw chunk whose write the disk cuts short (a full disk) is removed again from
+both the data file and the index, back to the sizes the stream last wrote in
+full, so later chunks of the same sensor still line up; a write that stores
+nothing fails the chunk instead of retrying.
+
 If the history `finalize_run()` fails (an SQLite error, a full disk), the run is
 not queued: it stays `recording`, its finalization stages record
 `history_finalize_failed` and the resolve reason `persistence_finalize_unsettled`,

@@ -30,6 +30,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from http.client import HTTPException
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -195,7 +196,9 @@ def is_healthy(url: str, *, db_corrupt_before: bool = False) -> bool:
     try:
         with urlopen(url, timeout=3.0) as response:
             payload = json.load(response)
-    except (OSError, ValueError):
+    # HTTPException (a body cut short, a garbled status line) is not an OSError;
+    # escaping here it would end the supervisor and leave the update unconfirmed.
+    except (OSError, ValueError, HTTPException):
         return False
     return not_working_reason(payload, db_corrupt_before=db_corrupt_before) is None
 

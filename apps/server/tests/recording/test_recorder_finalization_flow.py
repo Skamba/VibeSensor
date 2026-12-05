@@ -107,6 +107,19 @@ class _ZeroAppendHistoryDB(_DelegatingHistoryDB):
             "raw_capture_finalize_unsettled",
         ),
         (
+            # Not queued yet (the writer's queue was full): the writer finalizes it
+            # once there is room, and its late result queues the analysis.
+            lambda repository: repository,
+            "enqueue_timeout",
+            {
+                "FlushPendingRowsStage": "skipped",
+                "FinalizeRawCaptureStage": "degraded",
+                "FinalizePersistenceStage": "ok",
+                "ResolvePostAnalysisCandidateStage": "skipped",
+            },
+            "raw_capture_finalize_unsettled",
+        ),
+        (
             _FinalizeSkippedHistoryDB,
             "completed",
             {
@@ -174,10 +187,12 @@ def test_stop_recording_persists_finalization_stages_in_history_metadata(
     assert stored_metadata.raw_capture_finalize.status == raw_capture_status
 
 
+@pytest.mark.parametrize("pending_status", ["timeout", "enqueue_timeout"])
 def test_late_raw_capture_finalize_schedules_post_analysis_after_metadata_update(
     make_logger,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    pending_status: str,
 ) -> None:
     from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult
 
@@ -189,7 +204,7 @@ def test_late_raw_capture_finalize_schedules_post_analysis_after_metadata_update
     # behavior without running the asynchronous raw writer.
     logger.raw_capture = SimpleNamespace(
         finalize_run=lambda run_id, *, sensor_losses=None: RawCaptureFinalizeResult(
-            status="timeout",
+            status=pending_status,
             error="raw capture finalize timed out",
         ),
         shutdown=lambda timeout_s=5.0: True,
@@ -376,13 +391,20 @@ def test_recording_on_a_write_disabled_db_writes_no_raw_capture(
     make_logger,
     tmp_path: Path,
 ) -> None:
-    """The run is never stored there, so a waveform beside it would leak disk space."""
+    """The run is never stored there, so a waveform beside it would leak disk space.
+
+    The recorder writes none at all: offering each chunk to the DB, which refuses
+    it, would count every chunk as a raw-capture write error (health ``degraded``).
+    """
     from test_support.history_db_lifecycle import create_corrupted_history_db
+
+    from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 
     history_db = HistoryDB(create_corrupted_history_db(tmp_path))
     try:
         assert history_db.corruption_detected
-        logger = make_logger(history_db=history_db)
+        diagnostics = IngestDiagnosticsCollector()
+        logger = make_logger(history_db=history_db, ingest_diagnostics=diagnostics)
         snapshot = _started_snapshot(logger)
         logger.raw_capture.capture_raw_samples(
             sensor_id="aabbccddee01",
@@ -395,5 +417,6 @@ def test_recording_on_a_write_disabled_db_writes_no_raw_capture(
 
         assert logger.raw_capture.shutdown(timeout_s=5.0) is True
         assert not (tmp_path / "raw-runs" / snapshot.run_id).exists()
+        assert diagnostics.raw_capture_snapshot().write_error_chunks == 0
     finally:
         history_db.close()

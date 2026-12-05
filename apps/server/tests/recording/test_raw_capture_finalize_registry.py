@@ -27,31 +27,33 @@ def test_raw_capture_finalize_registry_keeps_success_over_late_duplicate(
     assert not caplog.records
 
 
-def test_raw_capture_finalize_registry_replaces_timeout_with_late_result() -> None:
+@pytest.mark.parametrize("pending_status", ["timeout", "enqueue_timeout"])
+def test_raw_capture_finalize_registry_replaces_a_pending_finalize_with_its_late_result(
+    pending_status: RawCaptureFinalizeStatus,
+) -> None:
+    """Stop stopped waiting for the finalize, or could not queue it; the writer runs it later."""
     registry = RawCaptureFinalizeRegistry(logger=logging.getLogger("test.raw.finalize"))
 
     timeout = registry.record_result(
         "run-2",
-        RawCaptureFinalizeResult(status="timeout", error="pending", queue_depth=2),
+        RawCaptureFinalizeResult(status=pending_status, error="pending", queue_depth=2),
     )
     completed = registry.record_late_result(
         "run-2",
         RawCaptureFinalizeResult(status="completed", queue_depth=0),
     )
 
-    assert timeout.status == "timeout"
+    assert timeout.status == pending_status
     assert completed is not None
     assert completed.status == "completed"
     assert registry.finalize_for_run("run-2") == completed
 
 
-@pytest.mark.parametrize("settled_status", ["failed", "enqueue_timeout", "not_configured"])
-def test_only_a_timed_out_finalize_takes_a_late_result(
+@pytest.mark.parametrize("settled_status", ["failed", "not_configured"])
+def test_a_settled_finalize_takes_no_late_result(
     settled_status: RawCaptureFinalizeStatus,
 ) -> None:
-    """A late result answers a finalize the writer gave up waiting for; a run whose
-    finalize settled otherwise (it failed, never reached the writer, or had no
-    capture) keeps that outcome."""
+    """A run whose finalize settled (it failed, or there was no capture) keeps that outcome."""
     registry = RawCaptureFinalizeRegistry(logger=logging.getLogger("test.raw.finalize"))
     settled = registry.record_result("run-3", RawCaptureFinalizeResult(status=settled_status))
 

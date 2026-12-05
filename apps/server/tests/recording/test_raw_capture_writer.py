@@ -11,6 +11,7 @@ import pytest
 from test_support.clock_sync import complete_clock_sync
 from test_support.history_db_lifecycle import create_recording_run
 
+from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.raw_capture_store import RAW_CAPTURE_DIR_NAME
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
@@ -664,3 +665,98 @@ def test_chunks_of_a_stopped_run_written_after_the_next_started_stay_with_their_
 
     assert writer.written_sample_count == 0
     assert history_db.checkpoints == []
+
+
+class _StalledDiskHistoryDB(HistoryDB):
+    """A real HistoryDB whose raw-capture appends wait until ``disk_back`` is set."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.first_append = threading.Event()
+        self.disk_back = threading.Event()
+
+    def append_raw_capture_chunk(self, run_id: str, chunk: RawCaptureChunk) -> None:
+        self.first_append.set()
+        self.disk_back.wait(timeout=10.0)
+        super().append_raw_capture_chunk(run_id, chunk)
+
+
+def _finalize_into_a_full_queue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[_StalledDiskHistoryDB, RunRawCaptureWriter, list[tuple[str, object]]]:
+    """Stop a run while its chunks fill the writer's queue (the disk stalled)."""
+    db = _StalledDiskHistoryDB(tmp_path / "history.db")
+    create_recording_run(db, "run-full-queue")
+    late: list[tuple[str, object]] = []
+    writer = RunRawCaptureWriter(
+        history_db=db,
+        logger=logging.getLogger(__name__),
+        late_finalize_callback=lambda run_id, result: late.append((run_id, result)),
+    )
+    writer.start_run("run-full-queue", run_start_monotonic_us=0)
+    writer.capture_raw_samples(
+        sensor_id="sensor-a", sample_rate_hz=800, t0_us=0, samples=_samples()
+    )
+    assert db.first_append.wait(timeout=2.0)
+    _overfill_capture_queue(writer, sensor_id="sensor-a", start_t0_us=2500)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "vibesensor.recording.raw_capture_writer._CONTROL_REQUEST_ENQUEUE_TIMEOUT_S", 0.1
+        )
+        result = writer.finalize_run("run-full-queue")
+    assert result.status == "enqueue_timeout"
+    return db, writer, late
+
+
+def _assert_finalized_late(
+    db: HistoryDB, writer: RunRawCaptureWriter, late: list[tuple[str, object]]
+) -> None:
+    ((run_id, result),) = late
+    assert run_id == "run-full-queue"
+    assert result.status == "completed"  # type: ignore[attr-defined]
+    manifest = db.get_raw_capture_manifest("run-full-queue")
+    assert manifest is not None
+    assert manifest == result.manifest  # type: ignore[attr-defined]
+    # Every chunk that got into the queue is in the stored capture.
+    assert manifest.total_samples == writer.written_sample_count
+    capture = db.load_raw_capture("run-full-queue")
+    assert capture is not None
+    (sensor,) = capture.sensors
+    assert sensor.samples_i16.shape == (manifest.total_samples, 3)
+
+
+def test_a_finalize_that_could_not_be_queued_completes_once_the_queue_drains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop gets ``enqueue_timeout`` at once; the manifest is stored and reported late.
+
+    Before, the request was dropped: the run's files stayed open until the server
+    stopped and no manifest was ever stored, so neither analysis nor export found
+    the waveform.
+    """
+    db, writer, late = _finalize_into_a_full_queue(tmp_path, monkeypatch)
+    try:
+        db.disk_back.set()
+        deadline = time.monotonic() + 10.0
+        while not late and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        _assert_finalized_late(db, writer, late)
+        assert writer.shutdown(timeout_s=5.0) is True
+    finally:
+        db.close()
+
+
+def test_a_finalize_still_waiting_for_room_runs_when_the_writer_shuts_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shutdown that gets into the queue first finalizes the run before the worker ends."""
+    monkeypatch.setattr(RunRawCaptureWriter, "_queue_when_room", lambda _self, _request: None)
+    db, writer, late = _finalize_into_a_full_queue(tmp_path, monkeypatch)
+    try:
+        db.disk_back.set()
+        assert writer.shutdown(timeout_s=10.0) is True
+
+        _assert_finalized_late(db, writer, late)
+    finally:
+        db.close()

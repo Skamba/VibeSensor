@@ -245,7 +245,7 @@ def _store_load_error(
 ) -> PostAnalysisExecutionResult:
     try:
         db.store_analysis_error(run_id, completed_error)
-    except sqlite3.Error:
+    except sqlite3.Error as store_exc:
         LOGGER.warning(
             "Failed to store analysis error for run %s",
             run_id,
@@ -253,11 +253,15 @@ def _store_load_error(
             extra=log_extra(
                 event="post_analysis_error_persist_failed",
                 run_id=run_id,
+                error_message=str(store_exc),
             ),
         )
+        # Reported like a failed store after a failed analysis, so the run that
+        # stays 'analyzing' (startup re-queues it) shows up in write_error.
         return PostAnalysisExecutionPersistenceFailure(
             run_id=run_id,
             completed_error=completed_error,
+            callback_errors=(f"history store_analysis_error failed for run {run_id}: {store_exc}",),
         )
 
     if kind == "missing_metadata":

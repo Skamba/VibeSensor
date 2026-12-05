@@ -172,3 +172,47 @@ def test_build_runtime_starts_on_a_write_disabled_history_db(
     finally:
         runtime.lifecycle.run_recorder.shutdown_report(1.0)
         runtime.lifecycle.history_db.close()
+
+
+@pytest.mark.parametrize("db_corrupt", [True, False], ids=["write-disabled-db", "healthy-db"])
+def test_an_update_started_here_tells_its_boot_check_whether_the_db_was_already_corrupt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    db_corrupt: bool,
+) -> None:
+    """The started server hands its corruption state to the updater it builds.
+
+    Without it, the boot check reverts every update on a device whose history DB
+    already failed quick_check: the previous version opens the same damaged file.
+    """
+    from test_support.venv_slots import add_slot, make_legacy_venv
+
+    from vibesensor.updates.venv_slots import VenvSlots
+
+    repo = tmp_path / "repo"
+    slots = VenvSlots(make_legacy_venv(repo / "apps" / "server" / ".venv"))
+    slots.adopt("1.0")
+    add_slot(slots, "2.0")
+    monkeypatch.setenv("VIBESENSOR_REPO_PATH", str(repo))
+    monkeypatch.setenv("VIBESENSOR_SERVE_STATIC", "0")
+    db_path = (
+        create_corrupted_history_db(tmp_path) if db_corrupt else tmp_path / "data" / "history.db"
+    )
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump({"storage": {"history_db_path": str(db_path)}}), encoding="utf-8"
+    )
+
+    runtime = history_composition.build_runtime(load_config(config_path))
+    try:
+        assert runtime.lifecycle.health_state.db_corruption_detected is db_corrupt
+        # The last step of an update: arm the boot check and switch to the new slot.
+        runtime.lifecycle.update_manager._job._installer.activate("2.0")
+
+        pending = slots.pending_boot()
+        assert pending is not None
+        assert pending.candidate == "2.0"
+        assert pending.db_corrupt_before is db_corrupt
+    finally:
+        runtime.lifecycle.run_recorder.shutdown_report(1.0)
+        runtime.lifecycle.history_db.close()

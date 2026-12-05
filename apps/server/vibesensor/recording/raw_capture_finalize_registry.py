@@ -11,6 +11,9 @@ from vibesensor.recording.run_schema import RunRawCaptureFinalize
 
 __all__ = ["RawCaptureFinalizeRegistry"]
 
+# Finalize outcomes the writer answers later with the real result.
+_LATE_RESULT_STATUSES = frozenset({"timeout", "enqueue_timeout"})
+
 
 class RawCaptureFinalizeRegistry:
     """Store raw-capture finalize results and manifests by run."""
@@ -58,7 +61,13 @@ class RawCaptureFinalizeRegistry:
         run_id: str,
         result: RawCaptureFinalizeResult,
     ) -> RunRawCaptureFinalize | None:
+        """Replace a finalize the writer finished after Stop stopped waiting for it.
+
+        That is one Stop gave up waiting for (``timeout``) or could not queue
+        (``enqueue_timeout``, queued once there was room). Any other settled
+        outcome stands; returns None then.
+        """
         previous = self._results.get(run_id)
-        if previous is not None and previous.status != "timeout":
+        if previous is not None and previous.status not in _LATE_RESULT_STATUSES:
             return None
         return self.record_result(run_id, result)

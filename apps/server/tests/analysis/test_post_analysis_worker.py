@@ -296,8 +296,11 @@ class _ErrorStoreFails(_HistoryStore):
         raise sqlite3.OperationalError("db locked")
 
 
-def test_a_run_without_samples_whose_error_cannot_be_stored_still_completes() -> None:
-    """The run stays 'analyzing' in the DB (startup re-queues it); the worker goes on."""
+def test_a_run_without_samples_whose_error_cannot_be_stored_reports_the_store_failure() -> None:
+    """The run stays 'analyzing' in the DB (startup re-queues it); the worker goes on.
+
+    The failed store is reported (``write_error``) as for a failed analysis.
+    """
     callbacks: list[str] = []
     seen: list[str] = []
     store = _ErrorStoreFails(rows=[])
@@ -312,7 +315,7 @@ def test_a_run_without_samples_whose_error_cannot_be_stored_still_completes() ->
     snapshot = worker.snapshot()
     assert snapshot.last_completed_run_id == "run-empty"
     assert snapshot.last_completed_error == "No samples collected during run"
-    assert callbacks == []
+    assert callbacks == ["history store_analysis_error failed for run run-empty: db locked"]
 
 
 def test_an_analysis_failure_whose_error_cannot_be_stored_reports_both() -> None:
