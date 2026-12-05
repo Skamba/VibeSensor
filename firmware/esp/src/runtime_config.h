@@ -26,13 +26,19 @@ constexpr const char* kFirmwareVersion =
 static_assert(sizeof(VIBESENSOR_FIRMWARE_VERSION) - 1 <= 32,
               "VIBESENSOR_FIRMWARE_VERSION must fit the 32-byte HELLO field");
 
-// Conservative UDP payload cap that avoids IP fragmentation on MTU-1500 paths.
-// 1500 (link MTU) - 20 (IP header) - 8 (UDP header) = 1472 safe payload bytes.
-// Override via build_flags: -D VIBESENSOR_MAX_UDP_PAYLOAD=<bytes>
+// Largest DATA datagram. Arduino-ESP32's WiFiUDP (NetworkUDP) buffers at most
+// 1460 bytes per packet and sends a longer one as several datagrams, which the
+// server rejects (`if (tx_buffer_len == 1460) { endPacket(); ... }` in
+// NetworkUdp.cpp). 1460 is also below the 1472-byte UDP payload of an
+// MTU-1500 path, so DATA packets are never IP-fragmented.
+// Override (smaller only) via build_flags: -D VIBESENSOR_MAX_UDP_PAYLOAD=<bytes>
+constexpr size_t kWifiUdpPacketBufferBytes = 1460;
 #ifndef VIBESENSOR_MAX_UDP_PAYLOAD
-#define VIBESENSOR_MAX_UDP_PAYLOAD 1472
+#define VIBESENSOR_MAX_UDP_PAYLOAD 1460
 #endif
 constexpr size_t kMaxDatagramBytes = static_cast<size_t>(VIBESENSOR_MAX_UDP_PAYLOAD);
+static_assert(kMaxDatagramBytes <= kWifiUdpPacketBufferBytes,
+              "VIBESENSOR_MAX_UDP_PAYLOAD must fit WiFiUDP's 1460-byte packet buffer");
 
 #ifndef VIBESENSOR_SAMPLE_RATE_HZ
 #define VIBESENSOR_SAMPLE_RATE_HZ 800

@@ -1,364 +1,194 @@
 #include <unity.h>
 
+#include "../../src/runtime_config.h"
 #include "reliability.h"
 
-namespace {
-constexpr size_t kDataHeaderBytes = 18;
-constexpr uint32_t kRetryBaseMs = 4000;
-constexpr uint32_t kRetryCapMs = 60000;
-constexpr uint16_t kMinSampleRateHz = 25;
-constexpr uint16_t kMaxSampleRateHz = 3200;
-constexpr uint8_t kSensorReinitThreshold = 3;
-constexpr uint32_t kSensorReinitCooldownMs = 5000;
-}
+// Every check here uses the firmware's own configuration (runtime_config.h),
+// so a tuning change is tested as it ships. The loops that apply these rules
+// are tested where they run: Wi-Fi retries in test_runtime_wifi, sensor
+// re-init in test_runtime_sampling.
 
-void test_frame_samples_are_clamped_to_datagram_limit() {
-  const uint16_t clamped =
-      vibesensor::reliability::clamp_frame_samples(500, 1500, kDataHeaderBytes);
-  TEST_ASSERT_EQUAL_UINT16(247, clamped);
+namespace {
+
+namespace reliability = vibesensor::reliability;
+namespace runtime = vibesensor::runtime;
+
+}  // namespace
+
+// The largest DATA packet the clamp allows fits one WiFiUDP datagram.
+void test_frame_samples_are_clamped_to_one_wifiudp_datagram() {
+  TEST_ASSERT_EQUAL_UINT16(
+      (runtime::kWifiUdpPacketBufferBytes - vibesensor::kDataHeaderBytes) / 6U,
+      runtime::kFrameSamplesMaxByDatagram);
+  TEST_ASSERT_TRUE(vibesensor::kDataHeaderBytes + runtime::kFrameSamplesMaxByDatagram * 6U <=
+                   runtime::kWifiUdpPacketBufferBytes);
+  TEST_ASSERT_EQUAL_UINT16(
+      runtime::kFrameSamplesMaxByDatagram,
+      reliability::clamp_frame_samples(500, runtime::kMaxDatagramBytes, vibesensor::kDataHeaderBytes));
+  TEST_ASSERT_TRUE(runtime::kFrameSamples <= runtime::kFrameSamplesMaxByDatagram);
 }
 
 void test_frame_samples_zero_uses_safe_minimum() {
-  const uint16_t clamped =
-      vibesensor::reliability::clamp_frame_samples(0, 1500, kDataHeaderBytes);
-  TEST_ASSERT_EQUAL_UINT16(1, clamped);
+  TEST_ASSERT_EQUAL_UINT16(
+      1, reliability::clamp_frame_samples(0, runtime::kMaxDatagramBytes, vibesensor::kDataHeaderBytes));
 }
 
-void test_frame_samples_clamped_for_mtu_safe_payload() {
-  // MTU-safe default: 1472 bytes payload (1500 MTU − 20 IP − 8 UDP).
-  // Real protocol header is 22 bytes; (1472 − 22) / 6 = 241 max samples.
-  const uint16_t clamped =
-      vibesensor::reliability::clamp_frame_samples(500, 1472, 22);
-  TEST_ASSERT_EQUAL_UINT16(241, clamped);
+void test_clamp_sample_rate_keeps_rates_in_range() {
+  TEST_ASSERT_EQUAL_UINT16(
+      400, reliability::clamp_sample_rate(400, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
+  TEST_ASSERT_EQUAL_UINT16(
+      runtime::kSampleRateMinHz,
+      reliability::clamp_sample_rate(
+          runtime::kSampleRateMinHz, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
+  TEST_ASSERT_EQUAL_UINT16(
+      runtime::kSampleRateMaxHz,
+      reliability::clamp_sample_rate(
+          runtime::kSampleRateMaxHz, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
 }
 
-void test_retry_backoff_grows_and_caps_with_jitter() {
-  const uint32_t d1 =
-      vibesensor::reliability::compute_retry_delay_ms(kRetryBaseMs, kRetryCapMs, 1, 1);
-  const uint32_t d5 =
-      vibesensor::reliability::compute_retry_delay_ms(kRetryBaseMs, kRetryCapMs, 5, 2);
-  const uint32_t d20 =
-      vibesensor::reliability::compute_retry_delay_ms(kRetryBaseMs, kRetryCapMs, 20, 3);
-  TEST_ASSERT_TRUE(d1 >= 7000 && d1 <= 8999);
-  TEST_ASSERT_TRUE(d5 >= 52500 && d5 <= 60000);
-  TEST_ASSERT_TRUE(d20 >= 52500 && d20 <= 60000);
+void test_clamp_sample_rate_raises_rates_below_the_minimum() {
+  TEST_ASSERT_EQUAL_UINT16(
+      runtime::kSampleRateMinHz,
+      reliability::clamp_sample_rate(0, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
+  TEST_ASSERT_EQUAL_UINT16(
+      runtime::kSampleRateMinHz,
+      reliability::clamp_sample_rate(
+          runtime::kSampleRateMinHz - 1, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
 }
 
-void test_fault_injection_repeated_failures_keep_retry_bounded() {
+void test_clamp_sample_rate_lowers_rates_above_the_maximum() {
+  TEST_ASSERT_EQUAL_UINT16(
+      runtime::kSampleRateMaxHz,
+      reliability::clamp_sample_rate(
+          runtime::kSampleRateMaxHz + 1, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
+  TEST_ASSERT_EQUAL_UINT16(
+      runtime::kSampleRateMaxHz,
+      reliability::clamp_sample_rate(UINT16_MAX, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
+}
+
+// The Wi-Fi reconnect delay with the shipped base and cap: 4 s, 8 s, then
+// 10 s, each with up to +/-12.5 % jitter and never above the cap.
+void test_wifi_retry_delay_grows_to_the_cap_and_stays_bounded() {
+  const uint32_t base_ms = runtime::kWifiRetryIntervalMs;
+  const uint32_t cap_ms = runtime::kWifiRetryIntervalMaxMs;
+  for (uint32_t random_value = 0; random_value < 4000; random_value += 37) {
+    const uint32_t first = reliability::compute_retry_delay_ms(base_ms, cap_ms, 0, random_value);
+    TEST_ASSERT_TRUE(first >= base_ms - base_ms / 8 && first < base_ms + base_ms / 8);
+    const uint32_t second = reliability::compute_retry_delay_ms(base_ms, cap_ms, 1, random_value);
+    TEST_ASSERT_TRUE(second >= 2 * base_ms - base_ms / 4 && second < 2 * base_ms + base_ms / 4);
+  }
+  // Every failure count up to the saturated 0xFF stays within the cap.
   uint8_t failures = 0;
-  uint32_t now = 1000;
   for (uint32_t i = 0; i < 300; ++i) {
-    failures = vibesensor::reliability::saturating_inc_u8(failures);
-    const uint32_t delay =
-        vibesensor::reliability::compute_retry_delay_ms(kRetryBaseMs, kRetryCapMs, failures, i);
-    TEST_ASSERT_TRUE(delay >= kRetryBaseMs && delay <= kRetryCapMs);
-    if (i > 6) {
-      TEST_ASSERT_TRUE(delay >= 52500);
+    failures = reliability::saturating_inc_u8(failures);
+    const uint32_t delay = reliability::compute_retry_delay_ms(base_ms, cap_ms, failures, i * 7919U);
+    TEST_ASSERT_TRUE(delay <= cap_ms);
+    if (failures >= 2) {
+      TEST_ASSERT_TRUE(delay >= cap_ms - cap_ms / 8);
     }
-    now += delay;
-    TEST_ASSERT_TRUE(vibesensor::reliability::retry_due(now, now));
-    TEST_ASSERT_FALSE(vibesensor::reliability::retry_due(now - 1, now));
   }
   TEST_ASSERT_EQUAL_UINT8(0xFF, failures);
 }
 
-void test_clamp_sample_rate_within_range() {
-  // Values already in range pass through unchanged.
-  TEST_ASSERT_EQUAL_UINT16(
-      400,
-      vibesensor::reliability::clamp_sample_rate(400, kMinSampleRateHz, kMaxSampleRateHz));
-  TEST_ASSERT_EQUAL_UINT16(
-      kMinSampleRateHz,
-      vibesensor::reliability::clamp_sample_rate(
-          kMinSampleRateHz, kMinSampleRateHz, kMaxSampleRateHz));
-  TEST_ASSERT_EQUAL_UINT16(
-      kMaxSampleRateHz,
-      vibesensor::reliability::clamp_sample_rate(
-          kMaxSampleRateHz, kMinSampleRateHz, kMaxSampleRateHz));
-}
-
-void test_clamp_sample_rate_below_minimum() {
-  // Values below the minimum are raised to the minimum.
-  TEST_ASSERT_EQUAL_UINT16(
-      kMinSampleRateHz,
-      vibesensor::reliability::clamp_sample_rate(0, kMinSampleRateHz, kMaxSampleRateHz));
-  TEST_ASSERT_EQUAL_UINT16(
-      kMinSampleRateHz,
-      vibesensor::reliability::clamp_sample_rate(1, kMinSampleRateHz, kMaxSampleRateHz));
-  TEST_ASSERT_EQUAL_UINT16(
-      kMinSampleRateHz,
-      vibesensor::reliability::clamp_sample_rate(
-          kMinSampleRateHz - 1, kMinSampleRateHz, kMaxSampleRateHz));
-}
-
-void test_clamp_sample_rate_above_maximum() {
-  // Values above the maximum are lowered to the maximum.
-  TEST_ASSERT_EQUAL_UINT16(
-      kMaxSampleRateHz,
-      vibesensor::reliability::clamp_sample_rate(
-          kMaxSampleRateHz + 1, kMinSampleRateHz, kMaxSampleRateHz));
-  TEST_ASSERT_EQUAL_UINT16(
-      kMaxSampleRateHz,
-      vibesensor::reliability::clamp_sample_rate(
-          UINT16_MAX, kMinSampleRateHz, kMaxSampleRateHz));
-}
-
 void test_sensor_read_retry_step_stages_bounded_recovery() {
-  const vibesensor::reliability::SensorReadRetryStep immediate =
-      vibesensor::reliability::sensor_read_retry_step(
-          0, vibesensor::reliability::SensorFailureClass::kRegisterAccess);
+  const reliability::SensorReadRetryStep immediate =
+      reliability::sensor_read_retry_step(0, reliability::SensorFailureClass::kRegisterAccess);
   TEST_ASSERT_TRUE(immediate.retry_read);
   TEST_ASSERT_FALSE(immediate.recover_bus);
 
-  const vibesensor::reliability::SensorReadRetryStep bus_recovery =
-      vibesensor::reliability::sensor_read_retry_step(
-          1, vibesensor::reliability::SensorFailureClass::kPartialFifoDrain);
+  const reliability::SensorReadRetryStep bus_recovery =
+      reliability::sensor_read_retry_step(1, reliability::SensorFailureClass::kPartialFifoDrain);
   TEST_ASSERT_TRUE(bus_recovery.retry_read);
   TEST_ASSERT_TRUE(bus_recovery.recover_bus);
 
-  const vibesensor::reliability::SensorReadRetryStep exhausted =
-      vibesensor::reliability::sensor_read_retry_step(
-          2, vibesensor::reliability::SensorFailureClass::kFifoData);
+  const reliability::SensorReadRetryStep exhausted =
+      reliability::sensor_read_retry_step(2, reliability::SensorFailureClass::kFifoData);
   TEST_ASSERT_FALSE(exhausted.retry_read);
   TEST_ASSERT_FALSE(exhausted.recover_bus);
 }
 
 void test_sensor_read_retry_step_stops_for_terminal_failures() {
-  const vibesensor::reliability::SensorReadRetryStep terminal =
-      vibesensor::reliability::sensor_read_retry_step(
-          0, vibesensor::reliability::SensorFailureClass::kSensorIdentity);
+  const reliability::SensorReadRetryStep terminal =
+      reliability::sensor_read_retry_step(0, reliability::SensorFailureClass::kSensorIdentity);
   TEST_ASSERT_FALSE(terminal.retry_read);
   TEST_ASSERT_FALSE(terminal.recover_bus);
 }
 
 void test_sensor_failure_requires_forced_reinit_only_for_sensor_state_loss() {
-  TEST_ASSERT_FALSE(vibesensor::reliability::sensor_failure_requires_forced_reinit(
-      vibesensor::reliability::SensorFailureClass::kRegisterAccess));
-  TEST_ASSERT_FALSE(vibesensor::reliability::sensor_failure_requires_forced_reinit(
-      vibesensor::reliability::SensorFailureClass::kRepeatedCommunication));
-  TEST_ASSERT_TRUE(vibesensor::reliability::sensor_failure_requires_forced_reinit(
-      vibesensor::reliability::SensorFailureClass::kSensorIdentity));
-  TEST_ASSERT_TRUE(vibesensor::reliability::sensor_failure_requires_forced_reinit(
-      vibesensor::reliability::SensorFailureClass::kSensorConfiguration));
+  TEST_ASSERT_FALSE(reliability::sensor_failure_requires_forced_reinit(
+      reliability::SensorFailureClass::kRegisterAccess));
+  TEST_ASSERT_FALSE(reliability::sensor_failure_requires_forced_reinit(
+      reliability::SensorFailureClass::kRepeatedCommunication));
+  TEST_ASSERT_TRUE(reliability::sensor_failure_requires_forced_reinit(
+      reliability::SensorFailureClass::kSensorIdentity));
+  TEST_ASSERT_TRUE(reliability::sensor_failure_requires_forced_reinit(
+      reliability::SensorFailureClass::kSensorConfiguration));
 }
 
 void test_retry_due_zero_retry_at_always_true() {
   // retry_at_ms == 0 means "fire immediately on first check".
-  TEST_ASSERT_TRUE(vibesensor::reliability::retry_due(0, 0));
-  TEST_ASSERT_TRUE(vibesensor::reliability::retry_due(1000, 0));
+  TEST_ASSERT_TRUE(reliability::retry_due(0, 0));
+  TEST_ASSERT_TRUE(reliability::retry_due(1000, 0));
 }
 
-void test_retry_due_respects_wall_clock() {
-  // retry_due is true when now >= retry_at (signed comparison for wrap safety).
-  TEST_ASSERT_TRUE(vibesensor::reliability::retry_due(5000, 5000));
-  TEST_ASSERT_TRUE(vibesensor::reliability::retry_due(5001, 5000));
-  TEST_ASSERT_FALSE(vibesensor::reliability::retry_due(4999, 5000));
+void test_retry_due_respects_wall_clock_across_millis_wrap() {
+  TEST_ASSERT_TRUE(reliability::retry_due(5000, 5000));
+  TEST_ASSERT_TRUE(reliability::retry_due(5001, 5000));
+  TEST_ASSERT_FALSE(reliability::retry_due(4999, 5000));
+  // Scheduled just before millis() wraps, checked just after it.
+  TEST_ASSERT_TRUE(reliability::retry_due(5, 0xFFFFFFF0U));
+  TEST_ASSERT_FALSE(reliability::retry_due(0xFFFFFFF0U, 5));
 }
 
 void test_saturating_inc_u8_does_not_wrap() {
   uint8_t v = 0xFE;
-  v = vibesensor::reliability::saturating_inc_u8(v);
+  v = reliability::saturating_inc_u8(v);
   TEST_ASSERT_EQUAL_UINT8(0xFF, v);
-  // Subsequent increments stay at 0xFF.
-  v = vibesensor::reliability::saturating_inc_u8(v);
-  TEST_ASSERT_EQUAL_UINT8(0xFF, v);
-  v = vibesensor::reliability::saturating_inc_u8(v);
+  v = reliability::saturating_inc_u8(v);
   TEST_ASSERT_EQUAL_UINT8(0xFF, v);
 }
 
-// ---------------------------------------------------------------------------
-// Flaky-sensor tests: sensor_should_reinit()
-// ---------------------------------------------------------------------------
-
-// Below threshold → reinit not triggered, even with no cooldown constraint.
-void test_flaky_sensor_below_threshold_no_reinit() {
+// sensor_should_reinit() with the shipped threshold and cooldown.
+void test_sensor_reinit_needs_the_error_threshold() {
+  const uint8_t threshold = runtime::kSensorReinitErrorThreshold;
+  const uint32_t cooldown_ms = runtime::kSensorReinitCooldownMs;
+  TEST_ASSERT_FALSE(reliability::sensor_should_reinit(0, threshold, cooldown_ms, 0, cooldown_ms));
   TEST_ASSERT_FALSE(
-      vibesensor::reliability::sensor_should_reinit(
-          0, kSensorReinitThreshold, 5000, 0, kSensorReinitCooldownMs));
+      reliability::sensor_should_reinit(threshold - 1, threshold, cooldown_ms, 0, cooldown_ms));
+  TEST_ASSERT_TRUE(reliability::sensor_should_reinit(threshold, threshold, cooldown_ms, 0, cooldown_ms));
+  TEST_ASSERT_TRUE(reliability::sensor_should_reinit(0xFF, threshold, cooldown_ms, 0, cooldown_ms));
+}
+
+void test_sensor_reinit_waits_for_the_cooldown_across_millis_wrap() {
+  const uint8_t threshold = runtime::kSensorReinitErrorThreshold;
+  const uint32_t cooldown_ms = runtime::kSensorReinitCooldownMs;
   TEST_ASSERT_FALSE(
-      vibesensor::reliability::sensor_should_reinit(
-          2, kSensorReinitThreshold, 5000, 0, kSensorReinitCooldownMs));
-}
-
-// At/above threshold with cooldown satisfied → reinit triggered.
-void test_flaky_sensor_at_threshold_triggers_reinit() {
-  // Exactly at threshold; last_reinit_ms=0 so cooldown is always satisfied.
+      reliability::sensor_should_reinit(threshold, threshold, 3000 + cooldown_ms - 1, 3000, cooldown_ms));
   TEST_ASSERT_TRUE(
-      vibesensor::reliability::sensor_should_reinit(
-          kSensorReinitThreshold,
-          kSensorReinitThreshold,
-          5000,
-          0,
-          kSensorReinitCooldownMs));
-  // Above threshold.
-  TEST_ASSERT_TRUE(
-      vibesensor::reliability::sensor_should_reinit(
-          10, kSensorReinitThreshold, 5000, 0, kSensorReinitCooldownMs));
-}
-
-// Cooldown not yet elapsed → reinit blocked even though threshold is met.
-void test_flaky_sensor_cooldown_blocks_rapid_reinit() {
-  // last_reinit_ms=3000, now=6000, cooldown=5000 → elapsed=3000 < 5000
+      reliability::sensor_should_reinit(threshold, threshold, 3000 + cooldown_ms, 3000, cooldown_ms));
+  // Last re-init 1000 ms before millis() wrapped.
+  const uint32_t last_ms = 0U - 1000U;
   TEST_ASSERT_FALSE(
-      vibesensor::reliability::sensor_should_reinit(
-          5, kSensorReinitThreshold, 6000, 3000, kSensorReinitCooldownMs));
-}
-
-// Cooldown just satisfied → reinit allowed.
-void test_flaky_sensor_cooldown_satisfied_allows_reinit() {
-  // last_reinit_ms=3000, now=8001, cooldown=5000 → elapsed=5001 >= 5000
+      reliability::sensor_should_reinit(threshold, threshold, cooldown_ms - 1001U, last_ms, cooldown_ms));
   TEST_ASSERT_TRUE(
-      vibesensor::reliability::sensor_should_reinit(
-          5, kSensorReinitThreshold, 8001, 3000, kSensorReinitCooldownMs));
-  // Exactly at boundary: elapsed == cooldown.
-  TEST_ASSERT_TRUE(
-      vibesensor::reliability::sensor_should_reinit(
-          5, kSensorReinitThreshold, 8000, 3000, kSensorReinitCooldownMs));
+      reliability::sensor_should_reinit(threshold, threshold, cooldown_ms - 1000U, last_ms, cooldown_ms));
 }
 
-// Simulates a sustained sensor failure: errors saturate at 0xFF, reinit
-// keeps triggering each time the cooldown elapses.
-void test_flaky_sensor_sustained_failure_reinit_cycles() {
-  uint8_t errs = 0;
-  uint32_t now = 0;
-  uint32_t last_reinit = 0;
-  uint32_t reinit_count = 0;
-
-  // Run enough iterations that the error counter saturates at 0xFF.
-  // Use 300 iterations at 1 s each → saturation guaranteed by iteration 255.
-  for (uint32_t i = 0; i < 300; ++i) {
-    now += 1000;  // 1 s per iteration
-    errs = vibesensor::reliability::saturating_inc_u8(errs);
-
-    if (vibesensor::reliability::sensor_should_reinit(
-            errs, kSensorReinitThreshold, now, last_reinit, kSensorReinitCooldownMs)) {
-      reinit_count++;
-      last_reinit = now;
-      // Reinit fails: errors stay high (not reset to 0).
-    }
-  }
-  // At 1 s/iteration with 5 s cooldown, ~60 reinits expected over 300 s.
-  TEST_ASSERT_TRUE(reinit_count >= 55 && reinit_count <= 65);
-  // Error counter saturated at 0xFF, never wrapped.
-  TEST_ASSERT_EQUAL_UINT8(0xFF, errs);
-}
-
-// After a successful reinit (errors reset to 0), reinit is NOT immediately
-// re-triggered on the very next error.
-void test_flaky_sensor_reinit_success_resets_counter() {
-  uint8_t errs = 0xFF;
-  const uint32_t now = 10000;
-  const uint32_t last_reinit = now - kSensorReinitCooldownMs;  // cooldown satisfied
-
-  // Before reset: reinit is triggered.
-  TEST_ASSERT_TRUE(
-       vibesensor::reliability::sensor_should_reinit(
-           errs, kSensorReinitThreshold, now, last_reinit, kSensorReinitCooldownMs));
-
-  // Simulate successful reinit: reset error counter and update last_reinit.
-  errs = 0;
-  const uint32_t new_reinit_ts = now;
-
-  // A single new error after successful reinit should not re-trigger reinit.
-  errs = vibesensor::reliability::saturating_inc_u8(errs);
-  TEST_ASSERT_FALSE(
-       vibesensor::reliability::sensor_should_reinit(
-           errs, kSensorReinitThreshold, now, new_reinit_ts, kSensorReinitCooldownMs));
-}
-
-// ---------------------------------------------------------------------------
-// Flaky-WiFi tests: retry backoff and reconnect behaviour
-// ---------------------------------------------------------------------------
-
-// After a rapid sequence of failures, the retry delay should accumulate and
-// be capped, never exceeding the maximum or dropping below the minimum.
-void test_flaky_wifi_backoff_bounded_across_many_failures() {
-  uint8_t failures = 0;
-  for (uint32_t i = 0; i < 200; ++i) {
-    failures = vibesensor::reliability::saturating_inc_u8(failures);
-    const uint32_t delay =
-        vibesensor::reliability::compute_retry_delay_ms(kRetryBaseMs, kRetryCapMs, failures, i);
-    TEST_ASSERT_TRUE(delay >= kRetryBaseMs);
-    TEST_ASSERT_TRUE(delay <= kRetryCapMs);
-  }
-}
-
-// After many consecutive failures the delay converges near the cap; after a
-// successful reconnect (failures reset to 0), the next delay is short again.
-void test_flaky_wifi_reconnect_success_resets_backoff() {
-  uint8_t failures = 20;
-  // When heavily backed off, delay is near the cap.
-  const uint32_t long_delay =
-      vibesensor::reliability::compute_retry_delay_ms(kRetryBaseMs, kRetryCapMs, failures, 0);
-  TEST_ASSERT_TRUE(long_delay >= 52500);
-
-  // On reconnect success failures are reset to 0.
-  failures = 0;
-  const uint32_t short_delay =
-      vibesensor::reliability::compute_retry_delay_ms(kRetryBaseMs, kRetryCapMs, failures, 0);
-  // First retry after success should be well below 10 s.
-  TEST_ASSERT_TRUE(short_delay < 10000);
-}
-
-// Simulate a flaky AP: repeated connect/disconnect cycles.  The retry timer
-// must always be set in the future and must never regress below the minimum.
-void test_flaky_wifi_repeated_connect_disconnect_cycles() {
-  uint8_t failures = 0;
-  uint32_t now = 1000;
-  uint32_t retry_at = 0;  // fire immediately on first check
-
-  for (uint32_t cycle = 0; cycle < 30; ++cycle) {
-    // Advance time to when retry is due.
-    TEST_ASSERT_TRUE(vibesensor::reliability::retry_due(now, retry_at));
-
-    // Attempt reconnect (fails).
-    failures = vibesensor::reliability::saturating_inc_u8(failures);
-    const uint32_t delay =
-        vibesensor::reliability::compute_retry_delay_ms(
-            kRetryBaseMs, kRetryCapMs, failures, cycle);
-    retry_at = now + delay;
-
-    // Not yet due immediately after scheduling.
-    TEST_ASSERT_FALSE(vibesensor::reliability::retry_due(now, retry_at));
-
-    // Advance time past the retry window.
-    now = retry_at + 1;
-    TEST_ASSERT_TRUE(vibesensor::reliability::retry_due(now, retry_at));
-
-    // Simulate an occasional successful reconnect (every 7 cycles).
-    if (cycle % 7 == 6) {
-      failures = 0;
-      retry_at = 0;  // reset → retry_due fires immediately next check
-    }
-  }
-}
-
-int main() {
+int main(int, char**) {
   UNITY_BEGIN();
-  RUN_TEST(test_frame_samples_are_clamped_to_datagram_limit);
+  RUN_TEST(test_frame_samples_are_clamped_to_one_wifiudp_datagram);
   RUN_TEST(test_frame_samples_zero_uses_safe_minimum);
-  RUN_TEST(test_frame_samples_clamped_for_mtu_safe_payload);
-  RUN_TEST(test_retry_backoff_grows_and_caps_with_jitter);
-  RUN_TEST(test_fault_injection_repeated_failures_keep_retry_bounded);
-  RUN_TEST(test_clamp_sample_rate_within_range);
-  RUN_TEST(test_clamp_sample_rate_below_minimum);
-  RUN_TEST(test_clamp_sample_rate_above_maximum);
+  RUN_TEST(test_clamp_sample_rate_keeps_rates_in_range);
+  RUN_TEST(test_clamp_sample_rate_raises_rates_below_the_minimum);
+  RUN_TEST(test_clamp_sample_rate_lowers_rates_above_the_maximum);
+  RUN_TEST(test_wifi_retry_delay_grows_to_the_cap_and_stays_bounded);
   RUN_TEST(test_sensor_read_retry_step_stages_bounded_recovery);
   RUN_TEST(test_sensor_read_retry_step_stops_for_terminal_failures);
   RUN_TEST(test_sensor_failure_requires_forced_reinit_only_for_sensor_state_loss);
   RUN_TEST(test_retry_due_zero_retry_at_always_true);
-  RUN_TEST(test_retry_due_respects_wall_clock);
+  RUN_TEST(test_retry_due_respects_wall_clock_across_millis_wrap);
   RUN_TEST(test_saturating_inc_u8_does_not_wrap);
-  // Flaky sensor
-  RUN_TEST(test_flaky_sensor_below_threshold_no_reinit);
-  RUN_TEST(test_flaky_sensor_at_threshold_triggers_reinit);
-  RUN_TEST(test_flaky_sensor_cooldown_blocks_rapid_reinit);
-  RUN_TEST(test_flaky_sensor_cooldown_satisfied_allows_reinit);
-  RUN_TEST(test_flaky_sensor_sustained_failure_reinit_cycles);
-  RUN_TEST(test_flaky_sensor_reinit_success_resets_counter);
-  // Flaky WiFi
-  RUN_TEST(test_flaky_wifi_backoff_bounded_across_many_failures);
-  RUN_TEST(test_flaky_wifi_reconnect_success_resets_backoff);
-  RUN_TEST(test_flaky_wifi_repeated_connect_disconnect_cycles);
+  RUN_TEST(test_sensor_reinit_needs_the_error_threshold);
+  RUN_TEST(test_sensor_reinit_waits_for_the_cooldown_across_millis_wrap);
   return UNITY_END();
 }

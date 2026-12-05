@@ -33,7 +33,7 @@ struct SamplingStatusSnapshot {
   uint32_t sensor_reinit_attempts = 0;
   uint32_t sensor_reinit_success = 0;
   // Samples the sensor produced that were never read, and timeline restarts
-  // (see SampleClock in reliability.h).
+  // (see SampleClock in sample_timing.h).
   uint32_t sampling_lost_samples = 0;
   uint32_t sampling_clock_resyncs = 0;
   uint32_t sampling_handoff_overflow_drops = 0;

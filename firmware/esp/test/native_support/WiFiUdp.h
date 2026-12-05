@@ -7,8 +7,57 @@
 
 #include "Arduino.h"
 
+// Mirrors the datagram handling of Arduino-ESP32 3.3.12
+// (libraries/Network/src/NetworkUdp.cpp; WiFiUdp.h is `typedef NetworkUDP WiFiUDP;`):
+//
+//   size_t NetworkUDP::write(uint8_t data) {
+//     ...
+//     if (tx_buffer_len == 1460) {
+//       endPacket();
+//       tx_buffer_len = 0;
+//     }
+//     tx_buffer[tx_buffer_len++] = data;
+//     return 1;
+//   }
+//
+// A packet longer than 1460 bytes leaves as a 1460-byte datagram followed by
+// the rest, each its own datagram.
+//
+//   int NetworkUDP::parsePacket() {
+//     if (rx_buffer) {
+//       return 0;
+//     }
+//     ...
+//     if ((len = recvfrom(udp_server, buf, 1460, MSG_DONTWAIT, ...)) == -1) {
+//
+//   int NetworkUDP::read(char *buffer, size_t len) {
+//     if (!rx_buffer) {
+//       return 0;
+//     }
+//     int out = rx_buffer->read(buffer, len);
+//     if (!rx_buffer->available()) {
+//       cbuf *b = rx_buffer;
+//       rx_buffer = 0;
+//       delete b;
+//     }
+//     return out;
+//   }
+//
+//   void NetworkUDP::clear() {
+//     if (!rx_buffer) {
+//       return;
+//     }
+//     cbuf *b = rx_buffer;
+//     rx_buffer = 0;
+//     delete b;
+//   }
+//
+// A datagram whose bytes are not all read stays buffered, and parsePacket()
+// reports no new datagram until it is read to the end or clear()ed.
 class WiFiUDP {
  public:
+  static constexpr size_t kCoreBufferBytes = 1460;
+
   struct SentPacket {
     IPAddress ip;
     uint16_t port = 0;
@@ -24,6 +73,7 @@ class WiFiUDP {
     begin_port = 0;
     sent_packets.clear();
     incoming_packets_.clear();
+    rx_buffer_.clear();
     begin_packet_results_.clear();
     end_packet_results_.clear();
     active_payload_.clear();
@@ -54,7 +104,14 @@ class WiFiUDP {
     if (!packet_open_) {
       return 0;
     }
-    active_payload_.insert(active_payload_.end(), data, data + len);
+    for (size_t i = 0; i < len; ++i) {
+      if (active_payload_.size() == kCoreBufferBytes) {
+        // The core sends the full buffer as its own datagram and starts over.
+        send_active_payload();
+        active_payload_.clear();
+      }
+      active_payload_.push_back(data[i]);
+    }
     return len;
   }
 
@@ -64,11 +121,7 @@ class WiFiUDP {
       end_packet_results_.pop_front();
     }
     if (packet_open_ && result == 1) {
-      SentPacket packet;
-      packet.ip = active_ip_;
-      packet.port = active_port_;
-      packet.payload = active_payload_;
-      sent_packets.push_back(packet);
+      send_active_payload();
     }
     packet_open_ = false;
     active_payload_.clear();
@@ -79,26 +132,47 @@ class WiFiUDP {
     incoming_packets_.push_back(std::vector<uint8_t>(data, data + len));
   }
 
-  int parsePacket() { return incoming_packets_.empty() ? 0 : incoming_packets_.front().size(); }
-
-  int read(uint8_t* buffer, size_t len) {
-    if (incoming_packets_.empty()) {
+  int parsePacket() {
+    if (!rx_buffer_.empty() || incoming_packets_.empty()) {
       return 0;
     }
-    const std::vector<uint8_t>& packet = incoming_packets_.front();
-    const size_t to_copy = packet.size() < len ? packet.size() : len;
-    for (size_t i = 0; i < to_copy; ++i) {
-      buffer[i] = packet[i];
-    }
+    std::vector<uint8_t> packet = incoming_packets_.front();
     incoming_packets_.pop_front();
-    return static_cast<int>(to_copy);
+    if (packet.size() > kCoreBufferBytes) {
+      packet.resize(kCoreBufferBytes);  // recvfrom(udp_server, buf, 1460, ...)
+    }
+    rx_buffer_.assign(packet.begin(), packet.end());
+    return static_cast<int>(packet.size());
   }
+
+  int read(uint8_t* buffer, size_t len) {
+    size_t copied = 0;
+    while (copied < len && !rx_buffer_.empty()) {
+      buffer[copied++] = rx_buffer_.front();
+      rx_buffer_.pop_front();
+    }
+    return static_cast<int>(copied);
+  }
+
+  void clear() { rx_buffer_.clear(); }
+
+  // Bytes of the current datagram not read yet.
+  size_t unread_bytes() const { return rx_buffer_.size(); }
 
   uint16_t begin_port = 0;
   std::vector<SentPacket> sent_packets;
 
  private:
+  void send_active_payload() {
+    SentPacket packet;
+    packet.ip = active_ip_;
+    packet.port = active_port_;
+    packet.payload = active_payload_;
+    sent_packets.push_back(packet);
+  }
+
   std::deque<std::vector<uint8_t>> incoming_packets_;
+  std::deque<uint8_t> rx_buffer_;
   std::deque<int> begin_packet_results_;
   std::deque<int> end_packet_results_;
   IPAddress active_ip_;

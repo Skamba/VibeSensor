@@ -171,6 +171,35 @@ void test_a_sensor_that_lost_the_hotspot_retries_at_least_every_10_s() {
   TEST_ASSERT_TRUE(attempts >= 12);
 }
 
+// A reconnect clears the backoff: after the next drop the sensor retries at
+// once and then on the short first step, not the 10 s cap it had reached.
+void test_a_reconnect_resets_the_retry_backoff() {
+  WifiState state{};
+  vibesensor::runtime::load_wifi_credentials(state);
+  RuntimeStatus status{};
+  WiFi.setStatus(WL_DISCONNECTED);
+  arduino_test::set_random_value(0);
+  for (uint32_t now_ms = 1000; now_ms <= 61000; now_ms += 100) {
+    arduino_test::set_millis(now_ms);
+    vibesensor::runtime::service_wifi(state, status);
+  }
+  TEST_ASSERT_TRUE(state.wifi_retry_failures >= 5);
+
+  arduino_test::set_millis(62000);
+  WiFi.setStatus(WL_CONNECTED);
+  vibesensor::runtime::service_wifi(state, status);
+  TEST_ASSERT_EQUAL_UINT8(0, state.wifi_retry_failures);
+  TEST_ASSERT_EQUAL_UINT32(0, state.wifi_next_retry_ms);
+
+  const uint32_t attempts_before = status.wifi_reconnect_attempts;
+  arduino_test::set_millis(90000);
+  WiFi.setStatus(WL_DISCONNECTED);
+  vibesensor::runtime::service_wifi(state, status);
+  TEST_ASSERT_EQUAL_UINT32(attempts_before + 1, status.wifi_reconnect_attempts);
+  // First step after a reset: 2 x 4 s, minus the 12.5 % jitter at random 0.
+  TEST_ASSERT_EQUAL_UINT32(90000 + 7000, state.wifi_next_retry_ms);
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_load_wifi_credentials_prefers_nvs_and_falls_back_to_build_defaults);
@@ -178,5 +207,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_connect_wifi_retries_until_connected_and_uses_scanned_bssid);
   RUN_TEST(test_service_wifi_starts_async_scan_and_schedules_backoff_retry);
   RUN_TEST(test_a_sensor_that_lost_the_hotspot_retries_at_least_every_10_s);
+  RUN_TEST(test_a_reconnect_resets_the_retry_backoff);
   return UNITY_END();
 }

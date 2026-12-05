@@ -125,6 +125,13 @@ and the sample byte order. `test_runtime_sampling` replaces the driver with a
 stub to test the sampling task's logic. `src/main.cpp` is covered only by
 `pio run`.
 
+The seams copy the pinned Arduino-ESP32 core where the firmware depends on
+its exact behaviour; each quotes the core lines it mirrors. `WiFiUdp.h` keeps
+a datagram's unread bytes (the core's `parsePacket()` reports nothing new until
+they are read or `clear()`ed) and sends a packet over 1460 bytes as several
+datagrams; `Esp.h` returns `getEfuseMac()` with the MAC in memory order (first
+octet in the low byte). Keep them faithful when the core is upgraded.
+
 ## Firmware version
 
 Every firmware env stamps a build identity at compile time and sends it as the
@@ -250,7 +257,8 @@ Supported override macros:
 
 - `VIBESENSOR_SAMPLE_RATE_HZ`
 - `VIBESENSOR_FRAME_SAMPLES`
-- `VIBESENSOR_MAX_UDP_PAYLOAD`
+- `VIBESENSOR_MAX_UDP_PAYLOAD` (default and maximum 1460: WiFiUDP's packet
+  buffer; a longer packet would leave as two datagrams the server rejects)
 - `VIBESENSOR_SERVER_DATA_PORT`
 - `VIBESENSOR_SERVER_CONTROL_PORT`
 - `VIBESENSOR_CONTROL_PORT_BASE`

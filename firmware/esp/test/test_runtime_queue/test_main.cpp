@@ -84,7 +84,7 @@ void test_queue_overflow_drops_oldest_frame() {
   expect_xyz_sample(*frame, 0, 500, 501, 502);
 }
 
-void test_ack_data_frames_handles_wraparound_after_partial_drain() {
+void test_ack_data_frames_handles_ring_index_wrap_after_partial_drain() {
   DataFrame frames[2] = {};
   RuntimeStatus status{};
   FrameQueueState state = make_queue_state(frames, 2);
@@ -103,10 +103,35 @@ void test_ack_data_frames_handles_wraparound_after_partial_drain() {
   TEST_ASSERT_NULL(vibesensor::runtime::peek_frame(state));
 }
 
+// Sequence numbers wrap from 0xFFFFFFFF to 0; an ack is compared modulo 2^32.
+void test_ack_data_frames_handles_sequence_wrap_past_32_bits() {
+  DataFrame frames[4] = {};
+  RuntimeStatus status{};
+  FrameQueueState state = make_queue_state(frames, 4);
+  state.next_seq = 0xFFFFFFFEU;
+
+  append_full_frame(state, status, 0, 1000, 0);
+  append_full_frame(state, status, 100, 2000, 0);
+  append_full_frame(state, status, 200, 3000, 0);
+  TEST_ASSERT_EQUAL_UINT32(0, frames[2].seq);
+
+  // An ack from before the window (an old, delayed one) evicts nothing.
+  vibesensor::runtime::ack_data_frames(state, 0xFFFFFFF0U);
+  TEST_ASSERT_EQUAL_UINT32(3, state.size);
+
+  vibesensor::runtime::ack_data_frames(state, 0xFFFFFFFFU);
+  TEST_ASSERT_EQUAL_UINT32(1, state.size);
+  TEST_ASSERT_EQUAL_UINT32(0, vibesensor::runtime::peek_frame(state)->seq);
+
+  vibesensor::runtime::ack_data_frames(state, 0);
+  TEST_ASSERT_EQUAL_UINT32(0, state.size);
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_append_sample_builds_frame_and_applies_clock_offset);
   RUN_TEST(test_queue_overflow_drops_oldest_frame);
-  RUN_TEST(test_ack_data_frames_handles_wraparound_after_partial_drain);
+  RUN_TEST(test_ack_data_frames_handles_ring_index_wrap_after_partial_drain);
+  RUN_TEST(test_ack_data_frames_handles_sequence_wrap_past_32_bits);
   return UNITY_END();
 }

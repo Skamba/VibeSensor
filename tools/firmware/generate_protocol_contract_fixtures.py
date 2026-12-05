@@ -76,6 +76,20 @@ def render_header() -> str:
     hello_firmware_version = "fw-test"
     hello_queue_overflow_drops = 7
     hello_capabilities = HELLO_CAP_EXPLICIT_ACK
+    # Longer than the 32-byte HELLO strings: both codecs keep the first 32 bytes.
+    hello_long_name = "rear-right-subframe-mount-near-the-diff"
+    hello_long_firmware_version = "fw-20261205+0123456789abcdef0123456789"
+    hello_long_queue_overflow_drops = 4_000_000_000
+    hello_long_packet = pack_hello(
+        sensor_id=hello_sensor_id,
+        control_port=hello_control_port,
+        sample_rate_hz=hello_sample_rate_hz,
+        name=hello_long_name,
+        frame_samples=hello_frame_samples,
+        firmware_version=hello_long_firmware_version,
+        queue_overflow_drops=hello_long_queue_overflow_drops,
+        capabilities=hello_capabilities,
+    )
     hello_packet = pack_hello(
         sensor_id=hello_sensor_id,
         control_port=hello_control_port,
@@ -89,9 +103,12 @@ def render_header() -> str:
     hello_ack_packet = pack_hello_ack(hello_sensor_id)
 
     data_sensor_id = bytes.fromhex("010203040506")
-    data_seq = 17
-    data_t0_us = 123_456_789
-    data_samples = np.array([[1, 2, 3], [4, 5, 6], [-2, -1, 0]], dtype=np.int16)
+    # Fields past 2**31 and 2**32 so every byte of the u32/u64 fields is checked.
+    data_seq = 0x89AB_CDEF
+    data_t0_us = 5_000_000_123_456
+    data_samples = np.array(
+        [[1, 2, 3], [4, 5, 6], [-2, -1, 0], [32767, -32768, -1]], dtype=np.int16
+    )
     data_packet = pack_data(
         sensor_id=data_sensor_id,
         seq=data_seq,
@@ -100,7 +117,7 @@ def render_header() -> str:
     )
 
     cmd_sensor_id = bytes.fromhex("112233445566")
-    identify_cmd_seq = 42
+    identify_cmd_seq = 0x8000_0042
     identify_duration_ms = 1500
     identify_packet = pack_cmd_identify(
         cmd_sensor_id,
@@ -109,7 +126,7 @@ def render_header() -> str:
     )
 
     sync_clock_cmd_seq = 7
-    sync_clock_server_time_us = 987_654_321
+    sync_clock_server_time_us = 4_987_654_321_000
     sync_clock_applied_offset_us = -4_321
     sync_clock_round_trip_us = 6_789
     sync_clock_packet = pack_cmd_sync_clock(
@@ -119,8 +136,8 @@ def render_header() -> str:
         applied_offset_us=sync_clock_applied_offset_us,
         round_trip_us=sync_clock_round_trip_us,
     )
-    sync_clock_ack_receive_us = 876_543_210
-    sync_clock_ack_send_us = 876_543_654
+    sync_clock_ack_receive_us = 5_876_543_210
+    sync_clock_ack_send_us = 5_876_543_654
     sync_clock_ack_packet = pack_ack_sync_clock(
         cmd_sensor_id,
         cmd_seq=sync_clock_cmd_seq,
@@ -129,15 +146,16 @@ def render_header() -> str:
     )
 
     ack_sensor_id = bytes.fromhex("aabbccddeeff")
-    ack_cmd_seq = 99
-    ack_status = 0
+    ack_cmd_seq = 0xFEDC_BA98
+    # The status the firmware answers an unknown command with.
+    ack_status = 2
     ack_packet = pack_ack(
         ack_sensor_id,
         cmd_seq=ack_cmd_seq,
         status=ack_status,
     )
 
-    data_ack_last_seq_received = 123
+    data_ack_last_seq_received = 0x89AB_CDEF
     data_ack_packet = pack_data_ack(
         data_sensor_id,
         last_seq_received=data_ack_last_seq_received,
@@ -164,17 +182,21 @@ constexpr char kHelloFirmwareVersion[] = "{hello_firmware_version}";
 constexpr uint32_t kHelloQueueOverflowDrops = {hello_queue_overflow_drops};
 constexpr uint8_t kHelloCapabilities = {hello_capabilities};
 constexpr std::array<uint8_t, {len(hello_packet)}> kHelloPacket = {{{_format_u8_array(hello_packet)}}};
+constexpr char kHelloLongName[] = "{hello_long_name}";
+constexpr char kHelloLongFirmwareVersion[] = "{hello_long_firmware_version}";
+constexpr uint32_t kHelloLongQueueOverflowDrops = {hello_long_queue_overflow_drops}U;
+constexpr std::array<uint8_t, {len(hello_long_packet)}> kHelloLongPacket = {{{_format_u8_array(hello_long_packet)}}};
 constexpr std::array<uint8_t, {len(hello_ack_packet)}> kHelloAckPacket = {{{_format_u8_array(hello_ack_packet)}}};
 
 constexpr std::array<uint8_t, 6> kDataSensorId = {{{_format_u8_array(data_sensor_id)}}};
-constexpr uint32_t kDataSeq = {data_seq};
+constexpr uint32_t kDataSeq = {data_seq}U;
 constexpr uint64_t kDataT0Us = {data_t0_us}ULL;
 constexpr uint16_t kDataSampleCount = {data_samples.shape[0]};
 constexpr std::array<int16_t, {data_samples.size}> kDataSamples = {{{_format_i16_array(data_samples)}}};
 constexpr std::array<uint8_t, {len(data_packet)}> kDataPacket = {{{_format_u8_array(data_packet)}}};
 
 constexpr std::array<uint8_t, 6> kCommandSensorId = {{{_format_u8_array(cmd_sensor_id)}}};
-constexpr uint32_t kIdentifyCmdSeq = {identify_cmd_seq};
+constexpr uint32_t kIdentifyCmdSeq = {identify_cmd_seq}U;
 constexpr uint16_t kIdentifyDurationMs = {identify_duration_ms};
 constexpr std::array<uint8_t, {len(identify_packet)}> kIdentifyPacket = {{{_format_u8_array(identify_packet)}}};
 
@@ -188,11 +210,11 @@ constexpr uint64_t kSyncClockAckSendUs = {sync_clock_ack_send_us}ULL;
 constexpr std::array<uint8_t, {len(sync_clock_ack_packet)}> kSyncClockAckPacket = {{{_format_u8_array(sync_clock_ack_packet)}}};
 
 constexpr std::array<uint8_t, 6> kAckSensorId = {{{_format_u8_array(ack_sensor_id)}}};
-constexpr uint32_t kAckCmdSeq = {ack_cmd_seq};
+constexpr uint32_t kAckCmdSeq = {ack_cmd_seq}U;
 constexpr uint8_t kAckStatus = {ack_status};
 constexpr std::array<uint8_t, {len(ack_packet)}> kAckPacket = {{{_format_u8_array(ack_packet)}}};
 
-constexpr uint32_t kDataAckLastSeqReceived = {data_ack_last_seq_received};
+constexpr uint32_t kDataAckLastSeqReceived = {data_ack_last_seq_received}U;
 constexpr std::array<uint8_t, {len(data_ack_packet)}> kDataAckPacket = {{{_format_u8_array(data_ack_packet)}}};
 
 }}  // namespace vibesensor::test_support

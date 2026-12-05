@@ -8,7 +8,10 @@ dedicated sampling task.
 
 - Added compile-time guardrails for runtime tuning:
   - sample rate is clamped to `25..3200 Hz`
-  - frame size is clamped so DATA packets always fit UDP MTU (`<= 1500` bytes)
+  - frame size is clamped so a DATA packet fits one WiFiUDP datagram
+    (`<= 1460` bytes, at most 239 samples): the core's UDP packet buffer is
+    1460 bytes and splits anything longer into datagrams the server rejects;
+    `VIBESENSOR_MAX_UDP_PAYLOAD` above 1460 no longer compiles
 - Hardened ADXL345 reads:
   - I2C register and burst reads now return explicit success/failure
   - FIFO overflows and I2C errors are detected and counted
@@ -17,7 +20,8 @@ dedicated sampling task.
     bus-level recovery + retry, before escalating to the heavier reinit path
   - FIFO status-read failures and FIFO data-read failures are tracked separately
 - Hardened Wi-Fi reconnect behavior:
-  - reconnect now uses exponential backoff with jitter and an upper cap (`60s`)
+  - reconnect now uses exponential backoff with jitter (4 s, 8 s, then the
+    10 s cap `kWifiRetryIntervalMaxMs`, each +/-12.5 %); a reconnect resets it
   - retry failure counter uses saturating increment (prevents wrap-around)
 - Added reliability counters and status snapshots:
   - periodic `Serial` status line every 10s with queue, tx, sensor, wifi, parse and last-error fields
@@ -68,6 +72,20 @@ dedicated sampling task.
   - the `while(true)` ACK-drain loop is now capped at `kMaxDataAckPacketsPerLoop`
     iterations per `loop()` call, preventing a burst of incoming ACKs from starving
     all other cooperative tasks
+- Fixed UDP receive stopping for good after one long datagram:
+  - the core's `parsePacket()` reports no new datagram while the previous one
+    has unread bytes, and the control (64-byte) and data (32-byte) reads left
+    the rest of a longer datagram unread, so one stray or extended packet made
+    the socket deaf until reboot (no HELLO_ACK after the next Wi-Fi drop, or
+    no DATA_ACK ever again); both reads now `clear()` what does not fit
+- Fixed the frame age limit restarting at the first send:
+  - `kDataMaxFrameAgeMs` was counted from a frame's first transmission once it
+    had one, so a frame first sent at 2.9 s and held over a Wi-Fi drop went out
+    again at over 5 s; the age now always counts from when the frame was queued
+- Fixed the fallback sensor id (used only when the station MAC cannot be read):
+  - `ESP.getEfuseMac()` holds the first MAC octet in its low byte, and the id
+    was built from the high byte down, reversing the MAC; a random fallback id
+    is now also unicast (multicast bit clear) as well as locally administered
 - Queue allocation log:
   - a `Serial` warning is emitted when the heap frame-queue allocation fails
     entirely so the operator knows buffering is unavailable; on success the
@@ -97,6 +115,13 @@ dedicated sampling task.
   - the native PlatformIO suite now exercises the firmware UDP protocol codec against
     fixtures generated from the backend Python codec and covers queue frame building,
     overflow/drop accounting, and ACK-driven eviction behavior
+  - the fixtures carry values past 2^31 and 2^32 in every 32- and 64-bit field,
+    int16 extremes and over-long HELLO strings, so a codec that drops a high
+    byte or the 32-byte truncation fails; parser tests also cover the packets
+    the firmware must refuse (another sensor, another version, cut short)
+  - the `WiFiUdp.h` and `Esp.h` seams mirror the pinned core (quoted there):
+    unread datagram bytes block `parsePacket()`, packets over 1460 bytes are
+    split, `getEfuseMac()` keeps the MAC in memory order
 - Pinned the firmware PlatformIO platform:
   - `platform` points at one exact pioarduino release zip (Arduino-ESP32 3.x on
     ESP-IDF 5), which fixes the Arduino core and toolchain versions, so local and
