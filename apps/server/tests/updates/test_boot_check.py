@@ -363,3 +363,34 @@ def test_launcher_kills_and_reverts_a_candidate_that_stays_unhealthy(tmp_path: P
     assert slots.active_slot() == "1.0"
     reverted = json.loads((slots.root / REVERTED_FILE).read_text())
     assert reverted["reason"] == "not healthy within 0.5 s of starting"
+
+
+def test_launcher_confirms_a_candidate_that_becomes_healthy_and_leaves_it_running(
+    tmp_path: Path, health_server: tuple[str, dict[str, object]]
+) -> None:
+    """The path every successful update takes: the detached supervisor confirms it."""
+    import time
+
+    url, payload = health_server
+    payload.update(_ready_payload())
+    slots = _slots_with_candidate(tmp_path, app_script='#!/bin/sh\necho "LABEL"\nexec sleep 30\n')
+    _write_pending(slots, health_url=url, deadline_s=20)
+
+    with subprocess.Popen(
+        [str(slots.root / "bin" / "vibesensor-server")], stdout=subprocess.PIPE, text=True
+    ) as server:
+        try:
+            assert server.stdout is not None
+            assert server.stdout.readline() == "candidate\n"
+            deadline = time.monotonic() + 20
+            while (slots.root / PENDING_FILE).exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+
+            assert not (slots.root / PENDING_FILE).exists()
+            assert server.poll() is None
+        finally:
+            server.kill()
+            server.wait()
+            server.stdout.close()
+    assert slots.active_slot() == "2.0"
+    assert not (slots.root / REVERTED_FILE).exists()
