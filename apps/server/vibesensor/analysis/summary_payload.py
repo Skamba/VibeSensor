@@ -15,7 +15,6 @@ from vibesensor.common.json_utils import as_float_or_none as _as_float
 from vibesensor.common.json_utils import payload_object_from_json
 from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
-from vibesensor.domain.finding import Finding as DomainFinding
 from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
 from vibesensor.recording.run_metadata import run_metadata_to_json_object
 from vibesensor.summary.contracts import (
@@ -35,17 +34,6 @@ if TYPE_CHECKING:
     from vibesensor.analysis.run_analysis import AnalysisResult
 
 __all__ = ["analysis_result_to_summary"]
-
-
-def _serialized_top_causes(result: AnalysisResult) -> tuple[DomainFinding, ...]:
-    actionable = tuple(
-        finding
-        for finding in result.test_run.top_causes
-        if not finding.is_reference and finding.is_actionable
-    )
-    if actionable:
-        return actionable
-    return tuple(finding for finding in result.test_run.top_causes if not finding.is_reference)
 
 
 def _json_str(value: JsonValue | None) -> str | None:
@@ -150,7 +138,8 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
         ),
         "findings": [finding_payload_from_domain(finding) for finding in result.test_run.findings],
         "top_causes": [
-            finding_payload_from_domain(finding) for finding in _serialized_top_causes(result)
+            finding_payload_from_domain(finding)
+            for finding in result.test_run.effective_top_causes()
         ],
         "most_likely_origin": origin_payload(result.most_likely_origin),
         "diagnosis": build_diagnosis(

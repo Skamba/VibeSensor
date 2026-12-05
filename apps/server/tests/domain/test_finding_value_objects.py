@@ -268,6 +268,17 @@ class TestFindingEnrichments:
                 False,
                 id="low-confidence",
             ),
+            # Surfacing starts at 0.25 (docs/metrics.md "Score thresholds").
+            pytest.param(
+                Finding(confidence=0.25, severity="diagnostic"),
+                True,
+                id="at-the-surfacing-threshold",
+            ),
+            pytest.param(
+                Finding(confidence=0.24, severity="diagnostic"),
+                False,
+                id="just-under-the-surfacing-threshold",
+            ),
             pytest.param(
                 Finding(finding_id="REF_SPEED", confidence=0.9),
                 False,

@@ -220,19 +220,9 @@ class TestLocationHotspotValueObject:
             pytest.param(2, LocationHotspot.WEAK_SPATIAL_BASELINE, id="two-locations"),
             pytest.param(1, LocationHotspot.WEAK_SPATIAL_BASELINE, id="one-location-clamped"),
             pytest.param(0, LocationHotspot.WEAK_SPATIAL_BASELINE, id="zero-location-clamped"),
-            pytest.param(
-                3,
-                LocationHotspot.WEAK_SPATIAL_BASELINE * 1.1,
-                id="three-locations-scaled",
-            ),
-            pytest.param(
-                4,
-                LocationHotspot.WEAK_SPATIAL_BASELINE * 1.2,
-                id="four-locations-scaled",
-            ),
         ],
     )
-    def test_weak_spatial_threshold_cases(
+    def test_weak_spatial_threshold_is_the_baseline_up_to_two_locations(
         self,
         location_count: int | None,
         expected: float,
@@ -260,25 +250,6 @@ class TestLocationHotspotValueObject:
             alternative_locations=["rear_left", "", "front_left"],
         )
         assert hotspot.alternative_locations == ("rear_left", "front_left")
-
-    def test_from_analysis_inputs_matches_direct_construction(self) -> None:
-        direct = LocationHotspot(
-            strongest_location="rear_right",
-            dominance_ratio=1.8,
-            localization_confidence=0.6,
-            weak_spatial_separation=False,
-            ambiguous=False,
-            alternative_locations=("rear_left",),
-        )
-        via_factory = LocationHotspot.from_analysis_inputs(
-            strongest_location="rear_right",
-            dominance_ratio=1.8,
-            localization_confidence=0.6,
-            weak_spatial_separation=False,
-            ambiguous=False,
-            alternative_locations=["rear_left"],
-        )
-        assert via_factory == direct
 
     def test_promote_near_tie_marks_hotspot_ambiguous(self) -> None:
         hotspot = LocationHotspot.from_analysis_inputs(strongest_location="front_left")

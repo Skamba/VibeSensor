@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import random
+
 import pytest
-from test_support.analysis import summarize_mappings
+from test_support.analysis import run_analysis, summarize_mappings
 from test_support.core import ALL_WHEEL_SENSORS, standard_metadata
 from test_support.findings import make_finding_payload
-from test_support.synthetic_samples import make_noise_samples
+from test_support.synthetic_samples import make_fault_samples, make_noise_samples, make_sample
 
 from vibesensor.analysis._sample_metrics import noise_baseline_db
+from vibesensor.common.json_utils import json_text_dumps
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import VibrationSource
@@ -281,3 +285,57 @@ def test_report_says_why_raw_evidence_was_not_used(
 ) -> None:
     reasons = derive_report_fallback_reasons(report_analysis_metadata_from_mapping(metadata))
     assert reasons == expected
+
+
+def _stored(summary: object) -> dict[str, object]:
+    """*summary* as the history database stores and reads it back (JSON text)."""
+    return json.loads(json_text_dumps(summary))
+
+
+def test_a_run_with_no_top_cause_is_projected_with_none() -> None:
+    # Peaks at random frequencies: findings, none strong enough to surface.
+    rng = random.Random(3)
+    rows = [
+        make_sample(
+            t_s=float(second),
+            speed_kmh=40.0 + second,
+            sensor_name=sensor,
+            top_peaks=[{"hz": rng.uniform(5.0, 150.0), "amp": 0.004} for _ in range(3)],
+            vibration_strength_db=8.0,
+            strength_floor_amp_g=0.003,
+        )
+        for second in range(60)
+        for sensor in ALL_WHEEL_SENSORS
+    ]
+    summary = _stored(run_analysis(rows))
+    assert summary["top_causes"] == []
+    assert [finding["finding_id"] for finding in summary["findings"]] == ["F001", "F002", "F003"]
+
+    projected, _test_run = project_analysis_summary(summary)
+
+    assert projected["top_causes"] == []
+
+
+def test_a_stored_runs_top_causes_reload_as_its_own_findings() -> None:
+    # A top cause's payload carries the signatures of its source group, so it
+    # differs from its finding's payload: it is the same finding all the same.
+    rows: list[dict[str, object]] = []
+    for index, speed in enumerate([50, 70, 90]):
+        rows += make_fault_samples(
+            fault_sensor="front-left",
+            sensors=list(ALL_WHEEL_SENSORS),
+            speed_kmh=speed,
+            n_samples=12,
+            start_t_s=index * 12.0,
+        )
+    summary = _stored(run_analysis(rows))
+    (top_cause,) = summary["top_causes"]
+    (finding,) = [f for f in summary["findings"] if f["finding_id"] == top_cause["finding_id"]]
+    assert top_cause != finding
+
+    test_run = _test_run_from_summary(summary)
+
+    assert [f.finding_id for f in test_run.findings] == [
+        f["finding_id"] for f in summary["findings"]
+    ]
+    assert [f.finding_id for f in test_run.top_causes] == [top_cause["finding_id"]]

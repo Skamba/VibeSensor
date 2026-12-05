@@ -177,6 +177,10 @@ def _split_multi_location_findings(
     from the primary. The secondary finding receives a confidence scaled by
     ``1 / dominance_ratio`` so the weaker corner ranks below the stronger one
     while still surfacing in the findings list.
+
+    The primary is the hotspot's top location: a near tie's
+    ``strongest_location`` is its display text ("ambiguous location: A / B"),
+    which names no one corner, so the top corner gets no copy of its own.
     """
     result: list[tuple[float, DomainFinding]] = list(findings)
     for score, finding in findings:
@@ -188,7 +192,7 @@ def _split_multi_location_findings(
         dom = finding.dominance_ratio
         if dom is None or dom >= _MULTI_LOCATION_SPLIT_DOMINANCE:
             continue
-        primary = (finding.strongest_location or "").strip().lower()
+        primary = (hotspot.strongest_location or finding.strongest_location or "").strip().lower()
         for alt_loc in hotspot.alternative_locations:
             alt_norm = alt_loc.strip().lower()
             if not alt_norm or alt_norm == primary:

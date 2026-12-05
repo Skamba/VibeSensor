@@ -20,7 +20,10 @@ sensor, and sends it to every connected browser; a socket whose send fails or
 exceeds the send timeout is closed and dropped. A tick uses the connections and
 sensor selections present when it starts (changes apply on the next tick). A
 failed tick costs one frame; only repeated failed ticks in a row escalate to the
-task supervisor's restart/backoff and `/api/health`.
+task supervisor's restart/backoff and `/api/health`. A tick whose payload cannot be built
+sends `{"error": "payload_build_failed"}` (`WsErrorPayload` in the generated WS
+types) instead; the UI shows it as a server error, apart from a payload it
+rejects as malformed, until the next valid payload arrives.
 
 Live flow is for "what is happening right now". It may expose connectivity,
 speed, spectra, and strength metrics, but it does not carry persisted findings

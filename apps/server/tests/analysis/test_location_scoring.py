@@ -90,23 +90,31 @@ def _located(matches: list[OrderMatchObservation]) -> str:
     return result.top_location
 
 
-def test_a_short_loud_stretch_does_not_name_the_location_over_the_drive() -> None:
+@pytest.mark.parametrize(
+    "stretch_first",
+    [
+        pytest.param(False, id="stretch-after-the-drive"),
+        # The stretch's speed bin is met first: the bins are weighed, not taken in order.
+        pytest.param(True, id="stretch-before-the-drive"),
+    ],
+)
+def test_a_short_loud_stretch_does_not_name_the_location_over_the_drive(
+    stretch_first: bool,
+) -> None:
     # Front-left leads through 20 windows at 60-70 km/h; rear-right is louder
     # only in 2 windows at 110-120 km/h, where the drive hardly went.
-    matches = [
-        *(
-            obs
-            for i in range(20)
-            for obs in (_obs(62.0 + 0.2 * i, 0.02, "Front Left"), _obs(62.0, 0.01, "Rear Right"))
-        ),
-        *(
-            obs
-            for i in range(2)
-            for obs in (_obs(112.0 + i, 0.06, "Rear Right"), _obs(112.0, 0.01, "Front Left"))
-        ),
+    drive = [
+        obs
+        for i in range(20)
+        for obs in (_obs(62.0 + 0.2 * i, 0.02, "Front Left"), _obs(62.0, 0.01, "Rear Right"))
+    ]
+    stretch = [
+        obs
+        for i in range(2)
+        for obs in (_obs(112.0 + i, 0.06, "Rear Right"), _obs(112.0, 0.01, "Front Left"))
     ]
 
-    assert _located(matches) == "Front Left"
+    assert _located([*stretch, *drive] if stretch_first else [*drive, *stretch]) == "Front Left"
 
 
 def test_a_sensor_another_sensor_corroborates_outranks_a_lone_louder_one() -> None:
