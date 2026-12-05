@@ -199,6 +199,68 @@ def test_analysis_settings_tire_override_clears_staggered_axle_setup() -> None:
     assert "default_axle_for_speed" not in updated
 
 
+def test_flat_tire_update_with_a_speed_axle_still_replaces_staggered_tires() -> None:
+    """Choosing which axle the speed follows is not a per-axle tire size: the
+    flat size must still replace the staggered ones, or the stale rear size
+    keeps driving the wheel orders while the tire reads as user-confirmed."""
+    services = build_settings_services()
+    created = services.car_settings.add_car(
+        {
+            "name": "Staggered",
+            "aspects": {
+                "front_tire_width_mm": 245.0,
+                "front_tire_aspect_pct": 35.0,
+                "front_rim_in": 19.0,
+                "rear_tire_width_mm": 275.0,
+                "rear_tire_aspect_pct": 30.0,
+                "rear_rim_in": 19.0,
+            },
+        }
+    )
+    services.car_settings.set_active_car(created.cars[0]["id"])
+
+    updated = services.car_settings.update_active_car_aspects(
+        {
+            "tire_width_mm": 225.0,
+            "tire_aspect_pct": 45.0,
+            "rim_in": 17.0,
+            "default_axle_for_speed": "rear",
+        }
+    )
+
+    assert (updated["tire_width_mm"], updated["tire_aspect_pct"], updated["rim_in"]) == (
+        225.0,
+        45.0,
+        17.0,
+    )
+    assert "front_tire_width_mm" not in updated
+    assert "rear_tire_width_mm" not in updated
+
+
+def test_impossible_axle_tire_sizes_are_dropped_not_clamped_to_a_real_size() -> None:
+    """A zero or negative per-axle size is no tire: clamping made -245/0 R-19 a
+    plausible 100/10 R10 front tire that set the front wheel orders."""
+    services = build_settings_services()
+    created = services.car_settings.add_car(
+        {
+            "name": "Typo",
+            "aspects": {
+                "front_tire_width_mm": -245.0,
+                "front_tire_aspect_pct": 0.0,
+                "front_rim_in": -19.0,
+                "rear_tire_width_mm": 275.0,
+                "rear_tire_aspect_pct": 30.0,
+                "rear_rim_in": 19.0,
+            },
+        }
+    )
+
+    aspects = created.cars[0]["aspects"]
+    for key in ("front_tire_width_mm", "front_tire_aspect_pct", "front_rim_in"):
+        assert key not in aspects, key
+    assert aspects["rear_tire_width_mm"] == 275.0
+
+
 def test_analysis_settings_update_active_car_aspects() -> None:
     services = build_settings_services()
     created = services.car_settings.add_car({"name": "Editable"})
