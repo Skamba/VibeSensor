@@ -412,13 +412,14 @@ def _merge_aspects_with_tire_setup(
     current: Mapping[str, object],
     updates: Mapping[str, object],
 ) -> AnalysisSettingsPayload:
-    merged = analysis_settings_payload_from_mapping(current)
     # One tire size for the whole car replaces the per-axle sizes unless the
     # update gives those too; which axle the speed follows is no tire size.
     if _FLAT_TIRE_ASPECT_KEYS.intersection(updates) and not _AXLE_TIRE_DIMENSION_KEYS.intersection(
         updates
     ):
-        for key in _AXLE_TIRE_ASPECT_KEYS:
-            merged.pop(key, None)
+        current = {
+            key: value for key, value in current.items() if key not in _AXLE_TIRE_ASPECT_KEYS
+        }
+    merged = analysis_settings_payload_from_mapping(current)
     merged.update(analysis_settings_payload_from_mapping(updates))
     return merged
