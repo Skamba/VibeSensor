@@ -1,21 +1,20 @@
 from __future__ import annotations
 
-from vibesensor.updates.runner import sanitize_log_line as sanitize_log_line
+import pytest
+
+from vibesensor.updates.runner import sanitize_log_line
 
 
-class TestSanitizeLogLine:
-    def test_sanitizes_password(self) -> None:
-        result = sanitize_log_line("psk=mysecretpassword123")
-        assert "mysecretpassword123" not in result
-        assert "psk=***" in result
-
-    def test_sanitizes_key(self) -> None:
-        result = sanitize_log_line("key: verysecret")
-        assert "verysecret" not in result
-
-    def test_truncates_long_lines(self) -> None:
-        assert len(sanitize_log_line("x" * 1000)) <= 500
-
-    def test_normal_line_unchanged(self) -> None:
-        line = "Hotspot restored on attempt 1"
-        assert sanitize_log_line(line) == line
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param("psk=mysecretpassword123", "psk=***", id="psk"),
+        pytest.param("key: verysecret", "key=***", id="key-with-colon"),
+        pytest.param("x" * 1000, "x" * 500, id="truncated-to-500"),
+        pytest.param(
+            "Hotspot restored on attempt 1", "Hotspot restored on attempt 1", id="unchanged"
+        ),
+    ],
+)
+def test_sanitize_log_line(line: str, expected: str) -> None:
+    assert sanitize_log_line(line) == expected

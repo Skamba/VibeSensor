@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import msgspec
 import pytest
 
@@ -26,50 +28,57 @@ class TestUpdateJobStatusRoundTrip:
     def test_to_builtins_from_builtins_round_trip(self) -> None:
         """A fully populated status must survive a msgspec builtins round trip."""
         original = UpdateJobStatus(
+            state=UpdateState.failed,
+            phase=UpdatePhase.installing,
+            transport=UpdateTransport.usb_internet,
+            started_at=1_700_000_000.0,
+            finished_at=1_700_000_120.0,
+            last_success_at=1_699_999_000.0,
+            phase_started_at=1_700_000_005.0,
+            updated_at=1_700_000_060.0,
+            ssid=None,
+            uplink_interface="usb0",
+            issues=[
+                UpdateIssue(phase="installing", message="Wheel failed", detail="rc=1"),
+                UpdateIssue(phase="restoring_hotspot", message="No AP"),
+            ],
+            log_tail=["line1", "line2", "line3"],
+            exit_code=1,
+            terminal_state=UpdateTerminalState.workflow_failed,
+            runtime=UpdateRuntimeDetails(version="1.2.3", assets_verified=True),
+        )
+        restored = update_status_from_json(msgspec.json.encode(update_status_to_builtins(original)))
+
+        assert restored == original
+
+    def test_wifi_status_with_an_ssid_round_trips(self) -> None:
+        original = UpdateJobStatus(
             state=UpdateState.success,
             phase=UpdatePhase.done,
             started_at=1_700_000_000.0,
             finished_at=1_700_000_060.0,
             last_success_at=1_700_000_060.0,
             ssid="CorpNet",
-            issues=[UpdateIssue(phase="installing", message="slow pip", detail="took 90s")],
-            log_tail=["line1", "line2", "line3"],
             exit_code=0,
             terminal_state=UpdateTerminalState.success,
-            runtime=UpdateRuntimeDetails(version="1.2.3"),
         )
+
         restored = update_status_from_json(msgspec.json.encode(update_status_to_builtins(original)))
 
-        assert restored.state == original.state
-        assert restored.phase == original.phase
-        assert restored.started_at == original.started_at
-        assert restored.finished_at == original.finished_at
-        assert restored.last_success_at == original.last_success_at
-        assert restored.ssid == original.ssid
-        assert restored.exit_code == original.exit_code
-        assert restored.terminal_state == UpdateTerminalState.success
-        assert restored.runtime == UpdateRuntimeDetails(version="1.2.3")
-        assert len(restored.issues) == 1
-        assert restored.issues[0].phase == "installing"
-        assert restored.issues[0].message == "slow pip"
-        assert restored.log_tail == ["line1", "line2", "line3"]
+        assert restored == original
 
-    def test_from_payload_empty_yields_idle_defaults(self) -> None:
-        """Decoding an empty payload must produce a blank idle status."""
-        status = update_status_from_json(msgspec.json.encode({}))
-
-        assert status.state == UpdateState.idle
-        assert status.phase == UpdatePhase.idle
-        assert status.started_at is None
-        assert status.finished_at is None
-        assert status.last_success_at is None
-        assert status.transport == UpdateTransport.wifi
-        assert status.ssid is None
-        assert status.issues == []
-        assert status.log_tail == []
-        assert status.exit_code is None
-        assert status.terminal_state is None
-        assert status.runtime == UpdateRuntimeDetails()
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            pytest.param(b"{}", id="empty-payload"),
+            pytest.param(
+                msgspec.json.encode(update_status_to_builtins(UpdateJobStatus())),
+                id="encoded-default",
+            ),
+        ],
+    )
+    def test_a_blank_payload_decodes_to_the_idle_default(self, raw: bytes) -> None:
+        assert update_status_from_json(raw) == UpdateJobStatus()
 
     def test_from_payload_truncates_log_tail_to_50_lines(self) -> None:
         """Decoding must honour the updater log-tail limit of 50 lines."""
@@ -126,50 +135,42 @@ class TestUpdateJobStatusRoundTrip:
                 finished_at=10.0,
             )
 
-    def test_from_payload_rejects_legacy_nested_shapes(self) -> None:
-        with pytest.raises(msgspec.ValidationError):
-            update_status_from_json(
-                msgspec.json.encode(
-                    {
-                        "state": "failed",
-                        "phase": "installing",
-                        "transport": "usb_internet",
-                        "started_at": "10.5",
-                        "finished_at": "20.5",
-                        "last_success_at": "7",
-                        "phase_started_at": "12.25",
-                        "updated_at": "18",
-                        "ssid": 123,
-                        "uplink_interface": ["usb0"],
-                        "issues": [
-                            "bad",
-                            {"phase": "downloading", "message": "warn", "detail": 99},
-                            {"phase": "installing", "message": "retry"},
-                        ],
-                        "log_tail": ["ok", 7, None],
-                        "exit_code": "5",
-                        "runtime": {
-                            "version": 9,
-                            "commit": None,
-                            "assets_verified": 1,
-                            "has_packaged_static": "true",
-                        },
-                    },
-                )
-            )
-
-    def test_from_payload_rejects_legacy_boolish_runtime_flags(self) -> None:
-        with pytest.raises(msgspec.ValidationError):
-            update_status_from_json(
-                msgspec.json.encode(
-                    {
-                        "runtime": {
-                            "assets_verified": 1,
-                            "has_packaged_static": "true",
-                        },
-                    },
-                )
-            )
+    @pytest.mark.parametrize(
+        ("payload", "path"),
+        [
+            pytest.param({"started_at": "10.5"}, "$.started_at", id="numeric-text-timestamp"),
+            pytest.param({"phase_started_at": "12.25"}, "$.phase_started_at", id="phase-text"),
+            pytest.param({"ssid": 123}, "$.ssid", id="numeric-ssid"),
+            pytest.param({"uplink_interface": ["usb0"]}, "$.uplink_interface", id="list-iface"),
+            pytest.param({"issues": ["bad"]}, "$.issues[0]", id="string-issue"),
+            pytest.param(
+                {"issues": [{"phase": "downloading", "message": "warn", "detail": 99}]},
+                "$.issues[0].detail",
+                id="numeric-issue-detail",
+            ),
+            pytest.param({"log_tail": ["ok", 7, None]}, "$.log_tail[1]", id="mixed-log-tail"),
+            pytest.param({"exit_code": "5"}, "$.exit_code", id="text-exit-code"),
+            pytest.param({"runtime": {"version": 9}}, "$.runtime.version", id="numeric-version"),
+            pytest.param({"runtime": {"commit": None}}, "$.runtime.commit", id="null-commit"),
+            pytest.param(
+                {"runtime": {"assets_verified": 1}},
+                "$.runtime.assets_verified",
+                id="int-flag",
+            ),
+            pytest.param(
+                {"runtime": {"has_packaged_static": "true"}},
+                "$.runtime.has_packaged_static",
+                id="text-flag",
+            ),
+        ],
+    )
+    def test_from_payload_rejects_each_legacy_field_shape(
+        self,
+        payload: dict[str, object],
+        path: str,
+    ) -> None:
+        with pytest.raises(msgspec.ValidationError, match=re.escape(f"at `{path}`")):
+            update_status_from_json(msgspec.json.encode(payload))
 
     def test_from_payload_accepts_canonical_runtime_flags(self) -> None:
         status = update_status_from_json(

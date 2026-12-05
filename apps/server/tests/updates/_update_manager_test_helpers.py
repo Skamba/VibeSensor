@@ -35,6 +35,20 @@ def _build_fake_downloaded_wheel(path: Path, *, version: str) -> None:
         wheel_zip.writestr(f"{dist_info}/WHEEL", "Wheel-Version: 1.0\nTag: py3-none-any\n")
 
 
+class OfflineReleaseFetcher:
+    """Release fetcher for tests that must never reach the release check.
+
+    ``build_update_manager`` otherwise creates a real ``ServerReleaseFetcher``
+    that queries the GitHub API; this one fails loudly instead.
+    """
+
+    def find_latest_release(self) -> object:
+        raise AssertionError("test reached the server release check without a fake fetcher")
+
+    def download_asset(self, *args: object, **kwargs: object) -> Path:
+        raise AssertionError("test reached a release download without a fake fetcher")
+
+
 class FakeRunner(CommandRunner):
     def __init__(self) -> None:
         self.calls: list[tuple[list[str], dict]] = []
@@ -93,7 +107,7 @@ def patch_validation_environment(
         yield
 
 
-def seed_runtime_artifacts(repo: Path, mgr: UpdateManager, *, valid: bool = True) -> None:
+def seed_runtime_artifacts(repo: Path, *, valid: bool = True) -> None:
     (repo / "apps" / "ui" / "src").mkdir(parents=True, exist_ok=True)
     (repo / "apps" / "server" / "vibesensor" / "static").mkdir(parents=True, exist_ok=True)
     (repo / "tools").mkdir(parents=True, exist_ok=True)
@@ -176,14 +190,13 @@ def setup_update_env(
         "runner": runner,
         "repo_path": str(repo),
         "state_store": UpdateStateStore(tmp_path / "update_status.json"),
+        "server_release_fetcher": server_release_fetcher or OfflineReleaseFetcher(),
     }
     if usb_internet_service is not None:
         kwargs["usb_internet_service"] = usb_internet_service
-    if server_release_fetcher is not None:
-        kwargs["server_release_fetcher"] = server_release_fetcher
     mgr = build_update_manager(**kwargs)
     if seed_artifacts:
-        seed_runtime_artifacts(repo, mgr, valid=True)
+        seed_runtime_artifacts(repo, valid=True)
     return mgr, runner, repo
 
 

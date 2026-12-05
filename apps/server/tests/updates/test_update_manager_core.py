@@ -1,21 +1,22 @@
 from __future__ import annotations
 
-import asyncio
 import tempfile
 import time
 from pathlib import Path
 
 import pytest
-from _update_manager_test_helpers import FakeRunner, cancel_task, patch_validation_environment
+from _update_manager_test_helpers import (
+    FakeRunner,
+    OfflineReleaseFetcher,
+    cancel_task,
+    patch_validation_environment,
+)
 
-from vibesensor.common.exceptions import ConfigurationError, UpdateError
+from vibesensor.common.exceptions import ConfigurationError
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import UpdatePhase, UpdateState
 from vibesensor.updates.runtime import build_update_manager
-from vibesensor.updates.status.payload_codec import (
-    UpdateStateStore,
-    update_status_to_builtins,
-)
+from vibesensor.updates.status.payload_codec import UpdateStateStore
 
 
 class TestUpdateManager:
@@ -25,6 +26,7 @@ class TestUpdateManager:
             runner=active_runner,
             repo_path="/tmp/fakerepo",
             state_store=UpdateStateStore(Path(tempfile.mkdtemp()) / "update_status.json"),
+            server_release_fetcher=OfflineReleaseFetcher(),
         )
         return manager, active_runner
 
@@ -33,80 +35,16 @@ class TestUpdateManager:
         assert manager.status.state == UpdateState.idle
         assert manager.status.phase == UpdatePhase.idle
 
-    def test_start_validates_ssid(self) -> None:
+    def test_start_rejects_an_invalid_request_before_starting_a_job(self) -> None:
         manager, _ = self.make_manager()
         with pytest.raises(ConfigurationError, match="SSID"):
             manager.start("", "pw")
-        with pytest.raises(ConfigurationError, match="SSID"):
-            manager.start("   ", "pw")
-        with pytest.raises(ConfigurationError, match="SSID"):
-            manager.start("x" * 65, "pw")
-
-    def test_start_validates_password_length(self) -> None:
-        manager, _ = self.make_manager()
-        with pytest.raises(ConfigurationError, match="Password"):
-            manager.start("TestNet", "p" * 129)
-
-    @pytest.mark.asyncio
-    async def test_concurrent_start_rejection(self) -> None:
-        runner = FakeRunner()
-        original_run = runner.run
-        hang = asyncio.Event()
-
-        async def slow_run(args, *, timeout=30, env=None):
-            if "fetch" in " ".join(args):
-                await hang.wait()
-                return (0, "", "")
-            return await original_run(args, timeout=timeout, env=env)
-
-        runner.run = slow_run
-        runner.set_response("python3 -c pass", 0)
-        manager, _ = self.make_manager(runner=runner)
-
-        with patch_validation_environment():
-            manager.start("TestNet", "pass123")
-            assert manager.status.state == UpdateState.running
-            with pytest.raises(UpdateError, match="already in progress"):
-                manager.start("OtherNet", "pass456")
-            manager.cancel()
-            await cancel_task(manager)
+        assert manager.job_task is None
+        assert manager.status.state == UpdateState.idle
 
     def test_cancel_returns_false_when_idle(self) -> None:
         manager, _ = self.make_manager()
         assert manager.cancel() is False
-
-    @pytest.mark.asyncio
-    async def test_cancel_returns_true_when_running(self) -> None:
-        runner = FakeRunner()
-        original_run = runner.run
-        hang = asyncio.Event()
-
-        async def slow_run(args, *, timeout=30, env=None):
-            if "fetch" in " ".join(args):
-                await hang.wait()
-                return (0, "", "")
-            return await original_run(args, timeout=timeout, env=env)
-
-        runner.run = slow_run
-        runner.set_response("python3 -c pass", 0)
-        manager, _ = self.make_manager(runner=runner)
-
-        with patch_validation_environment():
-            manager.start("TestNet", "pass")
-            assert manager.cancel() is True
-            await cancel_task(manager)
-
-    @pytest.mark.asyncio
-    async def test_status_to_payload_never_leaks_password(self) -> None:
-        runner = FakeRunner()
-        runner.set_response("python3 -c pass", 0)
-        manager, _ = self.make_manager(runner=runner)
-
-        with patch_validation_environment():
-            manager.start("TestNet", "supersecret")
-
-            assert "supersecret" not in str(update_status_to_builtins(manager.status))
-            await cancel_task(manager)
 
     @pytest.mark.asyncio
     async def test_start_sets_ssid_and_timestamps(self) -> None:

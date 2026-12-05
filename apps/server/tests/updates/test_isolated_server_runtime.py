@@ -82,15 +82,19 @@ def test_isolated_server_without_a_repo_never_sees_the_device_venv(tmp_path: Pat
     assert env["VIBESENSOR_REPO_PATH"] == str(tmp_path)
 
 
-def test_build_server_subprocess_cmd_uses_embedded_bootstrap(tmp_path: Path) -> None:
+def test_build_server_subprocess_cmd_passes_the_config_then_the_device_config(
+    tmp_path: Path,
+) -> None:
+    """The bootstrap's own behaviour is exercised by running it in the test below."""
     config_path = tmp_path / "config.yaml"
+    device_config = tmp_path / "device.yaml"
 
-    cmd = build_server_subprocess_cmd(config_path)
+    plain = build_server_subprocess_cmd(config_path)
+    checked = build_server_subprocess_cmd(config_path, device_config=device_config)
 
-    assert cmd[:2] == [sys.executable, "-c"]
-    assert "run_server(" in cmd[2]
-    assert "APP_FACTORY_TARGET" in cmd[2]
-    assert cmd[3] == str(config_path)
+    assert plain[:2] == [sys.executable, "-c"]
+    assert plain[3:] == [str(config_path)]
+    assert checked[3:] == [str(config_path), str(device_config)]
 
 
 def test_isolated_server_fails_on_a_device_config_the_release_rejects(tmp_path: Path) -> None:

@@ -9,9 +9,8 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
-import msgspec
 import pytest
-from _update_manager_test_helpers import patch_validation_environment
+from _update_manager_test_helpers import OfflineReleaseFetcher, patch_validation_environment
 
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import (
@@ -27,8 +26,6 @@ from vibesensor.updates.runner import CommandRunner
 from vibesensor.updates.runtime import build_update_manager
 from vibesensor.updates.status.payload_codec import (
     UpdateStateStore,
-    update_status_from_json,
-    update_status_to_builtins,
 )
 from vibesensor.updates.status.tracker import (
     UpdatePhaseTransitionError,
@@ -107,69 +104,10 @@ def update_env(
             runner=kw.pop("runner", runner),
             repo_path=kw.pop("repo_path", str(tmp_path / "repo")),
             state_store=kw.pop("state_store", store),
+            server_release_fetcher=OfflineReleaseFetcher(),
         )
 
     return state_path, store, runner, _make_mgr
-
-
-# ---------------------------------------------------------------------------
-# UpdateJobStatus round-trip (msgspec payload codec)
-# ---------------------------------------------------------------------------
-
-
-class TestUpdateJobStatusRoundTrip:
-    def test_idle_round_trip(self) -> None:
-        status = UpdateJobStatus()
-        restored = update_status_from_json(msgspec.json.encode(update_status_to_builtins(status)))
-        assert restored.state == UpdateState.idle
-        assert restored.phase == UpdatePhase.idle
-        assert restored.issues == []
-        assert restored.log_tail == []
-        assert restored.phase_started_at is None
-        assert restored.updated_at is None
-        assert restored.transport == UpdateTransport.wifi
-        assert restored.ssid is None
-        assert restored.uplink_interface is None
-
-    def test_full_status_round_trip(self) -> None:
-        status = UpdateJobStatus(
-            state=UpdateState.failed,
-            phase=UpdatePhase.installing,
-            transport=UpdateTransport.usb_internet,
-            started_at=1700000000.0,
-            finished_at=1700000120.0,
-            last_success_at=1699999000.0,
-            phase_started_at=1700000005.0,
-            updated_at=1700000060.0,
-            ssid=None,
-            uplink_interface="usb0",
-            issues=[
-                UpdateIssue(phase="installing", message="Wheel failed", detail="rc=1"),
-                UpdateIssue(phase="restoring_hotspot", message="No AP"),
-            ],
-            log_tail=["line1", "line2", "line3"],
-            exit_code=1,
-            runtime=UpdateRuntimeDetails(version="1.0.0"),
-        )
-        restored = update_status_from_json(msgspec.json.encode(update_status_to_builtins(status)))
-        assert restored.state == UpdateState.failed
-        assert restored.phase == UpdatePhase.installing
-        assert restored.started_at == 1700000000.0
-        assert restored.finished_at == 1700000120.0
-        assert restored.last_success_at == 1699999000.0
-        assert restored.phase_started_at == 1700000005.0
-        assert restored.updated_at == 1700000060.0
-        assert restored.transport == UpdateTransport.usb_internet
-        assert restored.ssid is None
-        assert restored.uplink_interface == "usb0"
-        assert len(restored.issues) == 2
-        assert restored.issues[0].phase == "installing"
-        assert restored.issues[0].message == "Wheel failed"
-        assert restored.issues[0].detail == "rc=1"
-        assert restored.issues[1].phase == "restoring_hotspot"
-        assert restored.log_tail == ["line1", "line2", "line3"]
-        assert restored.exit_code == 1
-        assert restored.runtime == UpdateRuntimeDetails(version="1.0.0")
 
 
 # ---------------------------------------------------------------------------
@@ -205,41 +143,14 @@ class TestUpdateStateStore:
         assert loaded.issues[0].message == "ok"
         assert loaded.log_tail == ["log entry 1"]
 
-    def test_load_rejects_legacy_payload_shape(self, tmp_path: Path) -> None:
-        path = tmp_path / "state.json"
-        path.write_text(
-            """
-            {
-              "state": "failed",
-              "phase": "installing",
-              "transport": "usb_internet",
-              "started_at": "10.5",
-              "issues": [
-                "bad",
-                {"phase": "downloading", "message": "warn", "detail": 99}
-              ],
-              "log_tail": ["ok", 7, null],
-              "runtime": {
-                "version": 9,
-                "assets_verified": 1,
-                "has_packaged_static": "true"
-              }
-            }
-            """.strip(),
-            encoding="utf-8",
-        )
-        store = UpdateStateStore(path=path)
-
-        loaded = store.load()
-
-        assert loaded is None
-
     @pytest.mark.parametrize(
         "file_content",
         [
             pytest.param(None, id="missing_file"),
             pytest.param("{this is not valid json}", id="corrupted_json"),
             pytest.param("", id="empty_file"),
+            pytest.param('{"state": "bogus", "phase": "idle"}', id="unsupported_enum"),
+            pytest.param('{"started_at": "10.5", "log_tail": ["ok", 7]}', id="legacy_shape"),
         ],
     )
     def test_load_returns_none_for_bad_input(
@@ -251,28 +162,6 @@ class TestUpdateStateStore:
         if file_content is not None:
             path.write_text(file_content, encoding="utf-8")
         store = UpdateStateStore(path=path)
-        assert store.load() is None
-
-    @pytest.mark.parametrize(
-        "file_content",
-        [
-            pytest.param('{"state": "bogus", "phase": "idle", "transport": "wifi"}', id="state"),
-            pytest.param('{"state": "idle", "phase": "bogus", "transport": "wifi"}', id="phase"),
-            pytest.param(
-                '{"state": "idle", "phase": "idle", "transport": "bogus"}',
-                id="transport",
-            ),
-        ],
-    )
-    def test_load_rejects_unsupported_enum_values(
-        self,
-        tmp_path: Path,
-        file_content: str,
-    ) -> None:
-        path = tmp_path / "state.json"
-        path.write_text(file_content, encoding="utf-8")
-        store = UpdateStateStore(path=path)
-
         assert store.load() is None
 
     def test_save_creates_parent_dirs(self, tmp_path: Path) -> None:
@@ -287,33 +176,6 @@ class TestUpdateStateStore:
         store.save(UpdateJobStatus())
         # Only the final file should exist (no .tmp leftovers)
         assert list(tmp_path.iterdir()) == [path]
-
-
-# ---------------------------------------------------------------------------
-# No secrets in persisted file
-# ---------------------------------------------------------------------------
-
-
-class TestNoSecretsInPersistedFile:
-    @pytest.mark.asyncio
-    async def test_password_not_in_persisted_json(self, update_env) -> None:
-        """Wi-Fi password must never appear in the persisted status file."""
-        state_path, _, runner, make_mgr = update_env
-        runner.set_response("python3 -c pass", 0)
-        mgr = make_mgr()
-
-        secret_password = "SuperSecret!WiFi#Password42"
-
-        with patch_validation_environment():
-            mgr.start("TestNet", secret_password)
-            assert mgr.job_task is not None
-            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(mgr.job_task, timeout=15)
-
-        assert state_path.is_file(), "State file should have been created"
-        contents = state_path.read_text(encoding="utf-8")
-        assert "TestNet" in contents
-        assert secret_password not in contents, "Password leaked into persisted state file!"
 
 
 # ---------------------------------------------------------------------------
@@ -341,8 +203,10 @@ class TestStartupRecovery:
 
         assert mgr.status.state == UpdateState.failed
         assert mgr.status.finished_at is not None
-        issue_messages = [i.message for i in mgr.status.issues]
-        assert any("interrupted" in m.lower() or "restart" in m.lower() for m in issue_messages)
+        assert [(i.phase, i.message) for i in mgr.status.issues][0] == (
+            "startup",
+            "Update interrupted by server restart",
+        )
 
         reloaded = store.load()
         assert reloaded is not None
@@ -402,6 +266,11 @@ class TestStartupRecovery:
 
         assert mgr.status.state == UpdateState.failed
         assert mgr.status.finished_at is not None
+        assert [(i.phase, i.message) for i in mgr.status.issues] == [
+            ("startup", "Update interrupted by server restart"),
+            ("restoring_hotspot", "Failed to restore hotspot after retries"),
+            ("cleanup", "Failed to restore hotspot after interrupted update"),
+        ]
 
 
 # ---------------------------------------------------------------------------

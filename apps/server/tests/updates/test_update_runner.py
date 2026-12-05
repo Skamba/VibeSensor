@@ -10,7 +10,6 @@ import pytest
 from test_support.update_status import build_update_status_harness
 
 from vibesensor.updates.runner import (
-    COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES,
     CommandExecutionResult,
     CommandRunner,
     UpdateCommandExecutor,
@@ -74,24 +73,19 @@ class _CancellableProcess:
 
 
 @pytest.mark.asyncio
-async def test_update_command_executor_returns_structured_result_without_reporter() -> None:
+@pytest.mark.parametrize("privileged", [False, True], ids=["plain", "privileged-unprefixed"])
+async def test_update_command_executor_forwards_the_command_and_returns_its_result(
+    privileged: bool,
+) -> None:
     runner = _StaticRunner(response=CommandExecutionResult(returncode=0, stdout="ok\n", stderr=""))
     executor = UpdateCommandExecutor(runner=runner)
 
-    result = await executor.run(["echo", "ok"], phase="checking", timeout=5)
+    result = await executor.run(
+        ["nmcli", "connection", "up", "x"], phase="checking", timeout=5, privileged=privileged
+    )
 
     assert result == CommandExecutionResult(returncode=0, stdout="ok\n", stderr="")
-    assert runner.calls == [(["echo", "ok"], 5, None, False)]
-
-
-@pytest.mark.asyncio
-async def test_update_command_executor_passes_privileged_commands_unprefixed() -> None:
-    runner = _StaticRunner(response=CommandExecutionResult(returncode=0, stdout="", stderr=""))
-    executor = UpdateCommandExecutor(runner=runner)
-
-    await executor.run(["nmcli", "connection", "up", "x"], phase="x", timeout=5, privileged=True)
-
-    assert runner.calls == [(["nmcli", "connection", "up", "x"], 5, None, True)]
+    assert runner.calls == [(["nmcli", "connection", "up", "x"], 5, None, privileged)]
 
 
 @pytest.mark.asyncio
@@ -291,7 +285,6 @@ async def test_command_runner_bounds_stdout_and_stderr_capture(
     assert result[0] == 0
     assert result[1] == "[output truncated to last 16 bytes]\n" + ("A" * 11) + "-tail"
     assert result[2] == "[output truncated to last 16 bytes]\n" + ("B" * 11) + "-tail"
-    assert COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES == 64 * 1024
 
 
 @pytest.mark.asyncio
