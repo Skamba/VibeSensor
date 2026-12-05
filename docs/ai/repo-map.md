@@ -63,7 +63,7 @@ One import-linter `layers` contract in `apps/server/pyproject.toml` orders every
 - `apps/ui/src/pages/<page>/`: page component, page store, pure helpers; pages never import each other.
 - `apps/ui/src/live_store.ts` + `live_transport.ts`: live data the pages share and the WebSocket feed that fills it.
 - `apps/ui/src/api/http.ts`, `apps/ui/src/ws.ts`, generated contracts, validators: canonical transport/contract seams.
-- `apps/ui/src/api/<group>.ts`: one module per server route group (`settings`, `speed_source`, `recording`, `history`, `sensors`, `car_library`, `update`, `esp_flash`, `system`), typed with the aliases in `api/types.ts`.
+- `apps/ui/src/api/<group>.ts`: one module per server route group (`settings`, `speed_source`, `recording`, `history`, `sensors`, `car_library`, `update`, `esp_flash`, `system`), typed with the aliases in `api/types.ts`; each call names its route by a key of the generated `routes` interface (`apiJson({ route: "GET /api/history" })`), so a removed or renamed server route fails `tsc`.
 - Contract sync details: `apps/ui/README.md`.
 
 ## Firmware and Pi image

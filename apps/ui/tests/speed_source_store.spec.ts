@@ -67,3 +67,54 @@ test("a failed speed-source load still opens Settings and shows the failure in t
   expect(store.loadFailure.value).toBeNull();
   expect(settings.speedSettings.source.value).toBe("manual");
 });
+
+test("a failing adapter status still updates the speed status and is flagged on its own", async () => {
+  let connection = "connected";
+  let statusFails = false;
+  server.use(
+    route("GET /api/settings/speed-source", () =>
+      json({
+        speed_source: "obd2",
+        manual_speed_kph: null,
+        stale_timeout_s: 10,
+        obd_device_mac: "AA:BB:CC:DD:EE:FF",
+        obd_device_name: "OBDII",
+      }),
+    ),
+    route("GET /api/settings/speed-source/status", () =>
+      statusFails
+        ? json({ detail: "status unavailable" }, { status: 503 })
+        : json({
+            speed_source: "obd2",
+            connection_state: connection,
+            fallback_active: false,
+            effective_speed_kmh: 50,
+          }),
+    ),
+    // bluetoothctl took longer than the UI waits.
+    route("GET /api/settings/obd/status", () =>
+      json({ detail: "bluetoothctl timed out" }, { status: 500 }),
+    ),
+  );
+  vi.resetModules();
+  const app = await import("../src/app_store");
+  const settings = await import("../src/settings_store");
+  await import("../src/pages/speed_source/speed_source_store");
+
+  app.navigate("settingsView", "speedSourceTab");
+  await vi.waitFor(() => expect(app.activeView.value).toBe("settingsView"));
+  connection = "disconnected";
+  await settings.refreshSpeedStatus();
+  expect(settings.speedStatus.value?.connection_state).toBe("disconnected");
+  expect(settings.obdStatusFailed.value).toBe(true);
+  expect(settings.speedStatusFailed.value).toBe(false);
+
+  // The speed status itself failing marks it out of date until it answers.
+  statusFails = true;
+  await settings.refreshSpeedStatus();
+  expect(settings.speedStatusFailed.value).toBe(true);
+  expect(settings.speedStatus.value?.connection_state).toBe("disconnected");
+  statusFails = false;
+  await settings.refreshSpeedStatus();
+  expect(settings.speedStatusFailed.value).toBe(false);
+});

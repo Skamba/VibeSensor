@@ -7,13 +7,16 @@ import {
   FeedbackSlot,
   LoadFailedNotice,
 } from "../../components/feedback";
+import { Note } from "../../components/maintenance";
 import { formatIntLocale, speedUnitKey } from "../../format";
 import { lang, t } from "../../i18n";
 import {
   obdStatus,
+  obdStatusFailed,
   speedSettings,
   speedSourceSnapshot,
   speedStatus,
+  speedStatusFailed,
 } from "../../settings_store";
 import { gpsFixWaitS, gpsReceiverMissing } from "../../speed_source";
 import {
@@ -117,6 +120,11 @@ function Summary() {
           </div>
         ))}
       </div>
+      {speedStatusFailed.value ? (
+        <div id="speedStatusUnavailable">
+          <Note bad>{t("settings.speed.status_unavailable")}</Note>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -321,6 +329,11 @@ function ObdConfig(props: {
       <div id="obdScanInterruptNote" class="subtle">
         {t("settings.speed.obd_scan_interrupts")}
       </div>
+      {obdStatusFailed.value ? (
+        <div id="obdStatusFailed">
+          <Note bad>{t("settings.speed.obd_status_failed")}</Note>
+        </div>
+      ) : null}
       <div id="obdDeviceList" class="speed-source-device-list">
         {scannedDevices.value.map((device) => (
           <div class="speed-source-device" key={device.mac_address}>

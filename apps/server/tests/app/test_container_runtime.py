@@ -6,11 +6,16 @@ import json
 import time
 from pathlib import Path
 
+import pytest
 import yaml
 
 from vibesensor.app.composition import build_runtime
 from vibesensor.app.config_loader import load_config
 from vibesensor.clock.boot import current_boot_id
+from vibesensor.common.exceptions import UpdateError
+from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
+from vibesensor.updates.job import UpdateJob
+from vibesensor.updates.manager import UpdateManager
 
 
 def test_build_runtime_projects_config_into_lifecycle_runtime(tmp_path: Path) -> None:
@@ -49,3 +54,32 @@ def test_build_runtime_projects_config_into_lifecycle_runtime(tmp_path: Path) ->
             assert state == {"boot_id": boot_id, "browser_agrees": True, "stepped": False}
     finally:
         lifecycle.history_db.close()
+
+
+def test_build_runtime_keeps_an_update_and_an_esp_flash_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump({"storage": {"history_db_path": str(tmp_path / "history.db")}}),
+        encoding="utf-8",
+    )
+    runtime = build_runtime(load_config(cfg_path))
+    try:
+        # Each refusal happens before its job is created: no event loop or job runs.
+        with monkeypatch.context() as patch:
+            patch.setattr(UpdateManager, "running", property(lambda _self: True))
+            with pytest.raises(UpdateError, match="system update is in progress"):
+                runtime.web.esp_flash_manager.start(port=None, auto_detect=True)
+        # A successful update's scheduled restart ends this process about 2 s later,
+        # which would cancel a flash started in between.
+        with monkeypatch.context() as patch:
+            patch.setattr(UpdateJob, "restart_scheduled", property(lambda _self: True))
+            with pytest.raises(UpdateError, match="restarting the server"):
+                runtime.web.esp_flash_manager.start(port=None, auto_detect=True)
+        with monkeypatch.context() as patch:
+            patch.setattr(EspFlashManager, "running", property(lambda _self: True))
+            with pytest.raises(UpdateError, match="ESP flash is in progress"):
+                runtime.web.update_manager.start("TestNet", "pass1234")
+    finally:
+        runtime.lifecycle.history_db.close()

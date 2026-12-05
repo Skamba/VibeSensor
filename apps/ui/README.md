@@ -57,7 +57,9 @@ in one step.
 
 The UI's backend contracts are generated TypeScript, committed to the repo:
 
-- `src/generated/http_api_contracts.ts` (from the FastAPI OpenAPI schema)
+- `src/generated/http_api_contracts.ts` (from the FastAPI OpenAPI schema: its
+  `components["schemas"]` types and a `routes` interface keyed
+  `"METHOD /path/{param}"` with each route's query parameter names)
 - `src/contracts/ws_payload_types.ts` (from the `LiveWsPayload` JSON Schema)
 - `src/constants.ts` (from backend-owned shared constants)
 - `tests/generated/history_fixtures.ts` (the History car diagrams and workshop checks the UI tests mock, built by `vibesensor.report`)
@@ -135,7 +137,19 @@ page is visible, re-polls after each result, and only delivers the latest
 request's result, so a slow older response never overwrites newer data. Call
 `refresh()` after a mutation instead of patching a cache. A failed request
 throws `ApiError` (`src/api/http.ts`): `message` is the server's detail and
-`status` the HTTP status, so callers branch on the status, not on the text.
+`status` the HTTP status, so callers branch on the status, not on the text. A
+request that never reaches the server throws `NetworkError`, and
+`errorMessage` (`src/app_store.ts`) shows it as catalog text, never the
+browser's own English.
+
+Every `api/*` wrapper calls the server through `apiJson({ route, params,
+query, json, timeoutMs })` (or `apiUrl` for a link the browser opens), where
+`route` is a key of the generated `routes` interface such as
+`"POST /api/sensors/{sensor_id}/identify"`. The method comes from the key,
+`params` must name every `{param}` in it, and `query` takes only the route's
+query parameter names. So a route the server renames, drops or moves to another
+method fails `tsc` once `make sync-contracts` regenerates the contracts; never
+build an `/api` URL by hand.
 
 ### Live transport
 
@@ -144,7 +158,8 @@ throws `ApiError` (`src/api/http.ts`): `message` is the server's detail and
 - `src/live_transport.ts` (`startLive()`) mirrors the link state into
   `live_store`, validates and applies payloads at most once per animation frame
   and every 100 ms, keeps an unchanged spectrum frame by reference so the chart
-  does not redraw (`live_sync.mergeSpectra`), and sends the selected sensor
+  does not redraw (`live_sync.mergeSpectra`), keeps the spectra of a push a
+  lighter one (without `spectra`) supersedes before the apply, and sends the selected sensor
   once per connection and on every change (`live_sync.createSelectionSender`).
 - `?demo` skips the server: `startLive()` installs a demo car and applies the
   canned payload from `src/demo.ts`; recording-status polling stays off.

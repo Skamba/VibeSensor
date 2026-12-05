@@ -33,6 +33,8 @@ type SpeedSourceServer = {
   noGpsReceiver?: boolean;
   failNextScan?: boolean;
   failNextPair?: boolean;
+  /** The adapter's status request fails (bluetoothctl took too long). */
+  failObdStatus?: boolean;
 };
 
 async function fulfillUnavailable(
@@ -154,6 +156,10 @@ async function installSpeedSourceRoutes(
         return;
       }
       if (path === "/api/settings/obd/status") {
+        if (server.failObdStatus) {
+          await fulfillUnavailable(route, "bluetoothctl timed out");
+          return;
+        }
         await fulfillJson<ObdStatusPayload>(route, obdStatusPayload(server));
         return;
       }
@@ -401,6 +407,38 @@ test("journey: Speed source scans, pairs, and saves an OBD-II adapter", async ({
   await expect(page.locator("#speedSourceSelected")).toHaveText("OBD-II");
   // Each scan interrupts sensor data, so the page never rescans on its own.
   expect(server.scans).toBe(1);
+});
+
+test("journey: an adapter status that fails to load is flagged and the live speed still shows", async ({
+  page,
+}) => {
+  const server: SpeedSourceServer = {
+    saved: {
+      speed_source: "obd2",
+      manual_speed_kph: null,
+      stale_timeout_s: 10,
+      obd_device_mac: "00:1D:A5:00:00:01",
+      obd_device_name: "OBDII Link",
+    },
+    puts: [],
+    scans: 0,
+    pairs: [],
+    failNextPut: false,
+    failObdStatus: true,
+  };
+  await installSpeedSourceRoutes(page, server);
+  await openSpeedSourceTab(page);
+
+  await expect(page.locator("#obdStatusFailed")).toHaveText(
+    "The adapter's status could not be read. Its details may be out of date.",
+  );
+  await expect(page.locator("#speedSourceLive")).toContainText("52.3");
+  await expect(page.locator("#speedStatusUnavailable")).toHaveCount(0);
+
+  server.failObdStatus = false;
+  await page.locator("#tab-dashboard").click();
+  await openSpeedSourceTab(page);
+  await expect(page.locator("#obdStatusFailed")).toHaveCount(0);
 });
 
 test("journey: a double-clicked save sends one speed source update", async ({

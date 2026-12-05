@@ -78,9 +78,28 @@ function scheduleApply(): void {
   });
 }
 
+function carriesSpectra(payload: unknown): payload is { spectra: unknown } {
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    (payload as { spectra?: unknown }).spectra !== undefined
+  );
+}
+
+/**
+ * Keeps the latest payload for the next apply. Only some pushes carry
+ * `spectra`, so a light one arriving before the apply keeps the spectra of the
+ * heavy one it supersedes (Wi-Fi often delivers several pushes at once).
+ */
 function receive(payload: unknown): void {
   hasReceivedPayload.value = true;
-  pending = payload;
+  pending =
+    carriesSpectra(pending) &&
+    !carriesSpectra(payload) &&
+    typeof payload === "object" &&
+    payload !== null
+      ? { ...payload, spectra: pending.spectra }
+      : payload;
   scheduleApply();
 }
 

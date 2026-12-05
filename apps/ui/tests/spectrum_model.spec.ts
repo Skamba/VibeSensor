@@ -461,11 +461,12 @@ describe("overlay", () => {
 
   test("explains the most important problem first", () => {
     const invalid = { kind: "invalid_payload", detail: "bad" } as const;
+    // Their details (English, technical) stay in the log.
     expect(message({ chartLoadError: "x", payloadError: invalid })).toBe(
-      'spectrum.chart_load_error:{"message":"x"}',
+      "spectrum.chart_load_error",
     );
     expect(message({ prepareError: "y", payloadError: invalid })).toBe(
-      'spectrum.frame_prepare_error:{"message":"y"}',
+      "spectrum.frame_prepare_error",
     );
     // The validator's detail (English, technical) stays in the log.
     expect(message({ payloadError: invalid, wsState: "stale" })).toBe(

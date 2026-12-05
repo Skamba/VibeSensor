@@ -17,6 +17,7 @@ import {
   type SpectrumText,
 } from "../../spectrum_chart";
 import { getSpectrumCssVars } from "../../spectrum_css_vars";
+import { uiLogger } from "../../ui_logger";
 import type { SpectrumPreparedFrameData } from "./frame_preparer";
 import {
   createRafAnimation,
@@ -77,6 +78,8 @@ export function createSpectrumRenderer(
   const nowMs = deps.nowMs ?? (() => performance.now());
 
   let chartLoadPromise: Promise<void> | null = null;
+  /** The last load failure logged: each render retries, so log a repeat once. */
+  let loggedLoadError: string | null = null;
   let disposed = false;
   let lastAcceptedFrameAtMs: number | null = null;
   let plot: SpectrumChart | null = null;
@@ -436,7 +439,12 @@ export function createSpectrumRenderer(
         if (disposed) {
           return;
         }
-        deps.chartLoadError.value = getChartLoadErrorDetail(error);
+        const detail = getChartLoadErrorDetail(error);
+        if (detail !== loggedLoadError) {
+          loggedLoadError = detail;
+          uiLogger.warn("The spectrum chart failed to load", error);
+        }
+        deps.chartLoadError.value = detail;
       })
       .finally(() => {
         if (disposed) {

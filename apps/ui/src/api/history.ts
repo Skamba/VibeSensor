@@ -1,4 +1,4 @@
-import { apiJson, apiJsonResponse } from "./http";
+import { apiJson, apiJsonResponse, apiUrl } from "./http";
 import type {
   DeleteHistoryRunPayload,
   HistoryInsightsAnalyzingPayload,
@@ -8,35 +8,42 @@ import type {
 } from "./types";
 
 export function historyExportUrl(runId: string): string {
-  return `/api/history/${encodeURIComponent(runId)}/export`;
+  return apiUrl({
+    route: "GET /api/history/{run_id}/export",
+    params: { run_id: runId },
+  });
 }
 
 export function historyReportPdfUrl(runId: string, lang: string): string {
-  return `/api/history/${encodeURIComponent(runId)}/report.pdf?lang=${encodeURIComponent(lang)}`;
+  return apiUrl({
+    route: "GET /api/history/{run_id}/report.pdf",
+    params: { run_id: runId },
+    query: { lang },
+  });
 }
 
 export async function getHistory(): Promise<HistoryListPayload> {
-  return await apiJson<HistoryListPayload>("/api/history");
+  return await apiJson<HistoryListPayload>({ route: "GET /api/history" });
 }
 
 export async function deleteHistoryRun(
   runId: string,
 ): Promise<DeleteHistoryRunPayload> {
-  return await apiJson<DeleteHistoryRunPayload>(
-    `/api/history/${encodeURIComponent(runId)}`,
-    {
-      method: "DELETE",
-    },
-  );
+  return await apiJson<DeleteHistoryRunPayload>({
+    route: "DELETE /api/history/{run_id}",
+    params: { run_id: runId },
+  });
 }
 
 export async function getHistoryInsights(
   runId: string,
   lang: string,
 ): Promise<HistoryInsightsResult> {
-  const response = await apiJsonResponse<HistoryInsightsResult>(
-    `/api/history/${encodeURIComponent(runId)}/insights?lang=${encodeURIComponent(lang)}`,
-  );
+  const response = await apiJsonResponse<HistoryInsightsResult>({
+    route: "GET /api/history/{run_id}/insights",
+    params: { run_id: runId },
+    query: { lang },
+  });
   if (typeof response.body === "undefined") {
     throw new Error("Empty history insights response");
   }

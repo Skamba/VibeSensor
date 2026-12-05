@@ -536,7 +536,9 @@ sudo systemctl start vibesensor.service
    `systemctl status vibesensor-privileged.socket` and
    `journalctl -t vibesensor-privileged`. "Privileged helper socket ... is
    unavailable" in the update log or OBD status means the socket units are
-   missing; see the migration below. See
+   missing; see the migration below. "Bluetooth OBD pair timed out after
+   120s" is not a helper problem: every pairing step ran to its timeout (an
+   adapter out of range, or a hung `bluetoothd`). See
    [Root runs only root-owned code](#root-runs-only-root-owned-code) for what
    root executes and how releases change it.
    Wi-Fi passwords never appear on a command line, where any local user could

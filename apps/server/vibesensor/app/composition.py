@@ -198,7 +198,11 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         control_plane=control_plane,
         ingest_diagnostics=ingest_diagnostics,
     )
-    esp_flash_manager = EspFlashManager(wifi_ssid=config.ap.ssid, wifi_psk=config.ap.psk)
+    esp_flash_manager = EspFlashManager(
+        wifi_ssid=config.ap.ssid,
+        wifi_psk=config.ap.psk,
+        update_running=lambda: update_manager.holds_off_flash,
+    )
     ws_broadcaster = LiveBroadcaster(
         payload_source=LiveWsPayloadProjector(
             registry=registry,
@@ -270,6 +274,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         server_port=config.server.port,
         history_db_path=_history_db_file(config),
         db_corruption_detected=lambda: health_state.db_corruption_detected,
+        flash_running=lambda: esp_flash_manager.running,
     )
     lifecycle = LifecycleRuntime(
         health_state=health_state,

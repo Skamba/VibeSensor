@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from vibesensor.common.root_side import (
     inspect_root_side,
     root_side_manifest,
 )
+from vibesensor.updates.firmware.esp_serial import GPSD_USB_IDS
 
 _INSTALLER = SERVER_ROOT / "scripts" / "install_systemd_units.sh"
 _IMAGE_VALIDATION = REPO_ROOT / "infra/pi-image/pi-gen/lib/image_validation.sh"
@@ -34,6 +36,16 @@ def test_release_digest_matches_the_root_side_tree() -> None:
         f"vibesensor/common/root_side.py to {actual!r}. Devices need the root side "
         "reinstalled for this release (docs/operational-runbooks.md)."
     )
+
+
+def test_esp_auto_detect_skips_exactly_the_usb_chips_the_gps_rules_give_gpsd() -> None:
+    rules = (SERVER_ROOT / "systemd/61-vibesensor-gps.rules").read_text(encoding="utf-8")
+    pairs = re.findall(
+        r'ATTRS\{idVendor\}=="([0-9a-f]{4})", ATTRS\{idProduct\}=="([0-9a-f]{4})"', rules
+    )
+
+    assert len(pairs) == rules.count("idVendor")  # every rule line parsed
+    assert {(int(vid, 16), int(pid, 16)) for vid, pid in pairs} == GPSD_USB_IDS
 
 
 def test_manifest_matches_the_shell_pipeline_the_installer_and_operators_use() -> None:

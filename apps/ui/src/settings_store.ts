@@ -17,6 +17,7 @@ import type {
 import { activeView, isDemoMode, settingsTab } from "./app_store";
 import { GPS_POLL_FAST_MS, GPS_POLL_SLOW_MS } from "./config";
 import { poll } from "./poll";
+import { uiLogger } from "./ui_logger";
 import { type CarSelectionState, deriveCarSelection } from "./car_selection";
 import type { SpeedSourceSnapshot } from "./speed_source";
 import {
@@ -87,6 +88,10 @@ export const speedSourceSnapshot = computed<SpeedSourceSnapshot>(() => ({
 
 export const speedStatus = signal<SpeedSourceStatusPayload | null>(null);
 export const obdStatus = signal<ObdStatusPayload | null>(null);
+/** The last status poll failed: what `speedStatus` says may be out of date. */
+export const speedStatusFailed = signal(false);
+/** The adapter's status failed to load: `obdStatus` may be out of date. */
+export const obdStatusFailed = signal(false);
 
 export function applySpeedSource(
   payload: SpeedSourcePayload,
@@ -133,20 +138,41 @@ const statusPoll = poll({
       speedTabVisible.peek() &&
       (speedSettings.source.peek() === "obd2" ||
         speedSettings.obdDeviceMac.peek() != null);
-    const [status, obd] = await Promise.all([
+    // The adapter's status comes from Bluetooth and can fail or time out on
+    // its own; the speed status is applied whatever it does.
+    const [status, obd] = await Promise.allSettled([
       getSpeedSourceStatus(),
       wantObd ? getSettingsObdStatus() : Promise.resolve(null),
     ]);
-    return { status, obd };
+    if (status.status === "rejected") {
+      throw status.reason;
+    }
+    if (obd.status === "rejected") {
+      uiLogger.warn("OBD status load failed", obd.reason);
+    }
+    return {
+      status: status.value,
+      obd: obd.status === "fulfilled" ? obd.value : null,
+      obdFailed: obd.status === "rejected",
+    };
   },
-  onData: ({ status, obd }) => {
+  onData: ({ status, obd, obdFailed }) => {
     batch(() => {
       speedStatus.value = status;
-      obdStatus.value = obd;
+      speedStatusFailed.value = false;
+      // A failed adapter status keeps the last one, flagged as out of date.
+      if (!obdFailed) {
+        obdStatus.value = obd;
+      }
+      obdStatusFailed.value = obdFailed;
       speedSettings.gpsFallbackActive.value = status.fallback_active;
       speedSettings.gpsEffectiveSpeedKph.value = status.effective_speed_kmh;
       speedSettings.resolvedSource.value = status.speed_source;
     });
+  },
+  onError: (error) => {
+    uiLogger.warn("Speed status load failed", error);
+    speedStatusFailed.value = true;
   },
 });
 

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from test_support.analysis import sensor_frames_from_mappings
 from test_support.history_db_lifecycle import create_recording_run
+from test_support.polling import async_wait_until
 from test_support.report_record_builders import report_sample
 
 from vibesensor.analysis.post_analysis import PostAnalysisWorker
@@ -329,26 +330,29 @@ def test_a_closed_history_database_is_logged_not_raised(
 @pytest.mark.asyncio
 async def test_watch_corrects_once_per_change_to_trusted_not_on_every_poll() -> None:
     history = _History()
-    trusted = {"now": True}
+    # The clock's verdict at each poll: trusted at the first (it counts as a
+    # change), then untrusted for a while, then trusted again.
+    answers = iter([True] * 10 + [False] * 3 + [True] * 10)
+    polls = 0
+
+    def clock_trusted() -> bool:
+        nonlocal polls
+        polls += 1
+        return next(answers, True)
+
     corrector = RunTimeCorrector(
         history_db=history,  # type: ignore[arg-type]
-        clock_trusted=lambda: trusted["now"],
+        clock_trusted=clock_trusted,
         time_zone=lambda: _ZONE,
         boot_id=lambda: _BOOT,
     )
-    watch = asyncio.create_task(corrector.watch(poll_s=0.005))
+    watch = asyncio.create_task(corrector.watch(poll_s=0.001))
     try:
-        # Trusted at the first poll (it counts as a change), then many trusted polls.
-        await asyncio.sleep(0.1)
+        # watch awaits a correction before its next poll, so once poll n + 1 ran
+        # every correction the first n verdicts called for has finished.
+        assert await async_wait_until(lambda: polls > 10, timeout_s=10.0, step_s=0.001)
         assert history.calls == [_BOOT]
-        trusted["now"] = False
-        await asyncio.sleep(0.05)
-        trusted["now"] = True
-        for _ in range(200):
-            await asyncio.sleep(0.005)
-            if len(history.calls) == 2:
-                break
-        await asyncio.sleep(0.05)
+        assert await async_wait_until(lambda: polls > 23, timeout_s=10.0, step_s=0.001)
         assert history.calls == [_BOOT, _BOOT]
     finally:
         watch.cancel()

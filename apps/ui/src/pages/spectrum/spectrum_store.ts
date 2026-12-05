@@ -20,6 +20,7 @@ import {
   speedStatus,
 } from "../../settings_store";
 import { gpsReceiverMissing } from "../../speed_source";
+import { uiLogger } from "../../ui_logger";
 import {
   createSpectrumFramePreparer,
   type SpectrumPreparedFrameData,
@@ -212,7 +213,12 @@ export function mountSpectrum(dom: {
         spectraBySensor: spectra.peek().sensors,
       });
     } catch (error) {
-      prepareError.value = errorDetail(error);
+      const detail = errorDetail(error);
+      // Once per failure streak: every live frame would repeat it.
+      if (prepareError.peek() !== detail) {
+        uiLogger.warn("A spectrum frame could not be prepared", error);
+      }
+      prepareError.value = detail;
       return;
     }
     batch(() => {

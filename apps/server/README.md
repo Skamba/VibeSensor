@@ -460,7 +460,10 @@ Firmware update code lives under
 `firmware_types.py` owns updater-local cache/release contracts, and
 `esp_flash_manager.py` owns ESP flashing orchestration (erase, then write the
 bundle plus `sensor_wifi_nvs.py`'s NVS image carrying the current `ap.ssid` /
-`ap.psk`, so flashed sensors join this hotspot). Wi-Fi/uplink recovery
+`ap.psk`, so flashed sensors join this hotspot). An update and a flash never
+overlap: each manager's `start` refuses with a conflict while the other runs,
+and a flash also waits out the restart a successful update schedules.
+Wi-Fi/uplink recovery
 code lives under `apps/server/vibesensor/updates/wifi/` and
 `apps/server/vibesensor/updates/transport/`.
 
