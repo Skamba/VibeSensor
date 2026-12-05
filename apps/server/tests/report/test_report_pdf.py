@@ -22,6 +22,7 @@ from test_support.synthetic_samples import make_fault_samples, make_noise_sample
 from vibesensor.analysis.mount_tilt import LooseMount, loose_mount_warnings
 from vibesensor.report import pdf as report_pdf
 from vibesensor.report.car_diagram import DIAGRAM_POSITIONS
+from vibesensor.report.pdf_text import text_lines, text_width
 from vibesensor.report.view_model import CarDiagram, DiagramMarker
 from vibesensor.summary.warning_fields import summary_warning_payloads
 
@@ -376,10 +377,40 @@ def test_every_table_line_fits_its_column(
         for index, cells in enumerate([header, *rows]):
             for cell, column in zip(cells, columns, strict=True):
                 font = report_pdf.BOLD if index == 0 or column.bold else report_pdf.FONT
-                lines = report_pdf._lines(cell, font, size, column.width - 2 * pad)
+                lines = text_lines(cell, font, size, column.width - 2 * pad)
                 assert "".join(lines).replace(" ", "") == cell.replace(" ", "")
                 for line in lines:
-                    assert report_pdf._text_width(line, font, size) <= column.width - 2 * pad, line
+                    assert text_width(line, font, size) <= column.width - 2 * pad, line
                 if index == 0:  # the report's own headings are never broken mid-word
                     for word in cell.split():
-                        assert report_pdf._text_width(word, font, size) <= column.width - 2 * pad
+                        assert text_width(word, font, size) <= column.width - 2 * pad
+
+
+def test_hebrew_and_arabic_names_read_right_to_left_with_joined_letters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hebrew = "חיישן 12 קדמי"  # "sensor 12 front"
+    arabic = "سلام حساس"
+    summary = run_analysis(
+        make_fault_samples(fault_sensor="front-left", sensors=[*ALL_WHEEL_SENSORS, hebrew, arabic])
+    )
+    # PDF puts glyphs on the page left to right as drawn, so record what is drawn.
+    drawn: list[str] = []
+    draw_string = Canvas.drawString
+
+    def recording_draw_string(canvas: Canvas, x: float, y: float, text: str, *args: Any) -> None:
+        drawn.append(text)
+        draw_string(canvas, x, y, text, *args)
+
+    monkeypatch.setattr(Canvas, "drawString", recording_draw_string)
+    pdf = report_pdf_for(summary)
+
+    # Right to left, the number still read left to right.
+    assert "ימדק 12 ןשייח" in drawn
+    # Each letter in its joined form: hah initial, seen medial, alef final,
+    # seen alone; seen initial, the lam-alef ligature final, meem alone.
+    assert "\ufeb1\ufe8e\ufeb4\ufea3 \ufee1\ufefc\ufeb3" in drawn
+    # Text taken out of the PDF reads in logical order again.
+    text = " ".join(" ".join(_pages(pdf)).split())
+    assert "חיישן" in text
+    assert "\ufeb3\ufefc\ufee1 \ufea3\ufeb4\ufe8e\ufeb1" in text

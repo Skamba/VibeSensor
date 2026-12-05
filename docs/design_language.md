@@ -103,9 +103,11 @@ Rules:
   and bold), so names the owner typed in Latin, Greek or Cyrillic script print
   as typed. Chinese, Japanese and Korean characters are drawn in the standard
   Adobe CJK fonts, which PDF viewers supply (poppler needs `poppler-data`).
-  Scripts that need shaping or right-to-left layout (Arabic, Hebrew, Thai,
-  Indic) are not supported. A table heading must fit its column unbroken; a
-  longer typed name is broken to fit.
+  Hebrew and Arabic read right to left with Arabic letters joined
+  (`report/pdf_text.py`). Scripts whose letters change shape or order by
+  context beyond that (Thai, the Indic scripts) need a shaping engine and
+  their own fonts, so the report does not support them. A table heading must
+  fit its column unbroken; a longer typed name is broken to fit.
 - Colors are module constants in `report/pdf.py`. The accent is the same purple
   as the UI.
 

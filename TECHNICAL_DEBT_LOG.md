@@ -57,8 +57,10 @@ ui-typecheck` and `make ui-test`.
     when analysed again.
   - Report: the PDF printed names outside Latin-1 as boxes; it now embeds
     the bundled DejaVu Sans and draws Chinese, Japanese and Korean in the
-    standard Adobe CJK fonts. The findings table's "Present" heading overran
-    its column, and a long typed word overran any column.
+    standard Adobe CJK fonts; Hebrew and Arabic were drawn left to right with
+    Arabic letters unjoined, and now read right to left, joined. The findings
+    table's "Present" heading overran its column, and a long typed word
+    overran any column.
   - Updates: a wall-clock step back made the finished status unloadable; a
     `server-v` tag gave an empty slot name whose cleanup removed every slot;
     the Wi-Fi password was redacted after lines were capped, leaking its start;
@@ -73,11 +75,11 @@ ui-typecheck` and `make ui-test`.
   - `ROOT_SIDE_DIGEST` changed (the OBD admin helper's MAC check): devices
     need the root side reinstalled for this release.
 - Found and left open, with the reason:
-  - The PDF does not lay out scripts that need shaping or right-to-left
-    order (Arabic, Hebrew, Thai, Indic): that needs a shaping engine
-    (HarfBuzz) as a new dependency, for names in scripts the UI does not
-    offer.
-- Verified with `make ci` (4243 backend and 284 UI tests, `shell-lint`
+  - The PDF does not support Thai or the Indic scripts: their letters change
+    shape and order by context, which needs a shaping engine (HarfBuzz, a
+    native dependency) and a font per script. The supported scripts are in
+    `docs/design_language.md`.
+- Verified with `make ci` (4257 backend and 284 UI tests, `shell-lint`
   included), `make contract-drift`, `make test-e2e` (27 passed) and
   `make test-diagnostic-matrix` (222 passed).
 
