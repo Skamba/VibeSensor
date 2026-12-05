@@ -257,7 +257,12 @@ live in `tests/smoke.<page>.spec.ts`; `tests/smoke.critical.spec.ts` keeps the
 cross-page boot/record/history flows (`npx playwright install chromium` once,
 then `npm run test:smoke`). The journeys start a Vite dev server on port 4173,
 or reuse one already there; set `PLAYWRIGHT_SMOKE_PORT` to run several
-worktrees side by side.
+worktrees side by side. Journeys import `test` and `expect` from
+`tests/smoke.helpers.ts`: its common routes answer every `/api` call a page
+makes on boot with contract-shaped defaults, and an `/api` call that no route
+answers fails the journey that made it, so nothing reaches a backend behind
+the dev server's proxy. A journey handler answers what it owns and calls
+`route.fallback()` for the rest.
 
 ## Unit tests
 

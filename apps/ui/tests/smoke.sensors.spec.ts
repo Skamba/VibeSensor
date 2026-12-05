@@ -1,11 +1,12 @@
-import { expect, test } from "@playwright/test";
-
 import {
-  fulfillJson,
+  expect,
+  fulfillSensorAction,
   installCommonRoutes,
   installFakeWebSocket,
+  liveSensor,
   openSensorsTab,
   requestPath,
+  test,
 } from "./smoke.helpers";
 
 test.describe.configure({ timeout: 20_000 });
@@ -32,35 +33,22 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
     } else if (method === "DELETE") {
       deletes.push(id);
     }
-    await fulfillJson(route, {});
+    await fulfillSensorAction(route);
   });
   await installFakeWebSocket(page, {
     payload: {
       sensors: [
-        {
-          id: CONNECTED_ID,
+        liveSensor(CONNECTED_ID, {
           name: "Front Left Wheel",
-          connected: true,
-          sample_rate_hz: 1000,
-          last_seen_age_ms: 10,
-          dropped_frames: 0,
-          frames_total: 100,
           location_code: "front_left_wheel",
           mac_address: "00:11:22:33:44:55",
-          firmware_version: "fw-1.0.0",
-        },
-        {
-          id: OFFLINE_ID,
+        }),
+        liveSensor(OFFLINE_ID, {
           name: "",
           connected: false,
-          sample_rate_hz: 1000,
           last_seen_age_ms: 9000,
-          dropped_frames: 0,
           frames_total: 5,
-          location_code: "",
-          mac_address: OFFLINE_ID,
-          firmware_version: "fw-1.0.0",
-        },
+        }),
       ],
       spectra: { sensors: {} },
     },
@@ -75,7 +63,9 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
   await expect(chip).toHaveAttribute("aria-pressed", "true");
   const selection = page.locator("#sensorSelection");
   await expect(selection).toContainText("Offline");
-  await expect(selection.locator(".sensor-identify")).toBeDisabled();
+  await expect(
+    selection.getByRole("button", { name: "Identify" }),
+  ).toBeDisabled();
   // The placed sensor sits on its spot, shown by its short id.
   const frontLeft = page.locator('.car-spot[data-code="front_left_wheel"]');
   await expect(frontLeft).toHaveAttribute("data-sensor-id", CONNECTED_ID);
@@ -100,7 +90,7 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
   await expect(frontLeft).toHaveAttribute("aria-pressed", "true");
   await expect(selection).toContainText("Front Left Wheel · 44:55");
   await expect(selection).toContainText("00:11:22:33:44:55");
-  await selection.locator(".sensor-identify").click();
+  await selection.getByRole("button", { name: "Identify" }).click();
   await expect.poll(() => identifyPosts).toEqual([CONNECTED_ID]);
 
   // Moving it onto an occupied spot unplaces the sensor that was there first.
@@ -117,7 +107,7 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
   // Unplace keeps the sensor selected, back among the sensors to place.
   locationPosts.length = 0;
   await page.locator('.car-spot[data-code="trunk"]').click();
-  await page.locator("#sensorSelection .sensor-unplace").click();
+  await selection.getByRole("button", { name: "Unplace" }).click();
   await expect
     .poll(() => locationPosts)
     .toEqual([{ id: CONNECTED_ID, body: { location_code: "" } }]);
@@ -127,22 +117,26 @@ test("journey: Sensors tab places sensors on the car, identifies, unplaces and r
 
   // Remove sits behind "More", away from Identify, and still asks first.
   await chip.click();
-  await expect(selection.locator(".sensor-remove")).toBeHidden();
-  await selection.locator(".sensor-more__summary").click();
-  await selection.locator(".sensor-remove").click();
+  await expect(
+    selection.getByRole("button", { name: "Remove sensor" }),
+  ).toBeHidden();
+  await selection.locator("summary", { hasText: "More" }).click();
+  await selection.getByRole("button", { name: "Remove sensor" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText(OFFLINE_ID);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   expect(deletes).toEqual([]);
 
-  await selection.locator(".sensor-remove").click();
+  await selection.getByRole("button", { name: "Remove sensor" }).click();
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "Confirm" })
     .click();
   await expect.poll(() => deletes).toEqual([OFFLINE_ID]);
-  await expect(page.locator(".sensor-chip")).toHaveCount(1);
+  await expect(page.locator(".sensor-chip")).toHaveText([
+    "Front Left Wheel · 44:55",
+  ]);
 });
 
 test("journey: Sensors tab shows the empty state without live sensors", async ({
@@ -177,18 +171,7 @@ test("journey: Settings fits a phone and every spot on the car is a full-size ta
   await installFakeWebSocket(page, {
     payload: {
       sensors: [
-        {
-          id: CONNECTED_ID,
-          name: "Front Left",
-          connected: true,
-          sample_rate_hz: 800,
-          last_seen_age_ms: 10,
-          dropped_frames: 0,
-          frames_total: 100,
-          location_code: "",
-          mac_address: CONNECTED_ID,
-          firmware_version: "fw-1.0.0",
-        },
+        liveSensor(CONNECTED_ID, { name: "Front Left", sample_rate_hz: 800 }),
       ],
       spectra: { sensors: {} },
     },
@@ -240,33 +223,21 @@ test("journey: an outdated sensor shows its firmware and the USB update path", a
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await installCommonRoutes(page);
-  const sensor = {
-    connected: true,
-    sample_rate_hz: 800,
-    last_seen_age_ms: 10,
-    dropped_frames: 0,
-    frames_total: 100,
-    location_code: "",
-  };
   await installFakeWebSocket(page, {
     payload: {
       sensors: [
-        {
-          ...sensor,
-          id: CONNECTED_ID,
+        liveSensor(CONNECTED_ID, {
           name: "Front Left",
-          mac_address: CONNECTED_ID,
+          sample_rate_hz: 800,
           firmware_version: "esp32-atom-0.1",
           firmware_status: "outdated",
-        },
-        {
-          ...sensor,
-          id: OFFLINE_ID,
+        }),
+        liveSensor(OFFLINE_ID, {
           name: "Rear Right",
-          mac_address: OFFLINE_ID,
+          sample_rate_hz: 800,
           firmware_version: "fw-20261005.1200+0123456789ab",
           firmware_status: "current",
-        },
+        }),
       ],
       spectra: { sensors: {} },
     },

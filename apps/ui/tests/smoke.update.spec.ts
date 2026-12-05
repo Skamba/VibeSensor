@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import type {
   HealthStatusPayload,
@@ -14,9 +14,11 @@ import {
 } from "./maintenance_payload_test_support";
 import {
   bootLiveDashboard,
+  expect,
   fulfillJson,
   installCommonRoutes,
   openUpdateTab,
+  test,
 } from "./smoke.helpers";
 
 test.describe.configure({ timeout: 20_000 });
@@ -132,7 +134,7 @@ test("journey: System update shows a usable USB uplink and the update runs over 
   await expect(explainer).toHaveCount(0);
   await expect(
     page.locator('#updateStatusPanel .maintenance-stage[aria-current="step"]'),
-  ).toBeVisible();
+  ).toContainText("Downloading update...");
 
   await page.locator("#updateCancelBtn").click();
   await expect.poll(() => server.cancels).toBe(1);
@@ -153,7 +155,12 @@ test("journey: a Wi-Fi update sends the credentials and clears the password", as
   await expect(page.locator("#updateReadinessSummary")).toContainText(
     "Enter a Wi-Fi SSID to enable Start Update.",
   );
+  await expect(page.locator("#updateStartBtn")).toBeDisabled();
   await page.locator("#updateSsidInput").fill("Workshop Wi-Fi");
+  await expect(page.locator("#updateReadinessSummary")).toContainText(
+    "All visible prerequisites are ready to start the update.",
+  );
+  await expect(page.locator("#updateStartBtn")).toBeEnabled();
   await page.locator("#updatePasswordInput").fill("hunter22");
   await expect(page.locator("#updatePasswordInput")).toHaveAttribute(
     "type",
@@ -250,7 +257,9 @@ test("journey: an invalid updater status is reported instead of shown", async ({
   };
   await bootWithUpdateServer(page, server);
   await openUpdateTab(page);
-  await expect(page.locator("#appErrorBanner")).toBeVisible();
+  await expect(page.locator("#appErrorBanner")).toContainText(
+    "Invalid update status response",
+  );
   await expect(page.locator("#updateOverviewPanel")).toBeEmpty();
 });
 

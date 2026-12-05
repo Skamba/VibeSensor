@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import type {
   CarsPayload,
@@ -12,10 +12,12 @@ import type {
 } from "../src/api/types";
 import {
   bootLiveDashboard,
+  expect,
   fulfillJson,
   openSpeedSourceTab,
   requestPath,
   selectPreference,
+  test,
 } from "./smoke.helpers";
 
 test.describe.configure({ timeout: 20_000 });
@@ -141,15 +143,18 @@ async function installSpeedSourceRoutes(
         return;
       }
       if (path === "/api/settings/speed-source") {
-        await fulfillJson(route, server.saved);
+        await fulfillJson<SpeedSourcePayload>(route, server.saved);
         return;
       }
       if (path === "/api/settings/speed-source/status") {
-        await fulfillJson(route, statusPayload(server));
+        await fulfillJson<SpeedSourceStatusPayload>(
+          route,
+          statusPayload(server),
+        );
         return;
       }
       if (path === "/api/settings/obd/status") {
-        await fulfillJson(route, obdStatusPayload(server));
+        await fulfillJson<ObdStatusPayload>(route, obdStatusPayload(server));
         return;
       }
       if (path === "/api/settings/obd/scan") {
@@ -211,7 +216,7 @@ async function installSpeedSourceRoutes(
         });
         return;
       }
-      await fulfillJson(route, {});
+      await route.fallback();
     },
   });
 }
@@ -234,9 +239,11 @@ test("journey: Speed source validates, saves a manual override, and recovers fro
   await expect(page.locator("#speedSourceLive")).toHaveText("GPS · 52.3 km/h");
   await expect(page.locator("#gpsReceiverMissing")).toHaveCount(0);
   const consequences = page.locator("#speedSourceConsequences");
-  await expect(consequences.locator(".speed-source-consequence")).toHaveCount(
-    3,
-  );
+  await expect(consequences.locator(".speed-source-consequence")).toHaveText([
+    /^GPS/,
+    /^OBD-II/,
+    /^Manual/,
+  ]);
   await expect(consequences).toContainText("assuming top gear (or D)");
   await expect(page.locator("#manualSpeedConfig")).toBeHidden();
 
@@ -391,7 +398,7 @@ test("journey: Speed source scans, pairs, and saves an OBD-II adapter", async ({
   await page.locator("#saveSpeedSourceBtn").click();
   await expect.poll(() => server.puts.length).toBe(1);
   expect(server.puts[0]).toMatchObject({ speed_source: "obd2" });
-  await expect(page.locator("#speedSourceSelected")).toHaveText(/OBD/);
+  await expect(page.locator("#speedSourceSelected")).toHaveText("OBD-II");
   // Each scan interrupts sensor data, so the page never rescans on its own.
   expect(server.scans).toBe(1);
 });

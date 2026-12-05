@@ -1,15 +1,19 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import type {
   AnalysisSettingsPayload,
   AnalysisSettingsRequest,
+  CarsPayload,
 } from "../src/api/types";
 import { defaultAnalysisSettings } from "../src/constants";
 import {
+  ACTIVE_CAR_SETTINGS,
   bootLiveDashboard,
+  expect,
   fulfillJson,
   openAnalysisTab,
   requestPath,
+  test,
 } from "./smoke.helpers";
 
 test.describe.configure({ timeout: 20_000 });
@@ -45,20 +49,10 @@ async function bootWithAnalysisServer(page: Page, server: AnalysisServer) {
     settingsHandler: async (route: Route) => {
       const path = requestPath(route);
       if (path.startsWith("/api/settings/cars")) {
-        await fulfillJson(
+        await fulfillJson<CarsPayload>(
           route,
           server.hasCar
-            ? {
-                cars: [
-                  {
-                    id: "car-1",
-                    name: "Test Hatch",
-                    type: "sedan",
-                    aspects: {},
-                  },
-                ],
-                active_car_id: "car-1",
-              }
+            ? ACTIVE_CAR_SETTINGS
             : { cars: [], active_car_id: null },
         );
         return;
@@ -83,10 +77,10 @@ async function bootWithAnalysisServer(page: Page, server: AnalysisServer) {
             ...(body as Partial<AnalysisSettingsPayload>),
           };
         }
-        await fulfillJson(route, server.saved);
+        await fulfillJson<AnalysisSettingsPayload>(route, server.saved);
         return;
       }
-      await fulfillJson(route, {});
+      await route.fallback();
     },
   });
 }
@@ -126,6 +120,9 @@ test("journey: analysis settings validate, confirm risky values, and reset to de
 
   // Values outside the guided range need a confirmation.
   await speed.fill("12");
+  await page.locator("#tireDiameterUncertaintyInput").fill("4");
+  await page.locator("#finalDriveUncertaintyInput").fill("2");
+  await page.locator("#gearUncertaintyInput").fill("4");
   await expect(speed).not.toHaveAttribute("aria-invalid", "true");
   await page.locator("#saveAnalysisBtn").click();
   const dialog = page.getByRole("alertdialog");
@@ -140,7 +137,20 @@ test("journey: analysis settings validate, confirm risky values, and reset to de
     .getByRole("button", { name: "Confirm" })
     .click();
   await expect.poll(() => server.puts.length).toBe(1);
-  expect(server.puts[0]).toMatchObject({ speed_uncertainty_pct: 12 });
+  expect(server.puts[0]).toEqual({
+    speed_uncertainty_pct: 12,
+    tire_diameter_uncertainty_pct: 4,
+    final_drive_uncertainty_pct: 2,
+    gear_uncertainty_pct: 4,
+  });
+
+  // The saved tuning is what the page shows after a reload.
+  await page.reload();
+  await openAnalysisTab(page);
+  await expect(speed).toHaveValue("12");
+  await expect(page.locator("#tireDiameterUncertaintyInput")).toHaveValue("4");
+  await expect(page.locator("#finalDriveUncertaintyInput")).toHaveValue("2");
+  await expect(page.locator("#gearUncertaintyInput")).toHaveValue("4");
 
   await page.locator("#resetAnalysisBtn").click();
   await page
@@ -177,7 +187,9 @@ test("journey: analysis settings stay locked until a car is active", async ({
 }) => {
   await bootWithAnalysisServer(page, createServer({ hasCar: false }));
   await openAnalysisTab(page);
-  await expect(page.locator("#analysisNoCarMessage")).toBeVisible();
+  await expect(page.locator("#analysisNoCarMessage")).toHaveText(
+    "Select or create a car in Settings → Car to unlock analysis settings.",
+  );
   await expect(page.locator("#saveAnalysisBtn")).toBeDisabled();
   await expect(page.locator("#resetAnalysisBtn")).toBeDisabled();
 });

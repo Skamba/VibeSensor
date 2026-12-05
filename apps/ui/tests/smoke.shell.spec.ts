@@ -1,7 +1,15 @@
-import { expect, test } from "@playwright/test";
-
-import type { CarsPayload, SpeedSourcePayload } from "../src/api/types";
-import { bootLiveDashboard, fulfillJson, requestPath } from "./smoke.helpers";
+import type {
+  CarsPayload,
+  LanguagePayload,
+  SpeedSourcePayload,
+} from "../src/api/types";
+import {
+  bootLiveDashboard,
+  expect,
+  fulfillJson,
+  requestPath,
+  test,
+} from "./smoke.helpers";
 
 test.describe.configure({ timeout: 20_000 });
 
@@ -100,7 +108,7 @@ test("journey: a view that fails to load keeps the current view and shows the er
         });
         return;
       }
-      await fulfillJson(route, {});
+      await route.fallback();
     },
   });
   // Let the dashboard's startup load succeed, then fail the Settings load.
@@ -152,7 +160,7 @@ test.describe("on a phone in Dutch", () => {
       settingsHandler: async (route) => {
         const path = requestPath(route);
         if (path === "/api/settings/language") {
-          await fulfillJson(route, { language: "nl" });
+          await fulfillJson<LanguagePayload>(route, { language: "nl" });
           return;
         }
         if (path.startsWith("/api/settings/cars")) {
@@ -162,7 +170,7 @@ test.describe("on a phone in Dutch", () => {
           });
           return;
         }
-        await fulfillJson(route, {});
+        await route.fallback();
       },
     });
     await expect(page.locator("#tab-history")).toHaveText("Geschiedenis");
@@ -203,10 +211,10 @@ test.describe("on a phone in Dutch", () => {
       fakeWebSocket: { payload: { sensors: [], spectra: { sensors: {} } } },
       settingsHandler: async (route) => {
         if (requestPath(route) === "/api/settings/language") {
-          await fulfillJson(route, { language: "nl" });
+          await fulfillJson<LanguagePayload>(route, { language: "nl" });
           return;
         }
-        await fulfillJson(route, {});
+        await route.fallback();
       },
     });
     await expect(page.locator("#tab-history")).toHaveText("Geschiedenis");

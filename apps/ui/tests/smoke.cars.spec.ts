@@ -1,10 +1,4 @@
-import {
-  expect,
-  type Locator,
-  type Page,
-  type Route,
-  test,
-} from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 
 import type {
   CarLibraryBrandsPayload,
@@ -18,10 +12,12 @@ import type {
 } from "../src/api/types";
 import {
   bootLiveDashboard,
+  expect,
   fulfillJson,
   openAnalysisTab,
   openCarsTab,
   requestPath,
+  test,
 } from "./smoke.helpers";
 
 test.describe.configure({ timeout: 25_000 });
@@ -212,7 +208,7 @@ async function bootWithCars(page: Page, server: CarsServer) {
         if (server.failActivation) {
           await route.fulfill({
             status: 500,
-            body: "{}",
+            body: JSON.stringify({ detail: "car store is locked" }),
             contentType: "application/json",
           });
           return;
@@ -254,7 +250,7 @@ async function bootWithCars(page: Page, server: CarsServer) {
         await fulfillJson(route, snapshot());
         return;
       }
-      await fulfillJson(route, {});
+      await route.fallback();
     },
   });
   await page.route("**/api/car-library/**", async (route) => {
@@ -268,7 +264,7 @@ async function bootWithCars(page: Page, server: CarsServer) {
     if (server.failLibrary.has(url.pathname)) {
       await route.fulfill({
         status: 503,
-        body: "{}",
+        body: JSON.stringify({ detail: "car library is offline" }),
         contentType: "application/json",
       });
       return;
@@ -319,6 +315,21 @@ async function bootWithCars(page: Page, server: CarsServer) {
       });
     }
   });
+}
+
+/** Opens the wizard and enters a car the library doesn't know. */
+async function addCustomCar(page: Page, model: string): Promise<void> {
+  await page.getByRole("button", { name: "+ Add Car" }).click();
+  await enterCustomCar(page, model);
+}
+
+/** In an open wizard: a "Track" brand, the model, and a typed tire size. */
+async function enterCustomCar(page: Page, model: string): Promise<void> {
+  await page.locator("#wizardCustomBrand").fill("Track");
+  await page.locator("#wizardCustomBrandBtn").click();
+  await page.locator("#wizardCustomModel").fill(model);
+  await page.locator("#wizardCustomModelBtn").click();
+  await page.locator("#wizTireSize").fill("225/45 R18");
 }
 
 test("journey: the library path prefills the car and shows what it can test", async ({
@@ -546,7 +557,9 @@ test("journey: a failed library load recovers through manual specs and back", as
   await openCarsTab(page);
   await page.locator("#addCarBtn").click();
   const wizard = page.locator("#addCarWizard");
-  await expect(wizard.locator(".wizard-load-error")).toBeVisible();
+  await expect(wizard.getByRole("alert")).toContainText(
+    "Could not load brands.",
+  );
   await expect(page.locator("#wizardCustomBrand")).toBeFocused();
 
   // A blank custom entry just refocuses the input.
@@ -578,7 +591,12 @@ test("journey: one model per generation; the variant step picks the model year",
   await page.locator("#addCarBtn").click();
   const wizard = page.locator("#addCarWizard");
   await wizard.locator('#wizardBrandList [data-value="VW"]').click();
-  await expect(wizard.locator("#wizardModelList .wiz-opt")).toHaveCount(4);
+  await expect(wizard.locator("#wizardModelList .wiz-opt")).toHaveText([
+    /^Golf/,
+    /^Polo/,
+    /^Golf Variant/,
+    /^ID\.7 Tourer/,
+  ]);
   await wizard.locator('#wizardModelList [data-idx="1"]').click();
 
   const variants = wizard.locator("#wizardVariantList .wiz-opt");
@@ -729,7 +747,12 @@ test("journey: on a phone a long model list narrows as the user types", async ({
   await filter.fill("golf estate");
   await expect(options).toHaveText([/Golf Variant/]);
   await filter.fill("GOLF mk");
-  await expect(options).toHaveCount(4);
+  await expect(options).toHaveText([
+    /Golf \(Mk5\)/,
+    /Golf \(Mk6\)/,
+    /Golf \(Mk7\)/,
+    /Golf \(Mk8\)/,
+  ]);
   await filter.fill("zz");
   await expect(options).toHaveCount(0);
   await expect(wizard.getByText("No models match.")).toBeVisible();
@@ -1006,16 +1029,7 @@ test("journey: a custom car asks its drive layout; not sure leaves it unset", as
   await bootWithCars(page, server);
   await openCarsTab(page);
 
-  const addCustomCar = async (model: string) => {
-    await page.locator("#addCarBtn").click();
-    await page.locator("#wizardCustomBrand").fill("Track");
-    await page.locator("#wizardCustomBrandBtn").click();
-    await page.locator("#wizardCustomModel").fill(model);
-    await page.locator("#wizardCustomModelBtn").click();
-    await page.locator("#wizTireSize").fill("225/45 R18");
-  };
-
-  await addCustomCar("Hatch");
+  await addCustomCar(page, "Hatch");
   const layout = page.locator("#wizDriveLayout");
   await expect(layout).toHaveValue("");
   await expect(layout.locator("option")).toHaveText([
@@ -1025,17 +1039,29 @@ test("journey: a custom car asks its drive layout; not sure leaves it unset", as
     "All-wheel drive",
   ]);
   await layout.selectOption("FWD");
+  await page.locator("#wizFinalDrive").fill("3.08");
+  await page.locator("#wizGearRatio").fill("0.64");
   await page.locator("#wizardManualAddBtn").click();
   await expect(page.locator("#addCarWizard")).toBeHidden();
   expect(server.posts[0]).toMatchObject({
     name: "Track Hatch",
     drive_layout: "FWD",
+    aspects: {
+      tire_width_mm: 225,
+      tire_aspect_pct: 45,
+      rim_in: 18,
+      final_drive_ratio: 3.08,
+      current_gear_ratio: 0.64,
+    },
   });
-  await expect(
-    page.locator('#carListBody tr[data-car-id="car-1"]'),
-  ).toContainText("Front-wheel drive");
+  // The first car is activated as it is created, with nothing missing.
+  const created = page.locator('#carListBody tr[data-car-id="car-1"]');
+  await expect(created).toContainText("Front-wheel drive");
+  await expect(created).toContainText("Active");
+  await expect(created).toContainText("Ready");
+  expect(server.activations).toEqual(["car-1"]);
 
-  await addCustomCar("Mystery");
+  await addCustomCar(page, "Mystery");
   await page.locator("#wizardManualAddBtn").click();
   await expect(page.locator("#addCarWizard")).toBeHidden();
   expect(server.posts[1].drive_layout).toBeUndefined();
@@ -1051,16 +1077,7 @@ test("journey: a custom car asks its engine; not sure leaves it unset", async ({
   await bootWithCars(page, server);
   await openCarsTab(page);
 
-  const addCustomCar = async (model: string) => {
-    await page.locator("#addCarBtn").click();
-    await page.locator("#wizardCustomBrand").fill("Track");
-    await page.locator("#wizardCustomBrandBtn").click();
-    await page.locator("#wizardCustomModel").fill(model);
-    await page.locator("#wizardCustomModelBtn").click();
-    await page.locator("#wizTireSize").fill("225/45 R18");
-  };
-
-  await addCustomCar("Six");
+  await addCustomCar(page, "Six");
   const engine = page.locator("#wizEngine");
   await expect(engine).toHaveValue("");
   await expect(engine.locator("option").first()).toHaveText("Not sure");
@@ -1081,13 +1098,13 @@ test("journey: a custom car asks its engine; not sure leaves it unset", async ({
     page.locator('#carListBody tr[data-car-id="car-1"]'),
   ).toContainText("Inline-6");
 
-  await addCustomCar("Mystery");
+  await addCustomCar(page, "Mystery");
   await page.locator("#wizardManualAddBtn").click();
   await expect(page.locator("#addCarWizard")).toBeHidden();
   expect(server.posts[1].engine_profile).toBeUndefined();
 
   // An EV has no combustion engine: the wizard does not ask one.
-  await addCustomCar("Volt");
+  await addCustomCar(page, "Volt");
   await page.locator("#wizPowertrain").selectOption("EV");
   await expect(page.locator("#wizEngine")).toHaveCount(0);
 });
@@ -1105,11 +1122,7 @@ test("journey: the Live setup checklist's add-car step opens the wizard and lead
   await expect(page.locator("#addCarWizard")).toBeVisible();
   await expect(page.locator("#wizardBrandList .wiz-opt").first()).toBeFocused();
 
-  await page.locator("#wizardCustomBrand").fill("Track");
-  await page.locator("#wizardCustomBrandBtn").click();
-  await page.locator("#wizardCustomModel").fill("Demo");
-  await page.locator("#wizardCustomModelBtn").click();
-  await page.locator("#wizTireSize").fill("225/45 R18");
+  await enterCustomCar(page, "Demo");
   await page.locator("#wizardManualAddBtn").click();
   await expect.poll(() => server.posts.length).toBe(1);
   await page

@@ -1,19 +1,71 @@
-import type { Page, Route } from "@playwright/test";
+import { test as base, expect, type Page, type Route } from "@playwright/test";
 import type {
+  AnalysisSettingsPayload,
+  AnalysisSettingsRequest,
   BrowserClockPayload,
+  CarLibraryBrandsPayload,
+  CarLibraryModelsPayload,
   CarsPayload,
-  SensorLocationsResponse,
+  EspFlashHistoryPayload,
+  EspFlashLogsPayload,
+  EspFlashPortsPayload,
+  EspFlashStatusPayload,
   HistoryEntry,
+  HistoryInsightsAnalyzingPayload,
   HistoryListPayload,
+  LanguagePayload,
   LocationOption,
   RecordingStatusPayload,
+  SensorLocationsResponse,
+  SpeedSourcePayload,
+  SpeedSourceRequest,
+  SpeedSourceStatusPayload,
+  SpeedUnitPayload,
   UsbInternetStatusPayload,
 } from "../src/api/types";
+import { defaultAnalysisSettings } from "../src/constants";
 import {
   EXPECTED_SCHEMA_VERSION,
   type LiveWsPayload,
   type WsSensorInfo,
 } from "../src/contracts/ws_payload_types";
+import type { components } from "../src/generated/http_api_contracts";
+import {
+  createHealthyUpdateStatus,
+  createIdleUpdateStatus,
+} from "./maintenance_payload_test_support";
+
+function isApiPath(prefix: string): (url: URL) => boolean {
+  return (url) =>
+    url.pathname === prefix || url.pathname.startsWith(`${prefix}/`);
+}
+
+/**
+ * Every journey imports `test` from here. An `/api` call that no journey or
+ * common route answers gets a 501 and fails the journey that made it, so no
+ * request ever falls through to the dev server's backend proxy.
+ */
+export const test = base.extend<{ unstubbedApiGuard: undefined }>({
+  unstubbedApiGuard: [
+    async ({ page }, use) => {
+      const unstubbed: string[] = [];
+      // Registered first, so every other route is tried before this one.
+      await page.route(isApiPath("/api"), async (route) => {
+        unstubbed.push(`${route.request().method()} ${requestPath(route)}`);
+        await route.fulfill({
+          status: 501,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "No smoke stub for this API call" }),
+        });
+      });
+      await use(undefined);
+      expect(unstubbed, "API calls without a smoke stub").toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+export { expect };
 
 /**
  * A live sensor row; `frame_samples` defaults to the canonical 200,
@@ -30,6 +82,27 @@ export type LiveSensorFixture = Omit<
     >
   >;
 
+/** A connected, unplaced live sensor named by its id; override what differs. */
+export function liveSensor(
+  id: string,
+  overrides: Partial<LiveSensorFixture> = {},
+): LiveSensorFixture {
+  return {
+    id,
+    name: id,
+    connected: true,
+    sample_rate_hz: 1000,
+    last_seen_age_ms: 10,
+    dropped_frames: 0,
+    frames_total: 100,
+    location_code: "",
+    mac_address: id,
+    firmware_version: "fw-1.0.0",
+    firmware_status: "unknown",
+    ...overrides,
+  };
+}
+
 /** Live WebSocket fields a journey sets; the rest get neutral defaults. */
 export type LivePayloadFixture = Partial<Omit<LiveWsPayload, "sensors">> & {
   sensors?: LiveSensorFixture[];
@@ -37,14 +110,10 @@ export type LivePayloadFixture = Partial<Omit<LiveWsPayload, "sensors">> & {
 
 export type FakeWebSocketOptions = {
   payload?: LivePayloadFixture;
-  repeatPayloadCount?: number;
-  repeatPayloadIntervalMs?: number;
-  trackerKey?: string;
 };
 
-export type LiveSensorPayloadOptions = Omit<FakeWebSocketOptions, "payload"> & {
+export type LiveSensorPayloadOptions = {
   sensors?: LiveSensorFixture[];
-  extraPayload?: LivePayloadFixture;
   speedMps?: number | null;
 };
 
@@ -64,18 +133,13 @@ function withCanonicalSensorCadence(
     : payload;
 }
 
+/** Replaces the WebSocket with one that opens and sends `payload` once. */
 export async function installFakeWebSocket(
   page: Page,
   options: FakeWebSocketOptions = {},
 ): Promise<void> {
   await page.addInitScript(
-    ({
-      payload,
-      schemaVersion,
-      repeatPayloadCount,
-      repeatPayloadIntervalMs,
-      trackerKey,
-    }) => {
+    ({ payload, schemaVersion }) => {
       const mergedPayload = payload
         ? {
             schema_version: schemaVersion,
@@ -87,18 +151,6 @@ export async function installFakeWebSocket(
             ...payload,
           }
         : null;
-      const globalState = window as Window &
-        typeof globalThis &
-        Record<string, unknown>;
-      const tracker = trackerKey
-        ? {
-            deliveredCount: 0,
-            repeatTimerActive: false,
-          }
-        : null;
-      if (trackerKey && tracker) {
-        globalState[trackerKey] = tracker;
-      }
       class FakeWebSocket {
         static OPEN = 1;
         readyState = 1;
@@ -106,57 +158,20 @@ export async function installFakeWebSocket(
         onmessage: ((event: MessageEvent<string>) => void) | null = null;
         onclose: ((event: CloseEvent) => void) | null = null;
         onerror: ((event: Event) => void) | null = null;
-        repeatTimer = 0;
         constructor() {
           queueMicrotask(() => this.onopen?.(new Event("open")));
           if (mergedPayload) {
-            const emitPayload = () => {
-              if (tracker) {
-                tracker.deliveredCount += 1;
-              }
+            queueMicrotask(() =>
               this.onmessage?.(
                 new MessageEvent("message", {
                   data: JSON.stringify(mergedPayload),
                 }),
-              );
-            };
-            queueMicrotask(emitPayload);
-            if ((repeatPayloadCount ?? 0) > 0) {
-              if (tracker) {
-                tracker.repeatTimerActive = true;
-              }
-              let remainingRepeats = repeatPayloadCount ?? 0;
-              this.repeatTimer = window.setInterval(() => {
-                if (this.readyState !== FakeWebSocket.OPEN) {
-                  window.clearInterval(this.repeatTimer);
-                  this.repeatTimer = 0;
-                  if (tracker) {
-                    tracker.repeatTimerActive = false;
-                  }
-                  return;
-                }
-                emitPayload();
-                remainingRepeats -= 1;
-                if (remainingRepeats <= 0) {
-                  window.clearInterval(this.repeatTimer);
-                  this.repeatTimer = 0;
-                  if (tracker) {
-                    tracker.repeatTimerActive = false;
-                  }
-                }
-              }, repeatPayloadIntervalMs ?? 50);
-            }
+              ),
+            );
           }
         }
         send() {}
         close() {
-          if (this.repeatTimer) {
-            window.clearInterval(this.repeatTimer);
-            this.repeatTimer = 0;
-            if (tracker) {
-              tracker.repeatTimerActive = false;
-            }
-          }
           this.readyState = 3;
           this.onclose?.(new CloseEvent("close"));
         }
@@ -164,7 +179,6 @@ export async function installFakeWebSocket(
       window.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     },
     {
-      ...options,
       payload: options.payload
         ? withCanonicalSensorCadence(options.payload)
         : undefined,
@@ -177,24 +191,21 @@ async function installLiveSensorPayload(
   page: Page,
   options: LiveSensorPayloadOptions = {},
 ): Promise<void> {
-  const {
-    sensors = [],
-    extraPayload = {},
-    speedMps = null,
-    ...webSocketOptions
-  } = options;
+  const { sensors = [], speedMps = null } = options;
   await installFakeWebSocket(page, {
-    ...webSocketOptions,
     payload: {
       server_time: new Date().toISOString(),
       speed_mps: speedMps,
       sensors,
       spectra: { sensors: {} },
-      ...extraPayload,
     },
   });
 }
 
+/**
+ * Journey handlers answer what they own and call `route.fallback()` for the
+ * rest: the common contract-shaped defaults, then the unstubbed-API guard.
+ */
 export type CommonRouteOptions = {
   runs?: HistoryEntry[];
   locations?: LocationOption[];
@@ -228,13 +239,6 @@ export function requestPath(route: Route): string {
 /** Pass the contract type (`fulfillJson<CarsPayload>(...)`) so tsc checks the fixture. */
 export async function fulfillJson<T>(route: Route, body: T): Promise<void> {
   await route.fulfill(jsonOk(body));
-}
-
-function defaultSettingsPayload(path: string): CarsPayload | object {
-  if (path === "/api/settings/cars" || path === "/api/settings/cars/active") {
-    return { cars: [], active_car_id: null } satisfies CarsPayload;
-  }
-  return {};
 }
 
 type CaptureReadinessCheck = NonNullable<
@@ -290,59 +294,265 @@ export function buildCaptureReadiness(
   };
 }
 
+/** An idle recording status; blocked on sensors, car and speed unless overridden. */
+export function recordingStatus(
+  overrides: Partial<RecordingStatusPayload> = {},
+): RecordingStatusPayload {
+  return {
+    enabled: false,
+    run_id: null,
+    write_error: null,
+    analysis_in_progress: false,
+    start_time_utc: null,
+    samples_written: 0,
+    raw_samples_written: 0,
+    samples_dropped: 0,
+    last_completed_run_id: null,
+    last_completed_run_error: null,
+    guided_brake_stops: 0,
+    no_data_timeout_s: 60,
+    capture_readiness: buildCaptureReadiness({
+      isReady: false,
+      sensors: { state: "fail", reasonKey: "no_live_sensors" },
+      reference: { state: "fail", reasonKey: "active_car_missing" },
+      speed: { state: "fail", reasonKey: "speed_sample_missing" },
+      overall: {
+        state: "fail",
+        reasonKey: "capture_blocked",
+        details: { blocking_check: "sensors_ready" },
+      },
+    }),
+    ...overrides,
+  };
+}
+
+export const ACTIVE_CAR_SETTINGS: CarsPayload = {
+  cars: [{ id: "car-1", name: "Test Hatch", type: "sedan", aspects: {} }],
+  active_car_id: "car-1",
+};
+
+/** A settings handler with one active car, "Test Hatch"; the rest falls back. */
+export async function activeCarSettings(route: Route): Promise<void> {
+  if (requestPath(route).startsWith("/api/settings/cars")) {
+    await fulfillJson(route, ACTIVE_CAR_SETTINGS);
+    return;
+  }
+  await route.fallback();
+}
+
+type Schemas = components["schemas"];
+
+/**
+ * Answers a sensor action (identify, set location, remove) as the server does;
+ * anything else falls back.
+ */
+export async function fulfillSensorAction(route: Route): Promise<void> {
+  const path = requestPath(route);
+  const method = route.request().method();
+  const match = /^\/api\/sensors\/([^/]+)(\/identify|\/location)?$/.exec(path);
+  const id = match ? decodeURIComponent(match[1]) : "";
+  if (match?.[2] === "/identify" && method === "POST") {
+    await fulfillJson<Schemas["IdentifyResponse"]>(route, {
+      status: "sent",
+      cmd_seq: 1,
+    });
+  } else if (match?.[2] === "/location" && method === "POST") {
+    const { location_code } = route.request().postDataJSON() as {
+      location_code: string;
+    };
+    await fulfillJson<Schemas["SetSensorLocationResponse"]>(route, {
+      id,
+      name: id,
+      mac_address: id,
+      location_code,
+    });
+  } else if (match && !match[2] && method === "DELETE") {
+    await fulfillJson<Schemas["RemoveSensorResponse"]>(route, {
+      id,
+      status: "removed",
+    });
+  } else {
+    await route.fallback();
+  }
+}
+
+/** A GPS receiver with a 3D fix, the server's healthy steady state. */
+const GPS_FIX_STATUS: SpeedSourceStatusPayload = {
+  connection_state: "connected",
+  device: "/dev/ttyACM0",
+  effective_speed_kmh: null,
+  epv_m: null,
+  epx_m: null,
+  epy_m: null,
+  fallback_active: false,
+  fix_dimension: "3d",
+  fix_mode: 3,
+  fix_wait_s: null,
+  gps_enabled: true,
+  last_error: null,
+  last_update_age_s: 0.4,
+  raw_speed_kmh: null,
+  reconnect_delay_s: null,
+  speed_confidence: "high",
+  speed_source: "gps",
+  stale_timeout_s: 10,
+};
+
+const IDLE_ESP_FLASH_STATUS: EspFlashStatusPayload = {
+  auto_detect: true,
+  error: null,
+  exit_code: null,
+  finished_at: null,
+  job_id: null,
+  last_success_at: null,
+  log_count: 0,
+  phase: "idle",
+  selected_port: null,
+  started_at: null,
+  state: "idle",
+};
+
+/**
+ * Settings as a fresh server answers them: no cars, English, km/h, GPS and the
+ * backend's analysis defaults. Saved preferences are echoed back and kept.
+ */
+function settingsDefaults(): (route: Route) => Promise<void> {
+  let language: LanguagePayload["language"] = "en";
+  let speedUnit: SpeedUnitPayload["speed_unit"] = "kmh";
+  let speedSource: SpeedSourcePayload = {
+    speed_source: "gps",
+    manual_speed_kph: null,
+    stale_timeout_s: 10,
+  };
+  let analysis: AnalysisSettingsPayload = {
+    ...defaultAnalysisSettings,
+    default_axle_for_speed: "rear",
+  };
+  return async (route) => {
+    const path = requestPath(route);
+    const method = route.request().method();
+    const body = () => route.request().postDataJSON() as unknown;
+    if (
+      method === "GET" &&
+      (path === "/api/settings/cars" || path === "/api/settings/cars/active")
+    ) {
+      await fulfillJson<CarsPayload>(route, { cars: [], active_car_id: null });
+    } else if (path === "/api/settings/language") {
+      if (method === "PUT") {
+        language = (body() as LanguagePayload).language;
+      }
+      await fulfillJson<LanguagePayload>(route, { language });
+    } else if (path === "/api/settings/speed-unit") {
+      if (method === "PUT") {
+        speedUnit = (body() as SpeedUnitPayload).speed_unit;
+      }
+      await fulfillJson<SpeedUnitPayload>(route, { speed_unit: speedUnit });
+    } else if (path === "/api/settings/speed-source") {
+      if (method === "PUT") {
+        const request = body() as SpeedSourceRequest;
+        speedSource = {
+          ...speedSource,
+          speed_source: request.speed_source ?? speedSource.speed_source,
+          manual_speed_kph: request.manual_speed_kph ?? null,
+          stale_timeout_s:
+            request.stale_timeout_s ?? speedSource.stale_timeout_s,
+        };
+      }
+      await fulfillJson<SpeedSourcePayload>(route, speedSource);
+    } else if (
+      path === "/api/settings/speed-source/status" &&
+      method === "GET"
+    ) {
+      await fulfillJson<SpeedSourceStatusPayload>(route, GPS_FIX_STATUS);
+    } else if (path === "/api/settings/analysis") {
+      if (method === "PUT") {
+        // The server keeps a stored value for each field the request leaves null.
+        const request = Object.entries(body() as AnalysisSettingsRequest);
+        analysis = {
+          ...analysis,
+          ...Object.fromEntries(request.filter(([, value]) => value !== null)),
+        };
+      }
+      await fulfillJson<AnalysisSettingsPayload>(route, analysis);
+    } else {
+      await route.fallback();
+    }
+  };
+}
+
+async function espFlashDefaults(route: Route): Promise<void> {
+  const path = requestPath(route);
+  if (route.request().method() !== "GET") {
+    await route.fallback();
+  } else if (path === "/api/esp-flash/status") {
+    await fulfillJson<EspFlashStatusPayload>(route, IDLE_ESP_FLASH_STATUS);
+  } else if (path === "/api/esp-flash/ports") {
+    await fulfillJson<EspFlashPortsPayload>(route, { ports: [] });
+  } else if (path === "/api/esp-flash/history") {
+    await fulfillJson<EspFlashHistoryPayload>(route, { attempts: [] });
+  } else if (path === "/api/esp-flash/logs") {
+    const after = Number(
+      new URL(route.request().url()).searchParams.get("after") ?? 0,
+    );
+    await fulfillJson<EspFlashLogsPayload>(route, {
+      from_index: after,
+      lines: [],
+      next_index: after,
+    });
+  } else {
+    await route.fallback();
+  }
+}
+
 export async function installCommonRoutes(
   page: Page,
   options: CommonRouteOptions = {},
 ): Promise<void> {
-  await page.route("**/api/recording/status", async (route) => {
-    await fulfillJson<RecordingStatusPayload>(route, {
-      enabled: false,
-      run_id: null,
-      write_error: null,
-      analysis_in_progress: false,
-      start_time_utc: null,
-      samples_written: 0,
-      raw_samples_written: 0,
-      samples_dropped: 0,
-      last_completed_run_id: null,
-      last_completed_run_error: null,
-      guided_brake_stops: 0,
-      no_data_timeout_s: 60,
-      capture_readiness: buildCaptureReadiness({
-        isReady: false,
-        sensors: { state: "fail", reasonKey: "no_live_sensors" },
-        reference: { state: "fail", reasonKey: "active_car_missing" },
-        speed: { state: "fail", reasonKey: "speed_sample_missing" },
-        overall: {
-          state: "fail",
-          reasonKey: "capture_blocked",
-          details: { blocking_check: "sensors_ready" },
-        },
-      }),
-    });
+  await page.route(isApiPath("/api/recording/status"), async (route) => {
+    await fulfillJson<RecordingStatusPayload>(route, recordingStatus());
   });
-  await page.route("**/api/history**", async (route) => {
-    if (!requestPath(route).startsWith("/api/history")) {
-      await route.fallback();
+  await page.route(isApiPath("/api/history"), async (route) => {
+    const path = requestPath(route);
+    if (path === "/api/history" && route.request().method() === "GET") {
+      await fulfillJson<HistoryListPayload>(route, {
+        runs: options.runs ?? [],
+      });
       return;
     }
-    if (options.historyHandler) {
-      await options.historyHandler(route);
+    const insights = /^\/api\/history\/([^/]+)\/insights$/.exec(path);
+    if (insights) {
+      // A run without a journey-provided diagnosis is still being analysed.
+      await route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({
+          run_id: decodeURIComponent(insights[1]),
+          status: "analyzing",
+        } satisfies HistoryInsightsAnalyzingPayload),
+      });
       return;
     }
-    await fulfillJson<HistoryListPayload>(route, {
-      runs: options.runs ?? [],
-    });
+    await route.fallback();
   });
-  await page.route("**/api/sensor-locations", async (route) => {
+  if (options.historyHandler) {
+    await page.route(isApiPath("/api/history"), options.historyHandler);
+  }
+  await page.route(isApiPath("/api/sensor-locations"), async (route) => {
     await fulfillJson<SensorLocationsResponse>(route, {
       locations: options.locations ?? [],
     });
   });
-  await page.route("**/api/car-library/**", async (route) => {
-    await fulfillJson(route, { brands: [], types: [], models: [] });
+  await page.route(isApiPath("/api/car-library"), async (route) => {
+    const path = requestPath(route);
+    if (path === "/api/car-library/brands") {
+      await fulfillJson<CarLibraryBrandsPayload>(route, { brands: [] });
+    } else if (path === "/api/car-library/models") {
+      await fulfillJson<CarLibraryModelsPayload>(route, { models: [] });
+    } else {
+      await route.fallback();
+    }
   });
-  await page.route("**/api/system/browser-clock", async (route) => {
+  await page.route(isApiPath("/api/system/browser-clock"), async (route) => {
     await fulfillJson<BrowserClockPayload>(route, {
       action: "within_threshold",
       offset_s: 0,
@@ -350,30 +560,21 @@ export async function installCommonRoutes(
       runs_corrected: 0,
     });
   });
-  await page.route("**/api/settings/**", async (route) => {
-    const path = requestPath(route);
-    if (!path.startsWith("/api/settings")) {
-      await route.fallback();
-      return;
-    }
-    if (options.settingsHandler) {
-      await options.settingsHandler(route);
-      return;
-    }
-    await fulfillJson(route, defaultSettingsPayload(path));
+  await page.route(isApiPath("/api/settings"), settingsDefaults());
+  if (options.settingsHandler) {
+    await page.route(isApiPath("/api/settings"), options.settingsHandler);
+  }
+  await page.route(isApiPath("/api/esp-flash"), espFlashDefaults);
+  if (options.espFlashHandler) {
+    await page.route(isApiPath("/api/esp-flash"), options.espFlashHandler);
+  }
+  await page.route(isApiPath("/api/update/status"), async (route) => {
+    await fulfillJson(route, createIdleUpdateStatus());
   });
-  await page.route("**/api/esp-flash/**", async (route) => {
-    if (!requestPath(route).startsWith("/api/esp-flash")) {
-      await route.fallback();
-      return;
-    }
-    if (options.espFlashHandler) {
-      await options.espFlashHandler(route);
-      return;
-    }
-    await fulfillJson(route, {});
+  await page.route(isApiPath("/api/health"), async (route) => {
+    await fulfillJson(route, createHealthyUpdateStatus());
   });
-  await page.route("**/api/update/internet-status", async (route) => {
+  await page.route(isApiPath("/api/update/internet-status"), async (route) => {
     await fulfillJson<UsbInternetStatusPayload>(route, {
       detected: false,
       usable: false,

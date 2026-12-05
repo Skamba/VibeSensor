@@ -1,11 +1,13 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import {
   bootLiveDashboard,
+  expect,
   fulfillJson,
   openHistoryTab,
   requestPath,
   selectPreference,
+  test,
 } from "./smoke.helpers";
 import type {
   DeleteHistoryRunPayload,
@@ -217,7 +219,7 @@ async function bootWithHistory(page: Page, server: HistoryServer) {
         });
         return;
       }
-      await fulfillJson(route, {});
+      await route.fallback();
     },
   });
 }
@@ -294,11 +296,11 @@ test("journey: history titles runs by date and result, opens on the report's pag
   await more.locator("summary").click();
   await expect(more).toContainText("Wheel order follows road speed.");
   await expect(more).toContainText("Weak engine order.");
-  await expect(
-    more.locator(
-      '.history-heatmap__zone[data-location-key="front_left_wheel"]',
-    ),
-  ).toContainText("24.0 dB");
+  const frontLeftZone = more.locator(
+    '.history-heatmap__zone[data-location-key="front_left_wheel"]',
+  );
+  await expect(frontLeftZone).toContainText("Front Left Wheel");
+  await expect(frontLeftZone).toContainText("24.0 dB");
   // Only the assigned front-left sensor reported; elsewhere no sensor was fitted.
   const engineBay = more.locator(
     '.history-heatmap__zone[data-location-key="engine_bay"]',
@@ -322,8 +324,8 @@ test("journey: history titles runs by date and result, opens on the report's pag
   const before = server.insightRequests.length;
   await footer.locator('[data-run-action="load-insights"]').click();
   await expect
-    .poll(() => server.insightRequests.length)
-    .toBeGreaterThan(before);
+    .poll(() => server.insightRequests.slice(before))
+    .toEqual(["run-001:en"]);
 
   await selectPreference(page, "#languageSelect", "nl");
   await expect(owner.locator(".history-owner__headline")).toHaveText(
@@ -336,7 +338,10 @@ test("journey: history titles runs by date and result, opens on the report's pag
     "Motor: geen motortoerental — sluit een OBD-II-adapter aan",
   );
   expect(server.insightRequests).toContain("run-001:nl");
-  expect(server.insightRequests).toContain("run-002:nl");
+  // The other run's title is reloaded in Dutch too.
+  await expect(
+    page.locator('[data-run="run-002"] .history-row__title'),
+  ).toContainText(" · Wiel linksvoor · Matig");
 
   // Closing keeps the run's title; it never falls back to loading.
   await firstRow.locator('[data-run-toggle="details"]').click();
@@ -533,7 +538,21 @@ test("journey: a no-fault run, one with a loose sensor and one that could check 
       lang,
       duration_s: 15,
       sensor_count_used: 1,
-      diagnosis: makeDiagnosis(),
+      // The no-fault run checked the wheels: a real "nothing found".
+      diagnosis:
+        runId === "run-ok"
+          ? makeDiagnosis({
+              verdict: "no_fault",
+              confidence_level: null,
+              source_checks: [
+                {
+                  source: "wheel/tire",
+                  status: "ruled_out",
+                  reason: "no_matching_order",
+                },
+              ],
+            })
+          : makeDiagnosis(),
       owner: makeOwnerPage(
         runId === "run-ok" || runId === "run-loose"
           ? {
@@ -571,8 +590,13 @@ test("journey: a no-fault run, one with a loose sensor and one that could check 
     ),
   ).toContainText(" · No result");
 
-  await ok.locator('[data-run-toggle="details"]').click();
+  const okToggle = ok.locator('[data-run-toggle="details"]');
+  await okToggle.click();
+  await expect(okToggle).toHaveAttribute("aria-expanded", "true");
   const owner = page.locator(".history-owner");
+  await expect(owner.locator(".history-owner__headline")).toHaveText(
+    "No significant vibration found",
+  );
   await expect(owner).toHaveClass(/history-owner--good/);
   await expect(owner).toContainText("What this test covered");
   await expect(owner).toContainText("Speeds below 50 km/h");
@@ -702,7 +726,9 @@ test("journey: the car diagram's labels never overlap, with a sensor at every lo
       return found;
     });
   expect(await problems()).toEqual([]);
-  await expect(car.locator(".history-car__leader")).not.toHaveCount(0);
+  await expect(car.locator(".history-car__leader")).toHaveCount(
+    diagram.markers.filter((marker) => marker.leader).length,
+  );
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(car).toBeVisible();
   expect(await problems()).toEqual([]);
