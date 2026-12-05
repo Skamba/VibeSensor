@@ -109,3 +109,34 @@ def test_refresh_restores_previous_bundle_after_activation_failure(
     assert read_meta(cache.current_dir).tag == "old-tag"
     assert not (cache.current_dir.parent / "current.old").exists()
     assert extracted_dirs and not extracted_dirs[0].exists()
+
+
+@pytest.mark.parametrize("cut_after", ["first_rename", "second_rename"])
+def test_a_refresh_cleans_up_after_one_cut_off_by_a_power_loss(
+    tmp_path: Path, cut_after: str
+) -> None:
+    """A power cut skips the refresh's own cleanup: a half-downloaded staging
+    directory stays, and one during activation leaves current.old, with or
+    without current. The next refresh, even with nothing to download, puts
+    that right."""
+    cache = _make_cache(tmp_path)
+    _write_current_bundle(cache, tag="old-tag")
+    cache_dir = cache.current_dir.parent
+    if cut_after == "first_rename":
+        cache.current_dir.rename(cache_dir / "current.old")
+    else:
+        (cache_dir / "current.old").mkdir()
+        (cache_dir / "current.old" / "marker.txt").write_text("older-tag", encoding="utf-8")
+    staging = cache_dir / "fw-staging-k3j2"
+    staging.mkdir()
+    (staging / "new-tag.zip").write_bytes(b"\0" * 1024)
+
+    fetcher = MagicMock()
+    fetcher.find_release.return_value = _release("old-tag")
+
+    meta = cache.refresh(fetcher=fetcher)
+
+    assert meta.tag == "old-tag"
+    assert (cache.current_dir / "marker.txt").read_text(encoding="utf-8") == "old-tag"
+    assert sorted(path.name for path in cache_dir.iterdir()) == ["current"]
+    fetcher.download_asset.assert_not_called()

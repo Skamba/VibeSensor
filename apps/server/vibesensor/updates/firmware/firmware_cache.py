@@ -121,6 +121,26 @@ class FirmwareCache:
             LOGGER.warning("Firmware bundle at %s has no %s build", bundle, env_name)
             return ""
 
+    def _recover_interrupted_refresh(self) -> None:
+        """Undo what a refresh cut off by a power loss left behind.
+
+        Refreshes run one at a time (the updater's), so any staging directory
+        is a leftover. A ``current.old`` was cut off between the activation
+        renames (without ``current``) or before its removal (with it).
+        """
+        if not self._cache_dir.is_dir():
+            return
+        for staging in self._cache_dir.glob("fw-staging-*"):
+            shutil.rmtree(staging, ignore_errors=True)
+        old_current = self.current_dir.with_name("current.old")
+        if not old_current.is_dir():
+            return
+        if self.current_dir.exists():
+            shutil.rmtree(old_current, ignore_errors=True)
+        else:
+            old_current.rename(self.current_dir)
+            LOGGER.info("Restored the firmware cache from an interrupted refresh")
+
     def refresh(self, fetcher: GitHubReleaseFetcher | None = None) -> BundleMeta:
         """Download and activate the latest firmware bundle.
 
@@ -129,6 +149,7 @@ class FirmwareCache:
         """
         if fetcher is None:
             fetcher = GitHubReleaseFetcher(self._config)
+        self._recover_interrupted_refresh()
 
         release = fetcher.find_release()
         tag = release.tag_name
