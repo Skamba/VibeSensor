@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
+from vibesensor.common.process_settings import load_update_env_settings
 from vibesensor.updates.models import UpdatePhase
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
@@ -66,7 +67,8 @@ class FirmwareRefresher:
             "-m",
             "vibesensor.updates.firmware.firmware_cache",
             "--cache-dir",
-            "/var/lib/vibesensor/firmware",
+            # The cache the ESP flasher reads, not a fixed path.
+            str(load_update_env_settings().firmware_cache_dir),
         ]
         if pinned_tag:
             refresh_cmd.extend(["--tag", pinned_tag])

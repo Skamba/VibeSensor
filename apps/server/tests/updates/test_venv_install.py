@@ -294,7 +294,10 @@ def test_wheel_artifact_problem_flags_invalid_metadata(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_firmware_refresher_runs_the_cache_module_in_the_running_interpreter(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # The refresh fills the cache the ESP flasher reads: the configured one.
+    monkeypatch.setenv("VIBESENSOR_FIRMWARE_CACHE_DIR", str(tmp_path / "firmware"))
     commands = RecordingCommands()
     refresher = FirmwareRefresher(
         commands=commands,
@@ -310,7 +313,7 @@ async def test_firmware_refresher_runs_the_cache_module_in_the_running_interpret
             "-m",
             "vibesensor.updates.firmware.firmware_cache",
             "--cache-dir",
-            "/var/lib/vibesensor/firmware",
+            str(tmp_path / "firmware"),
             "--tag",
             "server-v2025.6.15",
         ],
