@@ -182,7 +182,14 @@ class RunPersistenceWriter:
                 self._history_create_fail_count = 0
         metadata = self._metadata_builder(run_id, start_time_utc)
         try:
-            history_db.create_run(run_id, start_time_utc, metadata)
+            try:
+                history_db.create_run(run_id, start_time_utc, metadata)
+            except sqlite3.IntegrityError:
+                # create_run runs outside the lock, so the flush thread and Stop
+                # can both try it; the loser finds the winner's row. Run ids are
+                # unique per run, so that row is this run's.
+                if history_db.get_run_metadata(run_id) is None:
+                    raise
             with self._lock:
                 if not self._run_id_matches(run_id):
                     return

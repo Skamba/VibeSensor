@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from tests.recording.test_metrics_log_helpers import _started_snapshot_with_sample
+from tests.recording.test_metrics_log_helpers import (
+    _started_snapshot,
+    _started_snapshot_with_sample,
+)
 from vibesensor.history.history_db import HistoryDB
 
 
@@ -236,3 +240,48 @@ def test_permanent_raw_capture_finalize_failure_schedules_with_degraded_metadata
     assert metadata.raw_capture_finalize.status == "failed"
     assert metadata.raw_capture_finalize.error_summary == "raw capture finalize failed"
     assert scheduled == [snapshot.run_id]
+
+
+def test_stop_during_the_first_flush_create_run_still_finalizes_the_run(
+    make_logger,
+    history_db,
+) -> None:
+    """Stop that lands while the first flush is creating the history run.
+
+    The flush thread creates the run outside the recorder lock; Stop then
+    finds no created run and tries to create it too. The run must still be
+    finalized and analysed, not left 'recording' (undeletable, never analysed).
+    """
+    row_written = threading.Event()
+    release_flush = threading.Event()
+
+    class _FlushPausesAfterCreate(_DelegatingHistoryDB):
+        def create_run(self, *args, **kwargs) -> None:
+            self._repository.create_run(*args, **kwargs)
+            if threading.current_thread().name == "first-flush":
+                row_written.set()
+                release_flush.wait(timeout=5.0)
+
+    logger = make_logger(history_db=_FlushPausesAfterCreate(history_db))
+    scheduled: list[str] = []
+    logger.post_analysis.schedule = scheduled.append
+    snapshot = _started_snapshot(logger)
+    flush = threading.Thread(
+        target=logger._sample_flush.append_records,
+        args=(snapshot.run_id, snapshot.start_time_utc, snapshot.start_mono_s),
+        name="first-flush",
+    )
+    flush.start()
+    try:
+        assert row_written.wait(timeout=5.0)
+        logger.stop_recording()
+    finally:
+        release_flush.set()
+        flush.join(timeout=5.0)
+
+    stored = history_db.get_run(snapshot.run_id)
+    assert stored is not None
+    assert stored.status == "analyzing"
+    assert stored.end_time_utc is not None
+    assert scheduled == [snapshot.run_id]
+    assert logger.status().write_error is None
