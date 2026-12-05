@@ -93,9 +93,13 @@ ui-typecheck` and `make ui-test`.
     shape and order by context, which needs a shaping engine (HarfBuzz, a
     native dependency) and a font per script. The supported scripts are in
     `docs/design_language.md`.
-- Verified with `make ci` (4257 backend and 284 UI tests, `shell-lint`
-  included), `make contract-drift`, `make test-e2e` (27 passed) and
-  `make test-diagnostic-matrix` (222 passed).
+- Verified with `make ci` (4287 backend and 284 UI tests, `shell-lint`
+  included), `make coverage` (93.3%), `make test-e2e` (27 passed),
+  `make test-e2e-browser`, `make release-smoke`, the UI smoke journeys
+  (74 passed), the diagnosis accuracy benchmark and
+  `make test-diagnostic-matrix` (222 passed). The keep-awake smoke journey
+  had passed only in browsers that refuse a screen wake lock; it now hides
+  the Wake Lock API to exercise the video path everywhere.
 
 ## 2026-11-29
 
