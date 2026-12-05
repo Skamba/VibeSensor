@@ -47,11 +47,13 @@ def resolve_selected_port(configured: str | None, ports: list[SerialPortInfo]) -
         raise ValueError(
             f"Selected serial port {configured} not found. Check cable/permissions and retry.",
         )
-    if not ports:
-        raise ValueError("No serial ports detected. Connect your ESP board and retry.")
-    if len(ports) == 1:
-        return ports[0].port
+    # An ESP board connects over USB. The Pi's own UART (pyserial lists
+    # /dev/ttyAMA*, without USB ids) is never a sensor, so it is never picked.
     usb_like = [port for port in ports if port.vid is not None or "usb" in port.description.lower()]
+    if not usb_like:
+        raise ValueError(
+            "No ESP board detected on a USB serial port. Connect your ESP board and retry.",
+        )
     if len(usb_like) == 1:
         return usb_like[0].port
     raise ValueError("Multiple serial ports detected. Select the ESP port explicitly.")

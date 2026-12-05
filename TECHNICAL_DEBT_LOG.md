@@ -79,6 +79,8 @@ ui-typecheck` and `make ui-test`.
     field crashed every start of the launcher. A release smoke test whose
     server never got ready hung until the server exited, not failing at its
     timeout (its output was read from a pipe the running server held open).
+    With no ESP plugged in, flash auto-detect picked the Pi's own UART
+    (`/dev/ttyAMA0`, which pyserial lists) as the sensor port.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
   - ESP flash: once the log passed its 2000-line cap, a polling client
     skipped lines, and a new job's log was appended to the previous one.

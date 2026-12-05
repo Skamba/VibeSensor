@@ -402,6 +402,43 @@ async def test_multiple_ports_without_choice_fails_actionably(tmp_path: Path) ->
     assert "Multiple serial ports" in str(mgr.status.error)
 
 
+# What pyserial lists for the Pi's own UART (subsystem "amba"): its name, no USB ids.
+_PI_UART = SerialPortInfo(port="/dev/ttyAMA0", description="ttyAMA0")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+@pytest.mark.parametrize(
+    ("ports", "chosen", "error"),
+    [
+        pytest.param([_PI_UART], None, "No ESP board", id="pi-uart-only"),
+        pytest.param(
+            [_PI_UART, SerialPortInfo(port="/dev/ttyACM0", description="USB JTAG", vid=0x303A)],
+            "/dev/ttyACM0",
+            None,
+            id="pi-uart-and-esp",
+        ),
+    ],
+)
+async def test_auto_detect_never_flashes_the_pis_own_serial_port(
+    tmp_path: Path, ports: list[SerialPortInfo], chosen: str | None, error: str | None
+) -> None:
+    """With no ESP plugged in, the Pi's UART (its Bluetooth link) was flashed instead."""
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    mgr, runner = _build_manager(cache_dir, ports=ports)
+
+    mgr.start(port=None, auto_detect=True)
+    task = mgr.job_task
+    assert task is not None
+    await task
+
+    flashed_ports = {call[call.index("--port") + 1] for call in runner.calls if "--port" in call}
+    assert flashed_ports == ({chosen} if chosen else set())
+    if error is not None:
+        assert mgr.status.state.value == "failed"
+        assert error in str(mgr.status.error)
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_patch_esptool_which")
 async def test_esp_flash_api_lifecycle(tmp_path: Path) -> None:
