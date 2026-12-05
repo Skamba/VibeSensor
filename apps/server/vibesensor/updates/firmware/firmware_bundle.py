@@ -6,6 +6,7 @@ import hashlib
 import os
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -74,8 +75,13 @@ def safe_extractall(zf: zipfile.ZipFile, dest: Path) -> None:
 def extract_bundle_archive(zip_path: Path, dest_dir: Path) -> Path:
     """Extract a downloaded firmware bundle archive into *dest_dir*."""
     dest_dir.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path) as zf:
-        safe_extractall(zf, dest_dir)
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            safe_extractall(zf, dest_dir)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        # A cut-off or damaged download: a ValueError like every other bad bundle, which
+        # the refresh reports instead of a traceback.
+        raise ValueError(f"Firmware bundle archive {zip_path.name} is corrupt: {exc}") from exc
     zip_path.unlink()
     return dest_dir
 

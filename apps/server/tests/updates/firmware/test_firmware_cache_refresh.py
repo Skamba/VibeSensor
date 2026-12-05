@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import io
+import json
+import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from test_support.firmware_bundles import write_firmware_bundle
 
 from vibesensor.updates.firmware import firmware_cache as firmware_cache_module
-from vibesensor.updates.firmware.firmware_bundle import read_meta, write_meta
+from vibesensor.updates.firmware.firmware_bundle import read_meta, validate_bundle, write_meta
 from vibesensor.updates.firmware.firmware_cache import FirmwareCache
 from vibesensor.updates.firmware.firmware_types import BundleMeta, FirmwareCacheConfig
 from vibesensor.updates.releases.github_api import GitHubApiAssetRecord, GitHubApiReleaseRecord
@@ -140,3 +145,84 @@ def test_a_refresh_cleans_up_after_one_cut_off_by_a_power_loss(
     assert (cache.current_dir / "marker.txt").read_text(encoding="utf-8") == "old-tag"
     assert sorted(path.name for path in cache_dir.iterdir()) == ["current"]
     fetcher.download_asset.assert_not_called()
+
+
+class _ReleaseServer:
+    """The fetcher's view of one GitHub release whose asset is a zipped bundle."""
+
+    def __init__(self, tag: str, bundle_zip: bytes) -> None:
+        self.release = _release(tag)
+        self.bundle_zip = bundle_zip
+        self.downloads = 0
+
+    def find_release(self) -> GitHubApiReleaseRecord:
+        return self.release
+
+    def find_firmware_asset(self, release: GitHubApiReleaseRecord) -> GitHubApiAssetRecord:
+        return release.assets[0]
+
+    def download_asset(self, asset: GitHubApiAssetRecord, dest: Path) -> Path:
+        self.downloads += 1
+        dest.write_bytes(self.bundle_zip)
+        return dest
+
+
+def _zipped_bundle(tmp_path: Path, *, break_segment: bool = False) -> bytes:
+    source = tmp_path / "release-bundle"
+    write_firmware_bundle(source)
+    if break_segment:
+        manifest = json.loads((source / "flash.json").read_text(encoding="utf-8"))
+        manifest["environments"][0]["segments"][0]["offset"] = "bootloader"
+        (source / "flash.json").write_text(json.dumps(manifest), encoding="utf-8")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(source.rglob("*")):
+            if path.is_file():
+                archive.write(path, path.relative_to(source).as_posix())
+    return buffer.getvalue()
+
+
+def _damaged(archive: bytes) -> bytes:
+    """The first member's compressed data damaged, its headers intact."""
+    data = bytearray(archive)
+    start = 30 + int.from_bytes(data[26:28], "little") + int.from_bytes(data[28:30], "little")
+    for i in range(start + 2, start + 12):
+        data[i] ^= 0xFF
+    return bytes(data)
+
+
+def test_a_refresh_activates_the_new_release_and_skips_it_once_current(tmp_path: Path) -> None:
+    cache = _make_cache(tmp_path)
+    _write_current_bundle(cache, tag="old-tag")
+    server = _ReleaseServer("new-tag", _zipped_bundle(tmp_path))
+
+    meta = cache.refresh(fetcher=server)  # type: ignore[arg-type]
+    again = cache.refresh(fetcher=server)  # type: ignore[arg-type]
+
+    assert meta.tag == "new-tag"
+    assert again == meta
+    assert server.downloads == 1
+    assert validate_bundle(cache.current_dir).environments[0].name == "m5stack_atom"
+    assert read_meta(cache.current_dir) == meta
+    assert sorted(p.name for p in cache.current_dir.parent.iterdir()) == ["current"]
+
+
+@pytest.mark.parametrize(
+    "bundle",
+    [
+        pytest.param(lambda tmp: _zipped_bundle(tmp, break_segment=True), id="broken-segment"),
+        pytest.param(lambda tmp: _zipped_bundle(tmp)[:200], id="truncated-download"),
+        pytest.param(lambda tmp: _damaged(_zipped_bundle(tmp)), id="damaged-download"),
+    ],
+)
+def test_a_bad_release_leaves_the_current_bundle_in_place(
+    tmp_path: Path, bundle: Callable[[Path], bytes]
+) -> None:
+    cache = _make_cache(tmp_path)
+    _write_current_bundle(cache, tag="old-tag")
+
+    with pytest.raises(ValueError):
+        cache.refresh(fetcher=_ReleaseServer("new-tag", bundle(tmp_path)))  # type: ignore[arg-type]
+
+    assert read_meta(cache.current_dir).tag == "old-tag"  # type: ignore[union-attr]
+    assert sorted(p.name for p in cache.current_dir.parent.iterdir()) == ["current"]

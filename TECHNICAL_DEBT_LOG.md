@@ -80,7 +80,9 @@ ui-typecheck` and `make ui-test`.
     server never got ready hung until the server exited, not failing at its
     timeout (its output was read from a pipe the running server held open).
     With no ESP plugged in, flash auto-detect picked the Pi's own UART
-    (`/dev/ttyAMA0`, which pyserial lists) as the sensor port.
+    (`/dev/ttyAMA0`, which pyserial lists) as the sensor port. A cut-off or
+    damaged firmware download escaped the refresh's error handling (a zip or
+    zlib error, not a bad-bundle error), so it ended in a traceback.
   - GPS: a gpsd line over 64 KiB ended the GPS task.
   - ESP flash: once the log passed its 2000-line cap, a polling client
     skipped lines, and a new job's log was appended to the previous one.
