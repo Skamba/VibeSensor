@@ -180,7 +180,7 @@ class DataDatagramProtocol(asyncio.DatagramProtocol):
             else 0.0
         )
         now_ts = time.time()
-        result = registry.update_from_data(msg, addr, now_ts)
+        result = registry.update_from_data(msg, addr, now_ts, now_mono=received_mono_s)
         if result.sync_due and self._sync_clock_now is not None:
             self._sync_clock_now(sensor_id)
         if not result.is_duplicate:

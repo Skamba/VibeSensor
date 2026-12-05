@@ -186,6 +186,9 @@ class SensorRecord:
     frame_samples: int = 0
     last_seen: float = 0.0
     last_seen_mono: float = 0.0
+    # When a parse error or server queue drop was last counted for it: such a
+    # datagram does not make a sensor live, but it keeps its record retained.
+    last_error_mono: float = 0.0
     control_addr: tuple[str, int] | None = None
     frames_total: int = 0
     frames_dropped: int = 0
@@ -208,6 +211,8 @@ class SensorRecord:
     # The latest frame stamped on bare device time (before the offset applied).
     device_frame_seq: int | None = None
     device_frame_t0_us: int | None = None
+    # When the server received that frame, on its monotonic clock.
+    device_frame_receive_us: int | None = None
     sync_offset_us: int | None = None
     sync_rtt_us: int | None = None
     last_sync_monotonic_us: int | None = None
@@ -269,10 +274,8 @@ class SensorLivenessPolicy:
         )
 
     def is_retained(self, record: SensorRecord, mono_now: float) -> bool:
-        return bool(
-            record.last_seen_mono
-            and (mono_now - record.last_seen_mono) <= self.retention_ttl_seconds,
-        )
+        last_activity = max(record.last_seen_mono, record.last_error_mono)
+        return bool(last_activity and (mono_now - last_activity) <= self.retention_ttl_seconds)
 
     def active_sensor_ids(
         self,
@@ -289,7 +292,8 @@ class SensorLivenessPolicy:
         return [
             sensor_id
             for sensor_id, record in sensors.items()
-            if record.last_seen_mono and not self.is_retained(record, mono_now)
+            if (record.last_seen_mono or record.last_error_mono)
+            and not self.is_retained(record, mono_now)
         ]
 
 
@@ -397,8 +401,9 @@ def apply_data_message_update(
         # discarding every frame as "late" until the sensor's clock catches up.
         _restart_session(record)
 
+    receive_us = int(mono * 1_000_000)
     continues_device_timeline = _continues_device_timeline(
-        record, seq=seq, t0_us=t0_us, sample_count=sample_count
+        record, seq=seq, t0_us=t0_us, sample_count=sample_count, receive_us=receive_us
     )
     clock_synced = record.clock_offset_applied and not continues_device_timeline
     starts_device_timeline = record.device_frame_seq is None and not record.clock_offset_applied
@@ -407,6 +412,7 @@ def apply_data_message_update(
         # on the server clock can arrive before the sync acknowledgement does.
         record.device_frame_seq = seq
         record.device_frame_t0_us = t0_us
+        record.device_frame_receive_us = receive_us
     if record.dedup_window.track(seq):
         record.duplicates_received += 1
         return DataUpdateResult(is_duplicate=True, clock_synced=clock_synced)
@@ -583,6 +589,7 @@ def _forget_clock_sync(record: SensorRecord) -> None:
     record.timing_guard.reset()
     record.device_frame_seq = None
     record.device_frame_t0_us = None
+    record.device_frame_receive_us = None
     record.sync_offset_us = None
     record.sync_rtt_us = None
     record.pending_sync_cmd_seq = None
@@ -619,12 +626,24 @@ _MAX_HELD_BACK_FRAMES = 8
 _DEVICE_TIMELINE_MATCH_US = 5_000.0
 
 
+def _stamped_on_device_time(*, t0_us: int, receive_us: int, offset_us: int) -> bool:
+    """Whether *t0_us* reads as bare device time rather than as the server clock.
+
+    A frame on device time was received about ``offset_us`` after its stamp
+    (plus the network and queue delay); one already on the server clock was
+    received within that delay of it.
+    """
+    lag_us = receive_us - t0_us
+    return abs(lag_us - offset_us) < abs(lag_us)
+
+
 def _continues_device_timeline(
     record: SensorRecord,
     *,
     seq: int,
     t0_us: int,
     sample_count: int,
+    receive_us: int,
 ) -> bool:
     """Whether a frame continues the sensor's last frame stamped on bare device time.
 
@@ -635,16 +654,36 @@ def _continues_device_timeline(
     step), while frames stamped after the offset was applied are
     ``sync_offset_us`` away from it. With an offset too small to tell, the two
     timelines coincide and the frame counts as synced.
+
+    The first frame a server sees need not be on device time: a sensor that
+    streams across a server restart keeps the offset it applied before it, and
+    the next sync gives it about the same one. Such a frame starts no device
+    timeline, or every later frame would continue it and never count as synced.
     """
     ref_seq, ref_t0_us = record.device_frame_seq, record.device_frame_t0_us
     offset_us = record.sync_offset_us
-    if ref_seq is None or ref_t0_us is None or record.sample_rate_hz <= 0:
+    if ref_seq is None or ref_t0_us is None:
         return False
     if offset_us is not None and abs(offset_us) <= _DEVICE_TIMELINE_MATCH_US:
+        return False
+    ref_receive_us = record.device_frame_receive_us
+    if (
+        offset_us is not None
+        and ref_receive_us is not None
+        and not _stamped_on_device_time(
+            t0_us=ref_t0_us, receive_us=ref_receive_us, offset_us=offset_us
+        )
+    ):
         return False
     frames_after = (seq - ref_seq) & _SEQ_MASK
     if frames_after == 0 or frames_after > _MAX_HELD_BACK_FRAMES:
         return False
+    if record.sample_rate_hz <= 0:
+        # Before its HELLO the frame duration that predicts the timeline is
+        # unknown: the frame's own stamp tells which clock it is on.
+        return offset_us is not None and _stamped_on_device_time(
+            t0_us=t0_us, receive_us=receive_us, offset_us=offset_us
+        )
     frame_us = (float(sample_count) / float(record.sample_rate_hz)) * 1_000_000.0
     predicted_t0_us = ref_t0_us + frames_after * frame_us
     return abs(t0_us - predicted_t0_us) <= _DEVICE_TIMELINE_MATCH_US
@@ -882,8 +921,10 @@ class SensorRegistry:
         with self._lock:
             record = self._get_or_create(normalized)
             setattr(record, attr, getattr(record, attr) + 1)
+            mono = _resolve_now_mono(None)
+            record.last_error_mono = mono
             recent: RecentCounter = getattr(record, f"recent_{attr}")
-            recent.add(1, _resolve_now_mono(None))
+            recent.add(1, mono)
 
     def note_parse_error(self, sensor_id: str | None) -> None:
         self._note_sensor_counter(sensor_id, "parse_errors")

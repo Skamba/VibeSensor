@@ -65,3 +65,18 @@ def test_sensor_snapshots_use_given_clocks() -> None:
     assert snapshots[0].sensor_id == "aabbccddeeff"
     assert snapshots[0].connected is True
     assert snapshots[0].last_seen_age_ms == 2500
+
+
+def test_a_sensor_known_only_from_bad_datagrams_is_evicted_after_retention() -> None:
+    """One stray or version-mismatched datagram must not leave a permanent
+    'disconnected sensor' in the sensor list and the data-loss counts."""
+    registry = SensorRegistry(live_ttl_seconds=10.0, retention_ttl_seconds=120.0)
+    registry.note_parse_error("112233445566")
+    record = registry.get("112233445566")
+    assert record is not None and record.parse_errors == 1
+    noted_at = record.last_error_mono
+
+    assert registry.evict_stale(now_mono=noted_at + 60.0) == []
+    assert registry.evict_stale(now_mono=noted_at + 121.0) == ["112233445566"]
+    assert registry.get("112233445566") is None
+    assert registry.data_loss_snapshot()["tracked_sensors"] == 0

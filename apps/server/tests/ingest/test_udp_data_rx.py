@@ -31,7 +31,9 @@ class RecordingRegistry:
         self.queue_drops: list[str | None] = []
         self.parse_errors: list[str | None] = []
 
-    def update_from_data(self, msg, addr: tuple[str, int], now_ts: float) -> DataUpdateResult:
+    def update_from_data(
+        self, msg, addr: tuple[str, int], now_ts: float, *, now_mono: float | None = None
+    ) -> DataUpdateResult:
         self.update_calls.append((msg, addr, now_ts))
         if self._update_error is not None:
             raise self._update_error

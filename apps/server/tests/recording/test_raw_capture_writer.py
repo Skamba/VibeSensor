@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -298,20 +299,25 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
     )
     addr = ("10.4.0.2", 50123)
     offset_us = 90_000_000
+    # Synced frames are stamped on the server's monotonic clock, as the
+    # registry sees it; the first frame is still on bare device time.
+    server_base_us = int(time.monotonic() * 1_000_000)
     seq = 0
 
     def stream(count: int, *, synced: bool = True) -> None:
         nonlocal seq
         for _ in range(count):
             seq += 1
-            t0_us = seq * 250_000 + (offset_us if synced else 0)
+            t0_us = server_base_us + seq * 250_000 - (0 if synced else offset_us)
             samples = np.full((frame_samples, 3), seq, dtype=np.int16)
             data_rx._process_datagram(
                 pack_data(bytes.fromhex(sensor_id), seq, t0_us, samples), addr
             )
 
     stream(1, synced=False)
-    complete_clock_sync(registry, sensor_id, offset_us=offset_us)
+    complete_clock_sync(
+        registry, sensor_id, offset_us=offset_us, now_mono_s=server_base_us / 1_000_000
+    )
     stream(7)
     registry.update_from_hello(
         HelloMessage(
@@ -331,7 +337,7 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
     assert result.manifest.sensor_loss(sensor_id) is None
     chunks = history_db.stored_chunks[sensor_id]
     assert [chunk.t0_us for chunk in chunks] == [
-        frame * 250_000 + offset_us for frame in range(2, 14)
+        server_base_us + frame * 250_000 for frame in range(2, 14)
     ]
     assert {chunk.sample_rate_hz for chunk in chunks} == {800}
     assert writer.shutdown()

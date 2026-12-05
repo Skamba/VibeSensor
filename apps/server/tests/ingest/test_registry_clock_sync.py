@@ -405,3 +405,49 @@ def test_a_hello_after_the_sensor_went_silent_starts_a_sync_exchange() -> None:
 
     assert streaming_hello is False
     assert hello_after_silence is True
+
+
+def test_a_sensor_streaming_across_a_server_restart_is_synced_after_one_exchange() -> None:
+    """A sensor keeps the offset it applied before the server restarted, so its
+    first frames at the new server are already on the server clock, and the next
+    sync gives it about the same offset. Its frames must count as synced after
+    that sync, or raw capture skips every one of them for the whole drive."""
+    registry = _registry_with_sensor()
+    offset_us = 500_000_000
+    now_mono_s = 1_000.0
+    frame_us = 250_000
+
+    def frame(seq: int) -> bool:
+        receive_s = now_mono_s + seq * 0.25
+        # Stamped on the server clock (old offset), received ~10 ms later.
+        result = registry.update_from_data(
+            _data(seq, int(receive_s * 1e6) - frame_us - 10_000),
+            ("10.4.0.2", 50000),
+            now_mono=receive_s,
+        )
+        return result.clock_synced
+
+    assert frame(1) is False
+    complete_clock_sync(registry, "aabbccddeeff", offset_us=offset_us, now_mono_s=now_mono_s + 0.3)
+    assert [frame(seq) for seq in range(2, 42)] == [True] * 40
+
+
+def test_backlog_frames_before_the_first_hello_stay_on_device_time() -> None:
+    """DATA before any HELLO (server restart, sensor rebooted): frames the sensor
+    queued before applying the offset still carry device time and must not
+    enter raw capture as synced, even though no frame duration is known yet."""
+    registry = SensorRegistry()
+    offset_us = 1_500_000
+    now_mono_s = 1_000.0
+
+    def frame(seq: int, *, on_server_clock: bool) -> bool:
+        receive_s = now_mono_s + seq * 0.05
+        t0_us = int(receive_s * 1e6) - 30_000 - (0 if on_server_clock else offset_us)
+        return registry.update_from_data(
+            _data(seq, t0_us), ("10.4.0.2", 50000), now_mono=receive_s
+        ).clock_synced
+
+    assert frame(1, on_server_clock=False) is False
+    complete_clock_sync(registry, "aabbccddeeff", offset_us=offset_us, now_mono_s=now_mono_s)
+    assert [frame(seq, on_server_clock=False) for seq in range(2, 8)] == [False] * 6
+    assert [frame(seq, on_server_clock=True) for seq in range(8, 12)] == [True] * 4
