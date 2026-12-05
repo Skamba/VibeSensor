@@ -831,3 +831,34 @@ async def test_flash_history_keeps_the_ten_latest_attempts_newest_first(tmp_path
     # Attempt 11 (failed) is newest; attempts 0 and 1 have dropped off.
     assert [entry.state for entry in history[:2]] == ["failed", "success"]
     assert [entry.state for entry in history].count("failed") == 5
+
+
+@pytest.mark.parametrize(
+    ("keep", "error"),
+    [
+        (lambda _segment: False, "Firmware manifest has no segments to flash"),
+        (
+            lambda segment: not segment["file"].endswith("partitions.bin"),
+            "Firmware bundle has no partitions.bin to place the Wi-Fi settings",
+        ),
+    ],
+    ids=["no-segments", "no-partition-table"],
+)
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_patch_esptool_which")
+async def test_a_bundle_that_cannot_be_flashed_whole_fails_before_the_board_is_erased(
+    tmp_path: Path, keep, error: str
+) -> None:
+    cache_dir = _make_cache(tmp_path, with_current=True)
+    manifest_path = cache_dir / "current" / "flash.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for environment in manifest["environments"]:
+        environment["segments"] = [s for s in environment["segments"] if keep(s)]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    mgr, runner = _build_manager(cache_dir)
+
+    await _flash(mgr)
+
+    assert mgr.status.state.value == "failed"
+    assert error in str(mgr.status.error)
+    assert runner.calls == []

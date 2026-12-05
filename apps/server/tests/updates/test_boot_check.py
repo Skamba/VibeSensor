@@ -105,6 +105,8 @@ def test_missing_previous_slot_keeps_the_candidate_without_a_check(tmp_path: Pat
         pytest.param({"starts": True}, id="starts-bool"),
         pytest.param({"deadline_s": "150"}, id="deadline-text"),
         pytest.param({"health_url": None}, id="health-url-null"),
+        pytest.param({"candidate": 2}, id="candidate-number"),
+        pytest.param({"previous": None}, id="previous-null"),
     ],
 )
 def test_a_marker_with_a_wrongly_typed_field_never_stops_the_server_starting(
@@ -299,6 +301,11 @@ def test_update_whose_startup_failed_is_reverted(
             id="device-disk-trouble",
         ),
         pytest.param(_ready_payload(startup_state="starting"), "startup_state", id="starting"),
+        pytest.param(
+            _ready_payload(startup_error="config unreadable"),
+            "startup failed: config unreadable",
+            id="startup-error",
+        ),
         pytest.param(
             _ready_payload(background_task_failures={"ingest": "boom"}),
             "startup tasks failed",
