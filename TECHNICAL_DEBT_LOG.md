@@ -51,7 +51,9 @@ ui-typecheck` and `make ui-test`.
     a speed dropout inside one moving phase (an acceleration, a braking
     spell) was always filled as cruise; an unplaced sensor named like a
     location ("front-left") was analysed as at that location, against
-    `docs/user_journeys.md`. Such a sensor is now labelled by its id. A run
+    `docs/user_journeys.md`. Such a sensor is now labelled by its id. A
+    steady drive's one-speed band ("50 km/h") was unreadable, so a finding
+    stated only by it had no reference speed. A run
     stored without location codes (the synthetic fixtures named wheels that
     way; they now set the code, as placement does) loses its wheel locations
     when analysed again.
