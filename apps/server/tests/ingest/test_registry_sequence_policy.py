@@ -270,3 +270,36 @@ def test_ultra_short_session_restart_not_flagged_as_duplicate() -> None:
     row2 = snapshot_for_api(registry, now=6.0)[0]
     assert row2["frames_total"] == 8
     assert registry.get(sensor_id.hex()).duplicates_received == 0
+
+
+def test_a_sequence_counter_wrapping_past_32_bits_is_one_unbroken_stream() -> None:
+    registry = SensorRegistry()
+    sensor_id = bytes.fromhex("aabbccddeeff")
+    registry.update_from_hello(
+        HelloMessage(
+            sensor_id=sensor_id,
+            control_port=9010,
+            sample_rate_hz=800,
+            name="node-1",
+            firmware_version="fw",
+        ),
+        ("10.4.0.2", 9010),
+        now=1.0,
+    )
+    samples = np.zeros((200, 3), dtype=np.int16)
+
+    def send(index: int):  # type: ignore[no-untyped-def]
+        seq = (0xFFFFFFFF - 199 + index) & 0xFFFFFFFF
+        message = DataMessage(
+            sensor_id=sensor_id, seq=seq, t0_us=index * 250_000, sample_count=200, samples=samples
+        )
+        return registry.update_from_data(message, ("10.4.0.2", 50000), now=2.0 + index * 0.25)
+
+    results = [send(index) for index in range(400)]
+    resent = send(398)  # an unacknowledged frame sent again, 200 frames past the wrap
+
+    assert not any(result.reset_detected for result in results)
+    assert resent.is_duplicate
+    row = snapshot_for_api(registry, now=200.0)[0]
+    assert row["frames_total"] == 400
+    assert row["dropped_frames"] == 0

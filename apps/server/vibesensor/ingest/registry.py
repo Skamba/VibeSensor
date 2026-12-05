@@ -120,7 +120,11 @@ def _resolve_now_mono(now_mono: float | None) -> float:
 
 @dataclass(slots=True)
 class DedupWindow:
-    """Track a bounded window of recently seen sequence numbers."""
+    """Track a bounded window of recently seen sequence numbers.
+
+    Sequence numbers are 32-bit and wrap, so "newest" and "within the window"
+    are counted modulo 2**32.
+    """
 
     _seen_seqs: set[int] = field(default_factory=set)
     _seen_seqs_max: int = -1
@@ -140,14 +144,17 @@ class DedupWindow:
         """Record *seq* and advance the tracked maximum sequence value."""
 
         self._seen_seqs.add(seq)
-        self._seen_seqs_max = max(self._seen_seqs_max, seq)
+        if self._seen_seqs_max < 0 or ((seq - self._seen_seqs_max) & _SEQ_MASK) < _SEQ_HALF:
+            self._seen_seqs_max = seq
 
     def prune(self, window_size: int) -> None:
         """Discard old entries so the dedup window stays bounded."""
 
         if len(self._seen_seqs) > window_size:
-            cutoff = self._seen_seqs_max - window_size + 1
-            self._seen_seqs = {seen for seen in self._seen_seqs if seen >= cutoff}
+            newest = self._seen_seqs_max
+            self._seen_seqs = {
+                seen for seen in self._seen_seqs if ((newest - seen) & _SEQ_MASK) < window_size
+            }
 
     def track(self, seq: int, *, window_size: int = _DEFAULT_DEDUP_WINDOW_SIZE) -> bool:
         """Return ``True`` for duplicates; otherwise record *seq* and prune."""
@@ -308,9 +315,8 @@ def _is_short_session_restart(
     return (
         last_seq is not None
         and last_t0_us is not None
-        and seq <= last_seq
         and t0_us > last_t0_us
-        and (last_seq - seq) < _RESTART_SEQ_GAP
+        and ((last_seq - seq) & _SEQ_MASK) < _RESTART_SEQ_GAP
     )
 
 
@@ -426,7 +432,9 @@ def apply_data_message_update(
     reset_detected = rebooted
     missed_frames = 0
     if record.last_seq is not None:
-        if seq < record.last_seq and (record.last_seq - seq) > _RESTART_SEQ_GAP:
+        # Counted modulo 2**32: a counter wrapping to 0 is the next frame.
+        behind = (record.last_seq - seq) & _SEQ_MASK
+        if _RESTART_SEQ_GAP < behind < _SEQ_HALF:
             record.last_t0_us = None
             record.dedup_window.clear()
             record.dedup_window.track(seq)
