@@ -10,7 +10,7 @@ from fastapi import APIRouter
 
 from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.speed.speed_source_config import SpeedSourcePayload, SpeedSourceUpdatePayload
-from vibesensor.web._helpers import OpenAPIResponses
+from vibesensor.web._helpers import OpenAPIResponses, normalize_mac_or_400
 from vibesensor.web.error_boundary import http_exception_for_value_error
 from vibesensor.web.models.settings import (
     SpeedSourceRequest,
@@ -53,6 +53,10 @@ def create_speed_source_routes(
     async def update_speed_source(req: SpeedSourceRequest) -> SpeedSourceResponse:
         """Update the preferred speed source, manual fallback speed, and staleness timeout."""
 
+        if req.obd_device_mac is not None:
+            # Rejected here: the settings store reads an invalid MAC as none,
+            # which would silently unpair the adapter and leave OBD.
+            normalize_mac_or_400(req.obd_device_mac)
         payload = speed_source_update_payload_from_mapping(req.model_dump(exclude_none=True))
         try:
             result = await asyncio.to_thread(

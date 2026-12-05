@@ -40,9 +40,13 @@ def test_wrapper_matches_the_server_client_contract() -> None:
     ]
     for raw in ("AA:BB:CC:DD:EE:FF", "aabbccddeeff", " 02000000004D "):
         assert obd_admin.normalize_mac(raw) == normalize_sensor_id(raw)
-    for bad in ("AA:BB:CC", "zzbbccddeeff"):
+    # bytes.fromhex skips whitespace, so inner spaces must be refused explicitly:
+    # bluetoothctl would otherwise get 'AA:BB: C:CD:D :EE' as root.
+    for bad in ("AA:BB:CC", "zzbbccddeeff", "aabb ccdd ee", "aabb\ncc ddee", "+abbccddeeff"):
         with pytest.raises(ValueError):
             obd_admin.normalize_mac(bad)
+        with pytest.raises(ValueError):
+            normalize_sensor_id(bad)
 
 
 def test_device_info_prefers_local_name_over_mac_alias_and_keeps_human_alias() -> None:

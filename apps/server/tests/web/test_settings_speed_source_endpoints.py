@@ -120,3 +120,22 @@ def test_out_of_range_speed_source_values_are_rejected(_speed_source_client, bod
     client, _state = _speed_source_client
 
     assert client.put("/api/settings/speed-source", json=body).status_code == 422
+
+
+@pytest.mark.parametrize("bad_mac", ["zz:bb:cc:dd:ee:ff", "aabb ccdd ee", "aa:bb:cc"])
+def test_an_invalid_obd_mac_is_rejected_and_keeps_the_paired_adapter(
+    _speed_source_client, bad_mac
+) -> None:
+    client, _state = _speed_source_client
+    paired = client.put(
+        "/api/settings/speed-source",
+        json={"speed_source": "obd2", "obd_device_mac": "aa:bb:cc:dd:ee:ff"},
+    )
+    assert paired.status_code == 200
+    before = paired.json()
+    assert before["obd_device_mac"] == "aabbccddeeff"
+
+    response = client.put("/api/settings/speed-source", json={"obd_device_mac": bad_mac})
+
+    assert response.status_code == 400
+    assert client.get("/api/settings/speed-source").json() == before
