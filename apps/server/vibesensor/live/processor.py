@@ -101,11 +101,7 @@ class SignalProcessor:
             buf = self._buffers.get(sensor_id)
             if buf is None:
                 buf = self._create_buffer_locked(sensor_id)
-            if sample_rate_hz is not None and sample_rate_hz > 0:
-                buf.set_sample_rate(
-                    sample_rate_hz,
-                    resize_to_seconds=self._config.waveform_seconds,
-                )
+            self._apply_sample_rate_locked(buf, sample_rate_hz)
             buf.last_ingest_mono_s = time.monotonic()
             dropped = max(0, int(chunk.shape[0]) - buf.capacity)
             if dropped:
@@ -126,8 +122,17 @@ class SignalProcessor:
             self._recent_buffer_overflow_drops.add(dropped, t_start)
             self._stats.last_ingest_duration_s = time.monotonic() - t_start
 
+    def _apply_sample_rate_locked(self, buf: SensorBuffer, sample_rate_hz: int | None) -> None:
+        # Ingest and compute both learn rates; either one must resize the buffer.
+        if (
+            sample_rate_hz is not None
+            and sample_rate_hz > 0
+            and buf.set_sample_rate(sample_rate_hz)
+        ):
+            buf.resize(self._config.buffer_capacity(buf.sample_rate_hz))
+
     def _create_buffer_locked(self, sensor_id: str) -> SensorBuffer:
-        capacity = self._config.max_samples
+        capacity = self._config.buffer_capacity(self._config.sample_rate_hz)
         buf = SensorBuffer(
             data=np.zeros((3, capacity), dtype=np.float32),
             capacity=capacity,
@@ -155,8 +160,7 @@ class SignalProcessor:
             buf = self._buffers.get(sensor_id)
             if buf is None or buf.count == 0:
                 return {}
-            if sample_rate_hz is not None and sample_rate_hz > 0:
-                buf.set_sample_rate(sample_rate_hz, resize_to_seconds=None)
+            self._apply_sample_rate_locked(buf, sample_rate_hz)
             rate_hz = buf.sample_rate_hz or self._config.sample_rate_hz
             if buf.compute_generation == buf.ingest_generation and (
                 buf.compute_sample_rate_hz == rate_hz
