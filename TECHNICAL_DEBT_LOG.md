@@ -102,8 +102,12 @@ ui-typecheck` and `make ui-test`.
     shape and order by context, which needs a shaping engine (HarfBuzz, a
     native dependency) and a font per script. The supported scripts are in
     `docs/design_language.md`.
-- Verified with `make ci` (4287 backend and 284 UI tests, `shell-lint`
-  included), `make coverage` (93.3%), `make test-e2e` (27 passed),
+- Also corrected: `docs/run_lifecycle.md` said a run whose history finalize
+  failed is still queued for analysis; the code leaves it to the next start's
+  recovery (now tested). `JsonContract`'s HTTP-schema half had no users and
+  was removed.
+- Verified with `make ci` (4355 backend and 284 UI tests, `shell-lint`
+  included), `make coverage` (93.6%), `make test-e2e` (27 passed),
   `make test-e2e-browser`, `make release-smoke`, the UI smoke journeys
   (74 passed), the diagnosis accuracy benchmark and
   `make test-diagnostic-matrix` (222 passed). The keep-awake smoke journey
