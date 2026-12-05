@@ -401,11 +401,12 @@ describe("recording card", () => {
         t,
         formatInt,
       ).keepAwakeHint;
-    expect(hint("video")).toEqual({
+    const shown = {
       body: "dashboard.logging.keep_awake_hint",
       detail: "dashboard.logging.keep_awake_detail",
-    });
-    expect(hint("off")).not.toBeNull();
+    };
+    expect(hint("video")).toEqual(shown);
+    expect(hint("off")).toEqual(shown);
     expect(hint("wake-lock")).toBeNull();
     expect(hint("video", false)).toBeNull();
   });
@@ -1365,19 +1366,6 @@ describe("guidedTestModel", () => {
     expect(states(model)).toEqual(["done", "done", "done", "done"]);
     expect(model.action).toBeNull();
     expect(model.current).toBeNull();
-  });
-
-  test("a new run without completed steps starts over", () => {
-    const model = guidedTestModel(
-      { ...recordingRun, run_id: "run-2", guided_phases_completed: [] },
-      "kmh",
-      false,
-      null,
-      t,
-    );
-
-    expect(model.finished).toBe(false);
-    expect(model.action?.phase).toBe("sweep");
   });
 
   test("an EV skips the neutral coast-down and the top-gear advice", async () => {

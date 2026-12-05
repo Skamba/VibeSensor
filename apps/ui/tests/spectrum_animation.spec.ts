@@ -51,8 +51,8 @@ describe("spectrum tween derived state", () => {
   test("uses tween durations that keep up with incoming heavy frames", () => {
     expect(resolveSpectrumTweenDurationMs(180, null)).toBe(180);
     expect(resolveSpectrumTweenDurationMs(180, 220)).toBe(180);
-    expect(resolveSpectrumTweenDurationMs(180, 165)).toBeLessThan(180);
-    expect(resolveSpectrumTweenDurationMs(180, 165)).toBeGreaterThan(0);
+    // A faster frame cadence shortens the tween to 75% of the interval.
+    expect(resolveSpectrumTweenDurationMs(180, 165)).toBe(123.75);
     expect(resolveSpectrumTweenDurationMs(180, 0)).toBe(0);
     expect(resolveSpectrumTweenDurationMs(180, 50)).toBe(0);
   });

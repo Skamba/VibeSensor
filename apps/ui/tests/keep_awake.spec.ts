@@ -83,9 +83,8 @@ describe("keep awake", () => {
     play.mockImplementation(() => Promise.reject(new Error("NotAllowed")));
     const keepAwake = await load();
     keepAwake.startKeepAwake();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(keepAwake.keepAwakeMode.value).toBe("off");
+    expect(keepAwake.keepAwakeMode.value).toBe("video");
+    await vi.waitFor(() => expect(keepAwake.keepAwakeMode.value).toBe("off"));
     keepAwake.stopKeepAwake();
   });
 

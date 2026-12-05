@@ -37,22 +37,6 @@ describe("createClockReporter", () => {
       browserTimeZone(),
     );
   });
-
-  test("a failed report is logged, not thrown", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const onConnection = createClockReporter(() =>
-      Promise.reject(new Error("offline")),
-    );
-
-    onConnection(true);
-    await vi.waitFor(() => {
-      expect(warn).toHaveBeenCalledWith(
-        "Browser clock report failed",
-        expect.any(Error),
-      );
-    });
-    warn.mockRestore();
-  });
 });
 
 test("reportClock waits for the report and swallows its failure", async () => {

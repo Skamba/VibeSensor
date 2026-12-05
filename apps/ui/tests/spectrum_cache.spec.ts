@@ -1,13 +1,21 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import type { SpectrumChart } from "../src/spectrum_chart";
+import { convertSpectrumAmplitudesToDbInPlace } from "../src/spectrum";
 import { flushSignalUpdates, installWindowGlobal } from "./async_test_helpers";
 import {
   getRequiredSensorSpectrum,
   installSensorSpectra,
   makeSensor,
   makeSpectrum,
+  recordingChartModule,
   withSpectrumRendererHarness,
 } from "./spectrum_canvas_renderer_test_support";
+
+/** The chart's dB series for these amplitudes. */
+function dbOf(amplitudes: number[]): number[] {
+  const values = [...amplitudes];
+  convertSpectrumAmplitudesToDbInPlace(values);
+  return values;
+}
 
 describe("createSpectrumRenderer cache reuse", () => {
   beforeEach(() => {
@@ -19,23 +27,7 @@ describe("createSpectrumRenderer cache reuse", () => {
 
     await withSpectrumRendererHarness(
       {
-        deps: {
-          loadChartModule: async () => ({
-            createSpectrumChart(): SpectrumChart {
-              return {
-                destroy() {},
-                redraw() {},
-                resize() {},
-                setData(data) {
-                  setDataSnapshots.push(
-                    (data as readonly number[][]).map((row) => [...row]),
-                  );
-                },
-                setSeriesIsolation() {},
-              };
-            },
-          }),
-        },
+        deps: { loadChartModule: recordingChartModule(setDataSnapshots) },
         seedState(state) {
           installSensorSpectra(state, [
             {
@@ -64,12 +56,7 @@ describe("createSpectrumRenderer cache reuse", () => {
         await flushSignalUpdates();
 
         expect(setDataSnapshots).toHaveLength(2);
-        const latestSeries = setDataSnapshots.at(-1)?.[1] ?? [];
-        expect(latestSeries).toHaveLength(3);
-        expect(latestSeries.every((value) => Number.isFinite(value))).toBe(
-          true,
-        );
-        expect(latestSeries[0]).toBeGreaterThan(latestSeries[2] ?? 0);
+        expect(setDataSnapshots.at(-1)?.[1]).toEqual(dbOf([0.9, 0.7, 0.45]));
       },
     );
   });
@@ -79,23 +66,7 @@ describe("createSpectrumRenderer cache reuse", () => {
 
     await withSpectrumRendererHarness(
       {
-        deps: {
-          loadChartModule: async () => ({
-            createSpectrumChart(): SpectrumChart {
-              return {
-                destroy() {},
-                redraw() {},
-                resize() {},
-                setData(data) {
-                  setDataSnapshots.push(
-                    (data as readonly number[][]).map((row) => [...row]),
-                  );
-                },
-                setSeriesIsolation() {},
-              };
-            },
-          }),
-        },
+        deps: { loadChartModule: recordingChartModule(setDataSnapshots) },
         seedState(state) {
           state.wsConnected.value = true;
           installSensorSpectra(state, [
@@ -125,12 +96,7 @@ describe("createSpectrumRenderer cache reuse", () => {
 
         expect(setDataSnapshots).toHaveLength(2);
         expect(setDataSnapshots.at(-1)?.[0]).toEqual([10, 20, 30, 40]);
-        const latestSeries = setDataSnapshots.at(-1)?.[1] ?? [];
-        expect(latestSeries).toHaveLength(4);
-        expect(latestSeries.every((value) => Number.isFinite(value))).toBe(
-          true,
-        );
-        expect(latestSeries[0]).toBeGreaterThan(latestSeries[3] ?? 0);
+        expect(setDataSnapshots.at(-1)?.[1]).toEqual(dbOf([1, 0.7, 0.4, 0.2]));
       },
     );
   });

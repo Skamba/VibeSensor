@@ -560,7 +560,7 @@ test("an engine order on the propshaft's rhythm without measured RPM names both 
     { drive_layout: "RWD", final_drive_axle: "rear", propshaft: true },
   );
   expect(insights.primary?.source).toBe("Engine or driveline");
-  expect(insights.primary?.signature.startsWith("E3 / P2")).toBe(true);
+  expect(insights.primary?.signature).toBe("E3 / P2");
 });
 
 test("shows every History speed in the m/s setting", () => {

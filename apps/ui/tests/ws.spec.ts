@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createWsClient } from "../src/ws";
 import { installWindowGlobal } from "./async_test_helpers";
 
@@ -116,71 +116,62 @@ describe("createWsClient", () => {
   beforeEach(() => {
     installWindowGlobal();
     FakeWebSocket.reset();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   test("exposes signal state and stores the latest payload reactively", () => {
-    const originalWebSocket = globalThis.WebSocket;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
-    try {
-      const client = createWsClient({
-        url: "ws://example.test/ws",
-      });
+    const client = createWsClient({
+      url: "ws://example.test/ws",
+    });
 
-      client.connect();
+    client.connect();
 
-      const socket = FakeWebSocket.instances[0];
-      expect(socket?.url).toBe("ws://example.test/ws");
+    const socket = FakeWebSocket.instances[0];
+    expect(socket?.url).toBe("ws://example.test/ws");
 
-      socket?.emitOpen();
-      expect(client.uiState.value).toBe("no_data");
+    socket?.emitOpen();
+    expect(client.uiState.value).toBe("no_data");
 
-      const payload = {
-        spectra: {
-          sensors: {
-            "sensor-1": {},
-          },
+    const payload = {
+      spectra: {
+        sensors: {
+          "sensor-1": {},
         },
-      };
-      socket?.emitMessage(payload);
+      },
+    };
+    socket?.emitMessage(payload);
 
-      expect(client.uiState.value).toBe("connected");
-      expect(client.latestPayload.value).toEqual(payload);
+    expect(client.uiState.value).toBe("connected");
+    expect(client.latestPayload.value).toEqual(payload);
 
-      client.close();
-    } finally {
-      globalThis.WebSocket = originalWebSocket;
-    }
+    client.close();
   });
 
   test("connect is idempotent while a socket is already opening or open", () => {
-    const originalWebSocket = globalThis.WebSocket;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
-    try {
-      const client = createWsClient({
-        url: "ws://example.test/ws",
-      });
+    const client = createWsClient({
+      url: "ws://example.test/ws",
+    });
 
-      client.connect();
-      client.connect();
+    client.connect();
+    client.connect();
 
-      const socket = FakeWebSocket.instances[0];
-      expect(FakeWebSocket.instances).toHaveLength(1);
-      expect(socket?.closeCalls).toBe(0);
+    const socket = FakeWebSocket.instances[0];
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(socket?.closeCalls).toBe(0);
 
-      socket?.emitOpen();
-      client.connect();
+    socket?.emitOpen();
+    client.connect();
 
-      expect(FakeWebSocket.instances).toHaveLength(1);
-      expect(socket?.closeCalls).toBe(0);
-      client.close();
-    } finally {
-      globalThis.WebSocket = originalWebSocket;
-    }
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(socket?.closeCalls).toBe(0);
+    client.close();
   });
 
   test("ignores late messages and closes from stale sockets after reconnect", () => {
-    const originalWebSocket = globalThis.WebSocket;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     const timeouts = installTimeoutHarness();
     try {
       const client = createWsClient({
@@ -204,6 +195,7 @@ describe("createWsClient", () => {
       timeouts.fireNext();
 
       const currentSocket = FakeWebSocket.instances[1];
+      expect(currentSocket?.url).toBe("ws://example.test/ws");
       currentSocket?.emitOpen();
       const currentPayload = {
         spectra: {
@@ -231,14 +223,11 @@ describe("createWsClient", () => {
       client.close();
     } finally {
       timeouts.restore();
-      globalThis.WebSocket = originalWebSocket;
     }
   });
 
   test("marks the transport stale after signal-backed message timing expires", () => {
-    const originalWebSocket = globalThis.WebSocket;
     const originalDateNow = Date.now;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     const timeouts = installTimeoutHarness();
     let now = 1_000;
     Date.now = () => now;
@@ -285,42 +274,10 @@ describe("createWsClient", () => {
     } finally {
       Date.now = originalDateNow;
       timeouts.restore();
-      globalThis.WebSocket = originalWebSocket;
-    }
-  });
-
-  test("schedules reconnect through the signal-driven timeout lifecycle", () => {
-    const originalWebSocket = globalThis.WebSocket;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
-    const timeouts = installTimeoutHarness();
-    try {
-      const client = createWsClient({
-        url: "ws://example.test/ws",
-      });
-
-      client.connect();
-      const socket = FakeWebSocket.instances[0];
-      socket?.emitOpen();
-      socket?.close();
-
-      expect(client.uiState.value).toBe("reconnecting");
-      expect(timeouts.pendingTimeoutCount()).toBe(1);
-
-      timeouts.fireNext();
-
-      expect(FakeWebSocket.instances).toHaveLength(2);
-      expect(FakeWebSocket.instances[1]?.url).toBe("ws://example.test/ws");
-
-      client.close();
-    } finally {
-      timeouts.restore();
-      globalThis.WebSocket = originalWebSocket;
     }
   });
 
   test("dispose clears reconnect timers and leaves no active timeout lifecycle", () => {
-    const originalWebSocket = globalThis.WebSocket;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     const timeouts = installTimeoutHarness();
     try {
       const client = createWsClient({
@@ -339,13 +296,10 @@ describe("createWsClient", () => {
       expect(timeouts.pendingTimeoutCount()).toBe(0);
     } finally {
       timeouts.restore();
-      globalThis.WebSocket = originalWebSocket;
     }
   });
   test("reconnects a socket that went quiet instead of staying stale", () => {
-    const originalWebSocket = globalThis.WebSocket;
     const originalDateNow = Date.now;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     const timeouts = installTimeoutHarness();
     let now = 1_000;
     Date.now = () => now;
@@ -372,14 +326,11 @@ describe("createWsClient", () => {
     } finally {
       Date.now = originalDateNow;
       timeouts.restore();
-      globalThis.WebSocket = originalWebSocket;
     }
   });
 
   test("an open socket that never sends anything is reconnected too", () => {
-    const originalWebSocket = globalThis.WebSocket;
     const originalDateNow = Date.now;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     const timeouts = installTimeoutHarness();
     let now = 1_000;
     Date.now = () => now;
@@ -401,14 +352,11 @@ describe("createWsClient", () => {
     } finally {
       Date.now = originalDateNow;
       timeouts.restore();
-      globalThis.WebSocket = originalWebSocket;
     }
   });
 
   test("coming back to the page reconnects at once when the socket is gone or quiet", () => {
-    const originalWebSocket = globalThis.WebSocket;
     const originalDateNow = Date.now;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     const timeouts = installTimeoutHarness();
     let visibility: DocumentVisibilityState = "hidden";
     Object.defineProperty(document, "visibilityState", {
@@ -455,7 +403,6 @@ describe("createWsClient", () => {
     } finally {
       Date.now = originalDateNow;
       timeouts.restore();
-      globalThis.WebSocket = originalWebSocket;
       Reflect.deleteProperty(document, "visibilityState");
     }
   });

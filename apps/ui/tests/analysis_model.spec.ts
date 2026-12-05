@@ -97,7 +97,7 @@ describe("analysis drafts", () => {
       'settings.analysis.range_value:{"min":"0","max":"4","unit":"%"}',
     );
     expect(defaults.label).toBe("settings.analysis.default_label");
-    expect(defaults.value).toMatch(/^\d+(\.\d)?%$/);
+    expect(defaults.value).toBe("0.2%");
   });
 
   test("shows decimals in the UI language but keeps inputs machine-readable", async () => {
