@@ -7,31 +7,49 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from vibesensor.domain.speed_source import SpeedSourceKind
+from vibesensor.settings.analysis_settings_schema import analysis_setting_range
 from vibesensor.settings.settings_types import LanguageCode, SpeedUnitCode
 from vibesensor.speed.speed_source_config import ResolvedSpeedSource
 from vibesensor.web.models.base import FrozenBase
 
 
 class AnalysisSettingsRequest(FrozenBase):
-    """Request body for updating vehicle analysis settings (tire geometry, gear ratios, etc.)."""
+    """Request body for updating vehicle analysis settings (tire geometry, gear ratios, etc.).
 
-    tire_width_mm: float | None = Field(default=None, gt=0)
-    tire_aspect_pct: float | None = Field(default=None, gt=0)
-    rim_in: float | None = Field(default=None, gt=0)
-    front_tire_width_mm: float | None = Field(default=None, gt=0)
-    front_tire_aspect_pct: float | None = Field(default=None, gt=0)
-    front_rim_in: float | None = Field(default=None, gt=0)
-    rear_tire_width_mm: float | None = Field(default=None, gt=0)
-    rear_tire_aspect_pct: float | None = Field(default=None, gt=0)
-    rear_rim_in: float | None = Field(default=None, gt=0)
+    Each value must lie within ``ANALYSIS_SETTINGS_BOUNDS``; outside it is refused, not clamped.
+    """
+
+    tire_width_mm: float | None = analysis_setting_range("tire_width_mm", default=None)
+    tire_aspect_pct: float | None = analysis_setting_range("tire_aspect_pct", default=None)
+    rim_in: float | None = analysis_setting_range("rim_in", default=None)
+    front_tire_width_mm: float | None = analysis_setting_range("front_tire_width_mm", default=None)
+    front_tire_aspect_pct: float | None = analysis_setting_range(
+        "front_tire_aspect_pct", default=None
+    )
+    front_rim_in: float | None = analysis_setting_range("front_rim_in", default=None)
+    rear_tire_width_mm: float | None = analysis_setting_range("rear_tire_width_mm", default=None)
+    rear_tire_aspect_pct: float | None = analysis_setting_range(
+        "rear_tire_aspect_pct", default=None
+    )
+    rear_rim_in: float | None = analysis_setting_range("rear_rim_in", default=None)
     default_axle_for_speed: Literal["front", "rear", "average"] | None = None
-    final_drive_ratio: float | None = Field(default=None, gt=0)
-    current_gear_ratio: float | None = Field(default=None, gt=0)
-    speed_uncertainty_pct: float | None = Field(default=None, ge=0)
-    tire_diameter_uncertainty_pct: float | None = Field(default=None, ge=0)
-    final_drive_uncertainty_pct: float | None = Field(default=None, ge=0)
-    gear_uncertainty_pct: float | None = Field(default=None, ge=0)
-    tire_deflection_factor: float | None = Field(default=None, ge=0.85, le=1.0)
+    final_drive_ratio: float | None = analysis_setting_range("final_drive_ratio", default=None)
+    current_gear_ratio: float | None = analysis_setting_range("current_gear_ratio", default=None)
+    speed_uncertainty_pct: float | None = analysis_setting_range(
+        "speed_uncertainty_pct", default=None
+    )
+    tire_diameter_uncertainty_pct: float | None = analysis_setting_range(
+        "tire_diameter_uncertainty_pct", default=None
+    )
+    final_drive_uncertainty_pct: float | None = analysis_setting_range(
+        "final_drive_uncertainty_pct", default=None
+    )
+    gear_uncertainty_pct: float | None = analysis_setting_range(
+        "gear_uncertainty_pct", default=None
+    )
+    tire_deflection_factor: float | None = analysis_setting_range(
+        "tire_deflection_factor", default=None
+    )
 
 
 class LanguageRequest(FrozenBase):

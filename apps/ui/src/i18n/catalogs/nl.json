@@ -1045,5 +1045,10 @@
   "ws.payload_error": "Ongeldige servergegevens.",
   "ws.payload_error_pill": "Gegevensfout",
   "shell.hotspot_hint": "Je telefoon meldt misschien dat deze wifi geen internet heeft. Blijf verbonden: VibeSensor werkt zonder internet. Kies bij de vraag om verbonden te blijven of het netwerk zonder internet te gebruiken.",
-  "shell.hotspot_hint_dismiss": "Begrepen"
+  "shell.hotspot_hint_dismiss": "Begrepen",
+  "settings.car.range.tire_width": "De bandbreedte moet tussen {min} en {max} mm liggen.",
+  "settings.car.range.tire_aspect": "De hoogte-breedteverhouding moet tussen {min} en {max} % liggen.",
+  "settings.car.range.rim": "De velgmaat moet tussen {min} en {max} inch liggen.",
+  "settings.car.range.ratio": "Een overbrenging moet tussen {min} en {max} liggen.",
+  "settings.car.finish_value_out_of_range": "Een waarde valt buiten het bereik dat de analyse kan gebruiken. Corrigeer het gemarkeerde veld om af te ronden."
 }

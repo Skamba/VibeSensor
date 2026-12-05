@@ -1045,5 +1045,10 @@
   "ws.payload_error": "Invalid server payload.",
   "ws.payload_error_pill": "Payload error",
   "shell.hotspot_hint": "Your phone may say this Wi-Fi has no internet. Stay connected: VibeSensor works without internet. If asked, choose to keep the connection or use the network without internet.",
-  "shell.hotspot_hint_dismiss": "Got it"
+  "shell.hotspot_hint_dismiss": "Got it",
+  "settings.car.range.tire_width": "Tire width must be between {min} and {max} mm.",
+  "settings.car.range.tire_aspect": "Aspect ratio must be between {min} and {max} %.",
+  "settings.car.range.rim": "Rim size must be between {min} and {max} inches.",
+  "settings.car.range.ratio": "A ratio must be between {min} and {max}.",
+  "settings.car.finish_value_out_of_range": "A value is outside the range the analysis can use. Correct the marked field to finish."
 }

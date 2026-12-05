@@ -94,7 +94,11 @@ export interface components {
             tire_diameter_uncertainty_pct?: number;
             tire_width_mm?: number;
         };
-        /** Request body for updating vehicle analysis settings (tire geometry, gear ratios, etc.). */
+        /**
+         * Request body for updating vehicle analysis settings (tire geometry, gear ratios, etc.).
+         *
+         * Each value must lie within ``ANALYSIS_SETTINGS_BOUNDS``; outside it is refused, not clamped.
+         */
         AnalysisSettingsRequest: {
             current_gear_ratio?: number | null;
             default_axle_for_speed?: ("front" | "rear" | "average") | null;
@@ -193,6 +197,31 @@ export interface components {
             runs_corrected: number;
             time_zone: string | null;
         };
+        /**
+         * ``AnalysisSettingsPayload`` as a car request sends it: each value within its bounds.
+         *
+         * A value outside ``ANALYSIS_SETTINGS_BOUNDS`` is refused with a 422 that names
+         * the field; it is never clamped and saved as if the user had typed it.
+         */
+        CarAspectsUpdatePayload: {
+            current_gear_ratio?: number | null;
+            default_axle_for_speed?: components["schemas"]["TireSpeedAxle"];
+            final_drive_ratio?: number | null;
+            final_drive_uncertainty_pct?: number;
+            front_rim_in?: number;
+            front_tire_aspect_pct?: number;
+            front_tire_width_mm?: number;
+            gear_uncertainty_pct?: number;
+            rear_rim_in?: number;
+            rear_tire_aspect_pct?: number;
+            rear_tire_width_mm?: number;
+            rim_in?: number;
+            speed_uncertainty_pct?: number;
+            tire_aspect_pct?: number;
+            tire_deflection_factor?: number;
+            tire_diameter_uncertainty_pct?: number;
+            tire_width_mm?: number;
+        };
         /** One car profile as persisted in the settings snapshot and served over HTTP. */
         CarConfigPayload: {
             aspects: components["schemas"]["AnalysisSettingsPayload"];
@@ -208,7 +237,7 @@ export interface components {
         };
         /** Create/update request body for one car profile; omitted or null fields stay unchanged. */
         CarConfigUpdatePayload: {
-            aspects?: components["schemas"]["AnalysisSettingsPayload"] | null;
+            aspects?: components["schemas"]["CarAspectsUpdatePayload"] | null;
             drive_layout?: ("FWD" | "RWD" | "AWD") | null;
             engine_profile?: components["schemas"]["EngineProfilePayload"] | null;
             final_drive_axle?: ("front" | "rear") | null;

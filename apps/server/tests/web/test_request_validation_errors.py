@@ -48,3 +48,33 @@ def test_a_browser_clock_past_any_real_date_is_rejected(client) -> None:
     response = client.post("/api/system/browser-clock", json={"epoch_ms": 10**400})
 
     assert response.status_code == 422
+
+
+# A JSON string may hold a lone surrogate ("\ud800"); the request is refused,
+# and the 422 body that echoes it must still be writable as UTF-8.
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "/api/settings/cars", '{"name": "Golf \\ud800"}'),
+        ("put", "/api/settings/cars/{car_id}", '{"name": "Golf \\udfff"}'),
+        ("put", "/api/settings/cars/{car_id}", '{"variant": "GTI \\ud83d"}'),
+        ("put", "/api/settings/speed-source", '{"obd_device_name": "OBDII \\ud800"}'),
+    ],
+)
+def test_text_with_a_lone_surrogate_is_rejected_with_422(
+    client, fake_state, method, path, body
+) -> None:
+    before = fake_state.car_settings.get_cars()
+    car_id = before.cars[0]["id"]
+
+    response = client.request(
+        method,
+        path.format(car_id=car_id),
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422, response.text
+    errors = response.json()["detail"]
+    assert errors and all("loc" in error for error in errors)
+    assert fake_state.car_settings.get_cars() == before

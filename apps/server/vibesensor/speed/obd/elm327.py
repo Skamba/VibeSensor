@@ -29,6 +29,10 @@ _NO_DATA_MARKERS = (
 _HEX_RE = re.compile(r"[^0-9A-F]")
 _AF_BLUETOOTH = getattr(socket, "AF_BLUETOOTH", 31)
 _BTPROTO_RFCOMM = getattr(socket, "BTPROTO_RFCOMM", 3)
+# An ELM answer to one PID is a few dozen bytes; a peer that sends this much without
+# the ``>`` prompt is not answering (a device in monitor mode, a paired GPS receiver).
+_MAX_RESPONSE_BYTES = 4096
+_DRAIN_READ_TIMEOUT_S = 0.05
 
 
 class ObdTransportError(RuntimeError):
@@ -133,14 +137,20 @@ class Elm327Session:
             self.request(command, timeout_s=2.0)
 
     def request(self, command: str, *, timeout_s: float | None = None) -> str:
+        """Send *command* and return the cleaned answer.
+
+        *timeout_s* bounds the whole exchange, not each read: an adapter that keeps
+        sending without the ``>`` prompt still fails once it is used up.
+        """
         sock = self._require_socket()
         previous_timeout = sock.gettimeout()
+        budget_s = self._read_timeout_s if timeout_s is None else float(timeout_s)
         try:
-            sock.settimeout(self._read_timeout_s if timeout_s is None else float(timeout_s))
+            sock.settimeout(budget_s)
             self._drain_input()
             payload = f"{command.strip().upper()}\r".encode("ascii")
             sock.sendall(payload)
-            raw = self._read_until_prompt()
+            raw = self._read_until_prompt(deadline=time.monotonic() + budget_s)
         except OSError as exc:
             raise ObdTransportError(f"ELM327 request failed: {exc}") from exc
         finally:
@@ -156,23 +166,28 @@ class Elm327Session:
         sock = self._require_socket()
         previous_timeout = sock.gettimeout()
         try:
-            sock.settimeout(0.05)
-            while True:
+            sock.settimeout(_DRAIN_READ_TIMEOUT_S)
+            drained = 0
+            while drained < _MAX_RESPONSE_BYTES:
                 try:
                     chunk = sock.recv(512)
                 except TimeoutError:
                     return
-                if not chunk:
+                if not chunk or len(chunk) < 512:
                     return
-                if len(chunk) < 512:
-                    return
+                drained += len(chunk)
         finally:
             sock.settimeout(previous_timeout)
 
-    def _read_until_prompt(self) -> bytes:
+    def _read_until_prompt(self, *, deadline: float) -> bytes:
         sock = self._require_socket()
         chunks: list[bytes] = []
+        received = 0
         while True:
+            remaining_s = deadline - time.monotonic()
+            if remaining_s <= 0:
+                raise ObdTransportError("Timed out waiting for OBD response prompt")
+            sock.settimeout(remaining_s)
             try:
                 chunk = sock.recv(512)
             except TimeoutError as exc:
@@ -182,6 +197,11 @@ class Elm327Session:
             chunks.append(chunk)
             if b">" in chunk:
                 return b"".join(chunks)
+            received += len(chunk)
+            if received > _MAX_RESPONSE_BYTES:
+                raise ObdTransportError(
+                    f"OBD adapter sent over {_MAX_RESPONSE_BYTES} bytes without a response prompt",
+                )
 
 
 def bluetooth_mac_address(value: str) -> str:

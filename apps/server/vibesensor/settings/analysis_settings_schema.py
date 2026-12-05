@@ -5,6 +5,9 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Mapping
+from typing import Any
+
+from pydantic import Field
 
 from vibesensor.domain._numeric import coerce_float
 from vibesensor.domain.analysis_settings import (
@@ -37,12 +40,29 @@ ANALYSIS_SETTINGS_NUMERIC_FIELDS: tuple[str, ...] = (
 
 __all__ = [
     "ANALYSIS_SETTINGS_NUMERIC_FIELDS",
+    "analysis_setting_range",
     "sanitize_analysis_settings",
 ]
 
 
+def analysis_setting_range(key: str, **field_kwargs: Any) -> Any:
+    """A request field constraint holding *key* within ``ANALYSIS_SETTINGS_BOUNDS``.
+
+    A request outside the bounds is refused (422, naming the field), not clamped:
+    a value the user typed is saved as theirs (``docs/user_journeys.md``).
+    ``sanitize_analysis_settings`` still clamps what is loaded from stored settings.
+    """
+    lower, upper = ANALYSIS_SETTINGS_BOUNDS[key]
+    return Field(ge=lower, le=upper, **field_kwargs)
+
+
 def sanitize_analysis_settings(payload: Mapping[str, object]) -> AnalysisSettingsPayload:
-    """Validate and normalize flat analysis-settings payloads; absent or null keys stay absent."""
+    """Validate and normalize flat analysis-settings payloads; absent or null keys stay absent.
+
+    Values outside ``ANALYSIS_SETTINGS_BOUNDS`` are clamped: this reads stored
+    settings, which may predate a bound. Requests are refused out of range before
+    they get here (``analysis_setting_range``).
+    """
 
     allowed = ANALYSIS_SETTINGS_NUMERIC_FIELDS
     out: dict[str, float | str] = {}

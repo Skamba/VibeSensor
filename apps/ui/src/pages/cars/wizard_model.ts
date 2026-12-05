@@ -7,6 +7,7 @@ import type {
   CarRecord,
 } from "../../api/types";
 import type { FuelType } from "../../capabilities";
+import { analysisSettingsBounds } from "../../constants";
 import {
   type CarReferences,
   confidenceProvenance,
@@ -257,17 +258,71 @@ export function tireSizeFromInputs(inputs: ManualInputs): string {
   return tire ? `${tire.width}/${tire.aspect} R${tire.rim}` : "";
 }
 
-/** The first field that blocks saving: a missing tire value or an unreadable ratio. */
+/** The analysis setting each field is saved as. */
+const FIELD_SETTING = {
+  tireWidth: "tire_width_mm",
+  tireAspect: "tire_aspect_pct",
+  rim: "rim_in",
+  finalDrive: "final_drive_ratio",
+  topGear: "current_gear_ratio",
+} as const satisfies Record<ManualField, keyof typeof analysisSettingsBounds>;
+
+const RANGE_MESSAGE_KEYS: Record<ManualField, string> = {
+  tireWidth: "settings.car.range.tire_width",
+  tireAspect: "settings.car.range.tire_aspect",
+  rim: "settings.car.range.rim",
+  finalDrive: "settings.car.range.ratio",
+  topGear: "settings.car.range.ratio",
+};
+
+/** The values the server accepts for a field; it refuses others rather than clamp them. */
+export function fieldRange(field: ManualField): { min: number; max: number } {
+  return analysisSettingsBounds[FIELD_SETTING[field]];
+}
+
+/** Whether the field holds a positive number the server would refuse. */
+function fieldOutOfRange(inputs: ManualInputs, field: ManualField): boolean {
+  const value = positive(inputs[field]);
+  if (value === null) {
+    return false;
+  }
+  const { min, max } = fieldRange(field);
+  return value < min || value > max;
+}
+
+/** What the field needs when its number is out of range; `null` otherwise. */
+export function fieldRangeMessage(
+  inputs: ManualInputs,
+  field: ManualField,
+  formatNumber: FormatNumber,
+  t: Translate,
+): string | null {
+  if (!fieldOutOfRange(inputs, field)) {
+    return null;
+  }
+  const { min, max } = fieldRange(field);
+  const text = (value: number) =>
+    formatNumber(value, Number.isInteger(value) ? 0 : 1);
+  return t(RANGE_MESSAGE_KEYS[field], { min: text(min), max: text(max) });
+}
+
+/**
+ * The first field that blocks saving: a missing tire value, an unreadable
+ * ratio, or a number outside the range the server accepts.
+ */
 export function firstInvalidField(inputs: ManualInputs): ManualField | null {
   const tire = (["tireWidth", "tireAspect", "rim"] as const).find(
-    (field) => positive(inputs[field]) === null,
+    (field) =>
+      positive(inputs[field]) === null || fieldOutOfRange(inputs, field),
   );
   if (tire) {
     return tire;
   }
   return (
     (["finalDrive", "topGear"] as const).find(
-      (field) => ratioInput(inputs[field]) === "invalid",
+      (field) =>
+        ratioInput(inputs[field]) === "invalid" ||
+        fieldOutOfRange(inputs, field),
     ) ?? null
   );
 }
@@ -470,6 +525,10 @@ export function actionHint(
     return "";
   }
   const invalid = firstInvalidField(inputs);
+  if (invalid && fieldOutOfRange(inputs, invalid)) {
+    // The field itself says which range (`fieldRangeMessage`).
+    return t("settings.car.finish_value_out_of_range");
+  }
   if (invalid === "finalDrive" || invalid === "topGear") {
     return t("settings.car.finish_ratio_invalid");
   }

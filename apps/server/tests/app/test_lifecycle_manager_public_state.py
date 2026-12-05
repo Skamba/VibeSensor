@@ -19,7 +19,6 @@ from vibesensor.app.lifecycle import LifecycleManager
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
 from vibesensor.live.broadcaster import LiveBroadcaster
-from vibesensor.live.runtime_failures import BroadcastTickLoopFailure
 from vibesensor.recording.raw_capture_writer import RunRawCaptureWriter
 from vibesensor.recording.recorder import RunRecorder
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
@@ -49,59 +48,6 @@ def _build_lifecycle(*, start_udp_receiver, exit_process=fail_on_process_exit, *
         exit_process=exit_process,
     )
     return runtime, lifecycle
-
-
-@pytest.mark.asyncio
-async def test_start_records_background_task_failure_in_health_state() -> None:
-    services = _parked_services()
-    services["ws_broadcaster"].run = AsyncMock(side_effect=RuntimeError("ws boom"))
-    runtime_state, lifecycle = _build_lifecycle(start_udp_receiver=_no_udp, **services)
-
-    await lifecycle.start()
-    try:
-        await _wait_until(
-            lambda: "ws-broadcast" in runtime_state.health_state.background_task_failures
-        )
-
-        assert runtime_state.health_state.background_task_failures["ws-broadcast"] == "ws boom"
-    finally:
-        await lifecycle.stop()
-
-
-@pytest.mark.asyncio
-async def test_start_clears_restartable_failure_after_successful_retry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    restart_started = asyncio.Event()
-    ws_run_calls = {"count": 0}
-    original_sleep = asyncio.sleep
-
-    async def _ws_run(*args, **kwargs):
-        ws_run_calls["count"] += 1
-        if ws_run_calls["count"] == 1:
-            raise BroadcastTickLoopFailure(
-                consecutive_failures=10,
-                cause=OSError("ws boom"),
-            )
-        restart_started.set()
-        await asyncio.Future()
-
-    async def _fast_sleep(delay: float) -> None:
-        await original_sleep(0)
-
-    services = _parked_services()
-    services["ws_broadcaster"].run = _ws_run
-    runtime_state, lifecycle = _build_lifecycle(start_udp_receiver=_no_udp, **services)
-    monkeypatch.setattr("vibesensor.app.background_tasks.anyio.sleep", _fast_sleep)
-
-    await lifecycle.start()
-    try:
-        await asyncio.wait_for(restart_started.wait(), timeout=1.0)
-
-        assert ws_run_calls["count"] == 2
-        assert runtime_state.health_state.background_task_failures == {}
-    finally:
-        await lifecycle.stop()
 
 
 def _parked_services() -> dict[str, object]:
@@ -197,15 +143,17 @@ async def test_live_view_task_that_keeps_failing_is_retried_without_ending_the_p
         await original_sleep(0)
 
     monkeypatch.setattr("vibesensor.app.background_tasks.anyio.sleep", _fast_sleep)
-    _runtime_state, lifecycle = _build_lifecycle(
+    runtime_state, lifecycle = _build_lifecycle(
         start_udp_receiver=_no_udp,
         exit_process=exits.append,
         **services,
     )
+    failures = runtime_state.health_state.background_task_failures
 
     await lifecycle.start()
     try:
-        await _wait_until(lambda: ws_runs >= 10)
+        # Each failure is listed under the task's health name until its retry starts.
+        await _wait_until(lambda: ws_runs >= 10 and failures.get("ws-broadcast") == "ws boom")
     finally:
         await lifecycle.stop()
 

@@ -373,12 +373,17 @@ async def test_start_after_cancel_all_is_cancelled_before_running() -> None:
         await anyio.sleep_forever()
 
     coordinator.start(_park_forever, name="late-start")
+    # Let the task group run it: it must end without entering the body, before
+    # close() would cancel it anyway.
+    for _ in range(5):
+        await anyio.sleep(0)
+    assert body_entered is False
+    assert coordinator.tasks == []
 
     async with asyncio.timeout(_IMMEDIATE_STOP_DEADLINE_S):
         await coordinator.close()
 
     assert body_entered is False
-    assert coordinator.tasks == []
 
 
 @pytest.mark.asyncio

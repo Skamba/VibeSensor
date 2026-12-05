@@ -20,6 +20,8 @@ import {
   ENGINE_CHOICES,
   type EngineChoice,
   FILTER_MIN_OPTIONS,
+  fieldRange,
+  fieldRangeMessage,
   gearboxParts,
   type ManualField,
   matchesFilter,
@@ -100,7 +102,6 @@ const TIRE_FIELDS: Array<{
   id: string;
   labelKey: string;
   placeholder: string;
-  min: string;
   step: string;
 }> = [
   {
@@ -108,7 +109,6 @@ const TIRE_FIELDS: Array<{
     id: "wizTireWidth",
     labelKey: "settings.tire_width",
     placeholder: "225",
-    min: "100",
     step: "1",
   },
   {
@@ -116,7 +116,6 @@ const TIRE_FIELDS: Array<{
     id: "wizTireAspect",
     labelKey: "settings.tire_aspect",
     placeholder: "45",
-    min: "20",
     step: "1",
   },
   {
@@ -124,7 +123,6 @@ const TIRE_FIELDS: Array<{
     id: "wizRim",
     labelKey: "settings.rim_size",
     placeholder: "18",
-    min: "10",
     step: "0.5",
   },
 ];
@@ -515,59 +513,85 @@ function SpecsForm() {
         ) : null}
       </div>
       <div class="settings-subgrid wizard-tire-grid">
-        {TIRE_FIELDS.map((input) => (
-          <div class="field" key={input.field}>
-            <label htmlFor={input.id}>{t(input.labelKey)}</label>
-            <input
-              id={input.id}
-              type="number"
-              inputMode="decimal"
-              placeholder={input.placeholder}
-              min={input.min}
-              step={input.step}
-              value={inputs[input.field]}
-              onInput={(event) =>
-                editManualInput(input.field, event.currentTarget.value)
-              }
-            />
-          </div>
-        ))}
+        {TIRE_FIELDS.map((input) => {
+          const rangeMessage = fieldRangeMessage(inputs, input.field, fmt, t);
+          const range = fieldRange(input.field);
+          return (
+            <div class="field" key={input.field}>
+              <label htmlFor={input.id}>{t(input.labelKey)}</label>
+              <input
+                id={input.id}
+                type="number"
+                inputMode="decimal"
+                placeholder={input.placeholder}
+                min={String(range.min)}
+                max={String(range.max)}
+                step={input.step}
+                value={inputs[input.field]}
+                aria-invalid={rangeMessage ? "true" : undefined}
+                aria-describedby={rangeMessage ? `${input.id}Range` : undefined}
+                onInput={(event) =>
+                  editManualInput(input.field, event.currentTarget.value)
+                }
+              />
+              {rangeMessage ? (
+                <div
+                  id={`${input.id}Range`}
+                  class="subtle wizard-field-help"
+                  data-range-error={input.field}
+                >
+                  {rangeMessage}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
-      {ratioFields.map((input) => (
-        <div class="field wizard-spec-field" key={input.field}>
-          <label htmlFor={input.id} class="wizard-spec-label">
-            <span>{t(input.labelKey)}</span>
-            <ProvenanceChip tier={provenanceTier(refs[input.field])} />
-          </label>
-          <div class="wizard-ratio-row">
-            <input
-              id={input.id}
-              type="number"
-              inputMode="decimal"
-              placeholder={t("settings.car.ratio_placeholder")}
-              min="0.1"
-              step="0.01"
-              value={inputs[input.field]}
-              aria-describedby={`${input.id}Help`}
-              onInput={(event) =>
-                editManualInput(input.field, event.currentTarget.value)
-              }
-            />
-            <button
-              type="button"
-              class="btn btn--muted wizard-unknown-btn"
-              data-ratio-unknown={input.field}
-              disabled={!inputs[input.field]}
-              onClick={() => clearRatio(input.field)}
+      {ratioFields.map((input) => {
+        const rangeMessage = fieldRangeMessage(inputs, input.field, fmt, t);
+        const range = fieldRange(input.field);
+        return (
+          <div class="field wizard-spec-field" key={input.field}>
+            <label htmlFor={input.id} class="wizard-spec-label">
+              <span>{t(input.labelKey)}</span>
+              <ProvenanceChip tier={provenanceTier(refs[input.field])} />
+            </label>
+            <div class="wizard-ratio-row">
+              <input
+                id={input.id}
+                type="number"
+                inputMode="decimal"
+                placeholder={t("settings.car.ratio_placeholder")}
+                min={String(range.min)}
+                max={String(range.max)}
+                step="0.01"
+                value={inputs[input.field]}
+                aria-invalid={rangeMessage ? "true" : undefined}
+                aria-describedby={`${input.id}Help`}
+                onInput={(event) =>
+                  editManualInput(input.field, event.currentTarget.value)
+                }
+              />
+              <button
+                type="button"
+                class="btn btn--muted wizard-unknown-btn"
+                data-ratio-unknown={input.field}
+                disabled={!inputs[input.field]}
+                onClick={() => clearRatio(input.field)}
+              >
+                {t("settings.car.ratio_dont_know")}
+              </button>
+            </div>
+            <div
+              id={`${input.id}Help`}
+              class="subtle wizard-field-help"
+              data-range-error={rangeMessage ? input.field : undefined}
             >
-              {t("settings.car.ratio_dont_know")}
-            </button>
+              {rangeMessage ?? t(input.helpKey)}
+            </div>
           </div>
-          <div id={`${input.id}Help`} class="subtle wizard-field-help">
-            {t(input.helpKey)}
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

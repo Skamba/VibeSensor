@@ -118,13 +118,25 @@ def install_http_exception_handlers(app: FastAPI) -> None:
         if not isinstance(exc, RequestValidationError):
             raise TypeError(f"Expected RequestValidationError input, got {type(exc).__name__}")
         # FastAPI's own handler echoes each rejected input, and a NaN or
-        # Infinity there cannot be written as JSON: the client got a 500.
+        # Infinity there cannot be written as JSON, nor a lone surrogate as
+        # UTF-8: the client got a 500 for input it should hear was invalid.
         detail, _ = sanitize_for_json(jsonable_encoder(exc.errors()))
-        return JSONResponse(status_code=422, content={"detail": detail})
+        return JSONResponse(status_code=422, content={"detail": _utf8_writable(detail)})
 
     app.add_exception_handler(OperationalError, _operational_handler)
     app.add_exception_handler(VibeSensorError, _domain_handler)
     app.add_exception_handler(RequestValidationError, _request_validation_handler)
+
+
+def _utf8_writable(value: object) -> object:
+    """*value* with every lone surrogate escaped (``\\ud800``), so it encodes as UTF-8."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode("utf-8")
+    if isinstance(value, list):
+        return [_utf8_writable(item) for item in value]
+    if isinstance(value, dict):
+        return {_utf8_writable(key): _utf8_writable(item) for key, item in value.items()}
+    return value
 
 
 @contextmanager

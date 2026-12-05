@@ -14,6 +14,9 @@ from vibesensor.speed.gps_speed import (
     GPSSpeedMonitor,
 )
 
+# Seconds since the GPS speed the snapshot reports; ``None`` when there is none.
+_FRESH = pytest.approx(0.0, abs=0.5)
+
 
 @pytest.mark.parametrize(
     ("setup", "expected"),
@@ -31,6 +34,7 @@ from vibesensor.speed.gps_speed import (
                 "fallback_active": False,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": None,
             },
             id="disabled-monitor",
         ),
@@ -52,6 +56,7 @@ from vibesensor.speed.gps_speed import (
                 "fallback_active": False,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": _FRESH,
             },
             id="connected-fresh-gps-with-fix-quality",
         ),
@@ -68,6 +73,7 @@ from vibesensor.speed.gps_speed import (
                 "fallback_active": False,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": _FRESH,
             },
             id="connected-2d-fix-without-accuracy-is-low-confidence",
         ),
@@ -84,6 +90,7 @@ from vibesensor.speed.gps_speed import (
                 "fallback_active": False,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": _FRESH,
             },
             id="connected-3d-fix-is-high-confidence",
         ),
@@ -100,6 +107,7 @@ from vibesensor.speed.gps_speed import (
                 "fallback_active": True,
                 "reconnect_delay_s": None,
                 "stale_timeout_s": 5.0,
+                "last_update_age_s": pytest.approx(20.0, abs=0.5),
             },
             id="stale-gps-falls-back-to-manual-speed",
         ),
@@ -116,6 +124,7 @@ from vibesensor.speed.gps_speed import (
                 "fallback_active": False,
                 "reconnect_delay_s": 4.0,
                 "stale_timeout_s": DEFAULT_STALE_TIMEOUT_S,
+                "last_update_age_s": None,
             },
             id="disconnected-monitor-shows-reconnect-delay",
         ),
@@ -132,8 +141,6 @@ def test_status_snapshot_user_visible_contract(
 
     for field, value in expected.items():
         assert getattr(status, field) == value
-    if status.raw_speed_kmh is not None:
-        assert isinstance(status.last_update_age_s, float)
 
 
 def _configure_connected_fix(monitor: GPSSpeedMonitor) -> None:

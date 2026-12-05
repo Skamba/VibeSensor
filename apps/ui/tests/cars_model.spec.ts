@@ -28,6 +28,8 @@ import {
   EMPTY_MANUAL_INPUTS,
   editRequest,
   editTarget,
+  fieldRange,
+  fieldRangeMessage,
   firstInvalidField,
   gearboxParts,
   INITIAL_WIZARD_STATE,
@@ -448,6 +450,57 @@ const TYPED = {
   finalDrive: "",
   topGear: "",
 };
+
+test("the wizard refuses values outside the range the server accepts", () => {
+  // Typos the server used to clamp and save: each is refused here.
+  const typos = {
+    tireWidth: "2255",
+    rim: "8",
+    finalDrive: "25",
+    topGear: "0.05",
+  };
+  for (const [field, value] of Object.entries(typos)) {
+    const inputs = { ...TYPED, [field]: value };
+    expect(firstInvalidField(inputs)).toBe(field);
+    expect(canFinish(specs(), inputs)).toBe(false);
+    expect(carRequest(specs(), inputs)).toEqual({ ok: false, focus: field });
+  }
+  // The bounds themselves are accepted.
+  const edges = { tireWidth: "100", tireAspect: "90", rim: "30" };
+  expect(firstInvalidField({ ...TYPED, ...edges })).toBeNull();
+  expect(
+    firstInvalidField({ ...TYPED, finalDrive: "0.1", topGear: "20" }),
+  ).toBeNull();
+  // The server's ANALYSIS_SETTINGS_BOUNDS, through the generated constants.
+  expect(fieldRange("tireWidth")).toEqual({ min: 100, max: 500 });
+  expect(fieldRange("tireAspect")).toEqual({ min: 10, max: 90 });
+  expect(fieldRange("rim")).toEqual({ min: 10, max: 30 });
+  expect(fieldRange("finalDrive")).toEqual({ min: 0.1, max: 20 });
+  expect(fieldRange("topGear")).toEqual({ min: 0.1, max: 20 });
+});
+
+test("an out-of-range field says which range, and the hint points at it", () => {
+  const inputs = { ...TYPED, tireWidth: "2255", finalDrive: "25" };
+
+  expect(fieldRangeMessage(inputs, "tireWidth", fmt, t)).toBe(
+    'settings.car.range.tire_width:{"min":"100","max":"500"}',
+  );
+  expect(fieldRangeMessage(inputs, "finalDrive", fmt, t)).toBe(
+    'settings.car.range.ratio:{"min":"0.1","max":"20"}',
+  );
+  expect(fieldRangeMessage(inputs, "rim", fmt, t)).toBeNull();
+  // Empty or unreadable is not a range problem: the existing hints cover it.
+  expect(fieldRangeMessage(EMPTY_MANUAL_INPUTS, "rim", fmt, t)).toBeNull();
+  expect(
+    fieldRangeMessage({ ...TYPED, topGear: "abc" }, "topGear", fmt, t),
+  ).toBeNull();
+  expect(actionHint(specs(), inputs, 0, t)).toBe(
+    "settings.car.finish_value_out_of_range",
+  );
+  expect(actionHint(specs(), { ...TYPED, finalDrive: "25" }, 0, t)).toBe(
+    "settings.car.finish_value_out_of_range",
+  );
+});
 
 test("the specs step needs a tire size; the ratios are optional but must be readable", () => {
   expect(firstInvalidField(EMPTY_MANUAL_INPUTS)).toBe("tireWidth");

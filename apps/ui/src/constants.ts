@@ -27,6 +27,73 @@ export const defaultAnalysisSettings = {
   "tire_deflection_factor": 0.97
 } as const;
 
+export const analysisSettingsBounds = {
+  "speed_uncertainty_pct": {
+    "min": 0.0,
+    "max": 100.0
+  },
+  "tire_diameter_uncertainty_pct": {
+    "min": 0.0,
+    "max": 100.0
+  },
+  "final_drive_uncertainty_pct": {
+    "min": 0.0,
+    "max": 100.0
+  },
+  "gear_uncertainty_pct": {
+    "min": 0.0,
+    "max": 100.0
+  },
+  "final_drive_ratio": {
+    "min": 0.1,
+    "max": 20.0
+  },
+  "current_gear_ratio": {
+    "min": 0.1,
+    "max": 20.0
+  },
+  "tire_width_mm": {
+    "min": 100.0,
+    "max": 500.0
+  },
+  "tire_aspect_pct": {
+    "min": 10.0,
+    "max": 90.0
+  },
+  "rim_in": {
+    "min": 10.0,
+    "max": 30.0
+  },
+  "front_tire_width_mm": {
+    "min": 100.0,
+    "max": 500.0
+  },
+  "front_tire_aspect_pct": {
+    "min": 10.0,
+    "max": 90.0
+  },
+  "front_rim_in": {
+    "min": 10.0,
+    "max": 30.0
+  },
+  "rear_tire_width_mm": {
+    "min": 100.0,
+    "max": 500.0
+  },
+  "rear_tire_aspect_pct": {
+    "min": 10.0,
+    "max": 90.0
+  },
+  "rear_rim_in": {
+    "min": 10.0,
+    "max": 30.0
+  },
+  "tire_deflection_factor": {
+    "min": 0.85,
+    "max": 1.0
+  }
+} as const;
+
 export const defaultLiveAnalysisConfig = {
   "sampleRateHz": 800,
   "fftWindowSizeSamples": 2048,

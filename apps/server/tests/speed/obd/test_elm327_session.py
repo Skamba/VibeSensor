@@ -8,6 +8,8 @@ end answers each command the moment the session sends it.
 from __future__ import annotations
 
 import socket
+import threading
+import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 
@@ -160,7 +162,11 @@ def test_initialize_resets_the_adapter_then_sets_the_protocol_options_in_order(
     link = link_factory(lambda command: b"\r\rELM327 v1.5\r\r>" if command == "ATZ" else b"OK\r\r>")
     session = _connected(link)
     pauses: list[float] = []
-    monkeypatch.setattr(elm327, "time", SimpleNamespace(sleep=pauses.append))
+    monkeypatch.setattr(
+        elm327,
+        "time",
+        SimpleNamespace(sleep=pauses.append, monotonic=time.monotonic),
+    )
 
     session.initialize()
 
@@ -225,6 +231,47 @@ def test_response_without_a_prompt_times_out(
 
     with pytest.raises(ObdTransportError, match="Timed out waiting for OBD response prompt"):
         session.request("010D", timeout_s=0.05)
+
+
+def test_an_adapter_that_keeps_talking_without_a_prompt_fails_when_the_request_time_is_up(
+    link_factory: Callable[..., _AdapterLink],
+) -> None:
+    """The request timeout bounds the whole exchange, not each read."""
+    link = link_factory(lambda _command: None)
+    session = _connected(link)
+    stop = threading.Event()
+
+    def _chatter() -> None:
+        # A paired GPS receiver: one NMEA line well inside every read timeout.
+        while not stop.wait(0.05):
+            link.adapter.sendall(b"$GPRMC,123519,A,4807.038,N,01131.000,E*6A\r\n")
+        link.adapter.close()
+
+    chatter = threading.Thread(target=_chatter)
+    stop_after = threading.Timer(3.0, stop.set)
+    chatter.start()
+    stop_after.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(ObdTransportError, match="Timed out waiting for OBD response prompt"):
+            session.request("010D", timeout_s=0.3)
+        elapsed_s = time.monotonic() - started
+    finally:
+        stop_after.cancel()
+        stop.set()
+        chatter.join()
+
+    assert elapsed_s < 1.5
+
+
+def test_an_adapter_flooding_bytes_without_a_prompt_is_cut_off(
+    link_factory: Callable[..., _AdapterLink],
+) -> None:
+    link = link_factory(lambda _command: b"41 0D 28 " * 1000)
+    session = _connected(link)
+
+    with pytest.raises(ObdTransportError, match="without a response prompt"):
+        session.request("010D", timeout_s=2.0)
 
 
 def test_adapter_dropping_the_link_mid_response_is_a_transport_error(

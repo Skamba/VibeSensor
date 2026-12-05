@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_support.history_db_lifecycle import create_corrupted_history_db
 
+from vibesensor.clock import browser_clock
 from vibesensor.clock.browser_clock import (
     CLOCK_STEP_THRESHOLD_S,
     BrowserClockCorrector,
@@ -109,17 +113,25 @@ def test_recording_only_defers_the_step() -> None:
     assert corrector.report(_HOUR_AHEAD_MS).action is ClockAction.STEPPED
 
 
-def test_missing_cap_sys_time_is_logged_once_and_not_retried(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [
+        (PermissionError(1, "Operation not permitted"), "no CAP_SYS_TIME"),
+        (OSError(22, "Invalid argument"), "Could not set the system clock"),
+    ],
+    ids=["no-cap-sys-time", "other-os-error"],
+)
+def test_a_failed_step_is_logged_once_and_not_retried(
+    caplog: pytest.LogCaptureFixture, error: OSError, logged: str
 ) -> None:
-    clock = _Clock(error=PermissionError(1, "Operation not permitted"))
+    clock = _Clock(error=error)
     corrector = clock.corrector()
 
     with caplog.at_level(logging.INFO, logger="vibesensor.clock.browser_clock"):
         results = [corrector.report(_HOUR_AHEAD_MS).action for _ in range(3)]
 
     assert results == [ClockAction.NOT_PERMITTED] * 3
-    assert caplog.text.count("no CAP_SYS_TIME") == 1
+    assert caplog.text.count(logged) == 1
 
 
 _WITHIN_MS = int(_SERVER_NOW_S * 1000)
@@ -209,8 +221,60 @@ def test_a_restart_keeps_a_browser_verdict_against_the_clock(tmp_path: Path) -> 
     assert clock.corrector(state_path=state_path).clock_trusted() is False
 
 
+class _Libc:
+    """``ctypes.CDLL(None)`` whose ``adjtimex`` returns a fixed clock state."""
+
+    def __init__(self, state: int) -> None:
+        self._state = state
+
+    def adjtimex(self, _timex: object) -> int:
+        return self._state
+
+
+def _with_libc(monkeypatch: pytest.MonkeyPatch, cdll: Callable[..., object]) -> None:
+    monkeypatch.setattr(
+        browser_clock,
+        "ctypes",
+        SimpleNamespace(CDLL=cdll, create_string_buffer=ctypes.create_string_buffer),
+    )
+
+
+# adjtimex(2): TIME_OK=0, TIME_INS=1, TIME_DEL=2, TIME_OOP=3, TIME_WAIT=4, TIME_ERROR=5.
+@pytest.mark.parametrize(
+    ("state", "synchronized"),
+    [(0, True), (4, True), (5, False), (-1, None)],
+    ids=["time-ok", "time-wait", "time-error", "call-failed"],
+)
+def test_kernel_sync_state_follows_adjtimex(
+    monkeypatch: pytest.MonkeyPatch, state: int, synchronized: bool | None
+) -> None:
+    _with_libc(monkeypatch, lambda *_args, **_kwargs: _Libc(state))
+
+    assert kernel_clock_synchronized() is synchronized
+
+
+@pytest.mark.parametrize("error", [OSError("no libc"), AttributeError("adjtimex")])
+def test_kernel_sync_state_is_unknown_without_adjtimex(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    def _no_adjtimex(*_args: object, **_kwargs: object) -> object:
+        raise error
+
+    _with_libc(monkeypatch, _no_adjtimex)
+
+    assert kernel_clock_synchronized() is None
+
+
+def test_kernel_sync_state_is_unknown_off_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(browser_clock, "sys", SimpleNamespace(platform="darwin"))
+
+    assert kernel_clock_synchronized() is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="adjtimex is Linux-only")
 def test_kernel_sync_state_is_read_without_privileges() -> None:
-    assert kernel_clock_synchronized() in (True, False, None)
+    # A read-only adjtimex call succeeds for any user, so the state is known.
+    assert isinstance(kernel_clock_synchronized(), bool)
 
 
 # -- route ----------------------------------------------------------------------

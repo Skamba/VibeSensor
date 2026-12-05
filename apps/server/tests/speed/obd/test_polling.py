@@ -121,3 +121,38 @@ def test_rpm_polling_slows_for_a_slow_adapter_and_recovers_when_it_is_fast_again
     assert cadence.snapshot().backoff_active is False
     assert recovered[-1] == 50
     assert recovered.index(50) < 100
+
+
+class _RpmPoller:
+    """Feeds RPM poll results to a cadence and reports its target interval."""
+
+    def __init__(self) -> None:
+        self.cadence = ObdPollingCadence(max_interval_s=0.75)
+        self.cadence.reset(now=0.0)
+        self.now = 0.0
+
+    def poll(self, duration_s: float) -> int:
+        self.cadence.apply_result(
+            _rpm_poll(started_at_s=self.now, duration_s=duration_s), now=self.now
+        )
+        self.now += max(duration_s, self.cadence.snapshot().rpm_target_interval_ms / 1000.0)
+        return self.cadence.snapshot().rpm_target_interval_ms
+
+
+def test_rpm_polling_speeds_up_only_after_six_good_polls_in_a_row() -> None:
+    poller = _RpmPoller()
+    assert poller.poll(0.06) == 75  # slower than the 50 ms target: one step back
+
+    # The response-time average drops below 90 % of 50 ms by the second fast poll,
+    # but one step faster needs six good polls in a row.
+    assert [poller.poll(0.01) for _ in range(6)] == [75, 75, 75, 75, 75, 50]
+
+
+def test_rpm_polling_stays_slower_while_responses_would_not_fit_the_faster_step() -> None:
+    poller = _RpmPoller()
+    assert poller.poll(0.06) == 75
+
+    # 46 ms fits the 75 ms target (no back-off) but not 90 % of the 50 ms step.
+    assert {poller.poll(0.046) for _ in range(50)} == {75}
+    # Once they do, it speeds up.
+    assert 50 in [poller.poll(0.04) for _ in range(20)]
