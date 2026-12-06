@@ -302,17 +302,14 @@ def test_the_speed_chart_plots_the_four_strongest_locations_in_the_report_unit(
 ) -> None:
     pdf = render_report_pdf(report_view_for(_passing(_FELT_AND_SWEEP), speed_unit=speed_unit))
 
-    lines = [line.strip() for line in "\n".join(_pages(pdf)).splitlines()]
-    chart = lines[lines.index("T1 amplitude vs speed") + 1 :]
-    assert chart[: len(x_ticks)] == x_ticks
-    legend = chart[chart.index("mg") + 1 : chart.index("mg") + 5]
-    assert legend == [
-        "front-left wheel",
-        "rear-left wheel",
-        "front-right wheel",
-        "rear-right wheel",
-    ]
-    assert "driver seat" not in chart[: chart.index("mg") + 6]
+    # Compare whitespace-normalised text: pypdf 7.2+ joins labels on one baseline (the
+    # x ticks, the legend entries) into one line, where earlier releases split them.
+    text = " ".join(" ".join(_pages(pdf)).split())
+    chart = text.split("T1 amplitude vs speed ", 1)[1].split(" All data checks passed", 1)[0]
+    axes, legend = chart.split(" mg ", 1)
+    assert axes.startswith(" ".join(x_ticks) + " ")
+    # Exactly these four, in order: the fifth location (driver seat) is left out.
+    assert legend == "front-left wheel rear-left wheel front-right wheel rear-right wheel"
 
 
 _REAR_CLUSTER = (

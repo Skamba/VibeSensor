@@ -14,7 +14,7 @@ charset-normalizer==3.5.3
 click==8.5.1
 cryptography==50.0.2
 esp-pylib==1.2.1
-esp_idf_nvs_partition_gen==0.3.0
+esp_idf_nvs_partition_gen==0.4.0
 esptool==5.7.0
 fastapi==0.165.0
 granian==2.8.9
