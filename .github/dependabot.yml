@@ -12,6 +12,13 @@ updates:
       interval: monthly
     labels:
       - dependencies
+    ignore:
+      # httpx follows the series pytest-httpx supports (see apps/server/pyproject.toml);
+      # pytest-httpx 0.36.2 requires httpx==0.28.*. Drop this once a pytest-httpx
+      # release accepts 0.29, and raise both caps together.
+      - dependency-name: httpx
+        versions:
+          - ">=0.29"
     groups:
       pip:
         applies-to: version-updates

@@ -161,7 +161,8 @@ against. Dev-only tools are not pinned.
   outside its declared range.
 - When a dev tool caps a runtime dependency (pytest-httpx supports one httpx
   series), give the runtime dependency the same cap so the Pi gets the tested
-  version.
+  version. `.github/dependabot.yml` ignores the httpx series pytest-httpx does
+  not accept yet; lift that ignore when you raise the cap.
 - `deptry . tests --config pyproject.toml` checks declared-import hygiene and
   CI runs `pip check`.
 
