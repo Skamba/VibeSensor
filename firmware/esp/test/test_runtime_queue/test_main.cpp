@@ -2,50 +2,7 @@
 
 #include "../../src/runtime_queue.cpp"
 
-namespace {
-
-using vibesensor::runtime::DataFrame;
-using vibesensor::runtime::FrameQueueState;
-using vibesensor::runtime::RuntimeStatus;
-
-FrameQueueState make_queue_state(DataFrame* frames, size_t capacity) {
-  FrameQueueState state{};
-  state.queue = frames;
-  state.capacity = capacity;
-  return state;
-}
-
-void expect_xyz_sample(const DataFrame& frame,
-                       uint16_t sample_index,
-                       int16_t expected_x,
-                       int16_t expected_y,
-                       int16_t expected_z) {
-  const size_t offset = static_cast<size_t>(sample_index) * vibesensor::runtime::kAxesPerSample;
-  TEST_ASSERT_EQUAL_INT16(expected_x, frame.xyz[offset + 0]);
-  TEST_ASSERT_EQUAL_INT16(expected_y, frame.xyz[offset + 1]);
-  TEST_ASSERT_EQUAL_INT16(expected_z, frame.xyz[offset + 2]);
-}
-
-void append_full_frame(FrameQueueState& state,
-                       RuntimeStatus& status,
-                       int16_t sample_base,
-                       uint64_t first_sample_us,
-                       int64_t clock_offset_us) {
-  for (uint16_t i = 0; i < vibesensor::runtime::kFrameSamples; ++i) {
-    const int16_t value = static_cast<int16_t>(sample_base + static_cast<int16_t>(i));
-    vibesensor::runtime::append_sample(state,
-                                       status,
-                                       value,
-                                       static_cast<int16_t>(value + 1),
-                                       static_cast<int16_t>(value + 2),
-                                       first_sample_us + i,
-                                       false,
-                                       clock_offset_us);
-  }
-}
-
-}  // namespace
-
+#include "../native_support/frame_queue_helpers.h"
 void test_append_sample_builds_frame_and_applies_clock_offset() {
   DataFrame frames[2] = {};
   RuntimeStatus status{};

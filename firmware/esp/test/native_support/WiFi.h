@@ -29,7 +29,6 @@ class WiFiClass {
     int32_t channel = 0;
     std::array<uint8_t, 6> bssid = {};
     bool used_bssid = false;
-    bool connect = false;
   };
 
   struct DisconnectCall {
@@ -43,7 +42,6 @@ class WiFiClass {
     disconnect_calls.clear();
     scan_results_.clear();
     begin_outcomes_.clear();
-    scan_delete_count = 0;
     mode_value = 0;
     scan_timeout_ms = 60000;
     sleep_enabled = true;
@@ -82,7 +80,6 @@ class WiFiClass {
   int scanComplete() { return scan_complete_response; }
 
   void scanDelete() {
-    scan_delete_count++;
     scan_complete_response = 0;
   }
 
@@ -97,16 +94,26 @@ class WiFiClass {
     return scan_results_[static_cast<size_t>(index)].channel;
   }
 
-  void begin(const char* ssid) { record_begin(ssid, nullptr, 0, nullptr, false); }
-
-  void begin(const char* ssid, const char* psk) { record_begin(ssid, psk, 0, nullptr, false); }
-
   void begin(const char* ssid,
-             const char* psk,
-             int32_t channel,
-             const uint8_t* bssid,
-             bool connect) {
-    record_begin(ssid, psk, channel, bssid, connect);
+             const char* psk = nullptr,
+             int32_t channel = 0,
+             const uint8_t* bssid = nullptr) {
+    BeginCall call{};
+    call.ssid = ssid;
+    call.psk = psk == nullptr ? "" : String(psk);
+    call.channel = channel;
+    call.used_bssid = bssid != nullptr;
+    if (bssid != nullptr) {
+      memcpy(call.bssid.data(), bssid, call.bssid.size());
+    }
+    begin_calls.push_back(call);
+    connected_ = false;
+    status_value = WL_DISCONNECTED;
+    begin_status_polls_remaining_ = -1;
+    if (!begin_outcomes_.empty()) {
+      begin_status_polls_remaining_ = begin_outcomes_.front();
+      begin_outcomes_.pop_front();
+    }
   }
 
   wl_status_t status() {
@@ -136,7 +143,6 @@ class WiFiClass {
 
   std::vector<BeginCall> begin_calls;
   std::vector<DisconnectCall> disconnect_calls;
-  int scan_delete_count = 0;
   int mode_value = 0;
   uint32_t scan_timeout_ms = 60000;
   bool sleep_enabled = true;
@@ -144,33 +150,6 @@ class WiFiClass {
   int16_t scan_complete_response = WIFI_SCAN_RUNNING;
 
  private:
-  void record_begin(const char* ssid,
-                    const char* psk,
-                    int32_t channel,
-                    const uint8_t* bssid,
-                    bool connect) {
-    BeginCall call{};
-    call.ssid = ssid == nullptr ? "" : String(ssid);
-    call.psk = psk == nullptr ? "" : String(psk);
-    call.channel = channel;
-    call.used_bssid = bssid != nullptr;
-    call.connect = connect;
-    if (bssid != nullptr) {
-      for (size_t i = 0; i < call.bssid.size(); ++i) {
-        call.bssid[i] = bssid[i];
-      }
-    }
-    begin_calls.push_back(call);
-    connected_ = false;
-    status_value = WL_DISCONNECTED;
-    if (begin_outcomes_.empty()) {
-      begin_status_polls_remaining_ = -1;
-      return;
-    }
-    begin_status_polls_remaining_ = begin_outcomes_.front();
-    begin_outcomes_.pop_front();
-  }
-
   std::vector<ScanResult> scan_results_;
   std::deque<int> begin_outcomes_;
   bool connected_ = false;

@@ -4,6 +4,29 @@
 
 namespace vibesensor::runtime {
 
+// The `last_error=code@ms` of the status line. Nothing on the server parses
+// the codes; they are for reading the serial log. 0 means no error yet.
+enum ErrorCode : uint8_t {
+  kErrorSensorRead = 1,          // sensor I2C read failure
+  kErrorFifoOverflow = 2,        // a poll found the ADXL345 FIFO full
+  kErrorLostSamples = 3,         // samples lost to a FIFO overflow
+  kErrorHelloSend = 4,           // HELLO send failed
+  kErrorDataPack = 5,            // DATA frame packing failed
+  kErrorDataBegin = 6,           // DATA beginPacket() failed
+  kErrorDataEnd = 7,             // DATA endPacket() failed
+  kErrorAckSend = 8,             // command ACK send failed
+  kErrorControlPacket = 9,       // invalid command or HELLO_ACK
+  kErrorDataAck = 10,            // invalid DATA_ACK
+  kErrorStaleFrameDrop = 11,     // frame dropped, older than kDataMaxFrameAgeMs
+  kErrorRetransmitDrop = 12,     // frame dropped after kDataMaxRetransmits
+  kErrorWifiScanStart = 13,      // async Wi-Fi scan did not start
+  kErrorHandoffOverflow = 14,    // sample handoff queue full, sample dropped
+  kErrorWifiConnect = 15,        // boot Wi-Fi connect attempt failed
+  kErrorWifiReconnect = 16,      // Wi-Fi reconnect attempt started
+  kErrorSensorNoData = 17,       // no sample for kSensorNoDataTimeoutUs, re-initialised
+};
+
+// Counters of the loop task.
 struct RuntimeStatus {
   uint32_t last_status_report_ms = 0;
   uint32_t queue_overflow_drops = 0;
@@ -22,6 +45,7 @@ struct RuntimeStatus {
   uint32_t last_error_ms = 0;
 };
 
+// Counters of the sampling task.
 struct SamplingStatusSnapshot {
   uint32_t sensor_read_errors = 0;
   uint32_t sensor_fifo_status_failures = 0;
@@ -46,13 +70,12 @@ struct SamplingStatusSnapshot {
   uint32_t sensor_rate_mhz = 0;
   int32_t sample_clock_error_us = 0;
   uint16_t sample_handoff_size = 0;
-  uint16_t sample_handoff_capacity = 0;
   uint16_t last_fifo_entries = 0;
   uint8_t last_error_code = 0;
   uint32_t last_error_ms = 0;
 };
 
-void set_last_error(RuntimeStatus& status, uint8_t error_code);
+void set_last_error(RuntimeStatus& status, ErrorCode error_code);
 void report_runtime_status(RuntimeStatus& status,
                            const SamplingStatusSnapshot& sampling,
                            size_t queue_size,

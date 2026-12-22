@@ -90,12 +90,12 @@ void setup() {
       "reset reason: %s (%d)\n", reset_reason_name(reason), static_cast<int>(reason));
 
   allocate_frame_queue(g_runtime.queue);
-  if (frame_queue_capacity(g_runtime.queue) == 0) {
+  if (g_runtime.queue.capacity == 0) {
     Serial.printf("WARN: frame queue alloc failed; running without buffering\n");
   } else {
     Serial.printf("frame queue: %u slots (%u bytes)\n",
-                  static_cast<unsigned>(frame_queue_capacity(g_runtime.queue)),
-                  static_cast<unsigned>(frame_queue_bytes(g_runtime.queue)));
+                  static_cast<unsigned>(g_runtime.queue.capacity),
+                  static_cast<unsigned>(g_runtime.queue.capacity * sizeof(DataFrame)));
   }
 
   begin_leds(g_runtime.led);
@@ -128,6 +128,6 @@ void loop() {
   service_blink(g_runtime.led, now_ms);
   const SamplingStatusSnapshot sampling_status = snapshot_sampling_status(g_runtime.sampling);
   report_runtime_status(
-      g_runtime.status, sampling_status, frame_queue_size(g_runtime.queue), frame_queue_capacity(g_runtime.queue), now_ms);
+      g_runtime.status, sampling_status, g_runtime.queue.size, g_runtime.queue.capacity, now_ms);
   delay(0);
 }
