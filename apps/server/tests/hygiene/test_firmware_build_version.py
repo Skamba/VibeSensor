@@ -2,32 +2,17 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import subprocess
-import sys
 from pathlib import Path
+
+from test_support.scripts import load_script
 
 from tests._paths import REPO_ROOT
 from vibesensor.domain.sensor_firmware import firmware_status
 
-
-def _load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-_build_version = _load(
-    "firmware_build_version_for_tests",
-    REPO_ROOT / "tools" / "firmware" / "firmware_build_version.py",
-)
-_main_release = _load(
-    "main_release_for_firmware_version_tests", REPO_ROOT / "tools" / "release" / "main_release.py"
-)
+_build_version = load_script(REPO_ROOT / "tools/firmware/firmware_build_version.py")
+_main_release = load_script(REPO_ROOT / "tools/release/main_release.py")
 
 
 def _write(repo: Path, relative: str, text: str) -> None:

@@ -1,22 +1,13 @@
 from __future__ import annotations
 
-import importlib.util
 import subprocess
 from pathlib import Path
 
 import pytest
 from _paths import REPO_ROOT
+from test_support.scripts import load_script
 
-
-def _load_release_smoke_runner():
-    repo_root = REPO_ROOT
-    script_path = repo_root / "tools" / "tests" / "run_release_smoke.py"
-    spec = importlib.util.spec_from_file_location("run_release_smoke", script_path)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module, repo_root
+_SCRIPT = REPO_ROOT / "tools" / "tests" / "run_release_smoke.py"
 
 
 def _set_repo_root(module: object, repo_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -29,7 +20,7 @@ def test_run_release_smoke_main_builds_artifacts_and_runs_smoke(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    module, _repo_root = _load_release_smoke_runner()
+    module = load_script(_SCRIPT)
     repo_root = tmp_path / "repo"
     dist_dir = repo_root / "apps" / "server" / "dist"
     dist_dir.mkdir(parents=True, exist_ok=True)
@@ -69,7 +60,7 @@ def test_run_release_smoke_main_reuses_existing_wheel_and_skips_ui_build(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    module, _repo_root = _load_release_smoke_runner()
+    module = load_script(_SCRIPT)
     repo_root = tmp_path / "repo"
     dist_dir = repo_root / "apps" / "server" / "dist"
     dist_dir.mkdir(parents=True, exist_ok=True)
@@ -107,7 +98,7 @@ def test_run_release_smoke_main_rejects_missing_wheel_path(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    module, _repo_root = _load_release_smoke_runner()
+    module = load_script(_SCRIPT)
     repo_root = tmp_path / "repo"
     _set_repo_root(module, repo_root, monkeypatch)
 

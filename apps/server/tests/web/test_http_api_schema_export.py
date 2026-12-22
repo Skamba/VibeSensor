@@ -1,235 +1,55 @@
-"""Tests for the HTTP API OpenAPI schema export utility."""
+"""The HTTP API schema the UI's types are generated from.
+
+``make contract-drift`` compares the types themselves; this holds the one rule
+a regenerated contract would silently lose: history payloads stay typed.
+"""
 
 from __future__ import annotations
 
 import json
-from typing import Any
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
 from vibesensor.cli.http_api_schema_export import export_schema
 
 
-@pytest.fixture(scope="module")
-def schema_text() -> str:
-    return export_schema()
+def _referenced(schema: object) -> Iterator[str]:
+    if isinstance(schema, dict):
+        if isinstance(ref := schema.get("$ref"), str):
+            yield ref.rsplit("/", 1)[-1]
+        schema = list(schema.values())
+    if isinstance(schema, list):
+        for item in schema:
+            yield from _referenced(item)
 
 
-@pytest.fixture(scope="module")
-def schema_dict(schema_text: str) -> dict[str, Any]:
-    return json.loads(schema_text)
+def _allows_any_key(schema: object) -> bool:
+    if isinstance(schema, dict):
+        if schema.get("type") == "object" and schema.get("additionalProperties") is True:
+            return True
+        schema = list(schema.values())
+    return isinstance(schema, list) and any(_allows_any_key(item) for item in schema)
 
 
-def test_export_schema_returns_valid_openapi_document(schema_dict: dict[str, Any]) -> None:
-    assert schema_dict["openapi"].startswith("3.")
-    assert "/api/health" in schema_dict["paths"]
-    assert "components" in schema_dict
+@pytest.mark.parametrize(
+    "root", ["HistoryListResponse", "HistoryRunResponse", "HistoryInsightsResponse"]
+)
+def test_history_responses_have_no_untyped_objects(root: str) -> None:
+    """A payload that allows any key generates as ``unknown`` and hides a renamed field."""
+    schemas = json.loads(export_schema())["components"]["schemas"]
+    pending, reached = [root], set()
+    while pending:
+        name = pending.pop()
+        if name not in reached:
+            reached.add(name)
+            pending.extend(_referenced(schemas[name]))
+
+    assert [name for name in sorted(reached) if _allows_any_key(schemas[name])] == []
 
 
-def test_export_schema_ends_with_newline(schema_text: str) -> None:
-    assert schema_text.endswith("\n")
-
-
-def test_export_schema_writes_to_file(tmp_path) -> None:
-    out = tmp_path / "http_api_schema.json"
+def test_export_schema_writes_the_text_it_returns(tmp_path: Path) -> None:
+    out = tmp_path / "a" / "schema.json"
     text = export_schema(out_path=out)
-    assert out.exists()
     assert out.read_text(encoding="utf-8") == text
-
-
-def test_export_schema_exposes_history_endpoints_with_typed_responses(
-    schema_dict: dict[str, Any],
-) -> None:
-    history_route = schema_dict["paths"]["/api/history"]["get"]
-    history_insights_route = schema_dict["paths"]["/api/history/{run_id}/insights"]["get"]
-    history_run_route = schema_dict["paths"]["/api/history/{run_id}"]["get"]
-    history_response = schema_dict["components"]["schemas"]["HistoryListResponse"]
-    history_insights = schema_dict["components"]["schemas"]["HistoryInsightsResponse"]
-    analyzing_response = schema_dict["components"]["schemas"]["HistoryInsightsAnalyzingResponse"]
-
-    assert history_route["responses"]["200"]["content"]["application/json"]["schema"] == {
-        "$ref": "#/components/schemas/HistoryListResponse",
-    }
-    assert history_run_route["responses"]["200"]["content"]["application/json"]["schema"] == {
-        "$ref": "#/components/schemas/HistoryRunResponse",
-    }
-    assert history_insights_route["responses"]["200"]["content"]["application/json"]["schema"] == {
-        "$ref": "#/components/schemas/HistoryInsightsResponse",
-    }
-    assert history_insights_route["responses"]["202"]["content"]["application/json"]["schema"] == {
-        "$ref": "#/components/schemas/HistoryInsightsAnalyzingResponse",
-    }
-    assert history_response["properties"]["runs"]["items"] == {
-        "$ref": "#/components/schemas/HistoryListEntryResponse",
-    }
-    assert history_insights["properties"]["findings"]["items"] == {
-        "$ref": "#/components/schemas/FindingPayload",
-    }
-    assert history_insights["properties"]["top_causes"]["items"] == {
-        "$ref": "#/components/schemas/FindingPayload",
-    }
-    assert history_insights["properties"]["warnings"]["items"] == {
-        "$ref": "#/components/schemas/HistoryInsightWarningResponse",
-    }
-    assert history_insights["properties"]["sensor_intensity_by_location"]["items"] == {
-        "$ref": "#/components/schemas/LocationIntensitySummaryResponse",
-    }
-    assert analyzing_response["required"] == ["run_id", "status"]
-
-
-def test_export_schema_keeps_history_analysis_payloads_typed(
-    schema_dict: dict[str, Any],
-) -> None:
-    history_run = schema_dict["components"]["schemas"]["HistoryRunResponse"]
-    analysis_summary = schema_dict["components"]["schemas"]["AnalysisSummary"]
-    finding_payload = schema_dict["components"]["schemas"]["FindingPayload"]
-
-    assert history_run["properties"]["analysis"]["anyOf"] == [
-        {"$ref": "#/components/schemas/AnalysisSummary"},
-        {"type": "null"},
-    ]
-    assert history_run["additionalProperties"] is False
-    assert analysis_summary["additionalProperties"] is False
-    assert finding_payload["additionalProperties"] is False
-    assert {
-        "finding_id",
-        "suspected_source",
-        "amplitude_metric",
-        "evidence_metrics",
-        "matched_points",
-    }.issubset(finding_payload["properties"])
-    assert {
-        "quick_checks",
-        "peak_speed_kmh",
-        "speed_window_kmh",
-        "localization_confidence",
-        "corroborating_locations",
-        "next_sensor_move",
-        "actions",
-        "phase_presence",
-        "grouped_count",
-        "diagnostic_caveat",
-    }.isdisjoint(finding_payload["properties"])
-    assert finding_payload["properties"]["evidence_metrics"]["anyOf"] == [
-        {"$ref": "#/components/schemas/FindingEvidenceMetrics"},
-        {"type": "null"},
-    ]
-    assert finding_payload["properties"]["matched_points"]["items"] == {
-        "$ref": "#/components/schemas/MatchedPoint",
-    }
-
-
-def test_export_schema_avoids_unknown_contract_shapes_for_history_payloads(
-    schema_dict: dict[str, Any],
-) -> None:
-    history_run = schema_dict["components"]["schemas"]["HistoryRunResponse"]
-    analysis_summary = schema_dict["components"]["schemas"]["AnalysisSummary"]
-    amplitude_metric = schema_dict["components"]["schemas"]["AmplitudeMetric"]
-    finding_payload = schema_dict["components"]["schemas"]["FindingPayload"]
-    run_suitability = schema_dict["components"]["schemas"]["RunSuitabilityCheck"]
-    summary_warning = schema_dict["components"]["schemas"]["SummaryWarningResponse"]
-    suspected_origin = schema_dict["components"]["schemas"]["SuspectedVibrationOriginPayload"]
-
-    def _contains_untyped_object(schema: object) -> bool:
-        if isinstance(schema, dict):
-            if schema.get("type") == "object" and schema.get("additionalProperties") is True:
-                return True
-            return any(_contains_untyped_object(value) for value in schema.values())
-        if isinstance(schema, list):
-            return any(_contains_untyped_object(value) for value in schema)
-        return False
-
-    assert finding_payload["properties"]["evidence_summary"]["type"] == "string"
-    assert finding_payload["properties"]["frequency_hz_or_order"]["anyOf"] == [
-        {"type": "number"},
-        {"type": "string"},
-    ]
-
-    for schema in (
-        history_run["properties"]["metadata"],
-        analysis_summary["properties"]["metadata"],
-        analysis_summary["properties"]["speed_breakdown_skipped_reason"],
-        amplitude_metric["properties"]["definition"],
-        run_suitability["properties"]["explanation"],
-        summary_warning["properties"]["title"],
-        summary_warning["properties"]["detail"],
-        suspected_origin["properties"]["explanation"],
-    ):
-        assert _contains_untyped_object(schema) is False
-
-
-def test_export_schema_uses_snake_case_settings_contract_fields(
-    schema_dict: dict[str, Any],
-) -> None:
-    active_car_request = schema_dict["components"]["schemas"]["ActiveCarRequest"]
-    cars_response = schema_dict["components"]["schemas"]["CarsSnapshot"]
-    speed_source_request = schema_dict["components"]["schemas"]["SpeedSourceRequest"]
-    speed_source_response = schema_dict["components"]["schemas"]["SpeedSourceResponse"]
-    speed_unit_request = schema_dict["components"]["schemas"]["SpeedUnitRequest"]
-    speed_unit_response = schema_dict["components"]["schemas"]["SpeedUnitResponse"]
-
-    assert "car_id" in active_car_request["properties"]
-    assert "carId" not in active_car_request["properties"]
-    assert "active_car_id" in cars_response["properties"]
-    assert "activeCarId" not in cars_response["properties"]
-    assert {
-        "speed_source",
-        "manual_speed_kph",
-        "stale_timeout_s",
-        "obd_device_mac",
-        "obd_device_name",
-    } == set(
-        speed_source_request["properties"],
-    )
-    assert {
-        "speed_source",
-        "manual_speed_kph",
-        "stale_timeout_s",
-        "obd_device_mac",
-        "obd_device_name",
-    } == set(
-        speed_source_response["properties"],
-    )
-    assert "speed_unit" in speed_unit_request["properties"]
-    assert "speedUnit" not in speed_unit_request["properties"]
-    assert "speed_unit" in speed_unit_response["properties"]
-    assert "speedUnit" not in speed_unit_response["properties"]
-
-
-def test_export_schema_documents_key_endpoint_descriptions_and_error_responses(
-    schema_dict: dict[str, Any],
-) -> None:
-    health_route = schema_dict["paths"]["/api/health"]["get"]
-    set_sensor_location = schema_dict["paths"]["/api/sensors/{sensor_id}/location"]["post"]
-    update_speed_source = schema_dict["paths"]["/api/settings/speed-source"]["put"]
-    history_insights = schema_dict["paths"]["/api/history/{run_id}/insights"]["get"]
-    update_start = schema_dict["paths"]["/api/update/start"]["post"]
-
-    assert health_route["tags"] == ["health"]
-    assert "runtime health snapshot" in health_route["description"]
-
-    assert set_sensor_location["tags"] == ["sensors"]
-    assert "persist the updated mapping" in set_sensor_location["description"]
-    assert (
-        set_sensor_location["responses"]["409"]["description"]
-        == "Requested location is already assigned to another sensor."
-    )
-
-    assert update_speed_source["tags"] == ["settings"]
-    assert "preferred speed source" in update_speed_source["description"]
-    assert (
-        update_speed_source["responses"]["400"]["description"]
-        == "The requested speed-source configuration is invalid."
-    )
-
-    assert history_insights["tags"] == ["history"]
-    assert "post-analysis findings" in history_insights["description"]
-    assert history_insights["responses"]["422"]["description"] == (
-        "Insights are unavailable because analysis failed or produced unsupported persisted data."
-    )
-
-    assert update_start["tags"] == ["updates"]
-    assert "uplink Wi-Fi credentials" in update_start["description"]
-    assert update_start["responses"]["409"]["description"] == (
-        "An update or an ESP flash job is already running."
-    )

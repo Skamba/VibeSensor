@@ -2,30 +2,16 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-
 import pytest
+from test_support.scripts import load_script
 
 from tests._paths import REPO_ROOT
 
 _CHECK_PREREQUISITES = REPO_ROOT / "tools" / "dev" / "check_prerequisites.py"
 
 
-def _load_module():
-    spec = importlib.util.spec_from_file_location(
-        "check_prerequisites_for_tests",
-        _CHECK_PREREQUISITES,
-    )
-    assert spec is not None and spec.loader is not None, f"Unable to load {_CHECK_PREREQUISITES}"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def test_check_docker_accepts_compose_v2_and_keeps_daemon_check(monkeypatch) -> None:
-    module = _load_module()
+    module = load_script(_CHECK_PREREQUISITES)
 
     def _docker_only(command: str) -> str | None:
         return "/usr/bin/docker" if command == "docker" else None
@@ -56,7 +42,7 @@ def test_check_docker_accepts_compose_v2_and_keeps_daemon_check(monkeypatch) -> 
 
 
 def test_check_docker_requires_compose_v2_even_if_legacy_binary_exists(monkeypatch) -> None:
-    module = _load_module()
+    module = load_script(_CHECK_PREREQUISITES)
 
     def _fake_which(command: str) -> str | None:
         if command == "docker":
@@ -102,7 +88,7 @@ def test_check_docker_requires_compose_v2_even_if_legacy_binary_exists(monkeypat
 def test_check_tool_reports_a_missing_broken_or_installed_tool(
     monkeypatch, installed, run_result, expected
 ) -> None:
-    module = _load_module()
+    module = load_script(_CHECK_PREREQUISITES)
     monkeypatch.setattr(module, "_which", lambda command: command if installed else None)
     monkeypatch.setattr(module, "_run", lambda _command: run_result)
 
@@ -119,7 +105,7 @@ def test_check_tool_reports_a_missing_broken_or_installed_tool(
 
 def test_check_python_reports_host_mismatch_before_setup(monkeypatch, tmp_path) -> None:
     """Before `make setup` there is no `.venv`; the host mismatch is the message."""
-    module = _load_module()
+    module = load_script(_CHECK_PREREQUISITES)
     monkeypatch.setattr(module, "ROOT", tmp_path)
     monkeypatch.setattr(
         module,

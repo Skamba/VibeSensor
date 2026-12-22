@@ -735,11 +735,6 @@ def test_image_validation_requires_the_baseline_firmware_unless_opted_out(
     assert message in result.stdout
 
 
-_STAGE_TEMPLATE = (
-    REPO_ROOT / "infra/pi-image/pi-gen/templates/stage-vibesensor/00-vibesensor/00-run.sh.template"
-)
-
-
 def _shell_commands(script: str) -> list[str]:
     """The script's commands with backslash line continuations joined."""
     return [" ".join(line.split()) for line in script.replace("\\\n", " ").splitlines()]
@@ -751,7 +746,7 @@ def test_image_installs_the_dependency_versions_ci_tested() -> None:
 
     The file reaches the chroot with the repository snapshot (stage_assembly.sh).
     """
-    commands = _shell_commands(_STAGE_TEMPLATE.read_text(encoding="utf-8"))
+    commands = _shell_commands(_VIBESENSOR_STAGE_STEP.read_text(encoding="utf-8"))
     app_installs = [
         command
         for command in commands

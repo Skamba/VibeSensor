@@ -3,32 +3,22 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import subprocess
-import sys
 import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from test_support.scripts import load_script
 
 from tests._paths import REPO_ROOT
 
 _MAIN_RELEASE_SCRIPT = REPO_ROOT / "tools" / "release" / "main_release.py"
 
 
-def _load_main_release_module():
-    spec = importlib.util.spec_from_file_location("main_release_for_tests", _MAIN_RELEASE_SCRIPT)
-    assert spec is not None and spec.loader is not None, f"Unable to load {_MAIN_RELEASE_SCRIPT}"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def test_compute_release_version_uses_base_date_when_no_tag_exists() -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
 
     version_info = module.compute_release_version_info(
         REPO_ROOT,
@@ -44,7 +34,7 @@ def test_compute_release_version_uses_base_date_when_no_tag_exists() -> None:
 
 
 def test_compute_release_version_increments_latest_numeric_suffix() -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
 
     version_info = module.compute_release_version_info(
         REPO_ROOT,
@@ -67,7 +57,7 @@ def test_build_wheel_subcommand_stamps_version_and_reports_artifact(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     repo_root = tmp_path / "repo"
     version_file = repo_root / "apps" / "server" / "vibesensor" / "_version.py"
     wheel_path = repo_root / "apps" / "server" / "dist" / "vibesensor-2026.4.6-py3-none-any.whl"
@@ -135,7 +125,7 @@ def test_build_wheelhouse_downloads_pi_binaries_and_proves_an_offline_install(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     wheel_path = tmp_path / "dist" / "vibesensor-2026.4.6-py3-none-any.whl"
     wheel_path.parent.mkdir()
     wheel_path.write_text("wheel", encoding="utf-8")
@@ -245,7 +235,7 @@ def test_generate_firmware_manifest_takes_chip_and_offsets_from_each_build(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     firmware_dir = tmp_path / "firmware"
     dist_dir = firmware_dir / "dist"
     atom_firmware = _app_image(0)  # ESP32
@@ -345,7 +335,7 @@ def test_generate_firmware_manifest_takes_chip_and_offsets_from_each_build(
 def test_generate_firmware_manifest_refuses_an_image_without_a_version_stamp(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     firmware_dir = tmp_path / "firmware"
     _write_env_dist(
         firmware_dir / "dist", "m5stack_atom", _app_image(0, version_stamp=b"esp32-atom-0.1\0"), b""
@@ -368,7 +358,7 @@ def test_generate_firmware_manifest_refuses_an_image_without_a_version_stamp(
 def test_generate_firmware_manifest_refuses_an_image_the_build_does_not_place(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     firmware_dir = tmp_path / "firmware"
     _write_env_dist(firmware_dir / "dist", "m5stack_atom", _app_image(0), b"")
     _fake_platformio_metadata(
@@ -387,7 +377,7 @@ def test_generate_firmware_manifest_refuses_an_image_the_build_does_not_place(
 def test_cleanup_releases_deletes_only_older_wheel_esp_releases(
     monkeypatch: pytest.MonkeyPatch, dry_run: bool
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     releases = [
         {"tagName": "server-v2026.4.6", "name": "Wheel / ESP release 2026.4.6"},
         {"tagName": "server-v2026.4.5", "name": "Wheel / ESP release 2026.4.5"},
