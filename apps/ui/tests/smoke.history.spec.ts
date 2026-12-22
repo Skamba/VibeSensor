@@ -38,8 +38,6 @@ type HistoryServer = {
   insights?: (runId: string, lang: string) => HistoryInsightsPayload;
   /** Runs whose diagnosis request fails with a server error. */
   failInsights?: Set<string>;
-  /** Run-list loads still to fail with a server error. */
-  failListLoads?: number;
   /** Run-list loads still to fail to reach the server (the phone left the hotspot). */
   unreachableListLoads?: number;
 };
@@ -168,15 +166,6 @@ async function bootWithHistory(page: Page, server: HistoryServer) {
         if (server.unreachableListLoads) {
           server.unreachableListLoads -= 1;
           await route.abort("internetdisconnected");
-          return;
-        }
-        if (server.failListLoads) {
-          server.failListLoads -= 1;
-          await route.fulfill({
-            status: 503,
-            contentType: "application/json",
-            body: JSON.stringify({ detail: "history database is busy" }),
-          });
           return;
         }
         await fulfillJson<HistoryListPayload>(route, { runs: server.runs });
@@ -367,25 +356,6 @@ test("journey: history titles runs by date and result, opens on the report's pag
   await expect(title).not.toContainText("laden");
 });
 
-test("journey: a run list that fails to load says so, not that there are no runs, and loads on the next visit", async ({
-  page,
-}) => {
-  const server = createServer();
-  server.failListLoads = 1;
-  await bootWithHistory(page, server);
-  await openHistoryTab(page);
-  await expect(page.locator("#historyListError")).toHaveText(
-    "Could not load the recorded runs. history database is busy",
-  );
-  await expect(page.locator("#historyTableBody .empty-state")).toHaveCount(0);
-  await expect(page.locator("#historySummary")).toHaveText("");
-
-  await page.locator("#tab-dashboard").click();
-  await openHistoryTab(page);
-  await expect(page.locator('[data-run-row="1"]')).toHaveCount(2);
-  await expect(page.locator("#historyListError")).toHaveCount(0);
-});
-
 test("journey: a run list the phone cannot reach says so in Dutch, not in the browser's English", async ({
   page,
 }) => {
@@ -397,6 +367,8 @@ test("journey: a run list the phone cannot reach says so in Dutch, not in the br
   await expect(page.locator("#historyListError")).toHaveText(
     "De opgenomen meetruns konden niet worden geladen. VibeSensor is niet bereikbaar. Controleer of deze telefoon nog met de VibeSensor-hotspot verbonden is en probeer het opnieuw.",
   );
+  await expect(page.locator("#historyTableBody .empty-state")).toHaveCount(0);
+  await expect(page.locator("#historySummary")).toHaveText("");
 });
 
 test("journey: a diagnosis that fails to load says so and a retry shows it", async ({

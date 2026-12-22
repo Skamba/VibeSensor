@@ -551,6 +551,24 @@ test("each saved spec records where it came from", () => {
     },
   });
 
+  // A gearbox with an unknown top gear leaves the field empty, not a default.
+  const noTopGear = {
+    ...GEARBOX,
+    top_gear_ratio: null,
+    top_gear_ratio_confidence: null,
+  };
+  const inputs = ratioInputsFromGearbox(noTopGear, TYPED);
+  expect(inputs).toMatchObject({ finalDrive: "3.94", topGear: "" });
+  expect(
+    carRequest(
+      specs({ selectedTire: TIRE, selectedGearbox: noTopGear }),
+      inputs,
+    ),
+  ).toMatchObject({
+    aspects: { final_drive_ratio: 3.94, current_gear_ratio: null },
+    order_reference_status: { current_gear_ratio_confidence: null },
+  });
+
   // A custom car is all the user's; an unreadable ratio is refused.
   const custom = specs({ libraryMiss: "brand", selectedModel: null });
   expect(carRequest(custom, { ...TYPED, rim: "17" })).toEqual({

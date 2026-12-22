@@ -56,8 +56,8 @@ Automatic on touch/coarse-pointer tablet-ish viewports (`pointer: coarse` + `max
   - Header row uses surface-container-high + strong text
   - Body uses subtle separators and optional zebra rows
 - Charts:
-  - Shared palette in `apps/ui/src/theme.ts` (purple as first series color)
-  - Order bands and series colors come from shared theme constants
+  - Series colors in `apps/ui/src/pages/spectrum/spectrum_frame.ts` (purple first)
+  - Order band fills in `apps/ui/src/pages/spectrum/spectrum_model.ts`
 
 ## Live View Car Map
 - Top-down SVG car map positioned right of the spectrum chart (split layout).

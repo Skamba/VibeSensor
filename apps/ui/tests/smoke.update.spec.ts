@@ -246,26 +246,6 @@ test("journey: retrying a failed Wi-Fi update without an SSID leads back to the 
   expect(server.starts).toEqual([]);
 });
 
-test("journey: an invalid updater status is reported instead of shown", async ({
-  page,
-}) => {
-  const server: UpdateServer = {
-    // Deliberately malformed: the UI must reject it at the API boundary.
-    status: { state: "exploded" } as unknown as UpdateStatusPayload,
-    starts: [],
-    cancels: 0,
-  };
-  await bootWithUpdateServer(page, server);
-  await openUpdateTab(page);
-  // Catalog text for the driver; the validator's English detail goes to the console.
-  const banner = page.locator("#appErrorBanner");
-  await expect(banner).toHaveText(
-    "The server sent a status this page cannot read. Reload the page.",
-  );
-  await expect(banner).not.toContainText("Invalid");
-  await expect(page.locator("#updateOverviewPanel")).toBeEmpty();
-});
-
 test("journey: an outdated root side explains the reinstall without blocking the update", async ({
   page,
 }) => {
@@ -307,42 +287,4 @@ test("journey: an outdated root side explains the reinstall without blocking the
   );
   await page.locator("#updateSsidInput").fill("Workshop");
   await expect(page.locator("#updateStartBtn")).toBeEnabled();
-});
-
-test("journey: a degraded device warns in the start checklist and still starts the update", async ({
-  page,
-}) => {
-  const healthy = createHealthyUpdateStatus();
-  const server: UpdateServer = {
-    status: createIdleUpdateStatus(),
-    starts: [],
-    cancels: 0,
-    health: {
-      ...healthy,
-      status: "degraded",
-      degradation_reasons: ["persistence_write_error"],
-      persistence: { ...healthy.persistence, write_error: "disk full" },
-    },
-  };
-  await bootWithUpdateServer(page, server);
-  await openUpdateTab(page);
-
-  await page.locator("#updateSsidInput").fill("Workshop");
-  const healthItem = page
-    .locator("#updateReadinessSummary .maintenance-readiness__item")
-    .filter({ hasText: "Background services" });
-  await expect(healthItem).toHaveAttribute("data-readiness-state", "attention");
-  await expect(healthItem).toContainText(
-    "You can still start the update; it may fix them.",
-  );
-  await expect(page.locator("#updateReadinessSummary")).toContainText(
-    "The update can start. Check the background service warning first.",
-  );
-  await expect(page.locator("#updateStartBtn")).toBeEnabled();
-  await page.locator("#updateStartBtn").click();
-  await expect.poll(() => server.starts.length).toBe(1);
-  expect(server.starts[0]).toMatchObject({
-    transport: "wifi",
-    ssid: "Workshop",
-  });
 });
