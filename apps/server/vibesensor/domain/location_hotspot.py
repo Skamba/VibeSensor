@@ -44,15 +44,3 @@ class LocationHotspot:
         sample_component = min(1.0, max(0.0, total_samples / 10.0))
         confidence = dominance_component * location_component * (0.6 + 0.4 * sample_component)
         return max(0.05, min(1.0, confidence))
-
-    @property
-    def supporting_locations(self) -> tuple[str, ...]:
-        """Alternative locations excluding the primary location."""
-        primary = self.strongest_location.strip()
-        supporting: list[str] = []
-        for candidate in self.alternative_locations:
-            location = str(candidate).strip()
-            if not location or location == primary or location in supporting:
-                continue
-            supporting.append(location)
-        return tuple(supporting)

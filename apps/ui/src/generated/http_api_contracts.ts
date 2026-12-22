@@ -737,7 +737,7 @@ export interface components {
          * What the run checked, could not check, or the car does not have, and the car
          * references behind the checks, worded as in the PDF.
          *
-         * Built by ``vibesensor.report.view_model.build_history_checks``.
+         * Built by ``vibesensor.report.source_checks.build_history_checks``.
          */
         HistoryChecksResponse: {
             checked: components["schemas"]["HistoryCheckLineResponse"][];
@@ -899,7 +899,7 @@ export interface components {
         /**
          * Page 1 of the PDF report, localized: the owner's verdict and what to do next.
          *
-         * Built by ``vibesensor.report.view_model.build_owner_page``, the same
+         * Built by ``vibesensor.report.owner_page.build_owner_page``, the same
          * function the PDF draws page 1 from; History renders it as is.
          */
         HistoryOwnerPageResponse: {

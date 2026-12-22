@@ -13,13 +13,10 @@ It is a model reference, not a progress log, migration journal or roadmap.
 The model is centred on one analysed run:
 
 - `TestRun` is the analysed run aggregate: the run's findings, its top causes,
-  driving segments, speed profile and suitability.
+  and driving segments.
 - `Finding` is a surfaced run-level conclusion within a `TestRun`.
 - `Run` is the recording-time lifecycle object (start/stop guards while
   recording).
-- `RunCapture` is the immutable captured evidence one completed run produced.
-- `RunSetup` is the setup context used to interpret that capture (sensors,
-  speed source, `ConfigurationSnapshot`).
 
 There is no aggregate above `TestRun`: each recorded run is analysed on its
 own, and History lists runs, not cases.
@@ -43,16 +40,9 @@ typed internal concepts:
   the analysis reads, distinct from the raw metadata JSON in storage.
 - `OrderMatchObservation`: one observed match between measured behaviour and
   an order/reference hypothesis.
-- `DrivingPhaseSummary`: a summary of driving-phase behaviour.
-- `DrivingPhaseInterval`: one interval on the driving-phase timeline.
-- `SpeedProfileSummary`: speed-profile statistics used by the summary codecs,
-  distinct from `SpeedProfile`.
-- `LocationIntensitySummary`: intensity by vehicle location or observation
-  point.
 
 These are not aggregate roots, not API-first models and not report/view
-payloads, and they do not replace `TestRun`, `Finding`, `Run`, `RunCapture` or
-`RunSetup`.
+payloads, and they do not replace `TestRun`, `Finding` or `Run`.
 
 The model also draws an explicit internal performance boundary. Raw capture,
 DSP, and other high-volume sample-processing representations stay arrays and
@@ -73,29 +63,21 @@ orchestration built around `Run`.
 |---|---|
 | `TestRun` | `domain/test_run.py` |
 | `Finding` | `domain/finding.py` |
-| `FindingEvidence`, `Signature` | `domain/finding_evidence.py` |
+| `FindingEvidence` | `domain/finding_evidence.py` |
 | `VibrationSource`, `FindingKind`, `ConfidenceLevel`, `DiagnosisVerdict` | `domain/finding_types.py` |
-| `VibrationOrigin` | `domain/vibration_origin.py` |
-| `LocationHotspot`, `LocationIntensitySummary` | `domain/location_hotspot.py` |
+| `LocationHotspot` | `domain/location_hotspot.py` |
 | `Run` | `domain/run.py` |
 | `RunStatus` | `domain/run_status.py` |
-| `RunCapture`, `RunSetup`, `ConfigurationSnapshot` | `domain/run_capture.py` |
 | `RunContextSnapshot` | `domain/run_context.py` |
-| `Sensor`, `SensorPlacement` | `domain/sensor.py` |
-| `SpeedSource`, `SpeedSourceKind` | `domain/speed_source.py` |
-| `SpeedProfile` | `domain/speed_profile.py` |
-| `SpeedProfileSummary` | `domain/speed_profile_summary.py` |
-| `RunSuitability`, `SuitabilityCheck` | `domain/run_suitability.py` |
+| `SpeedSourceKind` | `domain/speed_source.py` |
 | `CaptureReadiness`, `CaptureReadinessCheck`, `CaptureCapabilities` | `domain/capture_readiness.py` |
-| `DrivingSegment`, `DrivingPhase`, `DrivingPhaseInterval` | `domain/driving_segment.py` |
-| `DrivingPhaseSummary` | `domain/driving_phase_summary.py` |
+| `DrivingSegment`, `DrivingPhase` | `domain/driving_segment.py` |
 | `OrderMatchObservation` | `domain/order_match.py` |
 | `Car`, `CarSnapshot`, `CarOrderReferenceStatus` | `domain/car.py` |
 | `OrderReferenceSpec` | `domain/order_reference.py` |
 | `TireSpec`, `AxleTireSetup` | `domain/tire_spec.py` |
 | `EngineProfile` | `domain/engine_profile.py` |
 | `RunMetadata`, `RunCarMetadata` | `recording/run_schema.py` |
-| `PhaseSegment` (analysis machinery) | `analysis/phase_segmentation.py` |
 | `ReportView` (boundary) | `report/view_model.py` |
 | `HistoryRunListEntry`, `StoredHistoryRun` (boundary) | `history/records.py` |
 
@@ -104,24 +86,18 @@ orchestration built around `Run`.
 - car context: `Car`, `CarSnapshot`, `CarOrderReferenceStatus`,
   `OrderReferenceSpec`, `TireSpec`, `EngineProfile`
 - run diagnostic scope: `TestRun`, `Finding`, `DrivingSegment`,
-  `RunSuitability`, `SuitabilityCheck`, `SpeedProfile`, `CaptureReadiness`,
-  `CaptureReadinessCheck`, `CaptureCapabilities`
-- finding scope: `ConfidenceLevel`, `FindingEvidence`, `LocationHotspot`,
-  `VibrationOrigin`
+  `CaptureReadiness`, `CaptureReadinessCheck`, `CaptureCapabilities`
+- finding scope: `ConfidenceLevel`, `FindingEvidence`, `LocationHotspot`
 - capture lifecycle scope: `Run`, `RunStatus`
-- captured evidence/setup scope: `RunCapture`, `RunSetup`,
-  `ConfigurationSnapshot`, `Sensor`, `SensorPlacement`, `SpeedSource`
 - internal diagnostics / reconstruction / interpretation support:
-  `RunMetadata`, `OrderMatchObservation`, `DrivingPhaseSummary`,
-  `DrivingPhaseInterval`, `SpeedProfileSummary`, `LocationIntensitySummary`
+  `RunMetadata`, `OrderMatchObservation`
 - performance-sensitive raw capture / DSP subsystem: arrays and columns
-- analysis machinery: `PhaseSegment`
 - boundary representations: `ReportView`, `HistoryRunListEntry`,
   `StoredHistoryRun`, API shapes, persistence shapes, export/render shapes,
   config transport shapes
 
-Every `TestRun`, `RunCapture` and `RunSetup` of a run is interpreted within
-that run's car context when it has one; a run may have no car.
+A `TestRun` is interpreted within its run's car context when it has one; a
+run may have no car.
 
 ## Invariant enforcement
 
@@ -151,7 +127,6 @@ Current examples:
   other one in `DiagnosisPayload.alternative` (`source`, `order_code`) and is
   never Strong; see docs/order_tracking.md "Engine order on a road-speed
   order (the hedge)".
-- `SensorPlacement` rejects empty placement codes.
 - `Finding` rejects out-of-range confidence and cruise-fraction values plus
   non-finite ranking scores.
 - `TestRun` requires `top_causes` to be drawn from `findings`.
@@ -160,19 +135,8 @@ Current examples:
 
 ```text
 TestRun
-  contains one RunCapture
   contains DrivingSegment*
   contains Finding*
-  has SpeedProfile?, RunSuitability?
-
-RunCapture
-  references one Run (by run_id)
-  contains one RunSetup
-
-RunSetup
-  contains Sensor*
-  contains one SpeedSource
-  contains one ConfigurationSnapshot
 
 Car
   owns OrderReferenceSpec and CarOrderReferenceStatus
@@ -182,17 +146,14 @@ Car
 Reasoning chain:
 
 ```text
-RunCapture (raw samples stay arrays) -> TestRun -> Finding -> diagnosis -> ReportView
+stored run (raw samples stay arrays) -> TestRun -> Finding -> diagnosis -> ReportView
 ```
 
 ## Concept categories
 
 ### Core diagnostic aggregates and entities
 
-`TestRun`, `Finding`, `Run`, `RunCapture`, `RunSetup`, `Car`,
-`DrivingSegment`, `Sensor`, `SensorPlacement`, `SpeedSource`, `SpeedProfile`,
-`RunSuitability`, `SuitabilityCheck`, `ConfigurationSnapshot`,
-`LocationHotspot`.
+`TestRun`, `Finding`, `Run`, `Car`, `DrivingSegment`, `LocationHotspot`.
 
 ### Domain enums
 
@@ -207,12 +168,11 @@ confidence users see), `DiagnosisVerdict`, `DrivingPhase`, `SpeedSourceKind`,
 
 ### Domain value objects of a finding
 
-`Signature`, `FindingEvidence`, `VibrationOrigin`.
+`FindingEvidence`.
 
 ### Analysis machinery
 
-`PhaseSegment` and low-level numeric/signal-processing helpers support the
-model but are not domain concepts. The raw capture / DSP subsystem keeps its
+Low-level numeric/signal-processing helpers support the model but are not domain concepts. The raw capture / DSP subsystem keeps its
 per-sample data as arrays and columns.
 
 ### Boundary representations
@@ -228,27 +188,21 @@ representations.
 - `TestRun` owns run-level diagnostic interpretation and conclusion structure.
 - `Finding` owns run-level conclusion semantics within a `TestRun`.
 - `Run` owns recording lifecycle semantics.
-- `RunCapture` owns immutable captured evidence from one completed run.
-- `RunSetup` owns stable setup context used to interpret a run capture.
 - `DrivingSegment` owns run-level segmented driving behaviour within `TestRun`.
-- `SpeedProfile` owns run-level speed behaviour.
 - `RunMetadata` owns the typed persisted run metadata and is distinct from the
   raw metadata JSON in storage.
-- `OrderMatchObservation`, `DrivingPhaseSummary`, `DrivingPhaseInterval`,
-  `SpeedProfileSummary` and `LocationIntensitySummary` each own one typed
-  internal diagnostics summary or observation.
+- `OrderMatchObservation` owns one matched window of a finding.
 - Raw sample and DSP representations do not own higher-level diagnostic
   meaning.
 - Boundary representations own no diagnostic meaning.
 
 ## Domain vs analysis machinery vs boundary representations
 
-- **Domain truth:** `TestRun` -> `Finding`, with capture lifecycle/evidence
-  through `Run` -> `RunCapture` -> `RunSetup`, and the vehicle context through
+- **Domain truth:** `TestRun` -> `Finding`, with the recording lifecycle
+  in `Run`, and the vehicle context through
   `Car` -> `OrderReferenceSpec`.
-- **Internal typed diagnostics support:** `RunMetadata`,
-  `OrderMatchObservation`, `DrivingPhaseSummary`, `DrivingPhaseInterval`,
-  `SpeedProfileSummary` and `LocationIntensitySummary`.
+- **Internal typed diagnostics support:** `RunMetadata` and
+  `OrderMatchObservation`.
 - **Performance-sensitive raw sample / DSP support:** arrays and columns; no
   per-sample typed object.
 - **Boundary representations:** transport, storage, export and presentation
@@ -264,14 +218,8 @@ contract in `apps/server/pyproject.toml`.
 
 ## Model ambiguities resolved by this document
 
-- **`Run` vs `TestRun`:** `Run` is capture lifecycle; `TestRun` is the
-  analysed diagnostic run; `RunCapture` bridges them.
-- **`DrivingSegment` vs `PhaseSegment`:** `DrivingSegment` is a run-level
-  domain concept within `TestRun`; `PhaseSegment` is analysis machinery.
-- **`DrivingPhaseSummary` vs `DrivingPhaseInterval`:** the summary of
-  driving-phase behaviour, and one interval on its timeline.
-- **`SpeedProfile` vs `SpeedProfileSummary`:** the core run-level concept,
-  and the statistics snapshot the summary codecs use.
+- **`Run` vs `TestRun`:** `Run` is the recording's lifecycle; `TestRun` is
+  the analysed diagnostic run.
 - **`Car` vs `CarSnapshot` vs `RunCarMetadata`:** the saved car, its frozen
   copy while recording, and its copy in the persisted run metadata.
 - **`ReportView` vs History records:** `ReportView` words the conclusions for

@@ -73,14 +73,12 @@ gathers the peaks it rebuilds straight into columns (`SamplePeaks` in
 `recording/sample_peaks.py`), with no metrics dict, peak or sample object per
 window. The stored peaks are read, straight into columns
 (`HistoryDB.load_run_peaks_by_id`), only for the samples the replay does not
-rebuild, and joined with the rebuilt ones as `DiagnosticsRunInput.peaks`. The
+rebuild, and joined with the rebuilt ones as `PostAnalysisRunInput.peaks`. The
 analysis reads a sample's peaks there (through the drive table below).
 
 The summary analysis is the single diagnosis: the UI insights endpoint and the
 PDF report both read its `findings`, `top_causes`, and `most_likely_origin`.
-The stored `top_causes` and a History projection of the stored run follow one
-rule, `TestRun.effective_top_causes()`: the actionable top causes, else every
-one; a run whose analysis selected no top cause reports none, however many
+The stored `top_causes` are the actionable ones, else every one; a run whose analysis selected no top cause reports none, however many
 findings stayed under the surfacing threshold.
 
 ## Related deep dives
@@ -130,22 +128,22 @@ load/store boundary around the injected analysis dependency.
 `analyze_run()` in `run_analysis.py` runs the compact
 summary/report-facing analysis over summary-style samples in one function:
 run preparation, sensor analysis and run suitability, `build_findings()`, then
-the `AnalysisResult` with its `TestRun`. `execute_post_analysis()` stores the result as the
+the `AnalysisResult` with its `TestRun`. `analyze_stored_run()` stores the result as the
 run's persisted analysis.
 
 | # | Step | Key Function(s) | Module | Purpose |
 |---|------|-----------------|--------|---------|
-| 1 | Validation | `validate_required_strength_metrics` | `run_analysis.py` | Validate samples contain required strength metrics |
-| 2 | Context preparation | `build_sensor_analysis`, `find_loose_mounts` | `run_analysis.py`, `run_analysis_projection.py`, `mount_tilt.py` | Sensor locations, per-location intensity and loose mounts from run metadata and prepared run data |
-| 3 | Run preparation | `prepare_run_data`, `compute_run_timing`, `build_drive_table`, `run_noise_baseline_g_from_table` | run_data_preparation, statistics, `drive_table.py`, `_sample_metrics.py` | Extract timing, speed stats, phase segmentation, and speed context; build the drive table (below) |
+| 1 | Validation | `analyze_run` | `run_analysis.py` | Stop when no sample has a vibration strength (a recording shorter than one analysis window) |
+| 2 | Loose mounts | `find_loose_mounts` | `mount_tilt.py` | Sensors whose gravity reading turned on its own |
+| 3 | Run preparation | `prepare_run_data`, `build_drive_table`, `run_noise_baseline_g_from_table` | `run_data_preparation.py`, `drive_table.py`, `_sample_metrics.py` | Extract timing, speed stats, phase segmentation, and speed context; build the drive table (below) |
 | 4 | Phase segmentation | `segment_run_phases`, `phase_summary`, `speed_stats_by_phase` | phase_segmentation, speed_profile_helpers | Classify each sample into a driving phase (IDLE / ACCEL / CRUISE / DECEL / BRAKING / COAST_DOWN / SPEED_UNKNOWN); see "Braking" below |
-| 5 | Sensor saturation | `count_saturated_samples` | statistics | Count the samples with an axis at the sensor's limit, for run suitability |
+| 5 | Sensor saturation | `count_saturated_samples` | `run_suitability.py` | Count the samples with an axis at the sensor's limit, for run suitability |
 | 6 | Findings | `build_findings` | findings, `peaks/findings.py`, `orders/pipeline.py` | Order tracking, pattern matching, scoring, localisation, and top-cause candidates |
-| 7 | Origin & test plan | `VibrationOrigin.from_ranked_findings`, `build_phase_timeline` | `run_analysis.py`, `run_analysis_projection.py` | Determine most likely vibration source, generate timeline |
+| 7 | Origin | `most_likely_origin` | `likely_origin.py` | The most likely vibration source and where it sits |
 | 8 | Top-cause selection | `select_top_causes`, `group_findings_by_source` | top_cause_selection | Rank findings by phase-adjusted score, group by source, apply drop-off threshold |
-| 9 | Run suitability | `RunSuitability.evaluate` | `run_analysis.py`, `domain/run_suitability.py` | Check reference completeness plus data-quality and run-condition checks. The speed check passes only for a live speed that varied; a near-constant or typed-in speed warns. Post-analysis also warns frame integrity when the raw-capture replay coverage was incomplete (`with_incomplete_raw_replay`) |
-| 10 | Location analysis | `LocationAnalysisResult` | location_analysis | Per-location vibration intensity and spatial analysis |
-| 11 | App-result construction | `analyze_run`, `rank_by_felt` | `run_analysis.py`, `felt_ranking.py` | Assemble `AnalysisResult`, `TestRun`, diagnostics-local artifacts, and the rehydrated metadata payload needed for later boundary serialization; rank the top causes by what the driver feels where a cabin or trunk sensor measured ("What the driver feels" in `docs/metrics.md`) |
+| 9 | Run suitability | `run_suitability_checks` | `run_suitability.py` | Check reference completeness plus data-quality and run-condition checks. The speed check passes only for a live speed that varied; a near-constant or typed-in speed warns. Post-analysis also warns frame integrity when the raw-capture replay coverage was incomplete (`with_incomplete_raw_replay`) |
+| 10 | Location analysis | `locate_order`, `sensor_intensity_by_location` | `location_analysis.py`, `signal_aggregation.py` | Where an order is strongest, and the per-location vibration intensity |
+| 11 | App-result construction | `analyze_run`, `rank_by_felt` | `run_analysis.py`, `felt_ranking.py` | Assemble `AnalysisResult` and its `TestRun`; rank the top causes by what the driver feels where a cabin or trunk sensor measured ("What the driver feels" in `docs/metrics.md`) |
 | 12 | Boundary serialization | `analysis_result_to_summary` | `analysis/summary_payload.py` | Convert the app-level `AnalysisResult` into the persisted `AnalysisSummary` payload only at explicit edges |
 
 ### Drive table
@@ -164,7 +162,7 @@ reference frequencies, fixed and ringing tones, peak tables), the persistent
 peak bins and the diagnosis (location floors, unexplained
 vibration, spectrum). The findings take the IDLE-filtered rows with
 `DriveTable.subset`. The table takes its peaks, with each one's local floor,
-from the run's `SamplePeaks` (`DiagnosticsRunInput.peaks`).
+from the run's `SamplePeaks` (`PostAnalysisRunInput.peaks`).
 
 A text column keeps its distinct values once, in the order the samples first
 give them, and every grouping over the table (`first_seen`,
@@ -176,7 +174,7 @@ byte-identical to the per-sample code it replaced.
 ### Sample columns
 
 The drive's samples reach the analysis as columns too (`SampleColumns` in
-`recording/sample_columns.py`, `DiagnosticsRunInput.samples`): one NumPy array
+`recording/sample_columns.py`, the loaded run's `samples`): one NumPy array
 per field the analysis reads, NaN where a sample has no value (a stored float
 is finite or NULL, and the replay writes one that is not finite as none), and
 each text field (sensor, speed and RPM source, strength bucket) as a code into
@@ -195,8 +193,8 @@ recording side's sample.
 ### Order matches as columns
 
 Order matching stays on columns past the drive table: each hypothesis keeps
-its windows (`_Windows`) and its matched windows (`MatchedWindows` in
-`analysis/orders/matching.py`) as one array per field, its line reads as
+its windows (`HypothesisWindows` in `analysis/orders/windows.py`) and its
+matched windows (`MatchedWindows` in `analysis/orders/match_accumulator.py`) as one array per field, its line reads as
 `CellReads` (`TrackedCells` in `analysis/orders/tracking.py`), and works out
 the line's placement, the windows off it, the cells' medians and scatter
 (`dsp/line_significance.py`), the tracking slope, the location scoring
@@ -217,17 +215,15 @@ Summary analysis flow:
 ```text
 Input: PostAnalysisRunInput (summary rows, FFT peaks recomputed from raw capture when available)
   │
-  ├─ _run_input.build_diagnostics_run_input() → typed metadata + samples + their peaks (SamplePeaks)
-  │
   ├─ run_data_preparation.prepare_run_data() → PreparedRunData
   │    ├─ drive_table.build_drive_table() → DriveTable (samples as columns, analysed peaks)
   │    ├─ timing, speed stats, noise baseline
   │    └─ phase_segmentation → phases + phase summaries
   │
-  ├─ run_analysis_projection.build_sensor_analysis(), RunSuitability.evaluate()
+  ├─ run_suitability.run_suitability_checks(), mount_tilt.find_loose_mounts()
   │
   ├─ findings.build_findings()
-  │    ├─ peaks.findings.PeakFindingAnalyzer → peak-based findings
+  │    ├─ peaks/findings.py → peak-based findings
   │    ├─ orders.pipeline.OrderAnalysisSession → order-matched findings
   │    ├─ _reference_findings.build_reference_findings() → reference sufficiency findings
   │    ├─ finalize_findings() → enriched domain Finding objects
@@ -240,7 +236,7 @@ Input: PostAnalysisRunInput (summary rows, FFT peaks recomputed from raw capture
 
 ## Persisted Outputs
 
-During `execute_post_analysis()`, `PostAnalysisWorker`:
+For each run, `analyze_stored_run()`:
 
 1. Runs the summary analysis and adds `analysis_metadata` (sample count,
    sampling method, processing profile, raw-replay coverage, and fallback
@@ -575,7 +571,7 @@ weak reasons), `zones.py` (zone and driveline parts), `source_checks.py`,
 2. Call it from `analyze_run()` at the correct point in the
    pipeline.
 3. If the report needs the new output, persist it through the `summary/`
-   contract (usually the `diagnosis` block), then translate it in
-   `report/view_model.py` and draw it in `report/pdf.py`. The report never
+   contract (usually the `diagnosis` block), then translate it in the
+   report module of its page (see `docs/report_pipeline.md`) and draw it in `report/pdf.py`. The report never
    re-derives analysis facts.
 4. Run `pytest apps/server/tests/` to verify tests still pass.

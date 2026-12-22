@@ -47,7 +47,12 @@ file.pdf]` (`vibesensor.cli.report`) renders the same report from a stored run.
 
 | Module | Role |
 |---|---|
-| `report/view_model.py` | Pure translation of the stored analysis + `RunMetadata` into a `ReportView`: every localized string, number format (decimal comma in Dutch), and chart series the PDF draws. Never re-derives the verdict, level, order labels, amplitudes, or zones. |
+| `report/view_model.py` | Pure translation of the stored analysis + `RunMetadata` into a `ReportView` (`build_report_view`): the header, the data-quality page, and the pages below. Every localized string, number format (decimal comma in Dutch), and chart series the PDF draws. Never re-derives the verdict, level, order labels, amplitudes, or zones. |
+| `report/owner_page.py`, `report/mechanic_page.py` | The text and chart series of page 1 and page 2. |
+| `report/coverage.py` | A no-fault run's verdict sentence, what it covered and what it did not. |
+| `report/source_checks.py` | How each source check reads: ruled out, not testable and why, and History's checks. |
+| `report/car_references.py`, `report/felt.py` | The car references with their provenance; what the driver feels. |
+| `report/wording.py` | What every page shares (`Wording`): language, speed unit, numbers, and the names of sources, zones and orders. |
 | `report/run_quality.py` | Wording of each suitability check (plain sentence plus its specifics) and which run warnings a failing check already states. The quality page and the History run detail's warning banners both use it, so they say the same thing, with speeds in the user's speed unit setting (History reloads an open run when the unit changes). |
 | `report/car_diagram.py` | The car diagram's layout in millimetres: body, wheels, zone, a circle per sensor and each level's label in a column beside the car. `pdf.py` draws it at 7 pt; the History API sends it at the app's label size. |
 | `report/pdf.py` | ReportLab canvas renderer: one function per page (`_owner_page`, `_mechanic_page`, and `_quality_section` on the data-quality page), the car diagram, and the spectrum and amplitude-vs-speed charts. Layout only. |
@@ -166,7 +171,7 @@ file.pdf]` (`vibesensor.cli.report`) renders the same report from a stored run.
    persist it in the `diagnosis` block (bump `PERSISTED_ANALYSIS_SCHEMA_VERSION`
    when the contract gains a required field; stored runs are re-analysed on
    startup).
-2. Add the text to `ReportView` in `report/view_model.py`, with the strings in
+2. Add the text to `ReportView` in the module of its page, with the strings in
    `data/report_i18n.json` (both `en` and `nl`).
 3. Draw it in the matching page function in `report/pdf.py`.
 4. Cover it in `tests/report/test_report_view_model.py` (text per scenario) and

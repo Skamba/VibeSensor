@@ -125,14 +125,14 @@ path caps the loop's duty cycle at 50%. Even at a 5–10× slower Raspberry Pi
   (`reference_columns`); each hypothesis then places its frequencies and
   finds every window's nearest ranked peak in one array operation
   (`PeakTable`), plans its line reads as arrays and files them by cell
-  (`_line_reads`), and judges each sensor's reads once (`TrackedCells` keeps
+  (`read_order_line`), and judges each sensor's reads once (`TrackedCells` keeps
   its judges until a new read comes in). Measured on a 30-minute, 4-sensor
   drive on the Pi: the analyze step went from 60 s to 42 s, the whole
   post-analysis from 112 s to 96 s, peak RSS +3 MB; the analysis JSON is
   byte-identical on that drive, the CI-seed accuracy benchmark and the
   diagnostic matrix. The line reads gather straight from the replay's
   spectra where it keeps them as rows of one array (`WindowSpectrum.rows`).
-- Each hypothesis then keeps its windows as columns (`_Windows`: predicted
+- Each hypothesis then keeps its windows as columns (`HypothesisWindows`: predicted
   and matched frequency, sensor, speed bin, phase, floor, amplitude), judges
   their tracking in array operations, and counts the possible and matched
   windows per sensor, speed bin and phase by code; only the matched windows

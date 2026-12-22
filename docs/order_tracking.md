@@ -267,7 +267,8 @@ coordinates the evidence flow:
    not penalised for it as its own evidence becomes established, unless it
    shares most of its peaks with a wheel order (see "Confidence levels" in
    `docs/metrics.md`).
-6. Assemble a domain `Finding` with `assemble_order_finding()`. A wheel or
+   The score comes back as a domain `Finding`.
+6. Drop a finding that rides on another source's order: a wheel or
    driveline finding that rides on a measured engine order, or a measured
    engine finding that rides on a wheel or driveline order, produces no finding
    (see "Engine tone through a near-1:1 gear" below).
@@ -374,7 +375,7 @@ drive torque makes the driven wheels slip a few percent faster than the road
 same way. Peaks borrowed from a hump scatter across the window. `match_samples_for_hypothesis()` therefore tests
 each sensor's clear matches (6 dB over their window's floor), split into
 braking and other windows (a brake order is a line only while braking, and
-firm braking smears every line; `_masked()`, `_off_the_line()`). Sensors with
+firm braking smears every line; `off_line_windows()`, `_off_the_line()`). Sensors with
 fewer than 12 clear matches (`ORDER_LINE_MIN_POINTS`) are tested together, per
 braking side: the line is at the same frequency at every sensor.
 
@@ -613,7 +614,7 @@ spectra, each window's match comes from its read, and every metric under
   ringing tone (the tone hides the order from the read, not from the peaks),
   and at the spectrum's lower edge only at a sensor that hears the order in
   some phase (a floor-level peak at the lowest bins says nothing elsewhere).
-  A window off the order's line (`_masked`) keeps no match.
+  A window off the order's line (`off_line_windows`) keeps no match.
 - A window in the guided coast-down is judged by its ranked peak alone, as
   the coast test judges it (`diagnosis._speed_dependence`): a cell there
   spans the shift into neutral, where an engine order still sounds for a
@@ -635,8 +636,7 @@ Three rules follow the reads into the existing scoring:
   - A sensor that does not hear the order is **quiet**: its read is the
     floor's scatter, which under the hump at a wheel is louder than a faint
     order heard at the trunk. It ranks below every sensor that hears the
-    order, whether or not it matched in that speed bin
-    (`score_locations_in_bin(quiet_locations=...)`), so a sensor that hears
+    order, whether or not it matched in that speed bin, so a sensor that hears
     the order alone is located there, clearly (dominance
     `QUIET_SECOND_DOMINANCE`, 10, over a quiet second). The sensors an
     order could be spread over (the weak-separation threshold and the
@@ -872,13 +872,15 @@ That shared ownership is why `dsp/order_bands.py` exists outside
 | `apps/server/vibesensor/domain/engine_profile.py` | Engine profile and the rules table of the engine orders it excites. |
 | `apps/server/vibesensor/dsp/order_bands.py` | Shared order-match tolerance and live band-payload helpers. |
 | `apps/server/vibesensor/analysis/orders/physics.py` | Fixed hypothesis catalog and per-sample predicted-Hz helpers. |
-| `apps/server/vibesensor/analysis/orders/matching.py` | Match predicted order bands against stored sample peaks, read each window at the order's line, and classify each window's match from its read (or its peak) as heard; a hypothesis's matched windows are columns (`MatchedWindows`). |
+| `apps/server/vibesensor/analysis/orders/matching.py` | Match predicted order bands against stored sample peaks, read each window at the order's line, and classify each window's match from its read (or its peak) as heard. |
+| `apps/server/vibesensor/analysis/orders/windows.py` | What every hypothesis reads of a drive (`DriveFacts`, `PeakTable`) and the windows one could be heard in (`HypothesisWindows`), as columns. |
+| `apps/server/vibesensor/analysis/orders/order_line.py` | Where an order's spectral line lies, the peaks off it, and every window's read at it. |
+| `apps/server/vibesensor/analysis/orders/match_accumulator.py` | A hypothesis's matched windows as columns (`MatchedWindows`) and its evidence (`OrderMatchAccumulator`). |
 | `apps/server/vibesensor/analysis/orders/tracking.py` | Order-tracked reads: speed rates, which sensors, cells and phases hear an order, per-sensor order levels, and how the matches track the prediction (`frequency_tracking_slope`). |
 | `apps/server/vibesensor/dsp/window_spectrum.py` | A window's combined spectrum, one read at an order's line, and the line's swept width. |
 | `apps/server/vibesensor/dsp/line_significance.py` | Whether an order's line reads stand out of the floor: the rule the report and the live view share. |
 | `apps/server/vibesensor/live/order_hearing.py` | Which orders the live spectra hear, by that rule over the last 10 s (`heard_at` on each live band). |
-| `apps/server/vibesensor/analysis/orders/scoring.py` | Convert matched evidence into confidence and ranking score. |
-| `apps/server/vibesensor/analysis/orders/finding_builder.py` | Project scored evidence into domain `Finding` objects. |
+| `apps/server/vibesensor/analysis/orders/scoring.py` | Score matched evidence into a domain `Finding`: its confidence, ranking score and location. |
 | `apps/server/vibesensor/analysis/orders/pipeline.py` | Coordinate the full order-analysis pass. |
 | `apps/server/vibesensor/analysis/orders/fixed_tones.py` | Drop each sensor's fixed-frequency tones before speed-following orders are matched; find the ones that ring as a line, and how far they leak, for the order-tracked reads. |
 | `apps/server/vibesensor/analysis/orders/brake_attribution.py` | Put a wheel order heard only while braking down to the brakes (brake judder). |
