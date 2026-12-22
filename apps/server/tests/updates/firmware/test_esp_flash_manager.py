@@ -902,7 +902,7 @@ async def test_an_update_is_refused_while_a_flash_runs_and_starts_once_it_ends(
     flash.start(port=None, auto_detect=True)
 
     with pytest.raises(UpdateError, match="ESP flash is in progress") as refused:
-        update.start("TestNet", "pass1234")
+        update.start(UpdateRequest("TestNet", "pass1234"))
     assert refused.value.status == "conflict"
     assert update.job_task is None
 
@@ -910,7 +910,7 @@ async def test_an_update_is_refused_while_a_flash_runs_and_starts_once_it_ends(
     flash_task = flash.job_task
     assert flash_task is not None
     await flash_task
-    update.start("TestNet", "pass1234")
+    update.start(UpdateRequest("TestNet", "pass1234"))
     assert update.running
     release_update.set()
     update_task = update.job_task
@@ -925,7 +925,7 @@ async def test_a_flash_is_refused_while_an_update_runs_and_starts_once_it_ends(
 ) -> None:
     release_update = asyncio.Event()
     update, flash = _update_and_flash(tmp_path, release_update)
-    update.start("TestNet", "pass1234")
+    update.start(UpdateRequest("TestNet", "pass1234"))
 
     with pytest.raises(UpdateError, match="system update is in progress") as refused:
         flash.start(port=None, auto_detect=True)

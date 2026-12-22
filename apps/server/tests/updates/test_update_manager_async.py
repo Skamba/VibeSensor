@@ -18,6 +18,7 @@ from test_support.venv_slots import add_slot
 from vibesensor.updates.job import UpdateJob
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import (
+    UpdateRequest,
     UpdateState,
     UpdateTerminalState,
     UpdateTransport,
@@ -35,8 +36,7 @@ class _StaticUsbInternetService:
     def __init__(self, status: UsbInternetStatus) -> None:
         self._status = status
 
-    async def snapshot(self, *, activate: bool = False) -> UsbInternetStatus:
-        del activate
+    async def snapshot(self) -> UsbInternetStatus:
         return self._status
 
 
@@ -138,7 +138,7 @@ class TestUpdateManagerAsync:
                 (0, "", ""),
             )
             fetcher.find_latest_release.return_value = make_mock_release()
-            manager.start("TestNet", "pass123")
+            manager.start(UpdateRequest("TestNet", "pass123"))
             task = manager.job_task
             assert task is not None
             await asyncio.wait_for(task, timeout=10)
@@ -368,7 +368,7 @@ class TestUpdateManagerAsync:
                 return await original_run(args, timeout=timeout, env=env, privileged=privileged)
 
             runner.run = slow_run
-            manager.start("TestNet", "pass")
+            manager.start(UpdateRequest("TestNet", "pass"))
             task = manager.job_task
             assert task is not None
             await asyncio.wait_for(task, timeout=3)
@@ -420,7 +420,7 @@ class TestUpdateManagerAsync:
             patch("vibesensor.updates.job.validate_prerequisites", new=AsyncMock()),
             patch("vibesensor.updates.job.collect_runtime_details", side_effect=details_error),
         ):
-            manager.start("TestNet", "pass123")
+            manager.start(UpdateRequest("TestNet", "pass123"))
             await preparing.wait()
             assert manager.cancel() is True
             assert manager.job_task is not None
@@ -443,7 +443,7 @@ class TestUpdateManagerAsync:
             manager, _runner, _ = setup_update_env(tmp_path, server_release_fetcher=fetcher)
             fetcher.find_latest_release.side_effect = RuntimeError("unexpected")
             with caplog.at_level("ERROR"):
-                manager.start("TestNet", "pass")
+                manager.start(UpdateRequest("TestNet", "pass"))
                 assert manager.job_task is not None
                 await manager.job_task
 

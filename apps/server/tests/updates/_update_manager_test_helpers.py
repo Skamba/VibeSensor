@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import shutil
@@ -16,7 +15,7 @@ from test_support.venv_slots import make_legacy_venv, simulate_slot_command
 
 from vibesensor.common.command_result import CommandResult
 from vibesensor.updates.manager import UpdateManager
-from vibesensor.updates.models import UpdateTransport
+from vibesensor.updates.models import UpdateRequest, UpdateTransport
 from vibesensor.updates.runner import CommandRunner
 from vibesensor.updates.runtime import build_update_manager
 from vibesensor.updates.status.payload_codec import UpdateStateStore
@@ -134,14 +133,6 @@ def seed_runtime_artifacts(repo: Path, *, valid: bool = True) -> None:
     )
 
 
-async def cancel_task(mgr: UpdateManager) -> None:
-    task = mgr.job_task
-    if task is not None:
-        mgr.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await task
-
-
 async def run_update(
     mgr: UpdateManager,
     ssid: str = "TestNet",
@@ -154,9 +145,9 @@ async def run_update(
 ) -> None:
     with patch_validation_environment(tool_lookup=tool_lookup, effective_uid=effective_uid):
         if transport == UpdateTransport.usb_internet:
-            mgr.start(transport=transport)
+            mgr.start(UpdateRequest(transport=transport))
         else:
-            mgr.start(ssid, password, transport=transport)
+            mgr.start(UpdateRequest(ssid, password))
         task = mgr.job_task
         assert task is not None
         await asyncio.wait_for(task, timeout=timeout)

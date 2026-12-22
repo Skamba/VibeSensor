@@ -37,11 +37,7 @@ CURRENT_VERSION = "2026.4.3"
 
 
 def _request() -> UpdateRequest:
-    return UpdateRequest(
-        transport=UpdateTransport.wifi,
-        ssid="TestNet",
-        password="pass123",
-    )
+    return UpdateRequest("TestNet", "pass123")
 
 
 def _running_tracker(tmp_path: Path, *phases: UpdatePhase) -> UpdateStatusTracker:

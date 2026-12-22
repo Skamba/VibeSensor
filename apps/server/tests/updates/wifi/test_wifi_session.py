@@ -14,7 +14,6 @@ from vibesensor.updates.models import (
     UpdateRequest,
     UpdateState,
     UpdateTerminalState,
-    UpdateTransport,
 )
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
@@ -39,11 +38,7 @@ def _build_session(tmp_path: Path) -> tuple[UpdateWifiSession, FakeRunner, Updat
 
 
 def _wifi_request(ssid: str = "TestNet", password: str = "") -> UpdateRequest:
-    return UpdateRequest(
-        transport=UpdateTransport.wifi,
-        ssid=ssid,
-        password=password,
-    )
+    return UpdateRequest(ssid, password)
 
 
 def _seed_checked_phase(tracker: UpdateStatusTracker) -> None:

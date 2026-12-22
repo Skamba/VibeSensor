@@ -11,21 +11,17 @@ import pytest
 from vibesensor.common.exceptions import UpdateCleanupError, UpdateError
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import (
+    UpdateJobStatus,
     UpdateRequest,
     UpdateState,
     UpdateTerminalState,
-    UpdateTransport,
 )
 from vibesensor.updates.status.payload_codec import UpdateStateStore
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 
 
 def _wifi_request(ssid: str = "TestNet", password: str = "pass123") -> UpdateRequest:
-    return UpdateRequest(
-        transport=UpdateTransport.wifi,
-        ssid=ssid,
-        password=password,
-    )
+    return UpdateRequest(ssid, password)
 
 
 def _build_manager(
@@ -55,6 +51,13 @@ def _assert_secret_not_persisted(state_store: UpdateStateStore, secret: str) -> 
     assert secret not in state_store.path.read_text(encoding="utf-8")
 
 
+def test_cancel_returns_false_when_idle(tmp_path: Path) -> None:
+    manager, _store, _tracker, _run = _build_manager(tmp_path)
+
+    assert manager.status == UpdateJobStatus()
+    assert manager.cancel() is False
+
+
 @pytest.mark.asyncio
 async def test_start_rejects_concurrent_job_and_keeps_secret_redacted(
     tmp_path: Path,
@@ -70,17 +73,19 @@ async def test_start_rejects_concurrent_job_and_keeps_secret_redacted(
         await release.wait()
 
     workflow_run.side_effect = running_workflow
-    manager.start(request.ssid, request.password, transport=request.transport)
+    manager.start(request)
     task = manager.job_task
     assert task is not None
     await asyncio.wait_for(started.wait(), timeout=1.0)
 
     running_status = _load_status(state_store)
     assert running_status.state == UpdateState.running
+    assert running_status.ssid == "TestNet"
+    assert running_status.started_at is not None
     _assert_secret_not_persisted(state_store, request.password)
 
     with pytest.raises(UpdateError, match="already in progress"):
-        manager.start(request.ssid, request.password, transport=request.transport)
+        manager.start(request)
 
     assert manager.cancel() is True
     with contextlib.suppress(asyncio.CancelledError):
@@ -103,7 +108,7 @@ async def test_timeout_marks_failure_and_persists_cleanup_state(tmp_path: Path) 
     manager, state_store, _tracker, workflow_run = _build_manager(tmp_path, timeout_s=0.01)
     workflow_run.side_effect = slow_workflow
     request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
+    manager.start(request)
     task = manager.job_task
     assert task is not None
     await task
@@ -122,7 +127,7 @@ async def test_update_error_marks_failure_without_propagating(tmp_path: Path) ->
     error = UpdateError("transport failed")
     workflow_run.side_effect = error
     request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
+    manager.start(request)
     task = manager.job_task
     assert task is not None
     await task
@@ -141,7 +146,7 @@ async def test_cleanup_error_propagates_explicitly_and_persists_failure(tmp_path
     error = UpdateCleanupError("transport cleanup failed")
     workflow_run.side_effect = error
     request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
+    manager.start(request)
     task = manager.job_task
     assert task is not None
 
@@ -169,7 +174,7 @@ async def test_timeout_cleanup_failure_preserves_timeout_as_primary_state(tmp_pa
 
     workflow_run.side_effect = cleanup_fails_after_timeout
     request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
+    manager.start(request)
     task = manager.job_task
     assert task is not None
     await task
@@ -197,7 +202,7 @@ async def test_cancel_cleanup_failure_preserves_cancelled_as_primary_state(tmp_p
 
     workflow_run.side_effect = cleanup_fails_after_cancel
     request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
+    manager.start(request)
     task = manager.job_task
     assert task is not None
     await asyncio.wait_for(started.wait(), timeout=1.0)

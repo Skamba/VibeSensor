@@ -16,6 +16,7 @@ from vibesensor.common.exceptions import UpdateError
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.job import UpdateJob
 from vibesensor.updates.manager import UpdateManager
+from vibesensor.updates.models import UpdateRequest
 
 
 def test_build_runtime_projects_config_into_lifecycle_runtime(tmp_path: Path) -> None:
@@ -80,6 +81,6 @@ def test_build_runtime_keeps_an_update_and_an_esp_flash_apart(
         with monkeypatch.context() as patch:
             patch.setattr(EspFlashManager, "running", property(lambda _self: True))
             with pytest.raises(UpdateError, match="ESP flash is in progress"):
-                runtime.web.update_manager.start("TestNet", "pass1234")
+                runtime.web.update_manager.start(UpdateRequest("TestNet", "pass1234"))
     finally:
         runtime.lifecycle.history_db.close()

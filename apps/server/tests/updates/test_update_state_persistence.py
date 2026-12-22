@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -13,7 +11,6 @@ import pytest
 from _update_manager_test_helpers import (
     FakeRunner,
     OfflineReleaseFetcher,
-    patch_validation_environment,
 )
 
 from vibesensor.common.command_result import CommandResult
@@ -248,13 +245,7 @@ class TestPersistenceDuringLifecycle:
         store = UpdateStateStore(path=state_path)
         tracker = UpdateStatusTracker(state_store=store)
 
-        tracker.start_job(
-            UpdateRequest(
-                transport=UpdateTransport.wifi,
-                ssid="TestNet",
-                password="",
-            )
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
         tracker.transition(UpdatePhase.stopping_hotspot)
         tracker.transition(UpdatePhase.connecting_wifi)
         tracker.transition(UpdatePhase.checking)
@@ -275,9 +266,7 @@ class TestPersistenceDuringLifecycle:
     def test_success_is_persisted_even_without_a_message(self, tmp_path: Path) -> None:
         store = UpdateStateStore(path=tmp_path / "state.json")
         tracker = UpdateStatusTracker(state_store=store)
-        tracker.start_job(
-            UpdateRequest(transport=UpdateTransport.wifi, ssid="TestNet", password="")
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
         for phase in (
             UpdatePhase.stopping_hotspot,
             UpdatePhase.connecting_wifi,
@@ -301,9 +290,7 @@ class TestPersistenceDuringLifecycle:
         clock = [2_000_000_000.0]
         monkeypatch.setattr("vibesensor.updates.status.tracker.time.time", lambda: clock[0])
         tracker = UpdateStatusTracker(state_store=UpdateStateStore(tmp_path / "state.json"))
-        tracker.start_job(
-            UpdateRequest(transport=UpdateTransport.wifi, ssid="TestNet", password="")
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
         clock[0] -= 3600.0
 
         if ending == "cleanup":
@@ -326,13 +313,7 @@ class TestPersistenceDuringLifecycle:
             state_store=UpdateStateStore(tmp_path / "state.json"),
         )
 
-        tracker.start_job(
-            UpdateRequest(
-                transport=UpdateTransport.wifi,
-                ssid="TestNet",
-                password="",
-            )
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
 
         with pytest.raises(
             UpdatePhaseTransitionError,
@@ -348,13 +329,7 @@ class TestPersistenceDuringLifecycle:
         store = UpdateStateStore(path=state_path)
         tracker = UpdateStatusTracker(state_store=store)
 
-        tracker.start_job(
-            UpdateRequest(
-                transport=UpdateTransport.wifi,
-                ssid="TestNet",
-                password="",
-            )
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
         tracker.set_runtime(UpdateRuntimeDetails(version="1.2.3"))
         tracker.log("runtime collected")
         tracker.add_issue("diagnostics", "Wi-Fi warning", "dns probe failed once")
@@ -372,49 +347,6 @@ class TestPersistenceDuringLifecycle:
         assert loaded.updated_at is not None
         assert loaded.log_tail[-1] == "runtime collected"
         assert loaded.issues[-1].message == "Wi-Fi warning"
-
-    @pytest.mark.asyncio
-    async def test_state_persisted_on_start(self, update_env) -> None:
-        """Calling start() persists the initial running status."""
-        _, store, runner, make_mgr = update_env
-        runner.set_response("python3 -c pass", 0)
-        runner.set_response("nmcli", 1, "", "not available")
-        mgr = make_mgr()
-
-        with patch_validation_environment():
-            mgr.start("TestNet", "")
-            loaded = store.load()
-            assert loaded is not None
-            assert loaded.state == UpdateState.running
-            task = mgr.job_task
-            if task is not None:
-                mgr.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
-
-    @pytest.mark.asyncio
-    async def test_state_persisted_after_job_ends(self, update_env) -> None:
-        """After the update job finishes, the final state is persisted."""
-        _, store, runner, make_mgr = update_env
-        runner.set_response("python3 -c pass", 1, "", "no privileged helper")
-        mgr = make_mgr()
-
-        with (
-            patch_validation_environment(),
-            patch(
-                "vibesensor.updates.job.UpdateJob._find_latest_release",
-                side_effect=AssertionError("release resolution should not run without privileges"),
-            ),
-        ):
-            mgr.start("TestNet", "")
-            task = mgr.job_task
-            assert task is not None
-            await asyncio.wait_for(task, timeout=10)
-
-        loaded = store.load()
-        assert loaded is not None
-        assert loaded.state == UpdateState.failed
-        assert loaded.finished_at is not None
 
     @pytest.mark.asyncio
     async def test_manager_loads_persisted_state_on_init(self, update_env) -> None:

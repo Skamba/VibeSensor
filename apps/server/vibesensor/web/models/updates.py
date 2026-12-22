@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, model_validator
 
-from vibesensor.updates.models import UpdatePhase, UpdateState, UpdateTransport
+from vibesensor.updates.models import UpdatePhase, UpdateRequest, UpdateState, UpdateTransport
 from vibesensor.web.models.base import FrozenBase
 
 
@@ -18,7 +18,7 @@ class UpdateStartRequest(FrozenBase):
     @model_validator(mode="after")
     def _validate_transport_fields(self) -> UpdateStartRequest:
         if self.transport == UpdateTransport.wifi:
-            if not self.ssid:
+            if not (self.ssid or "").strip():
                 raise ValueError("ssid is required when transport is wifi")
             return self
         if self.ssid:
@@ -26,6 +26,10 @@ class UpdateStartRequest(FrozenBase):
         if self.password:
             raise ValueError("password must be omitted when transport is usb_internet")
         return self
+
+    def to_update_request(self) -> UpdateRequest:
+        ssid = self.ssid.strip() if self.ssid else None
+        return UpdateRequest(ssid=ssid, password=self.password, transport=self.transport)
 
 
 class EspFlashStartRequest(FrozenBase):

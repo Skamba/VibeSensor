@@ -5,10 +5,6 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass, field
 
-from vibesensor.common.exceptions import ConfigurationError
-
-_SSID_MAX_LEN = 64
-_PASSWORD_MAX_LEN = 128
 UPDATE_STATUS_LOG_TAIL_LIMIT: int = 50
 
 
@@ -66,40 +62,11 @@ class UpdateIssue:
 
 @dataclass(frozen=True, slots=True)
 class UpdateRequest:
-    """Immutable request parameters for a single update run."""
+    """What one update run was asked to do; ``UpdateStartRequest`` checks it at the HTTP edge."""
 
-    transport: UpdateTransport
-    ssid: str | None
-    password: str
-
-
-def validate_update_request(
-    ssid: str | None,
-    password: str,
-    *,
-    transport: UpdateTransport = UpdateTransport.wifi,
-) -> UpdateRequest:
-    """Validate raw SSID/password inputs and return an ``UpdateRequest``.
-
-    Raises :class:`~vibesensor.common.exceptions.ConfigurationError` when the
-    request shape is invalid.
-    """
-    if password and len(password) > _PASSWORD_MAX_LEN:
-        raise ConfigurationError(f"Password must be at most {_PASSWORD_MAX_LEN} characters")
-    normalized_ssid = (ssid or "").strip()
-    if transport == UpdateTransport.wifi:
-        if not normalized_ssid or len(normalized_ssid) > _SSID_MAX_LEN:
-            raise ConfigurationError(f"SSID must be 1-{_SSID_MAX_LEN} characters")
-        return UpdateRequest(
-            transport=transport,
-            ssid=normalized_ssid,
-            password=password,
-        )
-    if normalized_ssid:
-        raise ConfigurationError("SSID must be empty when transport is usb_internet")
-    if password:
-        raise ConfigurationError("Password must be empty when transport is usb_internet")
-    return UpdateRequest(transport=transport, ssid=None, password="")
+    ssid: str | None = None
+    password: str = ""
+    transport: UpdateTransport = UpdateTransport.wifi
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from vibesensor.common.exceptions import ConfigurationError, UpdateError
+from vibesensor.common.exceptions import UpdateError
 from vibesensor.updates.firmware.esp_flash_types import (
     EspFlashHistoryEntry,
     EspFlashState,
@@ -17,6 +17,7 @@ from vibesensor.updates.models import (
     UpdateIssue,
     UpdateJobStatus,
     UpdatePhase,
+    UpdateRequest,
     UpdateRuntimeDetails,
     UpdateState,
     UpdateTransport,
@@ -118,18 +119,30 @@ def test_get_update_internet_status_returns_serialized_snapshot(update_client) -
 
 
 @pytest.mark.parametrize(
-    ("body", "expected", "manager_kwargs"),
+    ("body", "expected", "request_to_manager"),
     [
         pytest.param(
             {"transport": "wifi", "ssid": "GarageNet", "password": "secret123"},
             {"status": "started", "transport": "wifi", "ssid": "GarageNet"},
-            {"ssid": "GarageNet", "password": "secret123", "transport": UpdateTransport.wifi},
+            UpdateRequest("GarageNet", "secret123"),
             id="wifi",
+        ),
+        pytest.param(
+            {"ssid": "  OpenNet "},
+            {"status": "started", "transport": "wifi", "ssid": "  OpenNet "},
+            UpdateRequest("OpenNet"),
+            id="open-wifi-with-spaces-around-the-name",
+        ),
+        pytest.param(
+            {"ssid": "x" * 64, "password": "p" * 128},
+            {"status": "started", "transport": "wifi", "ssid": "x" * 64},
+            UpdateRequest("x" * 64, "p" * 128),
+            id="longest",
         ),
         pytest.param(
             {"transport": "usb_internet"},
             {"status": "started", "transport": "usb_internet", "ssid": None},
-            {"ssid": None, "password": "", "transport": UpdateTransport.usb_internet},
+            UpdateRequest(transport=UpdateTransport.usb_internet),
             id="usb-internet",
         ),
     ],
@@ -138,7 +151,7 @@ def test_start_update_returns_started_response(
     update_client,
     body: dict[str, str],
     expected: dict[str, object],
-    manager_kwargs: dict[str, object],
+    request_to_manager: UpdateRequest,
 ) -> None:
     client, state = update_client
 
@@ -146,7 +159,31 @@ def test_start_update_returns_started_response(
 
     assert response.status_code == 200
     assert response.json() == expected
-    state.update_manager.start.assert_called_once_with(**manager_kwargs)
+    state.update_manager.start.assert_called_once_with(request_to_manager)
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({}, "ssid"),
+        ({"ssid": ""}, "ssid"),
+        ({"ssid": "   "}, "ssid"),
+        ({"ssid": "x" * 65}, "ssid"),
+        ({"ssid": "Net", "password": "p" * 129}, "password"),
+        ({"transport": "usb_internet", "ssid": "Net"}, "ssid"),
+        ({"transport": "usb_internet", "password": "secret"}, "password"),
+    ],
+)
+def test_start_update_rejects_an_invalid_request(
+    update_client, body: dict[str, str], field: str
+) -> None:
+    client, state = update_client
+
+    response = client.post("/api/update/start", json=body)
+
+    assert response.status_code == 422
+    assert field in response.text
+    state.update_manager.start.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -313,27 +350,9 @@ _FLASH_START = ("esp_flash_manager", "/api/esp-flash/start", {"port": None, "aut
     [
         pytest.param(
             _UPDATE_START,
-            ConfigurationError("SSID must be 1-64 characters"),
-            400,
-            id="update-configuration-error-400",
-        ),
-        pytest.param(
-            _UPDATE_START,
             UpdateError("Update already in progress", status="conflict"),
             409,
             id="update-conflict-409",
-        ),
-        pytest.param(
-            _UPDATE_START,
-            ValueError("password is not valid UTF-8"),
-            400,
-            id="update-value-error-400",
-        ),
-        pytest.param(
-            _FLASH_START,
-            ConfigurationError("port is required when auto_detect is False"),
-            400,
-            id="esp-flash-configuration-error-400",
         ),
         pytest.param(
             _FLASH_START,

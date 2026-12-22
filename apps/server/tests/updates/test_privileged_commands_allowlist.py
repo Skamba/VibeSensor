@@ -19,7 +19,7 @@ from test_support.update_status import build_update_status_harness
 
 from vibesensor.common.exceptions import UpdateError
 from vibesensor.updates.job import UpdateJob
-from vibesensor.updates.models import UpdateRequest, UpdateTransport
+from vibesensor.updates.models import UpdateRequest
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.usb_status import UsbInternetStatusService
 from vibesensor.updates.validation import validate_prerequisites
@@ -44,7 +44,7 @@ async def _record_privileged_commands(
             commands=commands,
             status=status,
             slots=VenvSlots(tmp_path / "venv"),
-            request=UpdateRequest(transport=UpdateTransport.wifi, ssid="Home", password=""),
+            request=UpdateRequest("Home"),
         )
 
     uplink = UpdateWifiUplink(commands=commands, status=status, wifi_ifname="wlan0")
