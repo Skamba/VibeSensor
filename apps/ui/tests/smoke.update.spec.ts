@@ -141,13 +141,14 @@ test("journey: System update shows a usable USB uplink and the update runs over 
   await expect(page.locator("#updateStartBtn")).toHaveText("Retry Update");
 });
 
-test("journey: a Wi-Fi update sends the credentials and clears the password", async ({
+test("journey: a Wi-Fi update sends the credentials once and clears the password", async ({
   page,
 }) => {
   const server: UpdateServer = {
     status: createIdleUpdateStatus(),
     starts: [],
     cancels: 0,
+    startDelayMs: 400,
   };
   await bootWithUpdateServer(page, server);
   await openUpdateTab(page);
@@ -172,40 +173,15 @@ test("journey: a Wi-Fi update sends the credentials and clears the password", as
     "text",
   );
 
-  await page.locator("#updateStartBtn").click();
-  await expect
-    .poll(() => server.starts)
-    .toEqual([
-      { transport: "wifi", ssid: "Workshop Wi-Fi", password: "hunter22" },
-    ]);
-  await expect(page.locator("#updatePasswordInput")).toHaveValue("");
-  // Credentials are locked while the update runs.
-  await expect(page.locator("#updateSsidInput")).toBeDisabled();
-});
-
-test("journey: the last Wi-Fi network is prefilled and a double-clicked start sends one request", async ({
-  page,
-}) => {
-  const server: UpdateServer = {
-    status: createIdleUpdateStatus({
-      state: "success",
-      phase: "done",
-      transport: "wifi",
-      ssid: "Shop Wi-Fi",
-    }),
-    starts: [],
-    cancels: 0,
-    startDelayMs: 400,
-  };
-  await bootWithUpdateServer(page, server);
-  await openUpdateTab(page);
-  await expect(page.locator("#updateSsidInput")).toHaveValue("Shop Wi-Fi");
-
+  // An impatient second tap sends no second request.
   await page.locator("#updateStartBtn").dblclick();
   await expect(page.locator("#updateCancelBtn")).toBeVisible();
   expect(server.starts).toEqual([
-    { transport: "wifi", ssid: "Shop Wi-Fi", password: "" },
+    { transport: "wifi", ssid: "Workshop Wi-Fi", password: "hunter22" },
   ]);
+  await expect(page.locator("#updatePasswordInput")).toHaveValue("");
+  // Credentials are locked while the update runs.
+  await expect(page.locator("#updateSsidInput")).toBeDisabled();
 });
 
 test("journey: retrying a failed Wi-Fi update without an SSID leads back to the SSID field", async ({

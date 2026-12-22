@@ -112,6 +112,11 @@ The build is one JS bundle plus the lazily loaded Dutch catalog.
   `preferences` (the General tab: unit and language). `tests/page_boundaries.spec.ts` keeps pages from
   importing each other; the shell composes them (for example it passes
   `<Spectrum/>` into the dashboard and opens the wizard for its add-car prompt).
+- **Jobs on the Pi** — the update and ESP flash pages differ in their steps and
+  form only. `src/components/maintenance.tsx` holds what they show alike (badge,
+  stage list, start and recovery checklist, log texts), and
+  `src/maintenance_job.ts` starts and cancels a job once per double tap. Their
+  texts are `settings.update.*` and `settings.esp_flash.*` under the same names.
 - **Shared stores** outside `src/pages/`: `app_store.ts` (shell),
   `settings_store.ts` (cars, analysis tuning, speed source and its live status),
   and `live_store.ts` (sensors, selection, speed, spectra, location codes, link

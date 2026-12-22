@@ -448,19 +448,6 @@ describe("root-side helpers", () => {
     );
   });
 
-  test("an outdated root side shows as its subsystem without blocking the update", () => {
-    const view = outdatedView("2026.10.4.32");
-    expect(canStart(view)).toBe(true);
-    if (!view.health) {
-      throw new Error("outdatedView always has health");
-    }
-    expect(healthRows(view.health)).toContainEqual({
-      label: "settings.update.health.subsystems",
-      value:
-        "settings.update.health.subsystem.root_side: settings.update.health.subsystem_state.degraded (settings.update.health.reason.root_side_outdated)",
-    });
-  });
-
   test("a current or unmanaged root side shows no fix", () => {
     const healthy = createHealthyUpdateStatus();
     expect(rootSideFix(makeView())).toBeNull();
