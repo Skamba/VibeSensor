@@ -32,7 +32,7 @@ from vibesensor.history.exports import EXPORT_CSV_COLUMNS, HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.projection import project_history_run_record
 from vibesensor.history.records import StoredHistoryRun
-from vibesensor.history.run_lifecycle import RunArtifactLifecycle
+from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.report.cache import (
@@ -44,53 +44,37 @@ from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView
 
 
-def _stored_run(run: dict[str, Any]) -> StoredHistoryRun:
-    run_id = str(run.get("run_id") or "run-1")
-    metadata_payload = {
-        "run_id": run_id,
-        "start_time_utc": str(run.get("start_time_utc") or "2026-01-01T00:00:00Z"),
-        "end_time_utc": run.get("end_time_utc"),
-        "sensor_model": str(run.get("sensor_model") or "ADXL345"),
-        "raw_sample_rate_hz": 800,
-        "sample_rate_hz": 800,
-        "feature_interval_s": 1.0,
-        **dict(run.get("metadata") or {}),
-    }
+def _stored_run(status: RunStatus, analysis: dict[str, object] | None) -> StoredHistoryRun:
+    start = "2026-01-01T00:00:00Z"
     return StoredHistoryRun(
-        run_id=run_id,
-        status=RunStatus(str(run.get("status") or "complete")),
-        start_time_utc=str(run.get("start_time_utc") or "2026-01-01T00:00:00Z"),
-        end_time_utc=cast(str | None, run.get("end_time_utc")),
-        metadata=run_metadata_from_mapping(metadata_payload),
-        created_at=str(run.get("created_at") or "2026-01-01T00:00:00Z"),
-        sample_count=int(run.get("sample_count") or 0),
-        analysis=(
-            make_persisted_analysis(cast(dict[str, object], run["analysis"]))
-            if run.get("analysis") is not None
-            else None
+        run_id="run-1",
+        status=status,
+        start_time_utc=start,
+        end_time_utc=None,
+        metadata=run_metadata_from_mapping(
+            {
+                "run_id": "run-1",
+                "start_time_utc": start,
+                "sensor_model": "ADXL345",
+                "raw_sample_rate_hz": 800,
+            }
         ),
-        analysis_corrupt=bool(run.get("analysis_corrupt", False)),
-        error_message=cast(str | None, run.get("error_message")),
-        lifecycle=cast(RunArtifactLifecycle | None, run.get("lifecycle")),
-        analysis_started_at=cast(str | None, run.get("analysis_started_at")),
-        analysis_completed_at=cast(str | None, run.get("analysis_completed_at")),
+        created_at=start,
+        sample_count=0,
+        analysis=make_persisted_analysis(analysis) if analysis is not None else None,
+        lifecycle=derive_run_artifact_lifecycle(
+            status=status,
+            has_raw_capture_manifest=False,
+            raw_capture_artifacts_present=False,
+            raw_capture_finalize=None,
+            has_analysis=analysis is not None,
+            analysis_corrupt=False,
+        ),
     )
 
 
 def test_project_history_run_record_exposes_pending_fallback_reason() -> None:
-    run = _stored_run(
-        {
-            "run_id": "pending-run",
-            "status": "analyzing",
-            "analysis": None,
-            "lifecycle": RunArtifactLifecycle(
-                stage="post_analysis_running",
-                raw_capture="ready",
-                post_analysis="running",
-                report="pending",
-            ),
-        }
-    )
+    run = _stored_run(RunStatus.ANALYZING, None)
 
     payload = project_history_run_record(run)
 
@@ -99,21 +83,18 @@ def test_project_history_run_record_exposes_pending_fallback_reason() -> None:
 
 def test_project_history_run_record_exposes_analysis_fallback_reasons() -> None:
     run = _stored_run(
+        RunStatus.COMPLETE,
         {
-            "run_id": "analysis-run",
-            "status": "complete",
-            "analysis": {
-                "run_id": "analysis-run",
-                "lang": "en",
-                "findings": [],
-                "top_causes": [],
-                "analysis_metadata": {
-                    "raw_capture_mode": "summary_only",
-                    "raw_backed_sample_count": 0,
-                },
-                "metadata": {"finalization_stages": [], "language": "en"},
+            "run_id": "run-1",
+            "lang": "en",
+            "findings": [],
+            "top_causes": [],
+            "analysis_metadata": {
+                "raw_capture_mode": "summary_only",
+                "raw_backed_sample_count": 0,
             },
-        }
+            "metadata": {"finalization_stages": [], "language": "en"},
+        },
     )
     assert run.analysis is not None
     stored = copy.deepcopy(run.analysis.payload)

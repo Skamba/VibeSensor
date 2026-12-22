@@ -59,6 +59,7 @@ def _run(
             samples=sample_columns_of(samples),
             stored_peaks=stored_peaks_of(samples),
             raw_capture=raw_capture,
+            raw_capture_manifest=raw_capture.manifest if raw_capture is not None else None,
             **loaded,  # type: ignore[arg-type]
         )
     )
@@ -301,8 +302,9 @@ def test_rows_without_stored_strength_get_it_from_peak_and_floor() -> None:
     )
 
     expected_db = vibration_strength_db_scalar(peak_band_rms_amp_g=0.12, floor_amp_g=0.003)
-    assert run.samples.vibration_strength_db[0] == pytest.approx(expected_db)
-    bucket = run.samples.strength_buckets[run.samples.strength_bucket_of[0]]
+    samples = run.run.samples
+    assert samples.vibration_strength_db[0] == pytest.approx(expected_db)
+    bucket = samples.strength_buckets[samples.strength_bucket_of[0]]
     assert bucket == bucket_for_strength(expected_db)
 
 
@@ -322,7 +324,7 @@ def test_raw_backed_rows_drive_the_per_location_intensity() -> None:
         raw_capture=_raw_capture("run-raw-intensity"),
         metadata={"feature_interval_s": None},
     )
-    raw_backed_strength = float(run.samples.vibration_strength_db[0])
+    raw_backed_strength = float(run.run.samples.vibration_strength_db[0])
     assert raw_backed_strength > 0.0
 
     intensity = build_post_analysis_summary(run)["sensor_intensity_by_location"]

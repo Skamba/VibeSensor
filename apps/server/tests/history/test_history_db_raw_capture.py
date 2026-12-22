@@ -194,7 +194,7 @@ def test_delete_run_removes_raw_capture_artifacts(tmp_path: Path, db: HistoryDB)
 
     db.finalize_run("run-delete", "2026-01-01T00:01:00Z")
     db.store_analysis_error("run-delete", "failed")
-    assert db.delete_run_if_safe("run-delete") == (True, None)
+    assert db.delete_run_if_safe("run-delete") is None
 
     assert not raw_dir.exists()
 
@@ -216,8 +216,7 @@ def test_missing_raw_capture_files_keep_run_summary_and_report_missing(
     stored = db.get_run("run-raw-gone")
     assert stored is not None
     assert stored.raw_capture_manifest is not None
-    assert stored.artifact_availability is not None
-    assert stored.artifact_availability.raw_capture == "missing"
+    assert stored.lifecycle.raw_capture == "missing"
     assert db.load_raw_capture("run-raw-gone") is None
 
 

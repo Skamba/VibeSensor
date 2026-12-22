@@ -181,9 +181,7 @@ def test_an_order_rows_db_is_over_its_locations_floor_as_every_other_db() -> Non
         for index, floor_g in enumerate((0.001, 0.002, 0.004))
     ]
     diagnosis = build_diagnosis(
-        test_run=TestRun(
-            findings=(finding,), top_causes=(finding,)
-        ),
+        test_run=TestRun(findings=(finding,), top_causes=(finding,)),
         samples=sample_columns_of(samples),
         drive_table=build_drive_table(sample_columns_of(samples), sample_peaks_of(samples)),
         metadata=metadata,
@@ -250,9 +248,7 @@ def test_one_sensor_is_always_said_and_caps_a_corner_fault_at_moderate(
         amps={"Front Left Wheel": 0.15},
         weak_spatial=weak_spatial,
     )
-    test_run = TestRun(
-        findings=(finding,), top_causes=(finding,)
-    )
+    test_run = TestRun(findings=(finding,), top_causes=(finding,))
     diagnosis = build_diagnosis(
         test_run=test_run,
         samples=sample_columns_of([]),

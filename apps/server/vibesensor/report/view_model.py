@@ -86,6 +86,7 @@ def build_report_view(
         quality=_quality(words, analysis, metadata),
     )
 
+
 def _header(
     words: Wording,
     analysis: AnalysisSummary,

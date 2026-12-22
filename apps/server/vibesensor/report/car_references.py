@@ -37,7 +37,9 @@ def car_references(
     if circumference is not None:
         around = words.t("COND_CIRCUMFERENCE", circumference=words.num(circumference, 3))
         tire = f"{size}, {around}" if size else around
-    facts.append(Fact(words.t("COND_TIRE"), _with_provenance(words, tire, conditions["tire_provenance"])))
+    facts.append(
+        Fact(words.t("COND_TIRE"), _with_provenance(words, tire, conditions["tire_provenance"]))
+    )
 
     ratio = conditions["final_drive_ratio"]
     final_drive = _ratio_text(words, ratio, conditions["final_drive_provenance"])
@@ -51,7 +53,10 @@ def car_references(
     # An EV has one fixed reduction and no engine.
     if not words.electric:
         gear = _ratio_text(words, conditions["gear_ratio"], conditions["gear_ratio_provenance"])
-        facts += [Fact(words.t("COND_TOP_GEAR"), gear), Fact(words.t("COND_ENGINE"), _engine_text(words))]
+        facts += [
+            Fact(words.t("COND_TOP_GEAR"), gear),
+            Fact(words.t("COND_ENGINE"), _engine_text(words)),
+        ]
     return facts
 
 
@@ -96,7 +101,9 @@ def _ratio_text(words: Wording, ratio: float | None, provenance: ReferenceProven
     return _with_provenance(words, words.num(ratio, 2) if ratio is not None else None, provenance)
 
 
-def _with_provenance(words: Wording, value: str | None, provenance: ReferenceProvenanceValue) -> str:
+def _with_provenance(
+    words: Wording, value: str | None, provenance: ReferenceProvenanceValue
+) -> str:
     """A car reference with where it came from; a missing one says it was not provided."""
     if value is None or provenance == "missing":
         return words.t("PROVENANCE_MISSING")

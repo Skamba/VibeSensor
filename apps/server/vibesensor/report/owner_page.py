@@ -95,6 +95,8 @@ class CarDiagram:
     zone: str | None
     markers: tuple[DiagramMarker, ...]
     front_label: str
+
+
 OwnerTone = Literal["good", "caution", "strong", "moderate", "muted"]
 
 
@@ -227,7 +229,9 @@ def _no_fault_page(words: Wording, analysis: AnalysisSummary, page: OwnerPage) -
 
 def _weak_evidence_page(words: Wording, diagnosis: DiagnosisPayload, page: OwnerPage) -> OwnerPage:
     reasons = tuple(_weak_reason(words, reason) for reason in diagnosis["weak_reasons"])
-    recapture = tuple(words.t(key, **words.test_speeds()) for key in _recapture_keys(words, diagnosis))
+    recapture = tuple(
+        words.t(key, **words.test_speeds()) for key in _recapture_keys(words, diagnosis)
+    )
     if _unlocated_wheel(diagnosis):
         recapture = (words.t("STEP_WHEEL_UNLOCATED"), *recapture)
     return replace(
@@ -439,7 +443,9 @@ def _alternative_step(words: Wording, diagnosis: DiagnosisPayload) -> str | None
         "order_code": alternative["order_code"],
         "driveline_parts": [],
     }
-    return words.t("STEP_HEDGE_OTHER", step=words.t(_step_key(words, other), zone=words.zone(other)))
+    return words.t(
+        "STEP_HEDGE_OTHER", step=words.t(_step_key(words, other), zone=words.zone(other))
+    )
 
 
 def _confirm_check(words: Wording, diagnosis: DiagnosisPayload) -> str | None:

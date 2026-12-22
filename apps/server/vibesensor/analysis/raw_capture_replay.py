@@ -250,7 +250,9 @@ class _Replay:
             max_workers=_FFT_WORKERS, thread_name_prefix="raw-replay-fft"
         ) as pool:
             for sensor in self._sensor_requests():
-                for chunk in batched(self._complete_windows(sensor), _WINDOWS_PER_FFT):
+                for chunk in batched(
+                    self._complete_windows(sensor), _WINDOWS_PER_FFT, strict=False
+                ):
                     self._submit(pool, sensor, chunk)
             while self._in_flight:
                 self._take_oldest()

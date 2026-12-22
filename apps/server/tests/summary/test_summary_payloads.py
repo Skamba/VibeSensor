@@ -14,7 +14,6 @@ from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.domain.order_match import OrderMatchObservation
-from vibesensor.summary.analysis_metadata import report_analysis_metadata_from_mapping
 from vibesensor.summary.contracts import FindingPayload
 from vibesensor.summary.fallback_reasons import derive_report_fallback_reasons
 from vibesensor.summary.finding_fields import finding_payload_from_domain
@@ -114,5 +113,5 @@ def test_a_finding_payload_carries_every_part_of_the_finding() -> None:
 def test_report_says_why_raw_evidence_was_not_used(
     metadata: dict[str, object], expected: tuple[str, ...]
 ) -> None:
-    reasons = derive_report_fallback_reasons(report_analysis_metadata_from_mapping(metadata))
+    reasons = derive_report_fallback_reasons(metadata)
     assert reasons == expected

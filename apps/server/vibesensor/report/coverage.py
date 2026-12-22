@@ -15,7 +15,9 @@ _COVERED_FROM_KMH = 30.0
 _COVERED_TO_KMH = 120.0
 
 
-def no_fault_coverage(words: Wording, analysis: AnalysisSummary) -> tuple[str, str, tuple[str, ...]]:
+def no_fault_coverage(
+    words: Wording, analysis: AnalysisSummary
+) -> tuple[str, str, tuple[str, ...]]:
     """A no-fault run's verdict sentence, what it covered, and what it did not.
 
     The sentence names only the sources this run could check (hedged when the

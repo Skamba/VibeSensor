@@ -333,7 +333,7 @@ class PostAnalysisWorker:
 
     def _fail_run(self, run_id: str, error: str, *, reported: str | None = None) -> None:
         """Store *error* as the run's analysis error, and report *reported* as a write error."""
-        reports = [reported] if reported is not None else []
+        reports: list[str] = []
         if self._history_db is not None:
             try:
                 self._history_db.store_analysis_error(run_id, error)
@@ -351,6 +351,8 @@ class PostAnalysisWorker:
                 # Reported too, so the run that stays 'analyzing' (startup
                 # re-queues it) shows up in write_error.
                 reports.append(f"history store_analysis_error failed for run {run_id}: {exc}")
+        if reported is not None:
+            reports.append(reported)
         self._mark_completed(run_id, error=error)
         for message in reports:
             self._error_cb(message)

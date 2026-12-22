@@ -40,29 +40,22 @@ class HistoryRunService:
         the requested language, after building the report's owner page from them.
         """
         run = await async_require_run(self._history_db, run_id)
-        if (
-            run.lifecycle is not None
-            and run.lifecycle.stage != "recording"
-            and run.lifecycle.post_analysis in {"pending", "running"}
-        ):
-            return None
         if run.status == RunStatus.ANALYZING:
             return None
 
-        raw_analysis = require_analysis_ready(run)
-        analysis = strip_internal_fields(raw_analysis.payload)
-        analysis["run_id"] = run.run_id or run_id
+        analysis = strip_internal_fields(require_analysis_ready(run))
+        analysis["run_id"] = run.run_id
         analysis["status"] = RunStatus.COMPLETE.value
         return analysis
 
     async def delete_run(self, run_id: str) -> dict[str, str]:
-        deleted, reason = await asyncio.to_thread(self._history_db.delete_run_if_safe, run_id)
-        if deleted:
-            return {"run_id": run_id, "status": "deleted"}
-        raise_delete_run_error(reason)
+        refusal = await asyncio.to_thread(self._history_db.delete_run_if_safe, run_id)
+        if refusal is not None:
+            raise_delete_run_error(refusal)
+        return {"run_id": run_id, "status": "deleted"}
 
 
-def raise_delete_run_error(reason: RunDeleteRefusal | None) -> Never:
+def raise_delete_run_error(reason: RunDeleteRefusal) -> Never:
     """Raise the domain error for a refused delete (see ``HistoryDB.delete_run_if_safe``)."""
     if reason == "not_found":
         raise RunNotFoundError("Run not found")

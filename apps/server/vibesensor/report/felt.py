@@ -58,7 +58,10 @@ def felt_sentence(words: Wording, diagnosis: DiagnosisPayload) -> str | None:
     low, high = row["speed_min_kmh"], row["speed_max_kmh"]
     parts = [
         words.t(
-            "FELT_SHARE", location=where, share=words.t(share_key), speeds=words.speed_range(low, high)
+            "FELT_SHARE",
+            location=where,
+            share=words.t(share_key),
+            speeds=words.speed_range(low, high),
         )
         if low is not None and high is not None
         else words.t("FELT_SHARE_ANY_SPEED", location=where, share=words.t(share_key))
@@ -108,7 +111,9 @@ def felt_table(words: Wording, diagnosis: DiagnosisPayload) -> _FeltTable:
             "FELT_COL_WORKSHOP",
         )
     )
-    rows = tuple(_felt_row(words, row, first=index == 0) for index, row in enumerate(felt["causes"]))
+    rows = tuple(
+        _felt_row(words, row, first=index == 0) for index, row in enumerate(felt["causes"])
+    )
     return words.t("FELT_TABLE_TITLE_AT", location=where), header, rows, note
 
 

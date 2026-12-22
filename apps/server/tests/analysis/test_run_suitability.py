@@ -35,9 +35,7 @@ def _checks(**changed: Any) -> dict[str, RunSuitabilityCheck]:
 
 
 def test_a_good_run_passes_every_check() -> None:
-    assert {
-        name: (check["state"], check["explanation"]) for name, check in _checks().items()
-    } == {
+    assert {name: (check["state"], check["explanation"]) for name, check in _checks().items()} == {
         "SPEED_VARIATION": ("pass", {"_i18n_key": "SUITABILITY_SPEED_VARIATION_PASS"}),
         "SENSOR_COVERAGE": ("pass", {"_i18n_key": "SUITABILITY_SENSOR_COVERAGE_PASS"}),
         "REFERENCE_COMPLETENESS": (

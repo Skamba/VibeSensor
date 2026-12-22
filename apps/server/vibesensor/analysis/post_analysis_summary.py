@@ -17,7 +17,6 @@ from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.summary.analysis_metadata import (
     AnalysisMetadataPayload,
     SensorMountProfilePayload,
-    report_analysis_metadata_from_mapping,
 )
 from vibesensor.summary.contracts import RunSuitabilityCheck, SummaryWarningResponse
 from vibesensor.summary.fallback_reasons import derive_report_fallback_reasons
@@ -103,9 +102,7 @@ def _analysis_metadata(run_input: PostAnalysisRunInput) -> AnalysisMetadataPaylo
         metadata["sampling_base_stride"] = run.sampling.stride
         metadata["sampling_evenly_spaced_sample_count"] = run.sampling.evenly_spaced_count
         metadata["sampling_event_sample_count"] = run.sampling.event_count
-    fallback_reasons = derive_report_fallback_reasons(
-        report_analysis_metadata_from_mapping(metadata)
-    )
+    fallback_reasons = derive_report_fallback_reasons(metadata)
     if fallback_reasons:
         metadata["fallback_reasons"] = list(fallback_reasons)
     return metadata

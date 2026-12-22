@@ -184,7 +184,7 @@ def test_delete_run_cascades_samples(db: HistoryDB) -> None:
 
     db.finalize_run("run-del", "2026-01-01T00:01:00Z")
     db.store_analysis_error("run-del", "failed")
-    assert db.delete_run_if_safe("run-del") == (True, None)
+    assert db.delete_run_if_safe("run-del") is None
 
     row = _fetch_one(
         db,
@@ -306,7 +306,6 @@ def test_analyzing_run_health_reports_oldest_age(db: HistoryDB) -> None:
     health = db.analyzing_run_health()
 
     assert health.analyzing_run_count == 2
-    assert health.analyzing_oldest_started_at == oldest_started_at
     assert health.analyzing_oldest_age_s == pytest.approx(3600.0, abs=60.0)
 
 

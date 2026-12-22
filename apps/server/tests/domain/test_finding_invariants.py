@@ -15,9 +15,7 @@ from vibesensor.domain.finding import Finding
         pytest.param(
             "cruise_fraction", -0.01, "cruise_fraction must be in", id="cruise-below-zero"
         ),
-        pytest.param(
-            "cruise_fraction", 1.5, "cruise_fraction must be in", id="cruise-above-one"
-        ),
+        pytest.param("cruise_fraction", 1.5, "cruise_fraction must be in", id="cruise-above-one"),
         pytest.param(
             "ranking_score", float("nan"), "ranking_score must be finite", id="ranking-nan"
         ),

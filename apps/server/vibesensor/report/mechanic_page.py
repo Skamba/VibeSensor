@@ -202,7 +202,9 @@ def mechanic_page(words: Wording, analysis: AnalysisSummary, metadata: RunMetada
     )
 
 
-def _conditions(words: Wording, analysis: AnalysisSummary, metadata: RunMetadata) -> tuple[Fact, ...]:
+def _conditions(
+    words: Wording, analysis: AnalysisSummary, metadata: RunMetadata
+) -> tuple[Fact, ...]:
     """The car references and how the run was driven."""
     diagnosis = analysis["diagnosis"]
     conditions = diagnosis["conditions"]
@@ -304,6 +306,7 @@ def _amplitude_row(words: Wording, row: LocationAmplitudeRow, *, first: bool) ->
         ratio=words.ratio(ratio) if ratio is not None and amplitude is not None else "-",
         strongest=first and amplitude is not None,
     )
+
 
 def _spectrum(words: Wording, diagnosis: DiagnosisPayload) -> SpectrumChart | None:
     spectrum = diagnosis["spectrum"]

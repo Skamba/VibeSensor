@@ -15,12 +15,12 @@ from vibesensor.common.json_types import JsonObject, JsonValue, is_json_array, i
 from vibesensor.history.projection import project_history_insights
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
+from vibesensor.report.owner_page import build_owner_page
 from vibesensor.report.run_quality import (
     failing_suitability_warnings,
     localize_warning_list,
     warning_codes_stated_by_checks,
 )
-from vibesensor.report.owner_page import build_owner_page
 from vibesensor.report.source_checks import build_history_checks
 from vibesensor.summary.contracts import AnalysisSummary, SummaryWarningResponse
 from vibesensor.summary.run_context_warning import car_settings_changed_warning

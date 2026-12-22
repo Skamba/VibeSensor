@@ -22,9 +22,9 @@ from test_support.synthetic_samples import make_fault_samples, make_noise_sample
 from vibesensor.analysis.mount_tilt import LooseMount, loose_mount_warnings
 from vibesensor.report import pdf as report_pdf
 from vibesensor.report.car_diagram import DIAGRAM_POSITIONS
+from vibesensor.report.owner_page import CarDiagram, DiagramMarker
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.pdf_text import text_lines, text_width
-from vibesensor.report.owner_page import CarDiagram, DiagramMarker
 
 _FORBIDDEN = ("None", "nan", "{", "}", "_i18n_key")
 

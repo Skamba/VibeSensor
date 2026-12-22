@@ -28,13 +28,13 @@ from vibesensor.common.time_utils import parse_iso8601, utc_offset_seconds_in
 from vibesensor.recording.run_metadata import run_metadata_from_json, run_metadata_to_json_object
 from vibesensor.recording.run_schema import RunMetadata
 
-__all__ = ["CorrectedRunTimes", "StoredRunTimes", "correct_run_times"]
+__all__ = ["RunTimes", "correct_run_times"]
 
 _ANALYSIS_TIME_KEYS = ("start_time_utc", "end_time_utc", "report_date")
 
 
 @dataclass(frozen=True, slots=True)
-class StoredRunTimes:
+class RunTimes:
     """The columns of one ``runs`` row that carry its wall-clock times."""
 
     run_id: str
@@ -47,25 +47,14 @@ class StoredRunTimes:
     analysis_json: str | None
 
 
-@dataclass(frozen=True, slots=True)
-class CorrectedRunTimes:
-    start_time_utc: str
-    end_time_utc: str | None
-    created_at: str
-    analysis_started_at: str | None
-    analysis_completed_at: str | None
-    metadata_json: str
-    analysis_json: str | None
-
-
 def correct_run_times(
-    run: StoredRunTimes,
+    run: RunTimes,
     *,
     boot_id: str,
     wall_now_s: float,
     monotonic_now_s: float,
     time_zone: str | None,
-) -> CorrectedRunTimes | None:
+) -> RunTimes | None:
     """Return *run* re-dated on the now-correct wall clock, or ``None`` if it cannot be.
 
     It cannot be when it carries no start clock (started on a trusted clock, or
@@ -108,7 +97,8 @@ def correct_run_times(
     if utc_offset is not None:
         metadata.recorded_utc_offset_seconds = utc_offset
     created_at = parse_iso8601(run.created_at)
-    return CorrectedRunTimes(
+    return RunTimes(
+        run_id=run.run_id,
         start_time_utc=new_start_utc,
         end_time_utc=new_end_utc,
         created_at=(created_at + delta).isoformat() if created_at is not None else run.created_at,
@@ -128,7 +118,7 @@ def _moved_if_before(value: str | None, true_start: datetime, delta: timedelta) 
 
 
 def _redated_analysis_json(
-    run: StoredRunTimes, redated: dict[str, str], corrected: RunMetadata
+    run: RunTimes, redated: dict[str, str], corrected: RunMetadata
 ) -> str | None:
     """Replace the run's old times in the stored analysis and its metadata copy."""
     analysis = safe_json_loads(run.analysis_json, context=f"analysis of run {run.run_id}")

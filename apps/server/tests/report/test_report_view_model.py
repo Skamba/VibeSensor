@@ -608,11 +608,11 @@ def test_no_fault_with_a_loose_sensor_says_on_page_one_to_fix_it_and_record_agai
     assert build_owner_page(summary, lang="nl") == owners["nl"]
 
     summary["warnings"] = loose_mount_warnings(
-            [
-                LooseMount("sensor-rl", "Rear Left Wheel", 12.4),
-                LooseMount("sensor-fr", "Front Right Wheel", 9.0),
-            ]
-        )
+        [
+            LooseMount("sensor-rl", "Rear Left Wheel", 12.4),
+            LooseMount("sensor-fr", "Front Right Wheel", 9.0),
+        ]
+    )
     assert report_view_for(summary).owner.description.endswith(
         "The rear-left wheel and front-right wheel sensors may be loosely mounted; check"
         " their mounts and record again, because a loose sensor can hide a fault."

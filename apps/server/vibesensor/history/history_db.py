@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -25,8 +26,9 @@ from vibesensor.common.json_utils import safe_json_dumps
 from vibesensor.common.time_utils import parse_iso8601, utc_now_iso
 from vibesensor.domain.run_status import RunStatus, is_run_deletable, transition_run
 from vibesensor.history.db_projection import (
-    coerce_raw_capture_manifest,
-    coerce_run_metadata,
+    decode_raw_capture_manifest,
+    decode_run_metadata,
+    decode_run_metadata_or_minimal,
     project_run_list_entry,
     project_stored_run,
 )
@@ -43,7 +45,7 @@ from vibesensor.history.records import (
     RunDeleteRefusal,
     StoredHistoryRun,
 )
-from vibesensor.history.run_clock_correction import StoredRunTimes, correct_run_times
+from vibesensor.history.run_clock_correction import RunTimes, correct_run_times
 from vibesensor.history.sample_store import (
     SAMPLE_COLUMNS_SELECT_SQL_COLS,
     SELECTION_SELECT_SQL_COLS,
@@ -85,8 +87,6 @@ INTERRUPTED_WITHOUT_DATA_ERROR = (
     "before any data was saved."
 )
 
-_RECOMMENDED_METADATA_KEYS: frozenset[str] = frozenset({"sensor_model", "raw_sample_rate_hz"})
-_EXPECTED_ANALYSIS_KEYS: frozenset[str] = frozenset({"findings", "top_causes", "warnings"})
 _APPEND_CHUNK_SIZE = 256
 # Address space only: pages map in as they are read and stay reclaimable page cache.
 _READ_MMAP_BYTES = 256 * 1024 * 1024
@@ -293,18 +293,6 @@ class HistoryDB:
         start_time_utc: str,
         metadata: RunMetadata,
     ) -> None:
-        metadata_payload = run_metadata_to_json_object(metadata)
-        missing = {
-            key
-            for key in _RECOMMENDED_METADATA_KEYS
-            if not _has_recommended_metadata_value(key, metadata_payload.get(key))
-        }
-        if missing:
-            LOGGER.warning(
-                "create_run %s: metadata missing recommended keys: %s",
-                run_id,
-                ", ".join(sorted(missing)),
-            )
         with self._write() as cur:
             cur.execute(
                 "INSERT INTO runs (run_id, status, start_time_utc, metadata_json, "
@@ -312,7 +300,7 @@ class HistoryDB:
                 (
                     run_id,
                     start_time_utc,
-                    safe_json_dumps(metadata_payload),
+                    _metadata_text(metadata),
                     metadata.car_name,
                     utc_now_iso(),
                 ),
@@ -412,62 +400,29 @@ class HistoryDB:
     ) -> bool:
         now = utc_now_iso()
         with self._write() as cur:
-            current_status = _run_status(cur, run_id)
-            try:
-                transition_run(current_status, RunStatus.ANALYZING)
-            except ValueError:
-                LOGGER.warning(
-                    "finalize_run for run %s: invalid transition %s → analyzing",
-                    run_id,
-                    current_status,
-                )
+            if not _may_become(cur, run_id, RunStatus.ANALYZING):
                 return False
             assignments = ["status = 'analyzing'", "end_time_utc = ?", "analysis_started_at = ?"]
             params: list[object] = [end_time_utc, now]
             if metadata is not None:
                 assignments[0:0] = ["metadata_json = ?", "car_name = ?"]
-                params[0:0] = [
-                    safe_json_dumps(run_metadata_to_json_object(metadata)),
-                    metadata.car_name,
-                ]
+                params[0:0] = [_metadata_text(metadata), metadata.car_name]
             params.append(run_id)
             cur.execute(f"UPDATE runs SET {', '.join(assignments)} WHERE run_id = ?", params)
-            return int(cur.rowcount) > 0
+        return True
 
     def update_run_metadata(self, run_id: str, metadata: RunMetadata) -> bool:
         with self._write() as cur:
             cur.execute(
                 "UPDATE runs SET metadata_json = ?, car_name = ? WHERE run_id = ?",
-                (
-                    safe_json_dumps(run_metadata_to_json_object(metadata)),
-                    metadata.car_name,
-                    run_id,
-                ),
+                (_metadata_text(metadata), metadata.car_name, run_id),
             )
             return int(cur.rowcount) > 0
 
     def store_analysis(self, run_id: str, analysis: PersistedAnalysis) -> bool:
-        missing = _EXPECTED_ANALYSIS_KEYS - analysis.payload.keys()
-        if missing:
-            LOGGER.warning(
-                "store_analysis %s: persisted analysis missing expected keys: %s",
-                run_id,
-                ", ".join(sorted(missing)),
-            )
         now = utc_now_iso()
         with self._write() as cur:
-            current_status = _run_status(cur, run_id)
-            if current_status == RunStatus.COMPLETE:
-                LOGGER.warning("store_analysis for run %s: skipped — already complete", run_id)
-                return False
-            try:
-                transition_run(current_status, RunStatus.COMPLETE)
-            except ValueError:
-                LOGGER.warning(
-                    "store_analysis for run %s: invalid transition %s → complete",
-                    run_id,
-                    current_status,
-                )
+            if not _may_become(cur, run_id, RunStatus.COMPLETE):
                 return False
             cur.execute("DELETE FROM unfinished_analyses WHERE run_id = ?", (run_id,))
             cur.execute(
@@ -481,7 +436,7 @@ class HistoryDB:
                     run_id,
                 ),
             )
-            return int(cur.rowcount) > 0
+        return True
 
     def begin_analysis_attempt(self, run_id: str, *, boot_id: str | None) -> int:
         """Record that an analysis of an ``analyzing`` run starts in *boot_id*.
@@ -516,21 +471,7 @@ class HistoryDB:
     def store_analysis_error(self, run_id: str, error: str) -> bool:
         now = utc_now_iso()
         with self._write() as cur:
-            current_status = _run_status(cur, run_id)
-            if current_status == RunStatus.COMPLETE:
-                LOGGER.warning(
-                    "store_analysis_error for run %s: skipped — already complete",
-                    run_id,
-                )
-                return False
-            try:
-                transition_run(current_status, RunStatus.ERROR)
-            except ValueError:
-                LOGGER.warning(
-                    "store_analysis_error for run %s: invalid transition %s → error",
-                    run_id,
-                    current_status,
-                )
+            if not _may_become(cur, run_id, RunStatus.ERROR):
                 return False
             cur.execute("DELETE FROM unfinished_analyses WHERE run_id = ?", (run_id,))
             cur.execute(
@@ -539,27 +480,24 @@ class HistoryDB:
                 "WHERE run_id = ?",
                 (error, now, now, run_id),
             )
-            return int(cur.rowcount) > 0
+        return True
 
-    def delete_run_if_safe(self, run_id: str) -> tuple[bool, RunDeleteRefusal | None]:
-        """Delete a terminal run and its sidecars; return ``(deleted, refusal_reason)``.
+    def delete_run_if_safe(self, run_id: str) -> RunDeleteRefusal | None:
+        """Delete a finished run and its raw capture; returns why not when it was kept.
 
-        A refusal always has a reason: the status check and the delete share one
-        write transaction.
+        The status check and the delete share one write transaction.
         """
         with self._write() as cur:
             status_raw = _run_status(cur, run_id)
             if status_raw is None:
-                return False, "not_found"
+                return "not_found"
             status = RunStatus(status_raw)
             if not is_run_deletable(status):
                 # Only recording and analyzing are not terminal.
-                return False, "active" if status == RunStatus.RECORDING else "analyzing"
+                return "active" if status == RunStatus.RECORDING else "analyzing"
             cur.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
-            deleted = int(cur.rowcount) > 0
-        if deleted:
-            self._raw_capture_store.delete_run_artifacts(run_id)
-        return deleted, None
+        self._raw_capture_store.delete_run_artifacts(run_id)
+        return None
 
     def recover_interrupted_runs(self) -> list[str]:
         """Finish the runs a power cut or a server crash left ``recording``; startup only.
@@ -581,7 +519,6 @@ class HistoryDB:
             rows = cur.fetchall()
         recovered: list[str] = []
         for run_id, start_time_utc, metadata_json, manifest_json, last_t_s in rows:
-            run_id = str(run_id)
             start = parse_iso8601(start_time_utc)
             if last_t_s is None or start is None:
                 LOGGER.warning("Run %s was cut off before Stop with no samples saved", run_id)
@@ -593,15 +530,9 @@ class HistoryDB:
                     )
                 continue
             end_time_utc = (start + timedelta(seconds=max(0.0, float(last_t_s)))).isoformat()
-            metadata = coerce_run_metadata(
-                run_id=run_id,
-                start_time_utc=str(start_time_utc),
-                end_time_utc=end_time_utc,
-                metadata_json=str(metadata_json) if metadata_json is not None else None,
-                source="recover_interrupted_runs",
-                allow_fallback=True,
+            metadata = decode_run_metadata_or_minimal(
+                run_id, start_time_utc, end_time_utc, metadata_json
             )
-            assert metadata is not None  # allow_fallback always returns metadata
             metadata.end_time_utc = end_time_utc
             metadata.interrupted = True
             manifest = (
@@ -614,7 +545,7 @@ class HistoryDB:
                     "analysis_started_at = ? WHERE run_id = ? AND status = 'recording'",
                     (
                         end_time_utc,
-                        safe_json_dumps(run_metadata_to_json_object(metadata)),
+                        _metadata_text(metadata),
                         safe_json_dumps(manifest.to_json_object()) if manifest else None,
                         utc_now_iso(),
                         run_id,
@@ -677,13 +608,8 @@ class HistoryDB:
                 (int(self.corruption_detected),),
             )
             rows = cur.fetchall()
-        return [
-            project_run_list_entry(
-                row,
-                raw_capture_store=self._raw_capture_store,
-            )
-            for row in rows
-        ]
+        store = self._raw_capture_store
+        return [project_run_list_entry(row, raw_capture_store=store) for row in rows]
 
     def get_run(self, run_id: str) -> StoredHistoryRun | None:
         with self._read() as cur:
@@ -691,10 +617,7 @@ class HistoryDB:
             row = cur.fetchone()
         if row is None:
             return None
-        return project_stored_run(
-            row,
-            raw_capture_store=self._raw_capture_store,
-        )
+        return project_stored_run(row, raw_capture_store=self._raw_capture_store)
 
     def get_run_metadata(self, run_id: str) -> RunMetadata | None:
         with self._read() as cur:
@@ -705,27 +628,13 @@ class HistoryDB:
             row = cur.fetchone()
         if row is None:
             return None
-        start_time_utc, end_time_utc, metadata_json = row
-        return coerce_run_metadata(
-            run_id=run_id,
-            start_time_utc=str(start_time_utc),
-            end_time_utc=str(end_time_utc) if end_time_utc is not None else None,
-            metadata_json=str(metadata_json) if metadata_json is not None else None,
-            source="get_run_metadata",
-            allow_fallback=False,
-        )
+        return decode_run_metadata(run_id, *row)
 
     def get_raw_capture_manifest(self, run_id: str) -> RawCaptureManifest | None:
         with self._read() as cur:
             cur.execute("SELECT raw_capture_manifest_json FROM runs WHERE run_id = ?", (run_id,))
             row = cur.fetchone()
-        if row is None or row[0] is None:
-            return None
-        return coerce_raw_capture_manifest(
-            run_id=run_id,
-            manifest_json=str(row[0]),
-            source="get_raw_capture_manifest",
-        )
+        return None if row is None else decode_raw_capture_manifest(run_id, row[0])
 
     def load_raw_capture(self, run_id: str) -> RawRunCapture | None:
         """The run's raw capture, or None when it has none or its files are unusable.
@@ -801,32 +710,10 @@ class HistoryDB:
                 "FROM runs WHERE status IN (?, ?) AND metadata_json LIKE ?",
                 (RunStatus.COMPLETE, RunStatus.ERROR, '%"start_clock"%'),
             )
-            stored = [
-                StoredRunTimes(
-                    run_id=str(run_id),
-                    start_time_utc=str(start),
-                    end_time_utc=_str_or_none(end),
-                    created_at=str(created_at),
-                    analysis_started_at=_str_or_none(analysis_started_at),
-                    analysis_completed_at=_str_or_none(analysis_completed_at),
-                    metadata_json=str(metadata_json),
-                    analysis_json=_str_or_none(analysis_json),
-                )
-                for (
-                    run_id,
-                    start,
-                    end,
-                    created_at,
-                    analysis_started_at,
-                    analysis_completed_at,
-                    metadata_json,
-                    analysis_json,
-                ) in cur.fetchall()
-            ]
             corrected: list[str] = []
-            for run in stored:
+            for row in cur.fetchall():
                 times = correct_run_times(
-                    run,
+                    RunTimes(*row),
                     boot_id=boot_id,
                     wall_now_s=wall_now_s,
                     monotonic_now_s=monotonic_now_s,
@@ -846,10 +733,10 @@ class HistoryDB:
                         times.analysis_completed_at,
                         times.metadata_json,
                         times.analysis_json,
-                        run.run_id,
+                        times.run_id,
                     ),
                 )
-                corrected.append(run.run_id)
+                corrected.append(times.run_id)
         return corrected
 
     def stale_analyzing_run_ids(self) -> list[str]:
@@ -864,9 +751,7 @@ class HistoryDB:
             cur.execute(
                 "SELECT COUNT(*), MIN(analysis_started_at) FROM runs WHERE status = 'analyzing'",
             )
-            row = cur.fetchone()
-        count = int(row[0]) if row and row[0] is not None else 0
-        oldest_started_at = str(row[1]) if row and row[1] else None
+            count, oldest_started_at = cur.fetchone()
         oldest_age_s: float | None = None
         if oldest_started_at:
             try:
@@ -880,7 +765,6 @@ class HistoryDB:
         return AnalyzingRunHealth(
             analyzing_run_count=count,
             analyzing_oldest_age_s=oldest_age_s,
-            analyzing_oldest_started_at=oldest_started_at,
         )
 
     def iter_run_samples(self, run_id: str, batch_size: int = 1000) -> Iterator[list[SensorFrame]]:
@@ -888,30 +772,13 @@ class HistoryDB:
 
         Corrupt rows are skipped and logged; the read lock is released between batches.
         """
-        size = max(1, batch_size)
-        last_id = 0
-        total_skipped = 0
-        while True:
-            with self._read() as cur:
-                cur.execute(
-                    f"SELECT {V2_SELECT_SQL_COLS} FROM samples_v2"
-                    " WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?",
-                    (run_id, last_id, size),
-                )
-                rows = cur.fetchall()
-            if not rows:
-                if total_skipped:
-                    LOGGER.warning(
-                        "run_id=%s: skipped %d corrupt v2 sample row(s) in total",
-                        run_id,
-                        total_skipped,
-                    )
-                return
-            last_id = int(rows[-1][0])
-            batch, skipped = v2_rows_to_sensor_frames(rows)
-            total_skipped += len(skipped)
+        skipped = 0
+        for rows in self._sample_row_batches(run_id, V2_SELECT_SQL_COLS, batch_size):
+            batch, skipped_ids = v2_rows_to_sensor_frames(rows)
+            skipped += len(skipped_ids)
             if batch:
                 yield batch
+        _log_skipped_rows(run_id, skipped)
 
     def run_sample_selection_columns(
         self,
@@ -924,29 +791,44 @@ class HistoryDB:
         stays a few numbers per row. Rows whose selection columns are corrupt are
         skipped and logged, like :meth:`iter_run_samples` skips corrupt rows.
         """
-        size = max(1, batch_size)
-        last_id = 0
         skipped = 0
         parts: list[SampleSelectionColumns] = []
-        while True:
-            with self._read() as cur:
-                cur.execute(
-                    f"SELECT {SELECTION_SELECT_SQL_COLS} FROM samples_v2"
-                    " WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?",
-                    (run_id, last_id, size),
-                )
-                rows = cur.fetchall()
-            if not rows:
-                break
-            last_id = int(rows[-1][0])
+        for rows in self._sample_row_batches(run_id, SELECTION_SELECT_SQL_COLS, batch_size):
             columns, batch_skipped = selection_columns_from_rows(rows)
             skipped += batch_skipped
             parts.append(columns)
-        if skipped:
-            LOGGER.warning(
-                "run_id=%s: skipped %d corrupt v2 sample row(s) in total", run_id, skipped
-            )
+        _log_skipped_rows(run_id, skipped)
         return SampleSelectionColumns.concatenate(parts)
+
+    def _sample_row_batches(
+        self, run_id: str, columns: str, batch_size: int
+    ) -> Iterator[list[tuple[Any, ...]]]:
+        """The run's rows of *columns* (``id`` first) in id order, one batch per read."""
+        last_id = 0
+        while True:
+            with self._read() as cur:
+                cur.execute(
+                    f"SELECT {columns} FROM samples_v2"
+                    " WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?",
+                    (run_id, last_id, batch_size),
+                )
+                rows = cur.fetchall()
+            if not rows:
+                return
+            last_id = rows[-1][0]
+            yield rows
+
+    def _sample_rows_by_id(
+        self, run_id: str, columns: str, row_ids: Sequence[int]
+    ) -> list[tuple[Any, ...]]:
+        placeholders = ", ".join("?" * len(row_ids))
+        with self._read() as cur:
+            cur.execute(
+                f"SELECT {columns} FROM samples_v2"
+                f" WHERE run_id = ? AND id IN ({placeholders}) ORDER BY id",
+                (run_id, *row_ids),
+            )
+            return cur.fetchall()
 
     def load_run_sample_columns(
         self,
@@ -961,19 +843,11 @@ class HistoryDB:
         row ids. Corrupt rows are skipped and logged; the read lock is
         released between batches.
         """
-        size = max(1, batch_size)
         values: list[list[object]] = [[] for _field in SAMPLE_COLUMN_FIELDS]
         decoded_ids: list[int] = []
-        for offset in range(0, len(row_ids), size):
-            batch_ids = [int(row_id) for row_id in row_ids[offset : offset + size]]
-            placeholders = ", ".join("?" * len(batch_ids))
-            with self._read() as cur:
-                cur.execute(
-                    f"SELECT {SAMPLE_COLUMNS_SELECT_SQL_COLS} FROM samples_v2"
-                    f" WHERE run_id = ? AND id IN ({placeholders}) ORDER BY id",
-                    (run_id, *batch_ids),
-                )
-                rows = cur.fetchall()
+        for offset in range(0, len(row_ids), batch_size):
+            batch_ids = row_ids[offset : offset + batch_size]
+            rows = self._sample_rows_by_id(run_id, SAMPLE_COLUMNS_SELECT_SQL_COLS, batch_ids)
             columns, batch_decoded_ids = sample_column_rows_to_values(rows)
             for field_values, column in zip(values, columns, strict=True):
                 field_values.extend(column)
@@ -995,19 +869,11 @@ class HistoryDB:
         that is gone (its run deleted meanwhile) has none; the read lock is
         released between batches.
         """
-        size = max(1, batch_size)
         # Each batch's peaks, with the position among *row_ids* of the row of each.
         parts: list[tuple[npt.NDArray[np.intp], SamplePeaks]] = []
-        for offset in range(0, len(row_ids), size):
-            batch_ids = [int(row_id) for row_id in row_ids[offset : offset + size]]
-            placeholders = ", ".join("?" * len(batch_ids))
-            with self._read() as cur:
-                cur.execute(
-                    "SELECT id, top_peaks FROM samples_v2"
-                    f" WHERE run_id = ? AND id IN ({placeholders}) ORDER BY id",
-                    (run_id, *batch_ids),
-                )
-                rows = cur.fetchall()
+        for offset in range(0, len(row_ids), batch_size):
+            batch_ids = row_ids[offset : offset + batch_size]
+            rows = self._sample_rows_by_id(run_id, "id, top_peaks", batch_ids)
             peaks = v2_peak_rows_to_sample_peaks(rows)
             found = np.searchsorted(
                 np.array(batch_ids, dtype=np.int64),
@@ -1031,14 +897,32 @@ class HistoryDB:
         return SettingsSnapshotStore(read=self._read, write=self._write)
 
 
-def _str_or_none(value: object) -> str | None:
-    return str(value) if value is not None else None
+def _metadata_text(metadata: RunMetadata) -> str:
+    return safe_json_dumps(run_metadata_to_json_object(metadata))
+
+
+def _log_skipped_rows(run_id: str, skipped: int) -> None:
+    if skipped:
+        LOGGER.warning("run_id=%s: skipped %d corrupt v2 sample row(s) in total", run_id, skipped)
 
 
 def _run_status(cur: sqlite3.Cursor, run_id: str) -> str | None:
     cur.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,))
     row = cur.fetchone()
     return None if row is None else str(row[0])
+
+
+def _may_become(cur: sqlite3.Cursor, run_id: str, target: RunStatus) -> bool:
+    """Whether the run may move to *target*: a late result never replaces a finished run's."""
+    current = _run_status(cur, run_id)
+    try:
+        transition_run(current, target)
+    except ValueError:
+        LOGGER.warning(
+            "Run %s is %s; not moving it to %s", run_id, current or "missing", target.value
+        )
+        return False
+    return True
 
 
 def _rollback_open_transaction(conn: sqlite3.Connection, *, context: str) -> None:
@@ -1048,10 +932,3 @@ def _rollback_open_transaction(conn: sqlite3.Connection, *, context: str) -> Non
         conn.rollback()
     except sqlite3.Error:
         LOGGER.critical("History DB rollback failed during %s", context, exc_info=True)
-
-
-def _has_recommended_metadata_value(key: str, value: object) -> bool:
-    if key == "sensor_model":
-        text = str(value or "").strip().lower()
-        return bool(text and text != "unknown")
-    return value is not None

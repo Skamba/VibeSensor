@@ -27,6 +27,7 @@ from vibesensor.analysis.orders.match_rate import (
     order_min_match_rate,
 )
 from vibesensor.analysis.orders.matching import OrderMatchAccumulator
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.analysis.orders.physics import ReferenceColumns, reference_columns
 from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
@@ -254,7 +255,7 @@ def _brake_check(*, front_left_clear_in_band: int, clear_amp: float) -> bool:
         possible_sample=np.arange(len(rows), dtype=np.intp),
         possible_location=matches.location,
     )
-    return only_while_braking(match, samples, [row[3] for row in rows])
+    return only_while_braking(match, samples, [DrivingPhase(row[3]) for row in rows])
 
 
 def test_brake_judder_is_judged_at_each_sensor_against_its_own_braking_level() -> None:

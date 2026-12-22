@@ -77,11 +77,8 @@ def test_list_runs_projects_degraded_raw_capture_finalize_state(
 
     run = db.list_runs()[0]
 
-    assert run.lifecycle is not None
     assert run.lifecycle.raw_capture == "degraded"
     assert run.lifecycle.post_analysis == "pending"
-    assert run.artifact_availability is not None
-    assert run.artifact_availability.raw_capture == "degraded"
     assert run.raw_capture_finalize is not None
     assert run.raw_capture_finalize.status == "timeout"
     assert run.raw_capture_finalize.queue_depth == 3
@@ -105,17 +102,13 @@ def test_get_run_projects_raw_capture_finalize_state(db: HistoryDB) -> None:
     run = db.get_run("run-degraded")
 
     assert run is not None
-    assert run.lifecycle is not None
     assert run.lifecycle.raw_capture == "degraded"
     assert run.lifecycle.post_analysis == "pending"
-    assert run.artifact_availability is not None
-    assert run.artifact_availability.raw_capture == "degraded"
-    assert run.raw_capture_finalize is not None
-    assert run.raw_capture_finalize.status == "failed"
-    assert run.raw_capture_finalize.queue_depth == 1
-    assert run.raw_capture_finalize.error_summary == "write worker crashed"
-    assert run.metadata.raw_capture_finalize is not None
-    assert run.metadata.raw_capture_finalize.status == "failed"
+    finalize = run.metadata.raw_capture_finalize
+    assert finalize is not None
+    assert finalize.status == "failed"
+    assert finalize.queue_depth == 1
+    assert finalize.error_summary == "write worker crashed"
 
 
 def test_list_runs_lists_every_run_however_many(db: HistoryDB) -> None:
@@ -180,7 +173,6 @@ def test_after_startup_the_list_judges_an_analysis_as_opening_the_run_does(
 
     assert opened is not None
     assert listed.lifecycle == opened.lifecycle
-    assert listed.lifecycle is not None
     assert listed.lifecycle.post_analysis == post_analysis
 
 
@@ -225,7 +217,6 @@ def test_a_write_disabled_db_lists_an_analysis_as_opening_the_run_does(
 
     assert opened is not None
     assert listed.lifecycle == opened.lifecycle
-    assert listed.lifecycle is not None
     assert listed.lifecycle.post_analysis == post_analysis
 
 
@@ -247,5 +238,5 @@ def test_list_runs_never_loads_a_stored_analysis(
 
     (listed,) = db.list_runs()
 
-    assert listed.lifecycle is not None and listed.lifecycle.post_analysis == "ready"
-    assert decoded == ["run run-a metadata", "run run-a raw_capture_manifest"]
+    assert listed.lifecycle.post_analysis == "ready"
+    assert decoded == ["run run-a metadata_json", "run run-a raw_capture_manifest_json"]

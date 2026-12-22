@@ -16,9 +16,9 @@ from reportlab.lib.units import mm as _mm
 from reportlab.pdfgen.canvas import Canvas
 
 from vibesensor.report.car_diagram import DiagramBox, car_diagram_layout
-from vibesensor.report.pdf_text import BOLD, FONT, ReportCanvas, text_lines
 from vibesensor.report.mechanic_page import MechanicPage, SpectrumChart, SpeedChart
 from vibesensor.report.owner_page import CarDiagram, OwnerPage, OwnerTone
+from vibesensor.report.pdf_text import BOLD, FONT, ReportCanvas, text_lines
 from vibesensor.report.view_model import QualitySection, ReportView
 from vibesensor.report.wording import Fact
 

@@ -34,7 +34,6 @@ from vibesensor.recording.raw_capture import (
     RawCaptureSensorManifest,
     RawRunCapture,
 )
-from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_LOSS_POLICY,
     WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
@@ -177,9 +176,7 @@ def test_build_post_analysis_input_uses_corrected_observed_sample_rate(
     assert result.raw_replay_metadata["raw_replay_sample_rate_mismatch_count"] == 1
     assert result.raw_replay_metadata["raw_replay_confidence"] == "partial"
     assert calls == [observed_sample_rate_hz]
-    assert _codes(result) == [
-        WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE
-    ]
+    assert _codes(result) == [WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE]
 
 
 def _sample_t_s(*, raw_start_offset_us: int, sample_end: int) -> float:
@@ -421,9 +418,7 @@ def test_build_post_analysis_input_marks_no_valid_bin_fft_windows_unusable() -> 
     sample_rate_hz = 8
     fft_n = 64
     result = _replayed(
-        _outcome_capture(
-            "run-no-valid-bins", sample_rate_hz=sample_rate_hz, wave_hz=2.0
-        ),
+        _outcome_capture("run-no-valid-bins", sample_rate_hz=sample_rate_hz, wave_hz=2.0),
         [
             {
                 "t_s": fft_n / sample_rate_hz,
@@ -431,7 +426,8 @@ def test_build_post_analysis_input_marks_no_valid_bin_fft_windows_unusable() -> 
                 "dominant_freq_hz": 0.0,
                 "top_peaks": [{"hz": 3.0, "amp": 0.2}],
             }
-        ], sample_rate_hz=sample_rate_hz,
+        ],
+        sample_rate_hz=sample_rate_hz,
     )
 
     rebuilt = result.run.samples
@@ -471,7 +467,10 @@ def test_build_post_analysis_input_marks_fatal_raw_capture_loss_policy() -> None
     )
 
     assert result.raw_replay_metadata["raw_capture_loss_policy_severity"] == "fatal"
-    assert result.raw_replay_metadata["raw_capture_loss_policy_reason"] == "raw_capture_queue_overflow_fatal"
+    assert (
+        result.raw_replay_metadata["raw_capture_loss_policy_reason"]
+        == "raw_capture_queue_overflow_fatal"
+    )
     assert WARNING_CODE_RAW_CAPTURE_LOSS_POLICY in _codes(result)
 
 
