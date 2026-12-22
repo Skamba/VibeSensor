@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, NotRequired, TypedDict, cast
+from typing import Annotated, NotRequired, TypedDict, cast
 
 from pydantic import AfterValidator, StringConstraints
 
@@ -48,7 +48,6 @@ __all__ = [
     "needs_library_fields",
     "new_car_id",
     "optional_text",
-    "replace_car",
 ]
 
 
@@ -154,23 +153,6 @@ class CarsSnapshot:
 def new_car_id() -> str:
     """Generate a new unique car configuration ID."""
     return str(uuid.uuid4())
-
-
-def replace_car(car: Car, **changes: Any) -> Car:
-    """*car* with *changes* to its constructor arguments (``Car`` normalizes the rest)."""
-    current: dict[str, Any] = {
-        "id": car.id,
-        "name": car.name,
-        "car_type": car.car_type,
-        "aspects": car.aspects,
-        "variant": car.variant,
-        "order_reference_status": car.order_reference_status,
-        "fuel_type": car.fuel_type,
-        "drive_layout": car.drive_layout,
-        "final_drive_axle": car.final_drive_axle,
-        "engine_profile": car.engine_profile,
-    }
-    return Car(**(current | changes))
 
 
 def car_from_persistence_dict(payload: Mapping[str, object]) -> Car:

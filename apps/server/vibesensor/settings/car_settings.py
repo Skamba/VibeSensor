@@ -29,7 +29,6 @@ from vibesensor.settings.car_config import (
     fuel_type_or_none,
     new_car_id,
     optional_text,
-    replace_car,
 )
 
 if TYPE_CHECKING:
@@ -141,7 +140,7 @@ class CarSettingsService:
             if car is None:
                 raise ValueError("No active car configured")
             new_aspects, status = _changed_aspects(car, aspects)
-            updated = replace_car(car, aspects=new_aspects, order_reference_status=status)
+            updated = replace(car, aspects=new_aspects, order_reference_status=status)
             self._replace_car(car, updated, action="update_active_car_aspects")
 
     def _replace_car(self, car: Car, updated: Car, *, action: str) -> None:
@@ -192,7 +191,7 @@ def _updated_car(car: Car, car_data: CarConfigUpdatePayload) -> Car:
     final_drive_axle = final_drive_axle_or_none(car_data.get("final_drive_axle"))
     if final_drive_axle is None and drive_layout == car.drive_layout:
         final_drive_axle = car.final_drive_axle
-    return replace_car(
+    return replace(
         car,
         name=optional_text(car_data.get("name"), max_length=64) or car.name,
         car_type=optional_text(car_data.get("type"), max_length=32) or car.car_type,

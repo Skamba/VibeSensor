@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Iterable
+from dataclasses import replace
 from itertools import pairwise
 from typing import Literal, NotRequired, TypedDict
 
@@ -12,7 +13,7 @@ from vibesensor.domain.car import Car
 from vibesensor.domain.engine_profile import EngineLayout, EngineProfile
 from vibesensor.domain.tire_spec import AxleTireSetup
 from vibesensor.domain.vehicle_configuration import VehicleConfiguration
-from vibesensor.settings.car_config import needs_library_fields, replace_car
+from vibesensor.settings.car_config import needs_library_fields
 from vibesensor.settings.vehicle_configurations import load_vehicle_configurations
 
 __all__ = [
@@ -485,7 +486,7 @@ def with_library_fields(car: Car) -> Car:
     if fuel_type is None and len(fuel_types) == 1:
         fuel_type = fuel_types.pop()
     engine_profile = car.engine_profile or (_agreed_engine_profile(rows) if rows else None)
-    return replace_car(
+    return replace(
         car,
         fuel_type=fuel_type,
         drive_layout=drive_layout,

@@ -28,10 +28,10 @@ import anyio
 from vibesensor.app.background_tasks import (
     BackgroundTaskCoordinator,
     TaskSupervisor,
-    task_failure_message,
 )
 from vibesensor.app.liveness_watchdog import LivenessWatchdog, LoopHeartbeat
 from vibesensor.app.process_exit import ExitProcess, exit_process_for_restart
+from vibesensor.common.failure_utils import bounded_failure_message
 from vibesensor.health.state import RuntimeHealthState
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
@@ -231,7 +231,7 @@ class LifecycleManager:
                 await run_phase()
             self._health_state.mark_ready()
         except (OSError, RuntimeError) as exc:
-            self._health_state.mark_failed(phase_name, task_failure_message(exc))
+            self._health_state.mark_failed(phase_name, bounded_failure_message(exc))
             raise
 
     def _startup_phases(self) -> list[StartupPhase]:

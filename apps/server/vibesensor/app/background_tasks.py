@@ -29,7 +29,6 @@ from vibesensor.health.state import RuntimeHealthState
 __all__ = [
     "BackgroundTaskCoordinator",
     "TaskSupervisor",
-    "task_failure_message",
 ]
 
 TaskFactory = Callable[[], Awaitable[object]]
@@ -40,12 +39,6 @@ _TASK_RESTART_MAX_DELAY_S = 60.0
 _TASK_RESTART_RESET_AFTER_S = 60.0
 _TASK_RESTART_MAX_EXPONENT = 32
 """Doubling past this is far beyond any ``max_delay_s``; it keeps ``2**n`` a small float."""
-
-
-def task_failure_message(exc: BaseException) -> str:
-    """Normalize a task failure into a bounded health-state message."""
-
-    return bounded_failure_message(exc)
 
 
 class TaskSupervisor:
@@ -123,7 +116,7 @@ class TaskSupervisor:
                 failure = RuntimeError(f"managed task {name} exited unexpectedly")
             if self._monotonic() - started_at >= self._reset_after_s:
                 restart_count = 0
-            message = task_failure_message(failure)
+            message = bounded_failure_message(failure)
             self._health_state.record_task_failure(name, message)
             if critical and restart_count >= self._max_attempts:
                 self._logger.error(
