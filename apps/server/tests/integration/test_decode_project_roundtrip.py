@@ -38,7 +38,4 @@ def test_history_serves_a_stored_analysis_as_the_analysis_wrote_it(history_db: H
     assert run is not None and run.analysis is not None
 
     assert dict(run.analysis) == summary
-    served = project_history_run_record(run)["analysis"]
-    # Why raw evidence was not used is worked out anew for each request.
-    del served["analysis_metadata"]["fallback_reasons"]
-    assert served == summary
+    assert project_history_run_record(run)["analysis"] == summary
