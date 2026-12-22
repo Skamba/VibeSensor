@@ -1,20 +1,18 @@
 """Sensor registry — tracks active ESP32 sensors.
 
-Maintains per-sensor state (sequence numbers, dedup windows, last-seen
-timestamps, transport-error counters), applies HELLO/DATA/ACK bookkeeping,
-owns the live/retained/stale liveness policy, and projects raw sensor
-snapshots for transport presenters. A record's ``name`` is the runtime name
-(what the sensor advertises, or a default); the name and location a user
-assigns are owned by ``settings.sensor_settings``.
+Maintains per-sensor state (sequence numbers, last-seen times, transport-error
+counters), applies HELLO/DATA/ACK bookkeeping, decides which sensors are live or
+stale, and lists raw sensor snapshots for transport presenters. A record's
+``name`` is the runtime name (what the sensor advertises, or a default); the
+name and location a user assigns are owned by ``settings.sensor_settings``.
 """
 
 from __future__ import annotations
 
 import copy
-import logging
 import math
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from threading import RLock
@@ -22,64 +20,32 @@ from typing import TYPE_CHECKING, Literal
 
 from vibesensor.common.recent_counter import RECENT_WINDOW_S, RecentCounter
 from vibesensor.domain.sensor import normalize_sensor_id
+from vibesensor.ingest.clock_sync import REBOOT_REWIND_US, SensorClockSync
 from vibesensor.ingest.sensor_metadata import default_sensor_name, sanitize_sensor_name
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
 
 if TYPE_CHECKING:
     from vibesensor.ingest.protocol_messages import AckMessage, DataMessage, HelloMessage
 
-LOGGER = logging.getLogger(__name__)
-
 __all__ = [
-    "SensorLivenessPolicy",
+    "DataUpdateResult",
+    "ExpectedFrameLoss",
     "SensorRecord",
     "SensorRegistry",
     "SensorSnapshot",
-    "DataUpdateResult",
-    "DedupWindow",
-    "ExpectedFrameLoss",
-    "apply_data_message_update",
     "firmware_control_port",
-    "project_sensor_snapshots",
 ]
 
-_DEFAULT_DEDUP_WINDOW_SIZE = 128
+_DEDUP_WINDOW_SIZE = 128
 _RESTART_SEQ_GAP = 1000
-# A sensor that reboots restarts its sequence counter and its device clock; until
-# the server's clock offset is re-applied (two sync round trips after the first
-# DATA that shows the reboot) its t0_us is far behind the previous session.
-# Genuine late/reordered UDP frames are only milliseconds behind, so a rewind
-# this large means a new session.
-_RESTART_T0_REWIND_US = 2_000_000
 # A streaming sensor sends several frames a second and resends an unacknowledged
 # one every 120 ms; one silent for longer stopped streaming (a Wi-Fi drop, whose
 # last 3 s of frames it still delivers, or a reboot).
 _STREAMING_SILENCE_MAX_S = 1.0
-# A sync exchange delayed on either side (a scheduling stall, a Wi-Fi retry) has an
-# inflated round trip, and its offset estimate is off by up to half of it. Sensors
-# apply each offset the server sends, so adopting such an estimate steps their
-# t0_us by milliseconds. An exchange whose round trip is well above the one behind
-# the current estimate is skipped, unless that estimate is getting old.
-_SYNC_RTT_OUTLIER_FACTOR = 2
-_SYNC_RTT_OUTLIER_MARGIN_US = 1_000
-_SYNC_OUTLIER_MAX_HOLD_US = 8_000_000
-# Even an accepted exchange is off by up to half its round trip, and that error
-# changes from one exchange to the next (Wi-Fi, scheduling on either side). Once a
-# sensor stamps with an offset, a new estimate moves it by at most this much per
-# exchange, so its t0_us never steps by more than the raw-capture timeline
-# tolerance (0.75 sample, 234 us even at 3200 Hz) and FFT windows across a
-# re-sync stay usable. 200 us per 2 s exchange tracks 100 ppm of crystal drift.
-_SYNC_MAX_SLEW_US = 200
-# An offset that a new exchange proves wrong by more than this (beyond the half
-# round trip that exchange can be off) is replaced outright: a few ms of absolute
-# error does not matter to analysis, slewing out a large one would take minutes.
-_SYNC_STEP_MIN_ERROR_US = 5_000
+# Sequence numbers are 32-bit and wrap, so distances between them are counted
+# modulo 2**32: less than half of it is "ahead", more is "behind".
 _SEQ_MASK = 0xFFFFFFFF
 _SEQ_HALF = 0x80000000
-# A clock-sync command still unacknowledged after this is presumed lost, so the
-# next HELLO or DATA frame from a sensor that is not on the server clock starts
-# another exchange. Round trips are milliseconds; a Wi-Fi retry stays well under.
-_SYNC_EXCHANGE_TIMEOUT_US = 500_000
 # Firmware listens for commands on this base port plus the last sensor-id (MAC)
 # byte modulo 100 (``initialize_transport`` in firmware/esp/src/runtime_transport.cpp).
 # tools/firmware/generate_protocol_contract_fixtures.py writes it to the firmware as
@@ -106,69 +72,33 @@ EXPECTED_LOSS_DRAIN_S = 3.0
 """An interruption's backlog keeps surfacing as gaps this long after it ends."""
 
 
-def _resolve_now_wall(now: float | None) -> float:
-    """Return wall-clock ``now`` if provided, else ``time.time()``."""
-
-    return time.time() if now is None else now
-
-
-def _resolve_now_mono(now_mono: float | None) -> float:
-    """Return monotonic ``now_mono`` if provided, else ``time.monotonic()``."""
-
-    return time.monotonic() if now_mono is None else now_mono
-
-
 @dataclass(slots=True)
-class DedupWindow:
-    """Track a bounded window of recently seen sequence numbers.
+class _DedupWindow:
+    """The recently seen sequence numbers, within ``_DEDUP_WINDOW_SIZE`` of the newest."""
 
-    Sequence numbers are 32-bit and wrap, so "newest" and "within the window"
-    are counted modulo 2**32.
-    """
-
-    _seen_seqs: set[int] = field(default_factory=set)
-    _seen_seqs_max: int = -1
+    _seen: set[int] = field(default_factory=set)
+    _newest: int | None = None
 
     def clear(self) -> None:
-        """Reset the dedup window to its initial empty state."""
+        self._seen.clear()
+        self._newest = None
 
-        self._seen_seqs.clear()
-        self._seen_seqs_max = -1
-
-    def contains(self, seq: int) -> bool:
-        """Return ``True`` when *seq* is still within the dedup window."""
-
-        return seq in self._seen_seqs
-
-    def record(self, seq: int) -> None:
-        """Record *seq* and advance the tracked maximum sequence value."""
-
-        self._seen_seqs.add(seq)
-        if self._seen_seqs_max < 0 or ((seq - self._seen_seqs_max) & _SEQ_MASK) < _SEQ_HALF:
-            self._seen_seqs_max = seq
-
-    def prune(self, window_size: int) -> None:
-        """Discard old entries so the dedup window stays bounded."""
-
-        if len(self._seen_seqs) > window_size:
-            newest = self._seen_seqs_max
-            self._seen_seqs = {
-                seen for seen in self._seen_seqs if ((newest - seen) & _SEQ_MASK) < window_size
-            }
-
-    def track(self, seq: int, *, window_size: int = _DEFAULT_DEDUP_WINDOW_SIZE) -> bool:
-        """Return ``True`` for duplicates; otherwise record *seq* and prune."""
-
-        if self.contains(seq):
+    def track(self, seq: int) -> bool:
+        """Return ``True`` when *seq* was seen before; otherwise remember it."""
+        if seq in self._seen:
             return True
-        self.record(seq)
-        self.prune(window_size)
+        self._seen.add(seq)
+        if self._newest is None or ((seq - self._newest) & _SEQ_MASK) < _SEQ_HALF:
+            self._newest = seq
+        if len(self._seen) > _DEDUP_WINDOW_SIZE:
+            newest = self._newest
+            self._seen = {s for s in self._seen if ((newest - s) & _SEQ_MASK) < _DEDUP_WINDOW_SIZE}
         return False
 
 
 @dataclass(slots=True)
 class DataUpdateResult:
-    """Return value of :func:`apply_data_message_update`."""
+    """What one DATA message meant for its sensor's record."""
 
     reset_detected: bool = False
     is_duplicate: bool = False
@@ -184,16 +114,14 @@ class DataUpdateResult:
 
 @dataclass(slots=True)
 class SensorRecord:
-    """Per-sensor state: last-seen timestamps, dedup helper, hello/firmware metadata."""
+    """Everything the server knows about one sensor since it first heard it."""
 
     sensor_id: str
     name: str
     firmware_version: str = ""
     sample_rate_hz: int = 0
     frame_samples: int = 0
-    # When the sensor was last heard, on the wall clock (diagnostics); its age and
-    # liveness count on ``last_seen_mono``.
-    last_seen: float = 0.0
+    # When the sensor was last heard; 0 until its first message.
     last_seen_mono: float = 0.0
     # When a parse error or server queue drop was last counted for it: such a
     # datagram does not make a sensor live, but it keeps its record retained.
@@ -210,29 +138,17 @@ class SensorRecord:
     reported_queue_overflow_drops: int | None = None
     server_queue_drops: int = 0
     parse_errors: int = 0
+    # The newest accepted frame; both ``None`` until the first of a session.
     last_seq: int | None = None
-    # A reboot that a sync acknowledgement revealed (``_stamps_with_previous_boot_offset``)
+    last_t0_us: int | None = None
+    # A reboot that a sync acknowledgement revealed (``SensorClockSync.acknowledge``)
     # before any frame of the new boot: the next accepted frame reports it as
     # ``reset_detected``, so ingest flushes the previous boot's samples.
     reboot_pending: bool = False
-    pending_sync_cmd_seq: int | None = None
-    pending_sync_send_us: int | None = None
-    pending_sync_applies_offset: bool = False
-    # Set once the sensor acknowledged a sync command that carried an offset to
-    # apply; from then on its DATA t0_us values are on the server clock.
-    clock_offset_applied: bool = False
-    # The latest frame stamped on bare device time (before the offset applied).
-    device_frame_seq: int | None = None
-    device_frame_t0_us: int | None = None
-    # When the server received that frame, on its monotonic clock.
-    device_frame_receive_us: int | None = None
-    sync_offset_us: int | None = None
-    sync_rtt_us: int | None = None
-    last_sync_monotonic_us: int | None = None
-    last_t0_us: int | None = None
+    clock: SensorClockSync = field(default_factory=SensorClockSync)
     timing_guard: SensorTimingGuard = field(default_factory=SensorTimingGuard)
     duplicates_received: int = 0
-    dedup_window: DedupWindow = field(default_factory=DedupWindow)
+    dedup_window: _DedupWindow = field(default_factory=_DedupWindow)
     # Last-minute counts behind the live and health warnings; the totals above
     # never reset and stay for diagnostics.
     recent_frames: RecentCounter = field(default_factory=RecentCounter)
@@ -268,100 +184,6 @@ class SensorSnapshot:
     frame_loss_recent: bool = False
 
 
-@dataclass(frozen=True, slots=True)
-class SensorLivenessPolicy:
-    """Own the live/retained/stale time windows for tracked sensors."""
-
-    live_ttl_seconds: float = 10.0
-    retention_ttl_seconds: float = 120.0
-
-    def __post_init__(self) -> None:
-        live_ttl_seconds = max(1.0, float(self.live_ttl_seconds))
-        retention_ttl_seconds = max(live_ttl_seconds, float(self.retention_ttl_seconds))
-        object.__setattr__(self, "live_ttl_seconds", live_ttl_seconds)
-        object.__setattr__(self, "retention_ttl_seconds", retention_ttl_seconds)
-
-    def is_live(self, record: SensorRecord, mono_now: float) -> bool:
-        return bool(
-            record.last_seen_mono and (mono_now - record.last_seen_mono) <= self.live_ttl_seconds,
-        )
-
-    def is_retained(self, record: SensorRecord, mono_now: float) -> bool:
-        last_activity = max(record.last_seen_mono, record.last_error_mono)
-        return bool(last_activity and (mono_now - last_activity) <= self.retention_ttl_seconds)
-
-    def active_sensor_ids(
-        self,
-        sensors: Mapping[str, SensorRecord],
-        mono_now: float,
-    ) -> list[str]:
-        return [record.sensor_id for record in sensors.values() if self.is_live(record, mono_now)]
-
-    def stale_sensor_ids(
-        self,
-        sensors: Mapping[str, SensorRecord],
-        mono_now: float,
-    ) -> list[str]:
-        return [
-            sensor_id
-            for sensor_id, record in sensors.items()
-            if (record.last_seen_mono or record.last_error_mono)
-            and not self.is_retained(record, mono_now)
-        ]
-
-
-def _is_short_session_restart(
-    record: SensorRecord,
-    *,
-    seq: int,
-    t0_us: int,
-) -> bool:
-    last_seq = record.last_seq
-    last_t0_us = record.last_t0_us
-    return (
-        last_seq is not None
-        and last_t0_us is not None
-        and t0_us > last_t0_us
-        and ((last_seq - seq) & _SEQ_MASK) < _RESTART_SEQ_GAP
-    )
-
-
-def _is_rebooted_session(
-    record: SensorRecord,
-    *,
-    seq: int,
-    t0_us: int,
-) -> bool:
-    last_seq = record.last_seq
-    last_t0_us = record.last_t0_us
-    return (
-        last_seq is not None
-        and last_t0_us is not None
-        and _is_seq_behind(seq=seq, last_seq=last_seq)
-        and t0_us < last_t0_us - _RESTART_T0_REWIND_US
-    )
-
-
-def _is_seq_behind(*, seq: int, last_seq: int) -> bool:
-    return seq != last_seq and ((last_seq - seq) & _SEQ_MASK) < _SEQ_HALF
-
-
-def _is_late_packet(
-    record: SensorRecord,
-    *,
-    seq: int,
-    t0_us: int,
-) -> bool:
-    last_seq = record.last_seq
-    last_t0_us = record.last_t0_us
-    return (
-        last_seq is not None
-        and last_t0_us is not None
-        and _is_seq_behind(seq=seq, last_seq=last_seq)
-        and t0_us <= last_t0_us
-    )
-
-
 FRAME_LOSS_WARN_RATIO = 0.01
 """Share of a sensor's frames lost in the recent window that raises a warning.
 
@@ -379,83 +201,75 @@ def recent_frame_loss(record: SensorRecord, now_mono: float) -> bool:
     return dropped >= FRAME_LOSS_WARN_RATIO * (dropped + received)
 
 
-def apply_data_message_update(
+def firmware_control_port(sensor_id: str) -> int:
+    """The control port the firmware binds for *sensor_id* (a normalized MAC hex)."""
+    return FIRMWARE_CONTROL_PORT_BASE + int(sensor_id[-2:], 16) % 100
+
+
+def _apply_data_message(
     record: SensorRecord,
+    msg: DataMessage,
     *,
-    seq: int,
-    sample_count: int,
-    t0_us: int,
-    now_ts: float,
     mono: float,
-    expected_loss: ExpectedFrameLoss | None = None,
+    expected_loss: ExpectedFrameLoss | None,
 ) -> DataUpdateResult:
-    """Apply one DATA message to an existing sensor record.
+    """Apply one DATA message to its sensor's record.
 
     A sequence gap counts toward ``frames_dropped``; it raises the recent loss
     warnings unless *expected_loss* names an interruption in progress or the
     sensor's stream only just started.
     """
-
-    record.last_seen = now_ts
+    seq, t0_us = msg.seq, msg.t0_us
     record.last_seen_mono = mono
 
-    if _is_short_session_restart(record, seq=seq, t0_us=t0_us):
-        # A restarted short-lived sender can reuse low sequence numbers with a
-        # strictly newer t0_us before the large-gap reset heuristic fires.
-        record.dedup_window.clear()
-        record.last_seq = None
-        record.last_t0_us = None
-        record.timing_guard.reset()
-
-    rebooted = _is_rebooted_session(record, seq=seq, t0_us=t0_us)
+    rebooted = is_late = False
+    if record.last_seq is not None and record.last_t0_us is not None:
+        behind = (record.last_seq - seq) & _SEQ_MASK
+        if t0_us > record.last_t0_us:
+            if behind < _RESTART_SEQ_GAP:
+                # A restarted short-lived sender reuses low sequence numbers with a
+                # newer t0_us: neither duplicates nor late frames.
+                _restart_numbering(record)
+        elif 0 < behind < _SEQ_HALF:
+            # A frame rewound this far is the first of a new session, not one more
+            # "late" frame until the sensor's clock catches up.
+            rebooted = t0_us < record.last_t0_us - REBOOT_REWIND_US
+            is_late = not rebooted
     if rebooted:
-        # Treat the rewound frame as the first frame of a new session instead of
-        # discarding every frame as "late" until the sensor's clock catches up.
         _restart_session(record)
 
-    receive_us = int(mono * 1_000_000)
-    continues_device_timeline = _continues_device_timeline(
-        record, seq=seq, t0_us=t0_us, sample_count=sample_count, receive_us=receive_us
+    clock_synced = record.clock.stamped_on_server_clock(
+        seq=seq,
+        t0_us=t0_us,
+        receive_us=int(mono * 1_000_000),
+        sample_count=msg.sample_count,
+        sample_rate_hz=record.sample_rate_hz,
     )
-    clock_synced = record.clock_offset_applied and not continues_device_timeline
-    starts_device_timeline = record.device_frame_seq is None and not record.clock_offset_applied
-    if continues_device_timeline or starts_device_timeline:
-        # Only frames on the device timeline extend it: a frame already stamped
-        # on the server clock can arrive before the sync acknowledgement does.
-        record.device_frame_seq = seq
-        record.device_frame_t0_us = t0_us
-        record.device_frame_receive_us = receive_us
     if record.dedup_window.track(seq):
         record.duplicates_received += 1
         return DataUpdateResult(is_duplicate=True, clock_synced=clock_synced)
-    if _is_late_packet(record, seq=seq, t0_us=t0_us):
+    if is_late:
         return DataUpdateResult(is_late=True, clock_synced=clock_synced)
 
     record.frames_total += 1
     record.recent_frames.add(1, mono)
-    if record.last_seq is None:
-        record.stream_start_mono = mono
     reset_detected = rebooted or record.reboot_pending
     record.reboot_pending = False
     missed_frames = 0
-    if record.last_seq is not None:
-        # Counted modulo 2**32: a counter wrapping to 0 is the next frame.
-        behind = (record.last_seq - seq) & _SEQ_MASK
-        if _RESTART_SEQ_GAP < behind < _SEQ_HALF:
-            record.last_t0_us = None
-            record.dedup_window.clear()
-            record.dedup_window.track(seq)
-            _forget_clock_sync(record)
-            record.stream_start_mono = mono
-            clock_synced = False
-            reset_detected = True
-        else:
-            expected = (record.last_seq + 1) & _SEQ_MASK
-            if seq != expected:
-                gap = (seq - expected) & _SEQ_MASK
-                if gap < _SEQ_HALF:
-                    _count_dropped_frames(record, gap, mono=mono, expected_loss=expected_loss)
-                    missed_frames = gap
+    if record.last_seq is None:
+        record.stream_start_mono = mono
+    elif _RESTART_SEQ_GAP < ((record.last_seq - seq) & _SEQ_MASK) < _SEQ_HALF:
+        # Far behind with a newer t0_us: the sensor restarted.
+        _restart_session(record)
+        record.dedup_window.track(seq)
+        record.stream_start_mono = mono
+        clock_synced = False
+        reset_detected = True
+    else:
+        gap = (seq - record.last_seq - 1) & _SEQ_MASK
+        if 0 < gap < _SEQ_HALF:
+            _count_dropped_frames(record, gap, mono=mono, expected_loss=expected_loss)
+            missed_frames = gap
 
     # Every accepted frame is the newest: one behind it is a duplicate, late, or
     # starts a new session, whose numbering starts here. Left on the old
@@ -465,12 +279,25 @@ def apply_data_message_update(
     if clock_synced:
         record.timing_guard.observe(
             t0_us=t0_us,
-            sample_count=sample_count,
+            sample_count=msg.sample_count,
             sample_rate_hz=record.sample_rate_hz,
             receive_mono_s=mono,
             missed_frames=missed_frames,
         )
     return DataUpdateResult(reset_detected=reset_detected, clock_synced=clock_synced)
+
+
+def _restart_numbering(record: SensorRecord) -> None:
+    record.last_seq = None
+    record.last_t0_us = None
+    record.dedup_window.clear()
+    record.timing_guard.reset()
+
+
+def _restart_session(record: SensorRecord) -> None:
+    """Start a rebooted sensor's new session: new sequence numbers, a new device clock."""
+    _restart_numbering(record)
+    record.clock.forget()
 
 
 def _count_dropped_frames(
@@ -481,7 +308,7 @@ def _count_dropped_frames(
     expected_loss: ExpectedFrameLoss | None,
 ) -> None:
     record.frames_dropped += gap
-    expected_loss = _expected_loss_reason(record, mono=mono, expected_loss=expected_loss)
+    expected_loss = expected_loss or _stream_start_loss(record, mono)
     if expected_loss is None:
         record.recent_frames_dropped.add(gap, mono)
         return
@@ -513,7 +340,7 @@ def _count_queue_overflow_drops(
     record.queue_overflow_drops += new_drops
     if previous is None:
         expected_loss = "stream_start"
-    expected_loss = _expected_loss_reason(record, mono=mono, expected_loss=expected_loss)
+    expected_loss = expected_loss or _stream_start_loss(record, mono)
     if expected_loss is None:
         record.recent_queue_overflow_drops.add(new_drops, mono)
         return
@@ -521,229 +348,18 @@ def _count_queue_overflow_drops(
     record.last_expected_loss_reason = expected_loss
 
 
-def _expected_loss_reason(
-    record: SensorRecord,
-    *,
-    mono: float,
-    expected_loss: ExpectedFrameLoss | None,
-) -> ExpectedFrameLoss | None:
-    """*expected_loss*, else ``stream_start`` while the sensor's stream is starting."""
-    stream_start = record.stream_start_mono
-    if expected_loss is None and (
-        stream_start is not None and mono - stream_start < STREAM_START_GRACE_S
-    ):
-        return "stream_start"
-    return expected_loss
-
-
-def _is_sync_rtt_outlier(
-    record: SensorRecord,
-    *,
-    round_trip_us: int,
-    server_receive_us: int,
-) -> bool:
-    """Return whether to keep the current offset instead of this exchange's estimate."""
-    accepted_rtt_us = record.sync_rtt_us
-    accepted_at_us = record.last_sync_monotonic_us
-    if record.sync_offset_us is None or accepted_rtt_us is None or accepted_at_us is None:
-        return False
-    if server_receive_us - accepted_at_us >= _SYNC_OUTLIER_MAX_HOLD_US:
-        return False
-    return round_trip_us > max(
-        _SYNC_RTT_OUTLIER_FACTOR * accepted_rtt_us,
-        accepted_rtt_us + _SYNC_RTT_OUTLIER_MARGIN_US,
-    )
-
-
-def _disciplined_sync_offset(
-    record: SensorRecord,
-    *,
-    estimate_us: int,
-    round_trip_us: int,
-) -> int:
-    """Return the offset to send next, given this exchange's estimate."""
-    current_us = record.sync_offset_us
-    if current_us is None or not record.clock_offset_applied:
-        # Nothing stamps with an offset yet: take the measurement as is.
-        return estimate_us
-    deviation_us = estimate_us - current_us
-    if abs(deviation_us) - (round_trip_us // 2) > _SYNC_STEP_MIN_ERROR_US:
-        return estimate_us
-    return current_us + max(-_SYNC_MAX_SLEW_US, min(_SYNC_MAX_SLEW_US, deviation_us))
-
-
-def _stamps_with_previous_boot_offset(record: SensorRecord, *, estimate_us: int) -> bool:
-    """Whether the sensor rebooted and applied the offset of its previous boot.
-
-    The server keeps a sensor's offset until it notices a reboot, and the sensor
-    applies whatever offset the next sync carries, so a restarted sensor can stamp
-    frames on its new device clock plus its previous boot's offset: seconds in the
-    past. Those frames reveal the reboot only when they rewind more than
-    ``_RESTART_T0_REWIND_US`` behind the previous session, which a short previous
-    session never does. That sync's acknowledgement already shows it: the measured
-    offset grew by the time between the two boots, far more than crystal drift or
-    a delayed exchange can move it.
-    """
-    applied_us = record.sync_offset_us
-    return (
-        record.clock_offset_applied
-        and applied_us is not None
-        and estimate_us - applied_us > _RESTART_T0_REWIND_US
-    )
-
-
-def _restart_session(record: SensorRecord) -> None:
-    """Start a rebooted sensor's new session: new sequence numbers, a new device clock."""
-    record.last_seq = None
-    record.last_t0_us = None
-    record.dedup_window.clear()
-    _forget_clock_sync(record)
-
-
-def _forget_clock_sync(record: SensorRecord) -> None:
-    """A rebooted sensor restarts its device clock; its old offset no longer applies."""
-    record.clock_offset_applied = False
-    record.timing_guard.reset()
-    record.device_frame_seq = None
-    record.device_frame_t0_us = None
-    record.device_frame_receive_us = None
-    record.sync_offset_us = None
-    record.sync_rtt_us = None
-    record.pending_sync_cmd_seq = None
-    record.pending_sync_send_us = None
-    record.pending_sync_applies_offset = False
-
-
-def _sync_exchange_due(record: SensorRecord, mono: float) -> bool:
-    """Whether a sensor that is not on the server clock awaits a new sync exchange.
-
-    One exchange runs at a time: a sensor streaming DATA (or saying HELLO) while
-    its exchange is in flight starts no other until that one is acknowledged or
-    presumed lost.
-    """
-    if record.clock_offset_applied or record.control_addr is None:
-        return False
-    if record.pending_sync_cmd_seq is None or record.pending_sync_send_us is None:
-        return True
-    return int(mono * 1_000_000) - record.pending_sync_send_us >= _SYNC_EXCHANGE_TIMEOUT_US
-
-
-def firmware_control_port(sensor_id: str) -> int:
-    """The control port the firmware binds for *sensor_id* (a normalized MAC hex)."""
-    return FIRMWARE_CONTROL_PORT_BASE + int(sensor_id[-2:], 16) % 100
-
-
-# Frames the sensor queued before it applied the offset arrive in order, each
-# continuing the one before it (the sensor holds up to 3 s of them,
-# ``kDataMaxFrameAgeMs``). Only a run of lost frames puts a gap between them;
-# past one this long the prediction is too loose and the frame counts as synced.
-_MAX_HELD_BACK_FRAMES = 8
-# A sensor's sample clock runs continuously: a frame on the same device timeline
-# lands within this of where it predicts (sync offsets are ms to seconds).
-_DEVICE_TIMELINE_MATCH_US = 5_000.0
-
-
-def _stamped_on_device_time(*, t0_us: int, receive_us: int, offset_us: int) -> bool:
-    """Whether *t0_us* reads as bare device time rather than as the server clock.
-
-    A frame on device time was received about ``offset_us`` after its stamp
-    (plus the network and queue delay); one already on the server clock was
-    received within that delay of it.
-    """
-    lag_us = receive_us - t0_us
-    return abs(lag_us - offset_us) < abs(lag_us)
-
-
-def _continues_device_timeline(
-    record: SensorRecord,
-    *,
-    seq: int,
-    t0_us: int,
-    sample_count: int,
-    receive_us: int,
-) -> bool:
-    """Whether a frame continues the sensor's last frame stamped on bare device time.
-
-    The firmware stamps a frame when it queues it and sends the queue
-    stop-and-wait, so frames queued just before the sensor applied the clock
-    offset can arrive after the sync acknowledgement, still on device time.
-    Their t0 continues the device timeline (``frame duration`` per sequence
-    step), while frames stamped after the offset was applied are
-    ``sync_offset_us`` away from it. With an offset too small to tell, the two
-    timelines coincide and the frame counts as synced.
-
-    The first frame a server sees need not be on device time: a sensor that
-    streams across a server restart keeps the offset it applied before it, and
-    the next sync gives it about the same one. Such a frame starts no device
-    timeline, or every later frame would continue it and never count as synced.
-    """
-    ref_seq, ref_t0_us = record.device_frame_seq, record.device_frame_t0_us
-    offset_us = record.sync_offset_us
-    if ref_seq is None or ref_t0_us is None:
-        return False
-    if offset_us is not None and abs(offset_us) <= _DEVICE_TIMELINE_MATCH_US:
-        return False
-    ref_receive_us = record.device_frame_receive_us
-    if (
-        offset_us is not None
-        and ref_receive_us is not None
-        and not _stamped_on_device_time(
-            t0_us=ref_t0_us, receive_us=ref_receive_us, offset_us=offset_us
-        )
-    ):
-        return False
-    frames_after = (seq - ref_seq) & _SEQ_MASK
-    if frames_after == 0 or frames_after > _MAX_HELD_BACK_FRAMES:
-        return False
-    if record.sample_rate_hz <= 0:
-        # Before its HELLO the frame duration that predicts the timeline is
-        # unknown: the frame's own stamp tells which clock it is on.
-        return offset_us is not None and _stamped_on_device_time(
-            t0_us=t0_us, receive_us=receive_us, offset_us=offset_us
-        )
-    frame_us = (float(sample_count) / float(record.sample_rate_hz)) * 1_000_000.0
-    predicted_t0_us = ref_t0_us + frames_after * frame_us
-    return abs(t0_us - predicted_t0_us) <= _DEVICE_TIMELINE_MATCH_US
-
-
-def project_sensor_snapshots(
-    sensors: dict[str, SensorRecord],
-    *,
-    now_mono: float,
-    policy: SensorLivenessPolicy,
-) -> list[SensorSnapshot]:
-    """Build transport-facing ``SensorSnapshot`` rows from registry state.
-
-    Ages count on the monotonic clock: the Pi has no RTC, so its wall clock can
-    step by hours (NTP, or a browser setting it) between two frames.
-    """
-    snapshots: list[SensorSnapshot] = []
-    for _sensor_id, record in sorted(sensors.items()):
-        age_ms = (
-            round(max(0.0, now_mono - record.last_seen_mono) * 1000)
-            if record.last_seen_mono
-            else None
-        )
-        connected = policy.is_live(record, now_mono)
-        snapshots.append(
-            SensorSnapshot(
-                sensor_id=record.sensor_id,
-                name=record.name,
-                connected=connected,
-                firmware_version=record.firmware_version,
-                sample_rate_hz=record.sample_rate_hz,
-                frame_samples=record.frame_samples,
-                last_seen_age_ms=age_ms,
-                frames_total=record.frames_total,
-                dropped_frames=record.frames_dropped,
-                frame_loss_recent=recent_frame_loss(record, now_mono),
-            ),
-        )
-    return snapshots
+def _stream_start_loss(record: SensorRecord, mono: float) -> ExpectedFrameLoss | None:
+    start = record.stream_start_mono
+    return "stream_start" if start is not None and mono - start < STREAM_START_GRACE_S else None
 
 
 class SensorRegistry:
-    """Thread-safe registry of live and recently-retained ESP32 sensors."""
+    """Thread-safe registry of live and recently-retained ESP32 sensors.
+
+    Its methods take *now_mono* on the monotonic clock (default: now): the Pi has
+    no RTC, so its wall clock can step by hours (NTP, or a browser setting it)
+    between two frames.
+    """
 
     def __init__(
         self,
@@ -751,17 +367,11 @@ class SensorRegistry:
         retention_ttl_seconds: float = 120.0,
     ):
         self._lock = RLock()
-        self._liveness_policy = SensorLivenessPolicy(
-            live_ttl_seconds=live_ttl_seconds,
-            retention_ttl_seconds=retention_ttl_seconds,
-        )
+        self._live_ttl_s = max(1.0, live_ttl_seconds)
+        self._retention_ttl_s = max(self._live_ttl_s, retention_ttl_seconds)
         self._sensors: dict[str, SensorRecord] = {}
         self._expected_loss: ExpectedFrameLoss | None = None
         self._expected_loss_until_mono = 0.0
-
-    @staticmethod
-    def _normalize_wire_sensor_id(sensor_id: bytes) -> str:
-        return normalize_sensor_id(sensor_id.hex())
 
     def _get_or_create(self, sensor_id: str) -> SensorRecord:
         normalized = normalize_sensor_id(sensor_id)
@@ -771,13 +381,11 @@ class SensorRegistry:
             self._sensors[normalized] = record
         return record
 
+    def _is_live(self, record: SensorRecord, mono: float) -> bool:
+        return record.last_seen_mono > 0 and mono - record.last_seen_mono <= self._live_ttl_s
+
     def update_from_hello(
-        self,
-        hello: HelloMessage,
-        addr: tuple[str, int],
-        now: float | None = None,
-        *,
-        now_mono: float | None = None,
+        self, hello: HelloMessage, addr: tuple[str, int], *, now_mono: float | None = None
     ) -> bool:
         """Record a HELLO; return whether the sensor needs a clock-sync exchange now.
 
@@ -786,22 +394,18 @@ class SensorRegistry:
         the next periodic broadcast, so it streams few chunks raw capture must drop.
         So is a sensor that was silent for longer than a streaming one ever is: it
         may have rebooted unnoticed, and the exchange shows a restarted clock (see
-        ``_stamps_with_previous_boot_offset``) before its first frame. The announced
+        ``SensorClockSync.acknowledge``) before its first frame. The announced
         control port replaces one predicted from DATA.
         """
         with self._lock:
-            now_ts = _resolve_now_wall(now)
-            mono = _resolve_now_mono(now_mono)
-            sensor_id = self._normalize_wire_sensor_id(hello.sensor_id)
-            record = self._get_or_create(sensor_id)
+            mono = time.monotonic() if now_mono is None else now_mono
+            record = self._get_or_create(hello.sensor_id.hex())
             was_silent = (
                 record.last_seen_mono > 0.0
                 and mono - record.last_seen_mono > _STREAMING_SILENCE_MAX_S
             )
-            record.last_seen = now_ts
             record.last_seen_mono = mono
-            hello_port = int(hello.control_port)
-            record.control_addr = (addr[0], hello_port if hello_port > 0 else addr[1])
+            record.control_addr = (addr[0], hello.control_port or addr[1])
             record.sample_rate_hz = hello.sample_rate_hz
             record.frame_samples = hello.frame_samples
             if record.firmware_version and hello.firmware_version != record.firmware_version:
@@ -813,24 +417,15 @@ class SensorRegistry:
                 mono=mono,
                 expected_loss=self._active_expected_loss(mono),
             )
-            advertised_name = sanitize_sensor_name(hello.name)
-            if advertised_name:
-                record.name = advertised_name
+            record.name = sanitize_sensor_name(hello.name) or record.name
             # An exchange still pending with a silent sensor was lost with it.
-            return was_silent or _sync_exchange_due(record, mono)
+            return was_silent or record.clock.exchange_due(int(mono * 1_000_000))
 
     def update_from_data(
-        self,
-        data_msg: DataMessage,
-        addr: tuple[str, int],
-        now: float | None = None,
-        *,
-        now_mono: float | None = None,
+        self, data_msg: DataMessage, addr: tuple[str, int], *, now_mono: float | None = None
     ) -> DataUpdateResult:
         """Update bookkeeping from a DATA message.
 
-        Returns a :class:`DataUpdateResult` indicating whether a sensor reset
-        was detected and whether this message is a duplicate retransmit.
         Duplicates are tracked but do not inflate counters or timing metrics.
 
         DATA can arrive before a sensor's first HELLO (sensors keep streaming
@@ -840,23 +435,48 @@ class SensorRegistry:
         Until a HELLO announces the control port, the firmware's is predicted.
         """
         with self._lock:
-            now_ts = _resolve_now_wall(now)
-            mono = _resolve_now_mono(now_mono)
-            sensor_id = self._normalize_wire_sensor_id(data_msg.sensor_id)
-            record = self._get_or_create(sensor_id)
+            mono = time.monotonic() if now_mono is None else now_mono
+            record = self._get_or_create(data_msg.sensor_id.hex())
             if record.control_addr is None:
-                record.control_addr = (addr[0], firmware_control_port(sensor_id))
-            result = apply_data_message_update(
-                record,
-                seq=data_msg.seq,
-                sample_count=data_msg.sample_count,
-                t0_us=data_msg.t0_us,
-                now_ts=now_ts,
-                mono=mono,
-                expected_loss=self._active_expected_loss(mono),
+                record.control_addr = (addr[0], firmware_control_port(record.sensor_id))
+            result = _apply_data_message(
+                record, data_msg, mono=mono, expected_loss=self._active_expected_loss(mono)
             )
-            result.sync_due = _sync_exchange_due(record, mono)
+            result.sync_due = record.clock.exchange_due(int(mono * 1_000_000))
             return result
+
+    def update_from_ack(self, ack: AckMessage, *, now_mono: float | None = None) -> bool:
+        """Record an ACK; return whether a measured offset now awaits its applying exchange.
+
+        The first exchange with a sensor only measures the offset; sending the
+        exchange that carries it at once, rather than at the next broadcast, puts
+        the sensor on the server clock within two round trips of connecting.
+        """
+        with self._lock:
+            mono = time.monotonic() if now_mono is None else now_mono
+            record = self._get_or_create(ack.sensor_id.hex())
+            record.last_seen_mono = mono
+            clock = record.clock
+            if not clock.awaits(ack.cmd_seq):
+                return False
+            if clock.acknowledge(ack, receive_us=int(mono * 1_000_000)):
+                _restart_numbering(record)
+                record.reboot_pending = True
+            return not clock.offset_applied and clock.estimate is not None
+
+    def mark_sync_sent(
+        self,
+        sensor_id: str,
+        cmd_seq: int,
+        *,
+        sync_send_us: int,
+        sync_applies_offset: bool = False,
+    ) -> None:
+        """Track a sent clock-sync command so the sensor's ACK can be matched to it."""
+        with self._lock:
+            self._get_or_create(sensor_id).clock.exchange_sent(
+                cmd_seq, sent_us=sync_send_us, applies_offset=sync_applies_offset
+            )
 
     @contextmanager
     def expecting_frame_loss(self, reason: ExpectedFrameLoss) -> Iterator[None]:
@@ -873,89 +493,25 @@ class SensorRegistry:
     def _active_expected_loss(self, mono: float) -> ExpectedFrameLoss | None:
         return self._expected_loss if mono <= self._expected_loss_until_mono else None
 
-    def update_from_ack(
-        self,
-        ack: AckMessage,
-        now: float | None = None,
-        *,
-        now_mono: float | None = None,
-    ) -> bool:
-        """Record an ACK; return whether a measured offset now awaits its applying exchange.
-
-        The first exchange with a sensor only measures the offset; sending the
-        exchange that carries it at once, rather than at the next broadcast, puts
-        the sensor on the server clock within two round trips of connecting.
-        """
-        with self._lock:
-            now_ts = _resolve_now_wall(now)
-            mono = _resolve_now_mono(now_mono)
-            sensor_id = self._normalize_wire_sensor_id(ack.sensor_id)
-            record = self._get_or_create(sensor_id)
-            record.last_seen = now_ts
-            record.last_seen_mono = mono
-            if record.pending_sync_cmd_seq != ack.cmd_seq:
-                return False
-            if record.pending_sync_applies_offset:
-                record.clock_offset_applied = True
-            if (
-                ack.device_receive_us is not None
-                and ack.device_send_us is not None
-                and record.pending_sync_send_us is not None
-            ):
-                server_receive_us = int(mono * 1_000_000)
-                processing_us = max(0, ack.device_send_us - ack.device_receive_us)
-                round_trip_us = max(
-                    0,
-                    server_receive_us - record.pending_sync_send_us - processing_us,
-                )
-                if not _is_sync_rtt_outlier(
-                    record,
-                    round_trip_us=round_trip_us,
-                    server_receive_us=server_receive_us,
-                ):
-                    estimate_us = (
-                        (record.pending_sync_send_us - ack.device_receive_us)
-                        + (server_receive_us - ack.device_send_us)
-                    ) // 2
-                    if _stamps_with_previous_boot_offset(record, estimate_us=estimate_us):
-                        _restart_session(record)
-                        record.reboot_pending = True
-                    record.sync_offset_us = _disciplined_sync_offset(
-                        record,
-                        estimate_us=estimate_us,
-                        round_trip_us=round_trip_us,
-                    )
-                    record.sync_rtt_us = round_trip_us
-                    record.last_sync_monotonic_us = server_receive_us
-            record.pending_sync_cmd_seq = None
-            record.pending_sync_send_us = None
-            record.pending_sync_applies_offset = False
-            return not record.clock_offset_applied and record.sync_offset_us is not None
-
-    def _note_sensor_counter(
-        self,
-        sensor_id: str | None,
-        attr: Literal["parse_errors", "server_queue_drops"],
-    ) -> None:
-        if not sensor_id:
-            return
-        try:
-            normalized = normalize_sensor_id(sensor_id)
-        except ValueError:
-            return
-        with self._lock:
-            record = self._get_or_create(normalized)
-            setattr(record, attr, getattr(record, attr) + 1)
-            mono = _resolve_now_mono(None)
-            record.last_error_mono = mono
-            recent: RecentCounter = getattr(record, f"recent_{attr}")
-            recent.add(1, mono)
-
     def note_parse_error(self, sensor_id: str | None) -> None:
-        self._note_sensor_counter(sensor_id, "parse_errors")
+        """Count a malformed datagram for the sensor it names (``None``: it names none)."""
+        if sensor_id is None:
+            return
+        with self._lock:
+            record = self._get_or_create(sensor_id)
+            record.last_error_mono = time.monotonic()
+            record.parse_errors += 1
+            record.recent_parse_errors.add(1, record.last_error_mono)
 
     def note_server_queue_drop(self, sensor_id: str | None) -> None:
-        self._note_sensor_counter(sensor_id, "server_queue_drops")
+        """Count a datagram dropped at the full ingest queue, like a parse error."""
+        if sensor_id is None:
+            return
+        with self._lock:
+            record = self._get_or_create(sensor_id)
+            record.last_error_mono = time.monotonic()
+            record.server_queue_drops += 1
+            record.recent_server_queue_drops.add(1, record.last_error_mono)
 
     def remove_sensor(self, sensor_id: str) -> bool:
         try:
@@ -966,21 +522,62 @@ class SensorRegistry:
             return self._sensors.pop(normalized, None) is not None
 
     def get(self, sensor_id: str) -> SensorRecord | None:
-        """Return a point-in-time copy of *sensor_id*'s record."""
+        """Return a point-in-time copy of *sensor_id*'s record.
+
+        Its fields no longer change, but its clock, timing guard and recent
+        counters are the live ones.
+        """
         try:
             normalized = normalize_sensor_id(sensor_id)
         except ValueError:
             return None
         with self._lock:
             record = self._sensors.get(normalized)
-            if record is None:
-                return None
-            return copy.copy(record)
+            return copy.copy(record) if record is not None else None
 
     def active_sensor_ids(self, *, now_mono: float | None = None) -> list[str]:
         with self._lock:
-            mono_now = _resolve_now_mono(now_mono)
-            return self._liveness_policy.active_sensor_ids(self._sensors, mono_now)
+            mono = time.monotonic() if now_mono is None else now_mono
+            return [
+                record.sensor_id for record in self._sensors.values() if self._is_live(record, mono)
+            ]
+
+    def evict_stale(self, *, now_mono: float | None = None) -> list[str]:
+        """Forget the sensors not heard for the retention time; return their ids."""
+        with self._lock:
+            mono = time.monotonic() if now_mono is None else now_mono
+            stale_ids = [
+                sensor_id
+                for sensor_id, record in self._sensors.items()
+                if mono - max(record.last_seen_mono, record.last_error_mono) > self._retention_ttl_s
+            ]
+            for sensor_id in stale_ids:
+                del self._sensors[sensor_id]
+            return stale_ids
+
+    def sensor_snapshots(self, *, now_mono: float | None = None) -> list[SensorSnapshot]:
+        """Return raw per-sensor snapshots for transport presenters, ordered by sensor id."""
+        with self._lock:
+            mono = time.monotonic() if now_mono is None else now_mono
+            return [
+                SensorSnapshot(
+                    sensor_id=record.sensor_id,
+                    name=record.name,
+                    connected=self._is_live(record, mono),
+                    firmware_version=record.firmware_version,
+                    sample_rate_hz=record.sample_rate_hz,
+                    frame_samples=record.frame_samples,
+                    last_seen_age_ms=(
+                        round(max(0.0, mono - record.last_seen_mono) * 1000)
+                        if record.last_seen_mono
+                        else None
+                    ),
+                    frames_total=record.frames_total,
+                    dropped_frames=record.frames_dropped,
+                    frame_loss_recent=recent_frame_loss(record, mono),
+                )
+                for _sensor_id, record in sorted(self._sensors.items())
+            ]
 
     def recent_data_loss_snapshot(self, *, now_mono: float | None = None) -> dict[str, int]:
         """Data loss in the last ``RECENT_WINDOW_S`` seconds, summed over sensors.
@@ -990,80 +587,41 @@ class SensorRegistry:
         ``frames_dropped``.
         """
         with self._lock:
-            mono = _resolve_now_mono(now_mono)
-            snapshot: dict[str, int] = {
+            mono = time.monotonic() if now_mono is None else now_mono
+            records = self._sensors.values()
+            return {
                 "window_s": int(RECENT_WINDOW_S),
-                "frame_loss_sensors": 0,
-                "frames_dropped": 0,
-                "expected_frames_dropped": 0,
-                "queue_overflow_drops": 0,
-                "server_queue_drops": 0,
-                "parse_errors": 0,
+                "frame_loss_sensors": sum(recent_frame_loss(r, mono) for r in records),
+                "frames_dropped": sum(r.recent_frames_dropped.total(mono) for r in records),
+                "expected_frames_dropped": sum(
+                    r.recent_expected_frames_dropped.total(mono) for r in records
+                ),
+                "queue_overflow_drops": sum(
+                    r.recent_queue_overflow_drops.total(mono) for r in records
+                ),
+                "server_queue_drops": sum(r.recent_server_queue_drops.total(mono) for r in records),
+                "parse_errors": sum(r.recent_parse_errors.total(mono) for r in records),
             }
-            for record in self._sensors.values():
-                if recent_frame_loss(record, mono):
-                    snapshot["frame_loss_sensors"] += 1
-                snapshot["frames_dropped"] += record.recent_frames_dropped.total(mono)
-                snapshot["expected_frames_dropped"] += record.recent_expected_frames_dropped.total(
-                    mono
-                )
-                snapshot["queue_overflow_drops"] += record.recent_queue_overflow_drops.total(mono)
-                snapshot["server_queue_drops"] += record.recent_server_queue_drops.total(mono)
-                snapshot["parse_errors"] += record.recent_parse_errors.total(mono)
-            return snapshot
 
     def data_loss_snapshot(self) -> dict[str, int]:
+        """Data loss since the server started, summed over the sensors it still tracks."""
         with self._lock:
-            snapshot: dict[str, int] = {
-                "tracked_sensors": len(self._sensors),
-                "affected_sensors": 0,
-                "frames_dropped": 0,
-                "queue_overflow_drops": 0,
-                "server_queue_drops": 0,
-                "parse_errors": 0,
+            records = self._sensors.values()
+            return {
+                "tracked_sensors": len(records),
+                "affected_sensors": sum(
+                    any(
+                        (
+                            r.frames_dropped,
+                            r.queue_overflow_drops,
+                            r.server_queue_drops,
+                            r.parse_errors,
+                        )
+                    )
+                    for r in records
+                ),
+                "frames_dropped": sum(r.frames_dropped for r in records),
+                "queue_overflow_drops": sum(r.queue_overflow_drops for r in records),
+                "server_queue_drops": sum(r.server_queue_drops for r in records),
+                "parse_errors": sum(r.parse_errors for r in records),
             }
-            for record in self._sensors.values():
-                snapshot["frames_dropped"] += int(record.frames_dropped)
-                snapshot["queue_overflow_drops"] += int(record.queue_overflow_drops)
-                snapshot["server_queue_drops"] += int(record.server_queue_drops)
-                snapshot["parse_errors"] += int(record.parse_errors)
-                if (
-                    record.frames_dropped > 0
-                    or record.queue_overflow_drops > 0
-                    or record.server_queue_drops > 0
-                    or record.parse_errors > 0
-                ):
-                    snapshot["affected_sensors"] += 1
-            return snapshot
-
-    def evict_stale(self, *, now_mono: float | None = None) -> list[str]:
-        with self._lock:
-            mono_now = _resolve_now_mono(now_mono)
-            stale_ids = self._liveness_policy.stale_sensor_ids(self._sensors, mono_now)
-            for sensor_id in stale_ids:
-                self._sensors.pop(sensor_id, None)
-            return stale_ids
-
-    def mark_sync_sent(
-        self,
-        sensor_id: str,
-        cmd_seq: int,
-        *,
-        sync_send_us: int,
-        sync_applies_offset: bool = False,
-    ) -> None:
-        """Track a sent clock-sync command so the sensor's ACK can be matched to it."""
-        with self._lock:
-            record = self._get_or_create(sensor_id)
-            record.pending_sync_cmd_seq = cmd_seq
-            record.pending_sync_send_us = sync_send_us
-            record.pending_sync_applies_offset = sync_applies_offset
-
-    def sensor_snapshots(self, *, now_mono: float | None = None) -> list[SensorSnapshot]:
-        """Return raw per-sensor snapshots for transport presenters."""
-        with self._lock:
-            return project_sensor_snapshots(
-                self._sensors,
-                now_mono=_resolve_now_mono(now_mono),
-                policy=self._liveness_policy,
-            )

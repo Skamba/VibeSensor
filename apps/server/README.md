@@ -72,8 +72,8 @@ state. Current `main` is intentionally split more narrowly:
   constructs every service with plain constructor calls and returns one
   `AppRuntime`: the `LifecycleRuntime` started/stopped by `LifecycleManager`
   plus the `WebServices` that `web.router.create_router()` turns into routes.
-- Run lifecycle helpers (`RunLifecycleState`, `RunRecorder`,
-  `PostAnalysisWorker`) own live per-process coordination and per-run state.
+- `RunRecorder` owns the recording process and its one `ActiveRun`;
+  `PostAnalysisWorker` owns the queue of stopped runs to analyse.
 - History persistence is one synchronous repository, `HistoryDB`
   (`vibesensor/history/history_db.py`), over stdlib `sqlite3`; see
   [docs/history_db_schema.md](../../docs/history_db_schema.md). The live

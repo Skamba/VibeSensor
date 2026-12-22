@@ -119,7 +119,7 @@ def build_registry_with_hello(
 ) -> tuple[SensorRegistry, bytes]:
     registry = build_registry()
     hello = make_hello_message(sensor_id_hex)
-    registry.update_from_hello(hello, ("10.4.0.2", hello.control_port), now=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", hello.control_port))
     return registry, hello.sensor_id
 
 

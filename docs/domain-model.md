@@ -66,7 +66,6 @@ orchestration built around `Run`.
 | `FindingEvidence` | `domain/finding_evidence.py` |
 | `VibrationSource`, `FindingKind`, `ConfidenceLevel`, `DiagnosisVerdict` | `domain/finding_types.py` |
 | `LocationHotspot` | `domain/location_hotspot.py` |
-| `Run` | `domain/run.py` |
 | `RunStatus` | `domain/run_status.py` |
 | `RunContextSnapshot` | `domain/run_context.py` |
 | `SpeedSourceKind` | `domain/speed_source.py` |

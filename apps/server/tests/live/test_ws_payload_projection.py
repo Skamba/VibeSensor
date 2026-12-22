@@ -81,7 +81,7 @@ class _FakeSettingsReader:
 
 class _FakeSpeedSourceReader:
     def speed_source_config(self) -> SpeedSourceConfig:
-        return SpeedSourceConfig.default()
+        return SpeedSourceConfig()
 
 
 def _analysis_settings() -> AnalysisSettingsSnapshot:
@@ -207,7 +207,7 @@ def test_build_shared_payload_marks_retained_stale_sensors_disconnected(
         name="sensor",
         firmware_version="fw",
     )
-    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0, now_mono=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", 9010), now_mono=1.0)
 
     now = {"wall": 9.0, "mono": 9.0}
     monkeypatch.setattr("vibesensor.ingest.registry.time.time", lambda: now["wall"])
@@ -261,8 +261,7 @@ def test_a_band_names_the_sensors_whose_recent_spectra_hear_its_order(
     for generation in range(10):
         block = rng.normal(0.0, 0.002, size=(3, 2048))
         block[2] += 0.02 * np.sin(2 * np.pi * wheel["center_hz"] * t)
-        spectrum = computer.combined_spectrum(block.astype(np.float32), 800)
-        assert spectrum is not None
+        spectrum = computer.compute_fft_spectrum(block.astype(np.float32), 800).combined
         processor.latest = {"aaaaaaaaaaaa": LiveSpectrum(generation, spectrum, window_s=2048 / 800)}
         bands = projector.build_shared_payload(include_heavy=False)["rotational_speeds"][
             "order_bands"

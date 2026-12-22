@@ -9,9 +9,9 @@ import pytest
 from test_support.history_db_lifecycle import create_recording_run
 from test_support.history_db_lifecycle import make_analysis_summary as _analysis
 from test_support.persisted_analysis import make_persisted_analysis
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 
 def test_create_run_sanitizes_non_finite_metadata(db: HistoryDB) -> None:

@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from test_support.core import standard_metadata
+from test_support.sensor_frames import sensor_frame_from_mapping
 from vibesensor.analysis.orders.match_accumulator import MatchedWindows
 from vibesensor.analysis.post_analysis_loader import StoredPeaksReader
 from vibesensor.analysis.run_analysis import analyze_run
@@ -24,7 +25,6 @@ from vibesensor.recording.sample_columns import (
 )
 from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.summary.contracts import AnalysisSummary
 
 

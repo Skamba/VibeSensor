@@ -1,14 +1,14 @@
-"""UDP protocol byte decoders and parse diagnostics."""
+"""UDP protocol byte decoders."""
 
 from __future__ import annotations
 
 import logging
 import struct
-from typing import cast
+from typing import Any
 
 import numpy as np
 
-from vibesensor.common.exceptions import ProtocolError as _ProtocolError
+from vibesensor.common.exceptions import ProtocolError
 from vibesensor.ingest.protocol_messages import (
     AckMessage,
     CmdMessage,
@@ -16,16 +16,8 @@ from vibesensor.ingest.protocol_messages import (
     HelloAckMessage,
     HelloMessage,
 )
-from vibesensor.ingest.protocol_validator import (
-    ACCEL_AXES,
-    HELLO_MAX_NAME_BYTES,
-    validate_data_frame,
-    validate_fixed_message_size,
-    validate_header,
-    validate_hello_sample_rate,
-    validate_minimum_size,
-)
 from vibesensor.ingest.protocol_wire import (
+    ACCEL_AXES,
     ACK_BYTES,
     ACK_STRUCT,
     ACK_SYNC_CLOCK_BYTES,
@@ -39,100 +31,87 @@ from vibesensor.ingest.protocol_wire import (
     HELLO_ACK_BYTES,
     HELLO_ACK_STRUCT,
     HELLO_BASE,
+    HELLO_MAX_NAME_BYTES,
+    MAX_SAMPLE_COUNT,
     MSG_ACK,
     MSG_CMD,
     MSG_DATA,
     MSG_HELLO,
     MSG_HELLO_ACK,
     SAMPLE_DTYPE,
+    VERSION,
 )
 
 LOGGER = logging.getLogger("vibesensor.ingest.protocol")
 
 
-def _validate_unpacked_header(
-    *,
-    label: str,
-    header_fields: tuple[object, ...],
-    expected_msg_type: int,
-) -> None:
-    validate_header(
-        label=label,
-        msg_type=cast(int, header_fields[0]),
-        expected_msg_type=expected_msg_type,
-        version=cast(int, header_fields[1]),
-    )
+class ProtocolVersionMismatch(ProtocolError):
+    """Protocol error raised when a packet uses an unsupported wire version."""
+
+    def __init__(self, *, label: str, expected_version: int, actual_version: int) -> None:
+        super().__init__(
+            f"{label} version mismatch: expected {expected_version}, got {actual_version}",
+        )
+        self.expected_version = expected_version
+        self.actual_version = actual_version
+
+
+def _unpack_header(
+    label: str, layout: struct.Struct, data: bytes, msg_type: int
+) -> tuple[Any, ...]:
+    """Return the fields after the message type and version, having checked those."""
+    if len(data) < layout.size:
+        raise ProtocolError(f"{label} too short")
+    actual_type, version, *fields = layout.unpack_from(data)
+    if actual_type != msg_type:
+        raise ProtocolError(f"Invalid {label} header")
+    if version != VERSION:
+        raise ProtocolVersionMismatch(label=label, expected_version=VERSION, actual_version=version)
+    return tuple(fields)
+
+
+def _hello_text(field: str, raw: bytes) -> str:
+    if len(raw) > HELLO_MAX_NAME_BYTES:
+        LOGGER.warning(
+            "HELLO %s field is %d bytes (max expected %d); accepting but truncating stored value",
+            field,
+            len(raw),
+            HELLO_MAX_NAME_BYTES,
+        )
+    return raw[:HELLO_MAX_NAME_BYTES].decode("utf-8", errors="replace")
 
 
 def parse_hello(data: bytes) -> HelloMessage:
     """Decode a raw HELLO message into a :class:`HelloMessage`."""
-    validate_minimum_size(label="HELLO", data_length=len(data), minimum=HELLO_BASE.size)
-    header = HELLO_BASE.unpack_from(data, 0)
-    _validate_unpacked_header(
-        label="HELLO",
-        header_fields=header,
-        expected_msg_type=MSG_HELLO,
+    sensor_id, control_port, sample_rate_hz, frame_samples, name_len = _unpack_header(
+        "HELLO", HELLO_BASE, data, MSG_HELLO
     )
-    (
-        _msg_type,
-        _version,
-        sensor_id,
-        control_port,
-        sample_rate_hz,
-        frame_samples,
-        name_len,
-    ) = header
-    validate_hello_sample_rate(sample_rate_hz)
-
+    if sample_rate_hz == 0:
+        raise ProtocolError("HELLO sample_rate_hz must not be zero")
     if control_port == 0:
         LOGGER.warning("HELLO control_port is 0; sensor may not be reachable for commands")
 
-    offset = HELLO_BASE.size
-    if len(data) < offset + name_len:
-        raise _ProtocolError("HELLO missing name bytes")
-    raw_name = data[offset : offset + name_len]
-    offset += name_len
-    if name_len > HELLO_MAX_NAME_BYTES:
-        LOGGER.warning(
-            "HELLO name field is %d bytes (max expected %d); accepting but truncating stored value",
-            name_len,
-            HELLO_MAX_NAME_BYTES,
-        )
-        raw_name = raw_name[:HELLO_MAX_NAME_BYTES]
-    name = raw_name.decode("utf-8", errors="replace")
-
-    if len(data) < offset + 1:
-        raise _ProtocolError("HELLO missing firmware length")
-    firmware_len = data[offset]
-    offset += 1
-    if len(data) < offset + firmware_len:
-        raise _ProtocolError("HELLO firmware length out of range")
-    raw_fw = data[offset : offset + firmware_len]
-    offset += firmware_len
-    if firmware_len > HELLO_MAX_NAME_BYTES:
-        LOGGER.warning(
-            "HELLO firmware_version field is %d bytes (max expected %d); "
-            "accepting but truncating stored value",
-            firmware_len,
-            HELLO_MAX_NAME_BYTES,
-        )
-        raw_fw = raw_fw[:HELLO_MAX_NAME_BYTES]
-    firmware_version = raw_fw.decode("utf-8", errors="replace")
-    if len(data) < offset + 4:
-        raise _ProtocolError("HELLO missing queue_overflow_drops")
-    queue_overflow_drops = struct.unpack_from("<I", data, offset)[0]
-    offset += 4
-    if len(data) < offset + 1:
-        raise _ProtocolError("HELLO missing capabilities")
-    capabilities = data[offset]
+    name_end = HELLO_BASE.size + name_len
+    if len(data) < name_end:
+        raise ProtocolError("HELLO missing name bytes")
+    if len(data) < name_end + 1:
+        raise ProtocolError("HELLO missing firmware length")
+    firmware_end = name_end + 1 + data[name_end]
+    if len(data) < firmware_end:
+        raise ProtocolError("HELLO firmware length out of range")
+    if len(data) < firmware_end + 4:
+        raise ProtocolError("HELLO missing queue_overflow_drops")
+    if len(data) < firmware_end + 5:
+        raise ProtocolError("HELLO missing capabilities")
+    queue_overflow_drops, capabilities = struct.unpack_from("<IB", data, firmware_end)
 
     return HelloMessage(
         sensor_id=sensor_id,
         control_port=control_port,
         sample_rate_hz=sample_rate_hz,
         frame_samples=frame_samples,
-        name=name,
-        firmware_version=firmware_version,
+        name=_hello_text("name", data[HELLO_BASE.size : name_end]),
+        firmware_version=_hello_text("firmware_version", data[name_end + 1 : firmware_end]),
         queue_overflow_drops=queue_overflow_drops,
         capabilities=capabilities,
     )
@@ -140,20 +119,14 @@ def parse_hello(data: bytes) -> HelloMessage:
 
 def parse_data(data: bytes) -> DataMessage:
     """Decode a raw DATA message into a :class:`DataMessage`."""
-    validate_minimum_size(label="DATA", data_length=len(data), minimum=DATA_HEADER_BYTES)
-    header = DATA_HEADER.unpack_from(data, 0)
-    _validate_unpacked_header(
-        label="DATA",
-        header_fields=header,
-        expected_msg_type=MSG_DATA,
-    )
-    _msg_type, _version, sensor_id, seq, t0_us, sample_count = header
-    validate_data_frame(
-        sample_count=sample_count,
-        data_length=len(data),
-        header_bytes=DATA_HEADER_BYTES,
-        bytes_per_sample=BYTES_PER_SAMPLE,
-    )
+    sensor_id, seq, t0_us, sample_count = _unpack_header("DATA", DATA_HEADER, data, MSG_DATA)
+    if sample_count > MAX_SAMPLE_COUNT:
+        raise ProtocolError(f"DATA sample_count {sample_count} exceeds maximum {MAX_SAMPLE_COUNT}")
+    if sample_count == 0:
+        raise ProtocolError("DATA sample_count must not be zero")
+    expected_len = DATA_HEADER_BYTES + sample_count * BYTES_PER_SAMPLE
+    if len(data) != expected_len:
+        raise ProtocolError(f"DATA payload size mismatch: expected {expected_len}, got {len(data)}")
 
     samples = np.frombuffer(
         data,
@@ -173,57 +146,31 @@ def parse_data(data: bytes) -> DataMessage:
 
 def parse_cmd(data: bytes) -> CmdMessage:
     """Decode a raw CMD message into a :class:`CmdMessage`."""
-    validate_minimum_size(label="CMD", data_length=len(data), minimum=CMD_HEADER_BYTES)
-    header = CMD_HEADER.unpack_from(data, 0)
-    _validate_unpacked_header(
-        label="CMD",
-        header_fields=header,
-        expected_msg_type=MSG_CMD,
-    )
-    _msg_type, _version, sensor_id, cmd_id, cmd_seq = header
+    sensor_id, cmd_id, cmd_seq = _unpack_header("CMD", CMD_HEADER, data, MSG_CMD)
     if cmd_id not in (CMD_IDENTIFY, CMD_SYNC_CLOCK):
-        raise _ProtocolError(f"CMD has unsupported cmd_id={cmd_id}")
-    params = data[CMD_HEADER_BYTES:]
-    return CmdMessage(sensor_id=sensor_id, cmd_id=cmd_id, cmd_seq=cmd_seq, params=params)
+        raise ProtocolError(f"CMD has unsupported cmd_id={cmd_id}")
+    return CmdMessage(
+        sensor_id=sensor_id, cmd_id=cmd_id, cmd_seq=cmd_seq, params=data[CMD_HEADER_BYTES:]
+    )
 
 
 def parse_hello_ack(data: bytes) -> HelloAckMessage:
     """Decode a raw HELLO_ACK message into a :class:`HelloAckMessage`."""
-    validate_fixed_message_size(
-        label="HELLO_ACK", data_length=len(data), expected_size=HELLO_ACK_BYTES
-    )
-    header = HELLO_ACK_STRUCT.unpack_from(data, 0)
-    _validate_unpacked_header(
-        label="HELLO_ACK",
-        header_fields=header,
-        expected_msg_type=MSG_HELLO_ACK,
-    )
-    _msg_type, _version, sensor_id = header
+    if len(data) != HELLO_ACK_BYTES:
+        raise ProtocolError("HELLO_ACK has unexpected size")
+    (sensor_id,) = _unpack_header("HELLO_ACK", HELLO_ACK_STRUCT, data, MSG_HELLO_ACK)
     return HelloAckMessage(sensor_id=sensor_id)
 
 
 def parse_ack(data: bytes) -> AckMessage:
     """Decode a raw ACK message into an :class:`AckMessage`."""
-    validate_minimum_size(label="ACK", data_length=len(data), minimum=ACK_BYTES)
-    if len(data) not in (ACK_BYTES, ACK_SYNC_CLOCK_BYTES):
-        raise _ProtocolError(
+    if len(data) > ACK_BYTES and len(data) != ACK_SYNC_CLOCK_BYTES:
+        raise ProtocolError(
             "ACK has unexpected size "
             f"{len(data)} bytes (expected {ACK_BYTES} or {ACK_SYNC_CLOCK_BYTES})"
         )
-    header = ACK_STRUCT.unpack_from(data, 0)
-    _validate_unpacked_header(
-        label="ACK",
-        header_fields=header,
-        expected_msg_type=MSG_ACK,
-    )
-    _msg_type, _version, sensor_id, cmd_seq, status = header
+    sensor_id, cmd_seq, status = _unpack_header("ACK", ACK_STRUCT, data, MSG_ACK)
+    ack = AckMessage(sensor_id=sensor_id, cmd_seq=cmd_seq, status=status)
     if len(data) == ACK_SYNC_CLOCK_BYTES:
-        device_receive_us, device_send_us = struct.unpack_from("<QQ", data, ACK_BYTES)
-        return AckMessage(
-            sensor_id=sensor_id,
-            cmd_seq=cmd_seq,
-            status=status,
-            device_receive_us=device_receive_us,
-            device_send_us=device_send_us,
-        )
-    return AckMessage(sensor_id=sensor_id, cmd_seq=cmd_seq, status=status)
+        ack.device_receive_us, ack.device_send_us = struct.unpack_from("<QQ", data, ACK_BYTES)
+    return ack

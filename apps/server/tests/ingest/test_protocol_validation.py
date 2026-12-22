@@ -24,7 +24,6 @@ from vibesensor.ingest.protocol_parsing import (
     parse_hello,
     parse_hello_ack,
 )
-from vibesensor.ingest.protocol_validator import MAX_SAMPLE_COUNT
 from vibesensor.ingest.protocol_wire import (
     ACK_STRUCT,
     CMD_HEADER_BYTES,
@@ -33,6 +32,7 @@ from vibesensor.ingest.protocol_wire import (
     HELLO_BASE,
     HELLO_CAP_EXPLICIT_ACK,
     HELLO_FIXED_BYTES,
+    MAX_SAMPLE_COUNT,
     MSG_HELLO,
 )
 

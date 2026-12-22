@@ -22,11 +22,11 @@ async def test_the_server_reads_the_simulated_speed_as_a_3d_gps_fix() -> None:
     reader = asyncio.create_task(monitor.run(port=port))
     try:
         assert await async_wait_until(lambda: monitor.speed_mps == pytest.approx(20.0), 5.0)
-        assert monitor.last_fix_mode == 3
+        assert monitor.state.fix.mode == 3
         car.current_speed_kmh = 36.0
         assert await async_wait_until(lambda: monitor.speed_mps == pytest.approx(10.0), 5.0)
         stop.set()
-        assert await async_wait_until(lambda: monitor.connection_state != "connected", 5.0)
+        assert await async_wait_until(lambda: monitor.state.connection_state != "connected", 5.0)
     finally:
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)

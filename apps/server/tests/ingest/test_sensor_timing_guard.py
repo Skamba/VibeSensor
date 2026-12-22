@@ -28,7 +28,6 @@ def _registry() -> SensorRegistry:
             firmware_version="fw",
         ),
         ("10.4.0.2", 50000),
-        now=1.0,
     )
     complete_clock_sync(registry, _SENSOR_ID, now_mono_s=_START_S - 1.0)
     return registry

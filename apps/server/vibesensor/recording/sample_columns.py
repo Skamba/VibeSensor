@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -49,6 +49,25 @@ SAMPLE_COLUMN_FIELDS: tuple[str, ...] = (
     "strength_floor_amp_g",
     "frames_dropped_total",
     "queue_overflow_drops",
+)
+
+# ``SampleColumns``' per-sample arrays, by kind.
+_CODE_FIELDS = ("sensor_of", "speed_source_of", "engine_rpm_source_of", "strength_bucket_of")
+_INT_FIELDS = ("sample_rate_hz", "frames_dropped_total", "queue_overflow_drops")
+_FLOAT_FIELDS = (
+    "t_s",
+    "analysis_window_start_us",
+    "analysis_window_end_us",
+    "speed_kmh",
+    "engine_rpm",
+    "gear",
+    "final_drive_ratio",
+    "accel_x_g",
+    "accel_y_g",
+    "accel_z_g",
+    "vibration_strength_db",
+    "strength_peak_amp_g",
+    "strength_floor_amp_g",
 )
 
 
@@ -99,41 +118,31 @@ class SampleColumns:
 
         None has a spectrum.
         """
-        size = len(values["t_s"])
         sensor_of, sensors = coded(
             list(zip(values["location"], values["sensor_name"], values["sensor_id"], strict=True))
         )
         speed_source_of, speed_sources = coded(values["speed_source"])
         engine_rpm_source_of, engine_rpm_sources = coded(values["engine_rpm_source"])
         strength_bucket_of, strength_buckets = _coded_or_none(values["strength_bucket"])
+        numbers: dict[str, Any] = {
+            # NaN where None.
+            **{name: np.array(values[name], dtype=np.float64) for name in _FLOAT_FIELDS},
+            **{
+                name: np.array([value or 0 for value in values[name]], dtype=np.int64)
+                for name in _INT_FIELDS
+            },
+        }
         return cls(
             sensor_of=sensor_of,
             sensors=sensors,
-            t_s=_floats(values["t_s"]),
-            analysis_window_start_us=_floats(values["analysis_window_start_us"]),
-            analysis_window_end_us=_floats(values["analysis_window_end_us"]),
-            sample_rate_hz=np.array(
-                [rate or 0 for rate in values["sample_rate_hz"]], dtype=np.int64
-            ),
-            speed_kmh=_floats(values["speed_kmh"]),
             speed_source_of=speed_source_of,
             speed_sources=speed_sources,
-            engine_rpm=_floats(values["engine_rpm"]),
             engine_rpm_source_of=engine_rpm_source_of,
             engine_rpm_sources=engine_rpm_sources,
-            gear=_floats(values["gear"]),
-            final_drive_ratio=_floats(values["final_drive_ratio"]),
-            accel_x_g=_floats(values["accel_x_g"]),
-            accel_y_g=_floats(values["accel_y_g"]),
-            accel_z_g=_floats(values["accel_z_g"]),
-            vibration_strength_db=_floats(values["vibration_strength_db"]),
             strength_bucket_of=strength_bucket_of,
             strength_buckets=strength_buckets,
-            strength_peak_amp_g=_floats(values["strength_peak_amp_g"]),
-            strength_floor_amp_g=_floats(values["strength_floor_amp_g"]),
-            frames_dropped_total=np.array(values["frames_dropped_total"], dtype=np.int64),
-            queue_overflow_drops=np.array(values["queue_overflow_drops"], dtype=np.int64),
-            spectra=[None] * size,
+            spectra=[None] * len(sensor_of),
+            **numbers,
         )
 
     def __len__(self) -> int:
@@ -141,32 +150,12 @@ class SampleColumns:
 
     def subset(self, rows: npt.NDArray[np.intp]) -> SampleColumns:
         """The samples at *rows*, with the same distinct text values."""
-        return SampleColumns(
-            sensor_of=self.sensor_of[rows],
-            sensors=self.sensors,
-            t_s=self.t_s[rows],
-            analysis_window_start_us=self.analysis_window_start_us[rows],
-            analysis_window_end_us=self.analysis_window_end_us[rows],
-            sample_rate_hz=self.sample_rate_hz[rows],
-            speed_kmh=self.speed_kmh[rows],
-            speed_source_of=self.speed_source_of[rows],
-            speed_sources=self.speed_sources,
-            engine_rpm=self.engine_rpm[rows],
-            engine_rpm_source_of=self.engine_rpm_source_of[rows],
-            engine_rpm_sources=self.engine_rpm_sources,
-            gear=self.gear[rows],
-            final_drive_ratio=self.final_drive_ratio[rows],
-            accel_x_g=self.accel_x_g[rows],
-            accel_y_g=self.accel_y_g[rows],
-            accel_z_g=self.accel_z_g[rows],
-            vibration_strength_db=self.vibration_strength_db[rows],
-            strength_bucket_of=self.strength_bucket_of[rows],
+        per_sample = (*_CODE_FIELDS, *_FLOAT_FIELDS, *_INT_FIELDS)
+        return replace(
+            self,
             strength_buckets=list(self.strength_buckets),
-            strength_peak_amp_g=self.strength_peak_amp_g[rows],
-            strength_floor_amp_g=self.strength_floor_amp_g[rows],
-            frames_dropped_total=self.frames_dropped_total[rows],
-            queue_overflow_drops=self.queue_overflow_drops[rows],
             spectra=[self.spectra[row] for row in rows.tolist()],
+            **{name: getattr(self, name)[rows] for name in per_sample},
         )
 
     def sensor_ids(self) -> tuple[_Codes, list[str]]:
@@ -245,8 +234,3 @@ def _coded_or_none(values: Sequence[str | None]) -> tuple[npt.NDArray[np.intp], 
         dtype=np.intp,
     )
     return codes, list(names)
-
-
-def _floats(values: Sequence[float | int | None]) -> _Floats:
-    """*values* as floats, NaN where None."""
-    return np.array(values, dtype=np.float64)

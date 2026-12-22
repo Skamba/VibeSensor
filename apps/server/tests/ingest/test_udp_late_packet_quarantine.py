@@ -23,7 +23,6 @@ def _make_processor() -> SignalProcessor:
     return SignalProcessor(
         sample_rate_hz=800,
         waveform_seconds=8,
-        waveform_display_hz=100,
         fft_n=1024,
         spectrum_max_hz=200,
     )
@@ -51,7 +50,6 @@ async def test_late_packet_is_quarantined_to_raw_capture_only(
             firmware_version="fw",
         ),
         _ADDR,
-        now=1.0,
     )
     complete_clock_sync(registry, "aabbccddeeff")
     processor = _make_processor()
@@ -80,8 +78,8 @@ async def test_late_packet_is_quarantined_to_raw_capture_only(
         metrics_after = processor.compute_metrics("aabbccddeeff", sample_rate_hz=800)
         latest_after = processor.latest_sample_xyz("aabbccddeeff")
 
-    peaks_before = metrics_before.get("combined", {}).get("peaks", [])
-    peaks_after = metrics_after.get("combined", {}).get("peaks", [])
+    peaks_before = metrics_before.spectrum.strength["top_peaks"]
+    peaks_after = metrics_after.spectrum.strength["top_peaks"]
     assert any(abs(float(peak["hz"]) - 120.0) < 2.0 for peak in peaks_before)
     assert any(abs(float(peak["hz"]) - 120.0) < 2.0 for peak in peaks_after)
     assert not any(abs(float(peak["hz"]) - 30.0) < 2.0 for peak in peaks_after)

@@ -23,8 +23,7 @@ from vibesensor.dsp.constants import (
     SPECTRUM_MAX_HZ,
     SPECTRUM_MIN_HZ,
 )
-from vibesensor.live.compute import SignalMetricsComputer
-from vibesensor.live.models import ProcessorConfig
+from vibesensor.dsp.fft_analysis import SpectralAnalysisComputer
 
 DEFAULT_MAX_INPUT_HZ = 2400.0
 DEFAULT_INTERVAL_STEP_HZ = 1.0
@@ -141,30 +140,9 @@ def find_alias_intervals(
     return intervals
 
 
-def _make_computer(
-    *,
-    sample_rate_hz: int,
-    fft_n: int,
-    spectrum_min_hz: float,
-    spectrum_max_hz: float,
-) -> SignalMetricsComputer:
-    window_s = max(1.0, math.ceil(fft_n / max(1, sample_rate_hz)))
-    return SignalMetricsComputer(
-        ProcessorConfig(
-            sample_rate_hz=sample_rate_hz,
-            waveform_seconds=int(window_s),
-            waveform_display_hz=120,
-            fft_n=fft_n,
-            spectrum_min_hz=spectrum_min_hz,
-            spectrum_max_hz=spectrum_max_hz,
-            accel_scale_g_per_lsb=None,
-        ),
-    )
-
-
 def analyze_tone(
     *,
-    computer: SignalMetricsComputer,
+    computer: SpectralAnalysisComputer,
     input_hz: float,
     sample_rate_hz: int,
     fft_n: int,
@@ -179,8 +157,8 @@ def analyze_tone(
     block = np.zeros((3, fft_n), dtype=np.float32)
     block[0, :] = tone
     result = computer.compute_fft_spectrum(block, sample_rate_hz)
-    freqs = result["freq_slice"]
-    amps = result["combined_amp"]
+    freqs = result.combined.freq_hz
+    amps = result.combined.amp_g
     peak_hz: float | None = None
     peak_amp = 0.0
     if amps.size:
@@ -231,8 +209,7 @@ def main() -> int:
         max_input_hz=float(args.max_input_hz),
         step_hz=float(args.interval_step_hz),
     )
-    computer = _make_computer(
-        sample_rate_hz=int(args.sample_rate_hz),
+    computer = SpectralAnalysisComputer(
         fft_n=int(args.fft_n),
         spectrum_min_hz=float(args.spectrum_min_hz),
         spectrum_max_hz=float(args.spectrum_max_hz),

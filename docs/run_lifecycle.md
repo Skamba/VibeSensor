@@ -6,40 +6,34 @@ handoff after a run stops.
 The recording lifecycle is intentionally split across focused helpers instead of
 one big state-machine class:
 
-- `RunLifecycleState` owns only the in-memory active-run gate and timing fields.
+- `RunRecorder` starts, fills and stops the run; `ActiveRun` is all it knows about it:
+  start, context, sensors, guided steps, data progress and write counters.
 - `RunPersistenceWriter` owns history-run creation, sample append retries, and
   finalization.
 - `RunRawCaptureWriter` owns the recorder-side raw UDP chunk handoff and
   artifact finalization for the active run.
-- `RunRecordingSessionService` owns active-run context snapshots, sensor
-  snapshots, run-start side effects, and ingest-drop baselines.
-- `RawCaptureFinalizeRegistry` owns raw-capture finalize manifests/results and
-  late-finalize replacement rules.
 - `PostAnalysisWorker` owns the background queue and retry policy after a run
   stops.
 - `CaptureReadinessTracker` owns the backend pre-record readiness checklist for
   idle/live states.
-- `RunRecorder` coordinates those helpers without re-owning their internals.
 
 ## Owning components
 
 | Component | File | Responsibility |
 |-----------|------|----------------|
-| `RunLifecycleState` | `recording/lifecycle_state.py` | Active run identity, start timing, frame-progress tracking, and auto-stop gating. |
-| `SampleFlushOrchestrator` | `recording/sample_flush.py` | Build `SensorFrame` rows, refresh recent metrics, and decide when to flush or auto-stop. |
+| `ActiveRun` | `recording/active_run.py` | One run in memory: identity, start, context, sensors, guided steps, data progress, write counters, and the automatic-stop rule. |
 | `RunPersistenceWriter` | `recording/persistence_writer.py` | Create the persisted run, append sample rows with retries, and finalize the run metadata. |
 | `RunRawCaptureWriter` | `recording/raw_capture_writer.py` | Buffer raw UDP chunks for the active run and finalize the raw artifact manifest into history. |
-| `RunRecordingSessionService` | `recording/recording_session.py` | Active run context/sensor snapshots, start-run side effects, and ingest-drop baseline accounting. |
-| `RawCaptureFinalizeRegistry` | `recording/raw_capture_finalize_registry.py` | Raw-capture finalize result/manifest bookkeeping and late timeout replacement. |
 | `CaptureReadinessTracker` | `recording/capture_readiness_evaluator.py` | Evaluate live-sensor readiness, reference freshness, steady-speed advice, and the live sensors' frame loss over the last 10 s (blocks above 2 %, warns below) for the idle recording gate. |
-| `RunRecorder` | `recording/recorder.py` | Start/stop entrypoint and coordinator for lifecycle, persistence, and post-analysis. |
+| `RunRecorder` | `recording/recorder.py` | Start/stop entrypoint: snapshots the run context, builds and flushes `SensorFrame` rows, and hands stopped runs to post-analysis. |
+| `finalize_active_run()` | `recording/finalize_stages.py` | The steps that finish a stopped run, each recorded as a finalization stage. |
 | `PostAnalysisWorker` | `analysis/post_analysis.py` | Non-evicting queue and single daemon thread for completed runs. |
 | `analyze_stored_run()` | `analysis/post_analysis_executor.py` | Load metadata/samples/raw capture, run the summary analysis, and store success or failure. |
 
 ## Lifecycle phases
 
 These are architectural phases, not one exported enum. Only the first active
-phase is stored directly on `RunLifecycleState`.
+phase is held in memory, as the recorder's `ActiveRun`.
 
 ```text
 idle
@@ -54,7 +48,7 @@ idle
 
 No active run is recording:
 
-- `RunLifecycleState.current_run is None`
+- the recorder has no `ActiveRun` without a `stop_reason`
 - no active run ID is exposed
 - `PostAnalysisWorker` may still be busy with an older run
 - `RunRecorder.status()` includes a backend-owned `CaptureReadiness` checklist
@@ -80,12 +74,11 @@ No active run is recording:
 ### 2. Recording active
 
 `RunRecorder.start_recording()` flushes per-sensor processor buffers, snapshots
-the live run context, and calls `RunLifecycleState.start_new_run()`.
+the live run context, and makes a new `ActiveRun`.
 
 During recording:
 
-- `current_run.is_recording` is true
-- `SampleFlushOrchestrator` builds `SensorFrame` rows from the registry,
+- `RunRecorder.flush_tick()` builds `SensorFrame` rows from the registry,
   processor metrics, and resolved speed context at `metrics_log_hz` (4 Hz).
   The recorder's loop (`RunRecorder.run`) schedules each tick one
   interval after the previous tick's deadline on the monotonic clock, so a
@@ -95,8 +88,7 @@ During recording:
 - raw UDP ingress also streams full-run `int16` chunks through
   `RunRawCaptureWriter`, which writes per-run artifacts under the history data
   directory without bloating `samples_v2`
-- `refresh_data_progress()` / `mark_rows_written()` keep the no-data timeout
-  clock moving; only a growing frame total counts, so a silent sensor dropping
+- new frames and stored rows keep the no-data timeout clock moving; only a growing frame total counts, so a silent sensor dropping
   out of the live set does not restart it
 - auto-stop is based on monotonic time, not wall-clock timestamps: a run stops
   with reason `no_data_timeout` after `no_data_timeout_s` (60 s) without data
@@ -105,7 +97,7 @@ During recording:
   `/api/recording/status` reports `no_data_s` while recording so Live can warn
   before the stop,
   and with reason `max_duration` when it reaches `MAX_RECORDING_DURATION_S`
-  (30 minutes, `recording/lifecycle_state.py`; the `recording.max_duration_s`
+  (30 minutes, `recording/active_run.py`; the `recording.max_duration_s`
   config default, which only isolated test runtimes shorten), which keeps
   post-analysis within the Pi's memory budget
 - raw UDP chunks are only captured once their sensor is clock-synced (see
@@ -123,7 +115,7 @@ During recording:
   from `start_time_utc`, which is wrong while the Pi clock is unset
 - the optional guided test drive on the Live page posts each step to
   `POST /api/recording/guided-phase` (`sweep`, `hold`, `coast_down`, `brake`,
-  or `null` to end the test). `RunRecordingSessionService` closes the open step and starts
+  or `null` to end the test). `ActiveRun` closes the open step and starts
   the next one at the current run time (seconds since the run's live start, the
   same clock as sample `t_s`); the steps are stored as `guided_phases` in the
   run metadata when the run is finalized. Markers outside a recording are
@@ -168,34 +160,30 @@ During recording:
    row when raw chunks were captured
 3. call `RunPersistenceWriter.finalize_run()`, which first creates the history
    row if no sample ever did
-4. ask `RunPersistenceWriter.ready_for_analysis()` whether the run has a
-   created history row
-5. call `RunLifecycleState.stop()` and clear the active run context; the
-   stopped run's ID stays in status as `last_run_id` until the next run starts
-6. end the persistence helper's run (`end_run()`): write state is cleared but
-   `samples_written`/`samples_dropped` stay in status until the next run, so
-   the Live page names the run and its sample count while it is analysed.
+4. decide whether the run can be analysed: it needs a settled raw capture and a
+   stored, finalized history row
+5. set the run's `stop_reason`. The recorder keeps the stopped `ActiveRun` until
+   the next run starts, so status still has its ID (`last_run_id`) and
+   `samples_written`/`samples_dropped`, and the Live page names the run and its
+   sample count while it is analysed.
    That count is `raw_samples_written`: the raw accelerometer samples
    `RunRawCaptureWriter` stored for the run, all sensors together, which is the
    number History shows as "Raw samples" (`raw_capture_manifest.total_samples`).
    `samples_written` counts the analysis rows instead
-7. schedule post-analysis only when `ready_for_analysis()` returned the run ID
+6. schedule post-analysis if step 4 allowed it
 
 A run that collected no samples is still analysed: post-analysis stores it in
 History with the error "No samples collected during run", so it never vanishes.
 
-Stop never waits long for the raw-capture finalize in step 2. If the writer's
-queue has no room within 1 s (status `enqueue_timeout`) or the finalize does not
-finish within 5 s (status `timeout`), the stage records `degraded`, the resolve
-stage records `raw_capture_finalize_unsettled`, and the run is finalized in
-history without scheduling analysis. A finalize that could not be queued is
-queued by a background thread once the queue has room, so the writer still
-closes the run's streams and stores the manifest. In both cases the finished
-finalize is reported late: `RawCaptureFinalizeRegistry.record_late_result()`
-replaces the pending status, the recorder writes the result into the run's
-metadata and only then schedules post-analysis, so the analysis sees the stored
-manifest. If the writer shuts down first, it runs every finalize still waiting
-for room before it stops. A run whose late result never arrives (the server
+Stop never waits long for the raw-capture finalize in step 2. It is queued behind
+the run's last chunks; when it does not finish within 5 s (status `timeout`: the
+disk is slow or stalled), the stage records `degraded`, the resolve stage records
+`raw_capture_finalize_unsettled`, and the run is finalized in history without
+scheduling analysis. The writer still stores the queued chunks and the manifest,
+then reports the finished finalize late: the recorder writes the result into the
+run's metadata and only then schedules post-analysis, so the analysis sees the
+stored manifest. (Runs stored by older versions can carry `enqueue_timeout`: the
+finalize could not even be queued.) A run whose late result never arrives (the server
 was killed before the writer finished) stays `analyzing` and is queued again at
 the next start.
 
@@ -258,7 +246,7 @@ centralized:
 
 | Lifecycle fact | Source of truth | Transition owner |
 |----------------|-----------------|------------------|
-| recording vs stopped | in-memory `RunLifecycleState` while live; persisted `RunStatus` after handoff | `RunRecorder` + `RunPersistenceWriter` |
+| recording vs stopped | in-memory `ActiveRun` while live; persisted `RunStatus` after handoff | `RunRecorder` + `RunPersistenceWriter` |
 | raw capture ready/degraded/missing | raw manifest/files plus `RunMetadata.raw_capture_finalize` | `RunRawCaptureWriter` + history raw-capture store |
 | post-analysis pending/ready/degraded | persisted `RunStatus` plus stored analysis/corruption state | `PostAnalysisWorker` + `analyze_stored_run()` + history DB lifecycle writes |
 | report ready/degraded | derived directly from post-analysis readiness | `RunArtifactLifecycle` projection only |
@@ -399,13 +387,11 @@ task/timeout helpers:
 
 | File | Responsibility |
 |------|----------------|
-| `apps/server/vibesensor/recording/lifecycle_state.py` | In-memory active-run gate and timeout fields. |
-| `apps/server/vibesensor/recording/sample_flush.py` | Flush decisions, live metric refresh, and sample-row building. |
+| `apps/server/vibesensor/recording/active_run.py` | The run being recorded, in memory, with its automatic-stop rule. |
 | `apps/server/vibesensor/recording/persistence_writer.py` | History-run creation, append retries, counters, and finalize flow. |
 | `apps/server/vibesensor/recording/raw_capture_writer.py` | Recorder-side raw chunk queue and raw manifest finalization. |
-| `apps/server/vibesensor/recording/recording_session.py` | Active run context/sensor snapshots, run-start side effects, and ingest-drop baselines. |
-| `apps/server/vibesensor/recording/raw_capture_finalize_registry.py` | Raw-capture finalize result/manifest bookkeeping and late timeout replacement. |
-| `apps/server/vibesensor/recording/recorder.py` | Public recording start/stop entrypoint. |
+| `apps/server/vibesensor/recording/finalize_stages.py` | The steps that finish a stopped run. |
+| `apps/server/vibesensor/recording/recorder.py` | Public recording start/stop entrypoint, live metric refresh, and sample-row flushing. |
 | `apps/server/vibesensor/analysis/post_analysis.py` | Queue, worker-thread, retry, and health behavior. |
 | `apps/server/vibesensor/analysis/post_analysis_executor.py` | Load -> build input (raw replay) -> analyze -> store execution path, written as straight-line steps (one `post_analysis_step` log line each). |
 | `apps/server/vibesensor/analysis/raw_capture_replay.py` | Raw-window replay for post-stop strength/peak rebuilding before diagnostics. |

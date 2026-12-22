@@ -1,70 +1,50 @@
+"""What the live processor hands between its sensor buffers and the FFT."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from vibesensor.dsp.fft_analysis import FloatArray, SpectrumByAxis
-from vibesensor.dsp.vibration_strength import VibrationStrengthMetrics
-from vibesensor.live.analysis_time_range import AnalysisTimeRange
-from vibesensor.live.payload_types import SensorMetrics
+from vibesensor.dsp.fft_analysis import BlockSpectrum, FloatArray
 
-__all__ = ["MetricsComputationResult", "MetricsSnapshot", "ProcessorConfig", "ProcessorStats"]
+__all__ = ["AnalysisTimeRange", "ComputedMetrics", "MetricsSnapshot"]
 
 
 @dataclass(frozen=True, slots=True)
-class ProcessorConfig:
-    """Immutable live-processing configuration."""
+class AnalysisTimeRange:
+    """The time an FFT block spans, on the server's monotonic clock.
 
-    sample_rate_hz: int
-    waveform_seconds: int
-    waveform_display_hz: int
-    fft_n: int
-    spectrum_min_hz: float
-    spectrum_max_hz: float
-    accel_scale_g_per_lsb: float | None
+    ``synced`` is whether it comes from the sensor's own (synced) timestamps
+    rather than from when its frames arrived. ``centre_s`` is the time the
+    block's spectrum describes: its middle, or where the samples present weigh
+    in when frames were lost.
+    """
 
-    def buffer_capacity(self, sample_rate_hz: int) -> int:
-        """Samples a sensor's buffer holds: ``waveform_seconds`` of them, never
-        fewer than one FFT block, or a low-rate sensor never gets a spectrum."""
-        return max(sample_rate_hz * self.waveform_seconds, self.fft_n)
+    start_s: float
+    end_s: float
+    synced: bool
+    centre_s: float
 
 
-@dataclass(slots=True)
-class ProcessorStats:
-    """Mutable observability counters owned by the signal processor."""
-
-    total_ingested_samples: int = 0
-    buffer_overflow_drops: int = 0
-    total_compute_calls: int = 0
-    last_compute_duration_s: float = 0.0
-    last_compute_all_duration_s: float = 0.0
-    last_ingest_duration_s: float = 0.0
-
-
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class MetricsSnapshot:
-    """Immutable compute input copied from shared buffer state."""
+    """A sensor's newest FFT block, copied from its buffer, and which state of it that was."""
 
     sensor_id: str
     sample_rate_hz: int
-    ingest_generation: int
     fft_block: FloatArray | None
-    analysis_time_range: AnalysisTimeRange | None = None
-    buffer_epoch: int = 0
-    reset_generation: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class MetricsComputationResult:
-    """Computed metrics/spectrum ready to commit back into shared state."""
-
-    sensor_id: str
-    sample_rate_hz: int
+    """``None`` while the buffer holds less than one block."""
+    time_range: AnalysisTimeRange
     ingest_generation: int
-    metrics: SensorMetrics
-    spectrum_by_axis: SpectrumByAxis
-    strength_metrics: VibrationStrengthMetrics
-    has_fft_data: bool
+    buffer_epoch: int
+    reset_generation: int
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ComputedMetrics:
+    """What was computed from a snapshot: its spectrum and the time that describes."""
+
+    snapshot: MetricsSnapshot
+    spectrum: BlockSpectrum | None
+    """``None`` without a full block, or when too much of it was lost."""
+    time_range: AnalysisTimeRange
     duration_s: float
-    analysis_time_range: AnalysisTimeRange | None = None
-    buffer_epoch: int = 0
-    reset_generation: int = 0

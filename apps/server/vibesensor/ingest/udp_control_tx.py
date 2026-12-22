@@ -1,9 +1,4 @@
-"""UDP control transmitter — sends command/ack messages to ESP32 sensors.
-
-``UDPControlTxProtocol`` is an asyncio ``DatagramProtocol`` that builds and
-transmits binary control frames (``CmdMessage``, ``AckMessage``) to sensor
-nodes over the control UDP socket.
-"""
+"""UDP control plane: answers the sensors' HELLO and ACK messages and sends them commands."""
 
 from __future__ import annotations
 
@@ -16,22 +11,19 @@ from collections.abc import Callable
 from typing import cast
 
 from vibesensor.common.exceptions import ProtocolError
-from vibesensor.ingest.protocol_messages import extract_sensor_id_hex, parse_sensor_id
+from vibesensor.ingest.protocol_messages import extract_sensor_id_hex
 from vibesensor.ingest.protocol_packing import (
     pack_cmd_identify,
     pack_cmd_sync_clock,
     pack_hello_ack,
 )
-from vibesensor.ingest.protocol_parsing import parse_ack, parse_hello
-from vibesensor.ingest.protocol_validator import ProtocolVersionMismatch
-from vibesensor.ingest.protocol_wire import MSG_ACK, MSG_DATA_ACK, MSG_HELLO
+from vibesensor.ingest.protocol_parsing import ProtocolVersionMismatch, parse_ack, parse_hello
+from vibesensor.ingest.protocol_wire import MSG_ACK, MSG_HELLO
 from vibesensor.ingest.registry import SensorRegistry
 
 LOGGER = logging.getLogger(__name__)
 
 __all__ = ["UDPControlPlane"]
-
-_US_PER_SEC: int = 1_000_000
 
 
 class ControlDatagramProtocol(asyncio.DatagramProtocol):
@@ -45,61 +37,56 @@ class ControlDatagramProtocol(asyncio.DatagramProtocol):
         self.transport = cast("asyncio.DatagramTransport", transport)
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        """Handle a HELLO or ACK; a bad datagram is counted and never ends the listener."""
         if not data:
             return
-        msg_type = data[0]
-        now_ts = time.time()
-        registry = self.registry
-
         try:
-            if msg_type == MSG_HELLO:
-                hello = parse_hello(data)
-                sync_due = registry.update_from_hello(hello, addr, now_ts)
-                if self.transport is not None:
-                    self.transport.sendto(
-                        pack_hello_ack(hello.sensor_id),
-                        (addr[0], hello.control_port),
-                    )
-                if sync_due:
-                    self._sync_clock_now(hello.sensor_id.hex())
-            elif msg_type == MSG_ACK:
-                ack = parse_ack(data)
-                # Clock-sync commands are acknowledged every couple of seconds; only a
-                # rejected command is worth a journal line.
-                LOGGER.log(
-                    logging.DEBUG if ack.status == 0 else logging.WARNING,
-                    "ACK from %s: cmd_seq=%s status=%s",
+            if data[0] == MSG_HELLO:
+                self._handle_hello(data, addr)
+            elif data[0] == MSG_ACK:
+                self._handle_ack(data, addr)
+        except (ProtocolError, ValueError, KeyError, OSError) as exc:
+            sensor_id = extract_sensor_id_hex(data)
+            if isinstance(exc, ProtocolVersionMismatch):
+                LOGGER.warning(
+                    "Control protocol version mismatch from %s (sensor=%s): %s",
                     addr,
-                    ack.cmd_seq,
-                    ack.status,
+                    sensor_id,
+                    exc,
                 )
-                if registry.update_from_ack(ack, now_ts, now_mono=time.monotonic()):
-                    self._sync_clock_now(ack.sensor_id.hex())
-            elif msg_type == MSG_DATA_ACK:
-                return
-        except ProtocolVersionMismatch as exc:
-            sensor_id = extract_sensor_id_hex(data)
-            LOGGER.warning(
-                "Control protocol version mismatch from %s (sensor=%s): %s",
-                addr,
-                sensor_id,
-                exc,
-            )
-            registry.note_parse_error(sensor_id)
-        except ProtocolError as exc:
-            sensor_id = extract_sensor_id_hex(data)
-            LOGGER.debug("Control parse error from %s (sensor=%s): %s", addr, sensor_id, exc)
-            registry.note_parse_error(sensor_id)
-        except (ValueError, KeyError, OSError):
-            sensor_id = extract_sensor_id_hex(data)
-            LOGGER.warning(
-                "Unexpected error processing control datagram from %s (sensor=%s); "
-                "dropping packet to keep listener alive.",
-                addr,
-                sensor_id,
-                exc_info=True,
-            )
-            registry.note_parse_error(sensor_id)
+            elif isinstance(exc, ProtocolError):
+                LOGGER.debug("Control parse error from %s (sensor=%s): %s", addr, sensor_id, exc)
+            else:
+                LOGGER.warning(
+                    "Unexpected error processing control datagram from %s (sensor=%s); "
+                    "dropping packet to keep listener alive.",
+                    addr,
+                    sensor_id,
+                    exc_info=True,
+                )
+            self.registry.note_parse_error(sensor_id)
+
+    def _handle_hello(self, data: bytes, addr: tuple[str, int]) -> None:
+        hello = parse_hello(data)
+        sync_due = self.registry.update_from_hello(hello, addr)
+        if self.transport is not None:
+            self.transport.sendto(pack_hello_ack(hello.sensor_id), (addr[0], hello.control_port))
+        if sync_due:
+            self._sync_clock_now(hello.sensor_id.hex())
+
+    def _handle_ack(self, data: bytes, addr: tuple[str, int]) -> None:
+        ack = parse_ack(data)
+        # Clock-sync commands are acknowledged every couple of seconds; only a
+        # rejected command is worth a journal line.
+        LOGGER.log(
+            logging.DEBUG if ack.status == 0 else logging.WARNING,
+            "ACK from %s: cmd_seq=%s status=%s",
+            addr,
+            ack.cmd_seq,
+            ack.status,
+        )
+        if self.registry.update_from_ack(ack, now_mono=time.monotonic()):
+            self._sync_clock_now(ack.sensor_id.hex())
 
 
 class UDPControlPlane:
@@ -122,12 +109,10 @@ class UDPControlPlane:
 
     async def start(self) -> None:
         """Bind the control UDP socket and start listening for ACKs."""
-        loop = asyncio.get_running_loop()
-        transport, _ = await loop.create_datagram_endpoint(
+        self.transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
             lambda: self.protocol,
             local_addr=(self.bind_host, self.bind_port),
         )
-        self.transport = transport
 
     def close(self) -> None:
         """Close the control UDP transport if open."""
@@ -136,17 +121,10 @@ class UDPControlPlane:
             self.transport = None
 
     def send_identify(self, sensor_id: str, duration_ms: int) -> tuple[bool, int | None]:
-        if self.transport is None:
+        """Make a sensor blink; return whether it was sent and the command's number."""
+        record = self.registry.get(sensor_id)
+        if self.transport is None or record is None or record.control_addr is None:
             return False, None
-        try:
-            normalized_sensor_id = parse_sensor_id(sensor_id).hex()
-        except ValueError:
-            return False, None
-
-        record = self.registry.get(normalized_sensor_id)
-        if record is None or record.control_addr is None:
-            return False, None
-
         seq = self._next_cmd_seq()
         payload = pack_cmd_identify(bytes.fromhex(record.sensor_id), seq, duration_ms)
         self.transport.sendto(payload, record.control_addr)
@@ -165,20 +143,19 @@ class UDPControlPlane:
 
     def send_sync_clock(self, sensor_id: str) -> bool:
         """Send one sensor a clock-sync command carrying the current offset estimate."""
-        transport = self.transport
         record = self.registry.get(sensor_id)
-        if transport is None or record is None or record.control_addr is None:
+        if self.transport is None or record is None or record.control_addr is None:
             return False
         seq = self._next_cmd_seq()
-        server_time_us = int(time.monotonic() * _US_PER_SEC)
-        round_trip_us = record.sync_rtt_us or 0
-        transport.sendto(
+        server_time_us = int(time.monotonic() * 1_000_000)
+        estimate = record.clock.estimate
+        self.transport.sendto(
             pack_cmd_sync_clock(
                 bytes.fromhex(record.sensor_id),
                 seq,
                 server_time_us,
-                applied_offset_us=record.sync_offset_us or 0,
-                round_trip_us=round_trip_us,
+                applied_offset_us=estimate.offset_us if estimate else 0,
+                round_trip_us=estimate.round_trip_us if estimate else 0,
             ),
             record.control_addr,
         )
@@ -187,6 +164,6 @@ class UDPControlPlane:
             record.sensor_id,
             seq,
             sync_send_us=server_time_us,
-            sync_applies_offset=record.sync_offset_us is not None and round_trip_us > 0,
+            sync_applies_offset=estimate is not None and estimate.round_trip_us > 0,
         )
         return True

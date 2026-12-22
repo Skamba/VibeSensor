@@ -15,13 +15,13 @@ from test_support.findings import make_finding_payload
 from test_support.history_db_lifecycle import create_completed_run, create_recording_run
 from test_support.report_helpers import minimal_summary
 from test_support.report_record_builders import report_sample
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.common.exceptions import AnalysisNotReadyError
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.exports import EXPORT_CSV_COLUMNS, HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView
 from vibesensor.summary.contracts import AnalysisSummary

@@ -1,18 +1,11 @@
-"""The Bluetooth OBD speed/RPM service.
+"""The Bluetooth OBD-II speed/RPM service.
 
-``ObdService`` owns the one lock around the OBD runtime state, speed-source
-policy, and PID polling cadence, and exposes every operation callers need:
-
-- live facts and speed/status projection for the speed-source services,
-- speed-source settings sync from persisted settings,
-- configured-device admin refresh plus scan/pair for the settings API,
-- the connection-loop callbacks used by ``ObdConnectionExecutor``, and
-- ``run()``, the background connection loop started by the app lifecycle.
-
-The real work stays in focused modules: ``elm327.py`` (ELM327 transport),
-``polling.py`` (PID polling), ``connection_plan.py`` / ``connection_executor.py``
-(connection steps), ``runtime_state.py`` / ``runtime_policy.py`` (observed
-state and speed policy), and the bluetoothctl ``admin_*`` modules.
+``run()`` is the background loop: it keeps one ELM327 session open to the
+configured adapter while OBD-II is the selected speed source and polls speed and
+RPM over it. The other methods read what it observed, apply settings, and scan or
+pair adapters for the settings API. The loop runs on the event loop and hands its
+blocking adapter calls to threads; the lock guards the state they share with HTTP
+and recording threads.
 """
 
 from __future__ import annotations
@@ -20,369 +13,332 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from threading import RLock
 
+from vibesensor.common.failure_utils import bounded_failure_message
+from vibesensor.common.operational_errors import OperationalError, ServiceUnavailableError
+from vibesensor.common.units import KMH_TO_MPS, MPS_TO_KMH
 from vibesensor.domain.speed_source import SpeedSourceKind
-from vibesensor.speed.aligned_speed_context import AlignedSpeedContextSnapshot
 from vibesensor.speed.obd.admin_client import ObdAdminClient
-from vibesensor.speed.obd.admin_state import observe_configured_obd_device
-from vibesensor.speed.obd.connection_executor import (
-    ObdConnectionExecutor,
-    ObdConnectionLoopState,
-)
-from vibesensor.speed.obd.connection_plan import (
-    ObdConnectionLoopSnapshot,
-    ObdConnectionStep,
-    plan_connection_step,
-)
-from vibesensor.speed.obd.elm327 import Elm327Session
+from vibesensor.speed.obd.elm327 import Elm327Session, ObdTransportError
 from vibesensor.speed.obd.models import ObdDeviceSnapshot, ObdStatusSnapshot
-from vibesensor.speed.obd.polling import ObdPollingCadence, ObdPollPlan, ObdPollResult
-from vibesensor.speed.obd.runtime_policy import ObdRuntimePolicy
-from vibesensor.speed.obd.runtime_state import ObdRuntimeState
-from vibesensor.speed.speed_resolution import SpeedResolution
-from vibesensor.speed.timed_observation import (
-    DEFAULT_ALIGNMENT_TOLERANCE_S,
-    TimedObservationLookup,
-    TimedScalarObservation,
-    resolve_timed_observation,
+from vibesensor.speed.obd.polling import ObdPollingCadence, ObdPollResult, execute_poll_plan
+from vibesensor.speed.speed_resolution import (
+    SpeedResolution,
+    effective_connection_state,
+    resolve_speed,
 )
+from vibesensor.speed.speed_source_config import SpeedSourceConfig
+from vibesensor.speed.timed_observation import TimedValue, append_timed_value, value_at
 
 __all__ = ["ObdService"]
 
-_DEFAULT_POLL_INTERVAL_S = 0.75
 _RPM_STALE_TIMEOUT_S = 2.0
 _INITIAL_RECONNECT_DELAY_S = 1.0
+_MAX_RECONNECT_DELAY_S = 30.0
 _IDLE_POLL_S = 1.0
-
-SessionFactory = Callable[[], Elm327Session]
-MonotonicFn = Callable[[], float]
-SleepFn = Callable[[float], Awaitable[object]]
 
 
 class ObdService:
-    """Own Bluetooth OBD state, policy, polling cadence, admin refresh, and the connection loop."""
-
-    __slots__ = (
-        "_admin_client",
-        "_executor",
-        "_lock",
-        "_monotonic",
-        "_policy",
-        "_polling",
-        "_state",
-    )
+    """Own the OBD-II adapter's connection, its readings and its status."""
 
     def __init__(
         self,
         *,
         admin_client: ObdAdminClient | None = None,
-        session_factory: SessionFactory | None = None,
-        monotonic: MonotonicFn = time.monotonic,
-        poll_interval_s: float = _DEFAULT_POLL_INTERVAL_S,
-        sleep: SleepFn = asyncio.sleep,
+        session_factory: Callable[[], Elm327Session] = Elm327Session,
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
     ) -> None:
         self._admin_client = ObdAdminClient() if admin_client is None else admin_client
-        self._lock = RLock()
+        self._session_factory = session_factory
         self._monotonic = monotonic
-        self._polling = ObdPollingCadence(max_interval_s=poll_interval_s)
-        self._policy = ObdRuntimePolicy(monotonic=monotonic)
-        self._state = ObdRuntimeState(
-            initial_reconnect_delay_s=_INITIAL_RECONNECT_DELAY_S,
-            engine_rpm_stale_timeout_s=_RPM_STALE_TIMEOUT_S,
-        )
-        self._executor = ObdConnectionExecutor(
-            admin_client=self._admin_client,
-            obd=self,
-            session_factory=Elm327Session if session_factory is None else session_factory,
-            monotonic=monotonic,
-            sleep=sleep,
-        )
+        self._sleep = sleep
+        self._lock = RLock()
 
-    # -- live facts ------------------------------------------------------------
+        self._config = SpeedSourceConfig()
+        self._cadence = ObdPollingCadence()
+        self._connection_state = "idle"
+        self._reconnect_delay_s = _INITIAL_RECONNECT_DELAY_S
+        self._device: ObdDeviceSnapshot | None = None
+        self._device_connected = False
+        self._speed: TimedValue | None = None
+        self._speed_history: tuple[TimedValue, ...] = ()
+        self._rpm: TimedValue | None = None
+        self._rpm_history: tuple[TimedValue, ...] = ()
+        self._last_error: str | None = None
+        self._helper_error: str | None = None
 
-    @property
-    def speed_mps(self) -> float | None:
-        with self._lock:
-            return self._state.speed_mps
+        # The open session and the adapter it belongs to; only run() uses them.
+        self._session: Elm327Session | None = None
+        self._session_mac: str | None = None
+
+    # -- readings and status ---------------------------------------------------
 
     @property
     def engine_rpm(self) -> float | None:
-        now = self._monotonic()
         with self._lock:
-            return self._state.engine_rpm(now=now)
+            rpm = self._rpm
+        if rpm is None or self._monotonic() - rpm.monotonic_s > _RPM_STALE_TIMEOUT_S:
+            return None
+        return rpm.value
 
-    @property
-    def engine_rpm_source(self) -> str | None:
-        return "obd2" if self.engine_rpm is not None else None
-
-    def engine_rpm_at(
-        self,
-        target_mono_s: float | None,
-        *,
-        tolerance_s: float | None = None,
-    ) -> TimedObservationLookup:
+    def speed_at(self, target_mono_s: float | None) -> float | None:
+        """The speed read around *target_mono_s*, if any."""
         with self._lock:
-            history = self._state.engine_rpm_history
-            now = self._monotonic()
-            rpm = self._state.engine_rpm(now=now)
-            rpm_ts = self._state.engine_rpm_ts
-            if not history and rpm is not None:
-                if rpm is not None and rpm_ts is not None:
-                    history = (
-                        TimedScalarObservation(
-                            value=float(rpm),
-                            monotonic_s=float(rpm_ts),
-                        ),
-                    )
-        if target_mono_s is None:
-            return TimedObservationLookup(value=None, monotonic_s=None, aligned=False)
-        return resolve_timed_observation(
-            history,
-            target_mono_s=target_mono_s,
-            tolerance_s=(
-                DEFAULT_ALIGNMENT_TOLERANCE_S if tolerance_s is None else float(tolerance_s)
-            ),
-        )
+            history = self._speed_history
+        return value_at(history, target_mono_s)
 
-    # -- speed and status projection -------------------------------------------
-
-    @property
-    def stale_timeout_s(self) -> float:
+    def engine_rpm_at(self, target_mono_s: float | None) -> float | None:
+        """The engine RPM read around *target_mono_s*, if any."""
         with self._lock:
-            return self._policy.stale_timeout_s
+            history = self._rpm_history
+        return value_at(history, target_mono_s)
 
     def resolve_speed(self) -> SpeedResolution:
         with self._lock:
-            return self._policy.resolve_speed(
-                connection_state=self._state.connection_state,
-                speed_snapshot=self._state.speed_snapshot,
+            return resolve_speed(
+                self._config,
+                live_source="obd2",
+                connection_state=self._connection_state,
+                speed=self._speed,
+                now_s=self._monotonic(),
             )
-
-    def resolve_speed_context_at(
-        self,
-        target_mono_s: float | None,
-        *,
-        tolerance_s: float | None = None,
-    ) -> AlignedSpeedContextSnapshot:
-        with self._lock:
-            history = self._state.speed_history
-            if not history and self._state.speed_snapshot[0] is not None:
-                speed_value, speed_time = self._state.speed_snapshot
-                if speed_value is not None and speed_time is not None:
-                    history = (
-                        TimedScalarObservation(
-                            value=float(speed_value),
-                            monotonic_s=float(speed_time),
-                        ),
-                    )
-            if target_mono_s is None:
-                lookup = TimedObservationLookup(value=None, monotonic_s=None, aligned=False)
-            else:
-                lookup = resolve_timed_observation(
-                    history,
-                    target_mono_s=target_mono_s,
-                    tolerance_s=(
-                        DEFAULT_ALIGNMENT_TOLERANCE_S if tolerance_s is None else float(tolerance_s)
-                    ),
-                )
-            resolution = self._policy.resolve_speed(
-                connection_state=self._state.connection_state,
-                speed_snapshot=(lookup.value, lookup.monotonic_s),
-                reference_time_s=target_mono_s,
-            )
-        # As for GPS: the typed-in fallback for a lost OBD-II speed is not a measurement.
-        resolved_aligned = resolution.speed_mps is not None and (
-            resolution.source == "manual" or (resolution.source == "obd2" and lookup.aligned)
-        )
-        return AlignedSpeedContextSnapshot(
-            selected_speed_source="obd2",
-            resolved_speed_mps=resolution.speed_mps,
-            resolved_speed_source=resolution.source,
-            resolved_speed_aligned=resolved_aligned,
-            gps_speed_mps=None,
-            gps_speed_aligned=False,
-            measured_engine_rpm=None,
-            measured_engine_rpm_source=None,
-            measured_engine_rpm_aligned=False,
-        )
 
     def status_snapshot(self) -> ObdStatusSnapshot:
-        now = self._monotonic()
         with self._lock:
-            return self._state.status_snapshot(
-                polling=self._polling.snapshot(),
-                configured_device_mac=self._policy.configured_device_mac,
-                configured_device_name=self._policy.configured_device_name,
-                effective_connection_state=self._policy.effective_connection_state(
-                    connection_state=self._state.connection_state,
-                    speed_snapshot=self._state.speed_snapshot,
+            now_s = self._monotonic()
+            config, cadence, device = self._config, self._cadence, self._device
+            speed, rpm = self._speed, self._rpm
+            selected = self._selected
+            return ObdStatusSnapshot(
+                configured_device_mac=config.obd_device_mac,
+                configured_device_name=config.obd_device_name,
+                connection_state=effective_connection_state(
+                    self._connection_state, speed=speed, config=config, now_s=now_s
                 ),
-                obd_selected=self._policy.obd_selected,
-                now_mono=now,
+                device_mac=(device and device.mac_address) or config.obd_device_mac,
+                device_name=(device and device.name) or config.obd_device_name,
+                paired=device is not None and device.paired,
+                trusted=device is not None and device.trusted,
+                connected=self._device_connected,
+                rfcomm_channel=None if device is None else device.rfcomm_channel,
+                last_sample_age_s=None if speed is None else round(now_s - speed.monotonic_s, 2),
+                last_speed_kmh=None if speed is None else round(speed.value * MPS_TO_KMH, 2),
+                last_rpm=self.engine_rpm,
+                rpm_sample_age_s=(
+                    round(now_s - rpm.monotonic_s, 2) if selected and rpm is not None else None
+                ),
+                rpm_target_interval_ms=(
+                    int(round(cadence.rpm_interval_s * 1000.0)) if selected else None
+                ),
+                rpm_effective_hz=cadence.rpm_effective_hz if selected else None,
+                request_rtt_ms=cadence.request_rtt_ms if selected else None,
+                timeout_count=cadence.timeout_count,
+                error_count=cadence.error_count,
+                poll_mode=(
+                    cadence.poll_mode
+                    if selected and self._connection_state == "connected"
+                    else None
+                ),
+                backoff_active=selected and cadence.backoff_active,
+                last_error=self._last_error or self._helper_error,
+                last_raw_response=cadence.last_raw_response,
+                reconnect_delay_s=(
+                    round(self._reconnect_delay_s, 1)
+                    if self._connection_state == "disconnected"
+                    else None
+                ),
+                helper_error=self._helper_error,
             )
 
-    # -- speed-source settings sync --------------------------------------------
+    # -- settings ----------------------------------------------------------------
 
-    def apply_speed_source_settings(
-        self,
-        *,
-        effective_speed_kmh: float | None,
-        manual_source_selected: bool,
-        stale_timeout_s: float | None = None,
-        selected_source: SpeedSourceKind | str | None = None,
-        obd_device_mac: str | None = None,
-        obd_device_name: str | None = None,
-    ) -> float | None:
+    @property
+    def _selected(self) -> bool:
+        return self._config.speed_source is SpeedSourceKind.OBD2
+
+    def apply_settings(self, config: SpeedSourceConfig) -> None:
+        """Take over new speed-source settings; ``run()`` acts on them at its next step."""
         with self._lock:
-            update = self._policy.apply_speed_source_settings(
-                effective_speed_kmh=effective_speed_kmh,
-                manual_source_selected=manual_source_selected,
-                stale_timeout_s=stale_timeout_s,
-                selected_source=selected_source,
-                obd_device_mac=obd_device_mac,
-                obd_device_name=obd_device_name,
-            )
-            # Deselecting OBD idles the runtime; a missing or changed adapter forces a
-            # reconnect. Both forget the previously observed device and runtime error.
-            reset_state: str | None = None
-            if not update.obd_selected:
-                reset_state = "idle"
-            elif update.configured_device_missing or update.configured_device_changed:
-                reset_state = "disconnected"
-            if reset_state is not None:
-                self._state.reset_observed_device_state(clear_runtime_error=True)
-                self._state.set_connection_state(reset_state, error=None)
-            return update.applied_speed_kmh
+            adapter_changed = config.obd_device_mac != self._config.obd_device_mac
+            self._config = config
+            if self._selected and config.obd_device_mac is not None and not adapter_changed:
+                return
+            # Deselecting OBD idles the service; a missing or changed adapter forces a
+            # reconnect. Both forget the previously observed device and its errors.
+            self._device = None
+            self._helper_error = None
+            self._set_connection_state("disconnected" if self._selected else "idle")
 
     # -- Bluetooth admin ---------------------------------------------------------
 
-    def scan_obd_devices(self, *, timeout_s: int = 8) -> list[ObdDeviceSnapshot]:
-        return self._admin_client.scan_devices(timeout_s=timeout_s)
+    def scan_obd_devices(self) -> list[ObdDeviceSnapshot]:
+        return self._admin_client.scan_devices()
 
     def pair_obd_device(self, mac_address: str) -> ObdDeviceSnapshot:
         return self._admin_client.pair_device(mac_address)
 
     def refresh_obd_status(self) -> None:
-        """Refresh configured-device admin state (paired/trusted/RFCOMM) explicitly."""
-
+        """Ask BlueZ again whether the configured adapter is paired, trusted and connected."""
+        mac_address = self._config.obd_device_mac
+        if mac_address is None:
+            return
+        device: ObdDeviceSnapshot | None = None
+        helper_error: str | None = None
+        try:
+            device = self._admin_client.device_info(mac_address)
+        except (OperationalError, OSError) as exc:
+            helper_error = bounded_failure_message(exc)
         with self._lock:
-            configured_mac = self._policy.configured_device_mac
-        observation = observe_configured_obd_device(
-            admin_client=self._admin_client,
-            configured_mac=configured_mac,
-        )
-        with self._lock:
-            self._state.apply_admin_observation(
-                observed_configured_mac=configured_mac,
-                current_configured_mac=self._policy.configured_device_mac,
-                observation=observation,
-            )
+            if self._config.obd_device_mac != mac_address:
+                return
+            self._helper_error = helper_error
+            if device is not None:
+                self._device = device
+                self._device_connected = device.connected
 
     # -- connection loop -----------------------------------------------------------
 
     async def run(self) -> None:
-        state = ObdConnectionLoopState()
+        reconnect_delay_s = _INITIAL_RECONNECT_DELAY_S
         try:
             while True:
-                step = self._plan_loop_step(
-                    session=state.session,
-                    session_device_mac=state.session_device_mac,
-                )
-                state = await self._executor.execute(
-                    state=state,
-                    step=step,
-                )
-        except BaseException:
+                config = self._config
+                selected = config.speed_source is SpeedSourceKind.OBD2
+                mac_address = config.obd_device_mac if selected else None
+                if self._session is not None and self._session_mac != mac_address:
+                    await self._hang_up()
+                if mac_address is None:
+                    self._mark_disconnected("No configured Bluetooth OBD adapter", _IDLE_POLL_S)
+                    await self._sleep(_IDLE_POLL_S)
+                    reconnect_delay_s = _INITIAL_RECONNECT_DELAY_S
+                    continue
+                if self._session is None:
+                    online = await self._connect(mac_address, config, reconnect_delay_s)
+                else:
+                    online = await self._poll(self._session, reconnect_delay_s)
+                if online:
+                    reconnect_delay_s = _INITIAL_RECONNECT_DELAY_S
+                else:
+                    await self._hang_up()
+                    await self._sleep(reconnect_delay_s)
+                    reconnect_delay_s = min(reconnect_delay_s * 2.0, _MAX_RECONNECT_DELAY_S)
+        finally:
             # Cancelled at shutdown or crashed (the supervisor restarts it): either
             # way hang up, since the adapter accepts one RFCOMM link at a time.
-            await self._executor.close(state=state)
-            raise
+            await self._hang_up()
 
-    def _plan_loop_step(
-        self,
-        *,
-        session: Elm327Session | None,
-        session_device_mac: str | None,
-    ) -> ObdConnectionStep:
-        with self._lock:
-            selected_source, configured_mac, configured_name = self._policy.config_snapshot()
-        return plan_connection_step(
-            ObdConnectionLoopSnapshot(
-                selected_source=selected_source,
-                configured_mac=configured_mac,
-                configured_name=configured_name,
-                has_session=session is not None,
-                session_device_mac=session_device_mac,
-                poll_wait_s=self.next_wait_s() if session is not None else None,
-            ),
-            idle_poll_s=_IDLE_POLL_S,
-        )
+    async def _hang_up(self) -> None:
+        session, self._session = self._session, None
+        if session is not None:
+            await asyncio.to_thread(session.close)
 
-    def next_wait_s(self) -> float:
-        with self._lock:
-            return self._polling.next_wait_s(now=self._monotonic())
-
-    def prepare_poll(self) -> ObdPollPlan:
-        with self._lock:
-            return self._polling.prepare_poll(now=self._monotonic())
-
-    def apply_poll_cycle(
-        self,
-        result: ObdPollResult,
-        *,
-        reconnect_delay_s: float | None = None,
+    async def _connect(
+        self, mac_address: str, config: SpeedSourceConfig, reconnect_delay_s: float
     ) -> bool:
-        now = self._monotonic()
+        """Open a session; ``False`` when that failed."""
         with self._lock:
-            if not self._policy.obd_selected:
-                # A poll that was in flight when OBD was deselected: its reading
-                # would mark an adapter connected that the loop has already
-                # stopped using, and nothing would set it back to idle.
+            if self._selected:
+                self._set_connection_state("connecting")
+        try:
+            session, device = await asyncio.to_thread(self._open_session, mac_address, config)
+        except (OperationalError, OSError, ObdTransportError) as exc:
+            self._mark_disconnected(str(exc), reconnect_delay_s)
+            return False
+        # When OBD was deselected meanwhile, the loop's next step hangs up.
+        self._session, self._session_mac = session, mac_address
+        self.mark_connected(device)
+        return True
+
+    def _open_session(
+        self, mac_address: str, config: SpeedSourceConfig
+    ) -> tuple[Elm327Session, ObdDeviceSnapshot]:
+        device = self._admin_client.device_info(mac_address)
+        if not device.paired:
+            raise ServiceUnavailableError("Configured OBD adapter is not paired")
+        if not device.trusted:
+            raise ServiceUnavailableError("Configured OBD adapter is not trusted")
+        if device.rfcomm_channel is None:
+            raise ServiceUnavailableError("Bluetooth OBD adapter exposes no RFCOMM serial channel")
+        session = self._session_factory()
+        session.connect(mac_address, device.rfcomm_channel)
+        try:
+            session.initialize()
+        except BaseException:
+            session.close()
+            raise
+        name = device.name or config.obd_device_name
+        return session, replace(device, name=name, connected=True)
+
+    async def _poll(self, session: Elm327Session, reconnect_delay_s: float) -> bool:
+        """Wait until a PID is due and poll it; ``False`` when the connection is lost."""
+        with self._lock:
+            wait_s = self._cadence.next_wait_s(self._monotonic())
+        if wait_s > 0:
+            await self._sleep(wait_s)
+            return True
+        result = await asyncio.to_thread(self._poll_blocking, session)
+        return self.apply_poll_result(result, reconnect_delay_s=reconnect_delay_s)
+
+    def _poll_blocking(self, session: Elm327Session) -> ObdPollResult:
+        with self._lock:
+            plan = self._cadence.plan_poll(self._monotonic())
+        return execute_poll_plan(session, plan=plan, monotonic=self._monotonic)
+
+    def apply_poll_result(
+        self, result: ObdPollResult, *, reconnect_delay_s: float = _INITIAL_RECONNECT_DELAY_S
+    ) -> bool:
+        """Record one poll; ``False`` when it lost the connection."""
+        with self._lock:
+            if not self._selected:
+                # A poll that was in flight when OBD was deselected: its reading would
+                # mark an adapter connected that the loop has already stopped using,
+                # and nothing would set it back to idle.
+                return True
+            self._cadence.record(result)
+            if result.speed is not None and result.speed.value is not None:
+                self._speed = TimedValue(
+                    result.speed.value * KMH_TO_MPS, result.speed.completed_at_s
+                )
+                self._speed_history = append_timed_value(self._speed_history, self._speed)
+            if result.rpm is not None and result.rpm.value is not None:
+                self._rpm = TimedValue(result.rpm.value, result.rpm.completed_at_s)
+                self._rpm_history = append_timed_value(self._rpm_history, self._rpm)
+            if result.connection_lost:
+                self._set_connection_state(
+                    "disconnected", error=result.error, reconnect_delay_s=reconnect_delay_s
+                )
                 return False
-            self._state.apply_poll_result(
-                result,
-                now=now,
-                polling=self._polling,
-            )
-            if not result.connection_lost:
-                return False
-            self._state.set_connection_state(
-                "disconnected",
-                error=self._state.last_error,
-                reconnect_delay_s=reconnect_delay_s,
-            )
+            self._set_connection_state("connected", error=result.error)
             return True
 
-    def mark_connecting(self) -> None:
+    def mark_connected(self, device: ObdDeviceSnapshot | None = None) -> None:
+        """Record a finished connect, unless OBD was deselected meanwhile."""
         with self._lock:
-            self._state.set_connection_state("connecting", error=None)
+            if self._selected:
+                if device is not None:
+                    self._device = device
+                    self._helper_error = None
+                self._cadence = ObdPollingCadence()
+                self._set_connection_state("connected")
 
-    def mark_connected(self, snapshot: ObdDeviceSnapshot | None = None) -> bool:
-        """Record a finished connect; ``False`` when OBD was deselected meanwhile."""
+    def _mark_disconnected(self, error: str, reconnect_delay_s: float) -> None:
         with self._lock:
-            if not self._policy.obd_selected:
-                # A connect that finished after OBD was deselected (it runs in a
-                # worker thread): as for a late poll, nothing would set it back to idle.
-                return False
-            if snapshot is not None:
-                self._state.apply_device_snapshot(snapshot)
-            self._polling.reset(now=self._monotonic())
-            self._state.set_connection_state("connected", error=None)
-            return True
+            if self._selected:
+                self._set_connection_state(
+                    "disconnected", error=error, reconnect_delay_s=reconnect_delay_s
+                )
 
-    def mark_disconnected(
+    def _set_connection_state(
         self,
+        state: str,
         *,
-        error: str | None,
-        reconnect_delay_s: float | None = None,
+        error: str | None = None,
+        reconnect_delay_s: float = _INITIAL_RECONNECT_DELAY_S,
     ) -> None:
-        with self._lock:
-            if not self._policy.obd_selected:
-                # A connect that failed after OBD was deselected: it stays idle.
-                return
-            self._state.set_connection_state(
-                "disconnected",
-                error=error,
-                reconnect_delay_s=reconnect_delay_s,
-            )
+        self._connection_state = state
+        self._device_connected = state == "connected"
+        self._last_error = error
+        self._reconnect_delay_s = reconnect_delay_s

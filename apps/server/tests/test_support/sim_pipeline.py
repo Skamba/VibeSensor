@@ -4,7 +4,7 @@ The simulator's own sensor model (``SimSensor.make_frame``, its device clock and
 its ``CMD_SYNC_CLOCK`` handling) talks to the production services built by
 ``build_runtime()``: HELLO/ACK over ``ControlDatagramProtocol``, clock sync from
 ``UDPControlPlane``, DATA through ``DataDatagramProtocol`` into the DSP and the
-raw capture, processing ticks from ``ProcessingTickRunner`` and sample flushes from
+raw capture, processing ticks from ``ProcessingLoop`` and sample flushes from
 ``RunRecorder.flush_tick()``. Post-analysis then runs on the persisted run, and the
 report view is built from the stored diagnosis, exactly as for a real recording.
 
@@ -46,10 +46,10 @@ from vibesensor.ingest.protocol_wire import HELLO_CAP_EXPLICIT_ACK
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.live.processing_loop import (
     CLOCK_SYNC_INTERVAL_S,
+    ProcessingLoop,
     ProcessingLoopState,
-    ProcessingTickRunner,
 )
-from vibesensor.recording.lifecycle_state import RecordingStopReason
+from vibesensor.recording.active_run import RecordingStopReason
 from vibesensor.recording.recorder import RunRecorder
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.report.view_model import ReportView, build_report_view
@@ -61,13 +61,17 @@ from vibesensor.simulator.confounders import (
     SensorFixing,
 )
 from vibesensor.simulator.road_surface import RoadSurface
-from vibesensor.simulator.scripted_scenario_models import ScenarioPhase, phase_speed_kmh
-from vibesensor.simulator.scripted_targeting import apply_phase, target_sensors
+from vibesensor.simulator.scripted_scenarios import (
+    ScenarioPhase,
+    apply_phase,
+    phase_speed_kmh,
+    target_sensors,
+)
 from vibesensor.simulator.sim_runtime import SensorProtocol
 from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 from vibesensor.simulator.wheel_kinematics import DrivenAxle, DriveState, SimCar, SimTire
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
-from vibesensor.speed.obd.polling import ObdPidPollResult, ObdPollResult
+from vibesensor.speed.obd.polling import ObdPidRead, ObdPollResult
 from vibesensor.speed.obd.service import ObdService
 from vibesensor.summary.persisted_analysis import PersistedAnalysis
 
@@ -554,8 +558,9 @@ def _record(
 
     clock = _VirtualClock(_VIRTUAL_CLOCK_START_S)
     loop = _EventLoop(clock)
-    tick_runner = ProcessingTickRunner(
+    processing_loop = ProcessingLoop(
         state=ProcessingLoopState(),
+        fft_update_hz=FFT_UPDATE_HZ,
         sample_rate_hz=_SAMPLE_RATE_HZ,
         fft_n=FFT_N,
         registry=registry,
@@ -641,7 +646,7 @@ def _record(
 
         loop.every(
             1.0 / FFT_UPDATE_HZ,
-            _processing_ticker(runner, tick_runner, clock),
+            _processing_ticker(runner, processing_loop, clock),
             first_s=start_s + 0.1,
         )
         loop.every(
@@ -661,8 +666,8 @@ def _record(
             web.speed_source_settings.update_speed_source(
                 {"speedSource": "gps", "manualSpeedKph": fallback_speed_kmh}
             )
-            lifecycle.gps_monitor.gps_enabled = True
-            lifecycle.gps_monitor.connection_state = "connected"
+            lifecycle.gps_monitor.enabled = True
+            lifecycle.gps_monitor.mark_connected()
         assert obd_rpm is False or speed_source == "obd2", "engine RPM comes from the OBD adapter"
         report_speed = _speed_reporter(
             lifecycle.gps_monitor,
@@ -849,7 +854,7 @@ def _start_sensor(
 
 def _processing_ticker(
     runner: asyncio.Runner,
-    tick_runner: ProcessingTickRunner,
+    processing_loop: ProcessingLoop,
     clock: _VirtualClock,
 ) -> Callable[[], None]:
     next_sync_s: list[float | None] = [None]
@@ -861,7 +866,7 @@ def _processing_ticker(
         sync_clock = now_s >= next_sync_s[0]
         if sync_clock:
             next_sync_s[0] += CLOCK_SYNC_INTERVAL_S
-        runner.run(tick_runner.run(sync_clock=sync_clock))
+        runner.run(processing_loop.run_tick(sync_clock=sync_clock))
 
     return tick
 
@@ -876,16 +881,9 @@ def _flush_tick(recorder: RunRecorder) -> None:
     recorder.stop_recording(_only_if_run_id=run_id, reason=auto_stop_reason)
 
 
-def _pid_read(value: float) -> ObdPidPollResult:
-    """One completed PID read, as ``ObdConnectionExecutor`` polls it."""
-    return ObdPidPollResult(
-        value=value,
-        raw_response=None,
-        error=None,
-        duration_s=0.0,
-        executed=True,
-        started_at_s=time.monotonic(),
-    )
+def _pid_read(value: float) -> ObdPidRead:
+    """One completed PID read."""
+    return ObdPidRead(value=value, started_at_s=time.monotonic(), duration_s=0.0)
 
 
 def _set_true_speed(devices: Sequence[SimSensor], speed_kmh: float) -> None:
@@ -918,13 +916,13 @@ def _speed_reporter(
                     else float(round(rpm_car.engine_hz(state, phase.gear_ratio) * 60.0))
                 )
                 if rpm_car is not None
-                else ObdPidPollResult.skipped()
+                else None
             )
             speed = _pid_read(float(round(speed_kmh * (1.0 + obd_speed_over_read))))
-            obd.apply_poll_cycle(ObdPollResult(rpm=rpm, speed=speed))
+            obd.apply_poll_result(ObdPollResult(rpm=rpm, speed=speed))
             return
-        # One gpsd TPV report with a 3D fix, as ``GPSTransportRunner`` reads it.
-        gps._transport.ingest_message({"class": "TPV", "mode": 3, "speed": speed_kmh / 3.6})
+        # One gpsd TPV report with a 3D fix, as the gpsd connection reads it.
+        gps.handle_message({"class": "TPV", "mode": 3, "speed": speed_kmh / 3.6})
 
     return report_speed
 
@@ -943,7 +941,7 @@ def _schedule_phase(
     mark_step: bool,
     recorder: RunRecorder,
 ) -> None:
-    """Replay one scripted phase the way ``run_scripted_scenario`` does."""
+    """Replay one scripted phase the way ``ScriptedDrive`` does."""
 
     def begin() -> None:
         apply_phase(devices, scenario_name, phase)

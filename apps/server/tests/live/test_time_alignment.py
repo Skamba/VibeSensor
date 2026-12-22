@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from vibesensor.live.analysis_time_range import AnalysisTimeRange
+from vibesensor.live.models import AnalysisTimeRange
 from vibesensor.live.processor import SignalProcessor
 
 # ---------------------------------------------------------------------------
@@ -25,7 +25,6 @@ def _make_processor(**kwargs) -> SignalProcessor:
     defaults = {
         "sample_rate_hz": 200,
         "waveform_seconds": 2,
-        "waveform_display_hz": 50,
         # The analysed block (and so each time range) is 2 s at 200 Hz.
         "fft_n": 400,
         "spectrum_max_hz": 100,
@@ -58,8 +57,8 @@ def _fill_sensor(
 
 def _time_range(proc: SignalProcessor, sensor_id: str) -> AnalysisTimeRange | None:
     """Compute metrics and return the analysis window they cover."""
-    proc.compute_metrics(sensor_id)
-    return proc.latest_analysis_time_range(sensor_id)
+    metrics = proc.compute_metrics(sensor_id)
+    return None if metrics is None else metrics.time_range
 
 
 # ---------------------------------------------------------------------------

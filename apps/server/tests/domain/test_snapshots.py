@@ -36,19 +36,11 @@ from vibesensor.settings.analysis_settings_codec import (
             lambda: RunContextSnapshot(),
             lambda ctx: {
                 "car": ctx.car,
-                "has_car_context": ctx.has_car_context,
-                "active_car_id": ctx.active_car_id,
-                "car_name": ctx.car_name,
-                "car_type": ctx.car_type,
                 "has_order_reference": order_reference_spec_from_snapshot(ctx.analysis_settings)
                 is not None,
             },
             {
                 "car": None,
-                "has_car_context": False,
-                "active_car_id": None,
-                "car_name": None,
-                "car_type": None,
                 "has_order_reference": False,
             },
             id="run-context-empty",
@@ -167,24 +159,6 @@ class TestAnalysisSettingsOrderRef:
 class TestRunContextSnapshot:
     """Typed domain tests for RunContextSnapshot."""
 
-    def test_convenience_accessors_delegate_to_car_snapshot(self) -> None:
-        ctx = RunContextSnapshot(
-            analysis_settings=AnalysisSettingsSnapshot(),
-            car=CarSnapshot(
-                car_id="car-1",
-                name="Primary",
-                car_type="sedan",
-                variant="track",
-            ),
-        )
-
-        assert ctx.has_car_context is True
-        assert ctx.active_car_id == "car-1"
-        assert ctx.car_name == "Primary"
-        assert ctx.car_type == "sedan"
-        assert ctx.car is not None
-        assert ctx.car.variant == "track"
-
     def test_partial_car_context_stays_usable_without_fake_analysis_defaults(self) -> None:
         ctx = RunContextSnapshot(
             car=CarSnapshot(
@@ -195,10 +169,6 @@ class TestRunContextSnapshot:
             ),
         )
 
-        assert ctx.has_car_context is True
-        assert ctx.active_car_id is None
-        assert ctx.car_name == "Project Car"
-        assert ctx.car_type is None
         assert ctx.car is not None
         assert ctx.car.variant == "prototype"
         assert order_reference_spec_from_snapshot(ctx.analysis_settings) is None

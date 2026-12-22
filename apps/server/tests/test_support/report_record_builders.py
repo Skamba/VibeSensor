@@ -6,13 +6,13 @@ from typing import Any
 
 from test_support.analysis import summarize_sensor_frames
 from test_support.core import canonicalize_run_context_metadata
+from test_support.sensor_frames import sensor_frame_from_mapping
 from vibesensor.domain.locations import location_code_for_label
 from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
     run_metadata_to_json_object,
 )
 from vibesensor.recording.run_metadata_builder import create_run_metadata
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.summary.contracts import AnalysisSummary
 
 RUN_END = {"record_type": "run_end", "schema_version": "v2-jsonl", "run_id": "run-01"}
@@ -248,9 +248,6 @@ def summarize_records(
     samples = [record for record in records if record.get("record_type") == "sample"]
     return summarize_sensor_frames(
         run_metadata_from_mapping(metadata),
-        [
-            sensor_frame_from_mapping(sample, strict=True, source="sample record")
-            for sample in samples
-        ],
+        [sensor_frame_from_mapping(sample) for sample in samples],
         lang=lang,
     )

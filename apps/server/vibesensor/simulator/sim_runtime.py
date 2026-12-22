@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import time
 from typing import cast
-from urllib.error import URLError
 
 from vibesensor.common.exceptions import ProtocolError
 from vibesensor.ingest.protocol_packing import pack_ack, pack_ack_sync_clock, pack_data, pack_hello
@@ -19,7 +18,7 @@ from vibesensor.ingest.protocol_wire import (
 )
 from vibesensor.simulator.commands import apply_command
 from vibesensor.simulator.profiles import DEFAULT_SPEED_KMH, PROFILE_LIBRARY
-from vibesensor.simulator.server_http import fetch_active_car
+from vibesensor.simulator.server_http import SimServer
 from vibesensor.simulator.sim_scene import RoadSceneController
 from vibesensor.simulator.sim_sensor import SimSensor
 from vibesensor.simulator.wheel_kinematics import DriveState, SimCar
@@ -29,12 +28,12 @@ _ACTIVE_CAR_POLL_S = 2.0
 
 __all__ = [
     "SensorProtocol",
-    "DataProtocol",
     "active_car_order_loop",
     "auto_stop",
     "command_loop",
     "data_loop",
     "hello_loop",
+    "order_tones_summary",
     "road_scene_loop",
     "run_sensor",
     "wait_stop",
@@ -111,14 +110,6 @@ class SensorProtocol(asyncio.DatagramProtocol):
         )
 
 
-class DataProtocol(asyncio.DatagramProtocol):
-    def __init__(self, sim: SimSensor):
-        self.sim = sim
-
-    def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        self.sim.data_transport = cast(asyncio.DatagramTransport, transport)
-
-
 async def command_loop(sensors: list[SimSensor], stop_event: asyncio.Event) -> None:
     print("Interactive mode enabled. Type 'help' for commands.")
     while not stop_event.is_set():
@@ -159,7 +150,7 @@ async def run_sensor(sim: SimSensor, hello_interval_s: float, stop_event: asynci
     )
     sim.control_port = int(control_transport.get_extra_info("sockname")[1])
     data_transport, _ = await loop.create_datagram_endpoint(
-        lambda: DataProtocol(sim),
+        asyncio.DatagramProtocol,
         local_addr=("0.0.0.0", 0),
     )
     sim.control_transport = control_transport
@@ -233,13 +224,19 @@ async def data_loop(sim: SimSensor, stop_event: asyncio.Event) -> None:
         frame_index += 1
 
 
+def order_tones_summary(car: SimCar) -> str:
+    cruise = DriveState(DEFAULT_SPEED_KMH)
+    return (
+        f"wheel1={car.wheel_hz(None, cruise):.3f}Hz shaft1={car.shaft_hz(cruise):.3f}Hz "
+        f"engine1={car.engine_hz(cruise):.3f}Hz at {DEFAULT_SPEED_KMH:.0f} km/h"
+    )
+
+
 async def active_car_order_loop(
     sensors: list[SimSensor],
     stop_event: asyncio.Event,
+    server: SimServer,
     *,
-    server_host: str,
-    server_http_port: int,
-    server_check_timeout: float,
     poll_interval_s: float = _ACTIVE_CAR_POLL_S,
 ) -> None:
     """Keep order-locked tones on the server's active car (tire size, ratios).
@@ -251,24 +248,14 @@ async def active_car_order_loop(
     applied: SimCar | None = None
     while not stop_event.is_set():
         try:
-            car = await asyncio.to_thread(
-                fetch_active_car,
-                server_host,
-                server_http_port,
-                server_check_timeout,
-            )
-        except (URLError, OSError, TimeoutError, ValueError):
+            car = await asyncio.to_thread(server.active_car)
+        except (OSError, ValueError):
             car = None
         if car is not None and car != applied:
             for sensor in sensors:
                 sensor.car = car
             applied = car
-            state = DriveState(DEFAULT_SPEED_KMH)
-            print(
-                "[car] order tones follow the active car: "
-                f"wheel1={car.wheel_hz(None, state):.3f}Hz shaft1={car.shaft_hz(state):.3f}Hz "
-                f"engine1={car.engine_hz(state):.3f}Hz at {DEFAULT_SPEED_KMH:.0f} km/h"
-            )
+            print(f"[car] order tones follow the active car: {order_tones_summary(car)}")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop_event.wait(), timeout=poll_interval_s)
 

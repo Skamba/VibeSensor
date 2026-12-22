@@ -32,7 +32,7 @@ class SpeedSourceSettingsService:
         self._speed_control = speed_control
 
     def speed_source_config(self) -> SpeedSourceConfig:
-        return self._settings.state.speed_source.copy()
+        return self._settings.state.speed_source
 
     def get_speed_source(self) -> SpeedSourcePayload:
         return self._settings.state.speed_source.to_dict()
@@ -59,12 +59,4 @@ class SpeedSourceSettingsService:
         if self._speed_control is None:
             return
         with self._settings.lock:
-            config = self._settings.state.speed_source
-            self._speed_control.apply_speed_source_settings(
-                effective_speed_kmh=config.manual_speed_kph,
-                manual_source_selected=config.manual_source_selected,
-                stale_timeout_s=config.stale_timeout_s,
-                selected_source=config.speed_source,
-                obd_device_mac=config.obd_device_mac,
-                obd_device_name=config.obd_device_name,
-            )
+            self._speed_control.apply_settings(self._settings.state.speed_source)

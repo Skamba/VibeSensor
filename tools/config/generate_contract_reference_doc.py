@@ -13,7 +13,6 @@ from pathlib import Path
 
 from vibesensor.app.config_defaults import DEFAULT_CONFIG
 from vibesensor.common.json_types import JsonObject
-from vibesensor.ingest.protocol_validator import HELLO_MAX_NAME_BYTES
 from vibesensor.ingest.protocol_wire import (
     ACK_FIELDS,
     ACK_SYNC_CLOCK_FIELDS,
@@ -29,6 +28,7 @@ from vibesensor.ingest.protocol_wire import (
     HELLO_BASE_FIELDS,
     HELLO_CAP_EXPLICIT_ACK,
     HELLO_FIXED_BYTES,
+    HELLO_MAX_NAME_BYTES,
     HELLO_TAIL_FIELDS,
     MSG_ACK,
     MSG_CMD,

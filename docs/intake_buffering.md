@@ -35,8 +35,8 @@ event loop never performs FFT work directly.
 Live processing modules:
 
 - `apps/server/vibesensor/live/processor.py`: `SignalProcessor` owns all sensor buffers behind one lock, ingest (chunk normalization, overflow trimming), snapshot → compute → commit, stats, and read views
-- `apps/server/vibesensor/live/buffers.py`: `SensorBuffer` ring buffer with its in-place mutations (append, resize, reset, sample-rate clamp, metric commit)
-- `apps/server/vibesensor/live/compute.py`: FFT cache ownership plus metric computation from snapshots
+- `apps/server/vibesensor/live/buffers.py`: `SensorBuffer` ring buffer with its in-place mutations (append, resize, reset, sample-rate clamp, commit of computed metrics)
+- `apps/server/vibesensor/live/compute.py`: `SignalMetricsComputer`, the FFT work on a snapshot
 - `apps/server/vibesensor/live/payload.py`: the live `spectra` payload builder
 
 Inside `SignalProcessor.compute_all()`, sensors are computed serially in the
@@ -64,9 +64,9 @@ snapshot -> compute -> store shape:
    copies an immutable `MetricsSnapshot` from the sensor ring buffer.
 2. `SignalMetricsComputer.compute()` runs the heavy CPU work without holding the
    buffer lock.
-3. `SensorBuffer.commit_metrics()` stores the new metrics/spectrum under the
+3. `SensorBuffer.commit()` stores the computed metrics under the
    lock unless the buffer was flushed, evicted/recreated, or already holds newer
-   metrics, and invalidates cached payload views.
+   metrics.
 
 The snapshot holds `fft_block`, a copy of the most recent `fft_n` samples.
 VibeSensor does not run a dense overlap-add FFT bank; each compute tick
@@ -74,16 +74,16 @@ snapshots the current rolling tail once, then analyzes that one block.
 
 ### FFT pipeline
 
-`apps/server/vibesensor/live/compute.py` owns the live cached FFT
-setup through `SignalMetricsComputer`, which extends the shared
-`apps/server/vibesensor/dsp/fft_analysis.py` spectral-analysis primitive:
+`SignalMetricsComputer` (`apps/server/vibesensor/live/compute.py`) extends the
+shared `SpectralAnalysisComputer` (`apps/server/vibesensor/dsp/fft_analysis.py`),
+which owns the FFT setup:
 
-- `SignalMetricsComputer` precomputes a symmetric Hann window
+- It precomputes a symmetric Hann window
   (`fft_window_values`, computed in numpy like
   `scipy.signal.windows.hann(fft_n, sym=True)`).
 - `fft_scale = 2.0 / max(1.0, sum(window))` keeps amplitudes normalized after
   windowing.
-- `SpectralAnalysisComputer` caches the frequency slice, valid FFT indices and
+- It caches the frequency slice, valid FFT indices and
   strength-range mask per sample rate so repeated ticks do not rebuild them.
 
 `apps/server/vibesensor/live/compute.py` coordinates live snapshot
@@ -115,7 +115,7 @@ handling and metric commits, while the pure DSP steps stay in shared helpers:
    ```
 5. A tick computes the strength of the combined spectrum only. Each axis's
    peaks are found when the recorder builds a summary row, to pick its
-   `dominant_axis` (`recording/sample_strength_metrics.py`): the live view
+   `dominant_axis` (`recording/dominant_axis.py`): the live view
    without a recording does a quarter of the strength work per sensor.
 
 ### Key invariants

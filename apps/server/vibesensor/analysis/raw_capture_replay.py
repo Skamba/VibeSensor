@@ -483,8 +483,7 @@ def _set_strengths(
 ) -> None:
     """Set samples *rows*' strength fields from *strengths*' rows in turn.
 
-    As ``strength_metrics_from_mapping`` takes them from the metrics: a value
-    that is not finite is none (NaN).
+    A value that is not finite is none (NaN).
     """
     for column, values in (
         (samples.vibration_strength_db, strengths.first_peak(strengths.peak_db)),

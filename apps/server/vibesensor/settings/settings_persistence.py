@@ -38,7 +38,7 @@ class SettingsState:
 
     cars: tuple[Car, ...] = ()
     active_car_id: str | None = None
-    speed_source: SpeedSourceConfig = field(default_factory=SpeedSourceConfig.default)
+    speed_source: SpeedSourceConfig = field(default_factory=SpeedSourceConfig)
     language: LanguageCode = "en"
     speed_unit: SpeedUnitCode = "kmh"
     time_zone: str | None = None

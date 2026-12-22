@@ -6,9 +6,12 @@ import struct
 
 import numpy as np
 
-from vibesensor.ingest import protocol_validator as _protocol_validator
+VERSION = 1
 
-VERSION: int = _protocol_validator.VERSION
+SENSOR_ID_BYTES = 6
+HELLO_MAX_NAME_BYTES = 32
+MAX_SAMPLE_COUNT = 1024
+ACCEL_AXES = 3
 
 MSG_HELLO = 1
 MSG_DATA = 2
@@ -125,4 +128,4 @@ CMD_IDENTIFY_BYTES: int = CMD_IDENTIFY_STRUCT.size
 CMD_SYNC_CLOCK_BYTES: int = CMD_SYNC_CLOCK_STRUCT.size
 
 SAMPLE_DTYPE = np.dtype("<i2")
-BYTES_PER_SAMPLE: int = _protocol_validator.ACCEL_AXES * SAMPLE_DTYPE.itemsize
+BYTES_PER_SAMPLE: int = ACCEL_AXES * SAMPLE_DTYPE.itemsize

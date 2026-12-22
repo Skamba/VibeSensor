@@ -16,13 +16,13 @@ from vibesensor.ingest.protocol_packing import (
     pack_hello_ack,
 )
 from vibesensor.ingest.protocol_parsing import (
+    ProtocolVersionMismatch,
     parse_ack,
     parse_cmd,
     parse_data,
     parse_hello,
     parse_hello_ack,
 )
-from vibesensor.ingest.protocol_validator import ProtocolVersionMismatch
 from vibesensor.ingest.udp_control_tx import ControlDatagramProtocol
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 

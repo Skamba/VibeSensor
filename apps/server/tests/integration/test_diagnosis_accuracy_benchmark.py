@@ -46,7 +46,7 @@ from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.simulator.profiles import PROFILE_LIBRARY
 from vibesensor.simulator.road_surface import generated_road
-from vibesensor.simulator.scripted_scenario_models import PhaseOverride
+from vibesensor.simulator.scripted_scenarios import PhaseOverride
 
 
 @pytest.fixture(autouse=True)

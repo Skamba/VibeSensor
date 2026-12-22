@@ -4,10 +4,10 @@ from typing import cast
 
 import pytest
 
-from vibesensor.simulator.scripted_scenario_catalog import SCRIPTED_SCENARIOS
-from vibesensor.simulator.scripted_targeting import (
+from vibesensor.simulator.scripted_scenarios import (
+    SCRIPTED_SCENARIOS,
     apply_phase,
-    matches_scripted_target,
+    matches_target,
     target_specificity,
 )
 from vibesensor.simulator.sim_sensor import SimSensor
@@ -30,7 +30,7 @@ def test_matches_scripted_target_supports_aliases_and_named_slots(
     target: str,
     expected: bool,
 ) -> None:
-    assert matches_scripted_target(sensor_name, target) is expected
+    assert matches_target(sensor_name, target) is expected
 
 
 class _TargetSensor:
@@ -89,7 +89,7 @@ def test_single_corner_overrides_win_over_group_overrides_in_every_phase(
             if target_specificity(override.target) < 2:
                 continue
             for name, sensor in sensors.items():
-                if not matches_scripted_target(name, override.target):
+                if not matches_target(name, override.target):
                     continue
                 assert sensor.profile_name == override.profile_name
                 assert sensor.scene_gain == override.scene_gain

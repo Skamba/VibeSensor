@@ -8,11 +8,8 @@ from types import SimpleNamespace
 import pytest
 from test_support.persisted_analysis import make_persisted_analysis
 from test_support.polling import wait_until
+from test_support.recorder import record_tick, started_run, started_run_with_sample
 
-from tests.recording.test_metrics_log_helpers import (
-    _started_snapshot,
-    _started_snapshot_with_sample,
-)
 from vibesensor.analysis.post_analysis import PostAnalysisHealthSnapshot
 from vibesensor.history.history_db import HistoryDB
 
@@ -49,8 +46,7 @@ def test_stop_recording_does_not_block_on_post_analysis(
     )
     logger = make_logger(history_db=history_db)
 
-    snapshot = _started_snapshot_with_sample(logger)
-    run_id = snapshot.run_id
+    run_id = started_run_with_sample(logger).run_id
 
     def _status():
         run = history_db.get_run(run_id)
@@ -89,7 +85,7 @@ def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
         _slow_analysis_runner,
     )
     logger = make_logger(history_db=history_db)
-    _started_snapshot_with_sample(logger)
+    started_run_with_sample(logger)
 
     try:
         stopped = logger.stop_recording()
@@ -117,8 +113,7 @@ def test_post_analysis_unexpected_failure_surfaces_worker_error_status(
     )
     logger = make_logger(history_db=history_db)
 
-    snapshot = _started_snapshot_with_sample(logger)
-    run_id = snapshot.run_id
+    run_id = started_run_with_sample(logger).run_id
 
     logger.stop_recording()
 
@@ -209,12 +204,11 @@ def test_post_analysis_uses_run_language_from_metadata(
         ui_preferences=SimpleNamespace(language="nl", time_zone=None),
     )
 
-    snapshot = _started_snapshot_with_sample(logger)
-    run_id = snapshot.run_id
+    run_id = started_run_with_sample(logger).run_id
 
     def _analysis_runner(run_input):
         run = run_input.run
-        assert run.metadata.run_id == snapshot.run_id
+        assert run.metadata.run_id == run_id
         assert run.metadata.language == "nl"
         assert run.language == "nl"
         assert run.total_summary_row_count == len(run.samples)
@@ -262,16 +256,13 @@ def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
     history_db = HistoryDB(tmp_path / "history.db")
     logger = make_logger(history_db=history_db)
 
-    snapshot = _started_snapshot(logger)
-    run_id = snapshot.run_id
-    start_time_utc = snapshot.start_time_utc
-    start_mono = snapshot.start_mono_s
+    run_id = started_run(logger).run_id
     for _ in range(cap + 50):
-        logger._sample_flush.append_records(run_id, start_time_utc, start_mono)
+        record_tick(logger)
 
     def _analysis_runner(run_input):
         run = run_input.run
-        assert run.metadata.run_id == snapshot.run_id
+        assert run.metadata.run_id == run_id
         assert run.language == "en"
         return make_persisted_analysis(
             {

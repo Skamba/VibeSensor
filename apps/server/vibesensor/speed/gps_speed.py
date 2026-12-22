@@ -1,328 +1,154 @@
-"""GPS speed monitor facade over transport, policy, and status presentation."""
+"""The GPS speed as gpsd reports it: the latest readings and the client that follows gpsd."""
 
 from __future__ import annotations
 
-from typing import Literal
+import asyncio
+import time
+from dataclasses import dataclass, replace
 
-from vibesensor.speed import speed_resolution as _speed_resolution
-from vibesensor.speed.aligned_speed_context import AlignedSpeedContextSnapshot
-from vibesensor.speed.gps_transport import (
-    GPSTransportCapturedState,
-    GPSTransportSnapshot,
-    GPSTransportState,
+from vibesensor.common.json_types import JsonObject
+from vibesensor.speed.gpsd_client import RECONNECT_DELAY_S, GpsdClient
+from vibesensor.speed.gpsd_message_handler import (
+    NO_FIX,
+    GpsdReceivers,
+    TpvReport,
+    classify_gpsd_message,
 )
-from vibesensor.speed.speed_resolution import (
-    SpeedResolution,
-    SpeedResolutionPolicy,
-    SpeedResolutionPolicySnapshot,
-)
-from vibesensor.speed.speed_status import (
-    GPSSpeedStatusState,
-    SpeedSourceStatusSnapshot,
-    build_status_snapshot,
-)
-from vibesensor.speed.timed_observation import (
-    DEFAULT_ALIGNMENT_TOLERANCE_S,
-    TimedObservationLookup,
-    TimedScalarObservation,
-    resolve_timed_observation,
-)
+from vibesensor.speed.timed_observation import TimedValue, append_timed_value, value_at
 
-DEFAULT_STALE_TIMEOUT_S = _speed_resolution.DEFAULT_STALE_TIMEOUT_S
-MIN_STALE_TIMEOUT_S = _speed_resolution.MIN_STALE_TIMEOUT_S
-MAX_STALE_TIMEOUT_S = _speed_resolution.MAX_STALE_TIMEOUT_S
-MAX_MANUAL_SPEED_KMH = _speed_resolution.MAX_MANUAL_SPEED_KMH
+__all__ = ["GPSSpeedMonitor", "GpsState"]
 
 GPSD_HOST = "127.0.0.1"
 """gpsd runs on the Pi itself (its port is ``gps.gpsd_port``)."""
 
-__all__ = ["GPSSpeedMonitor"]
+_MAX_SPEED_MPS = 150.0
+"""A reported speed above this (540 km/h) is a receiver glitch."""
+
+_ZERO_CONFIRM_SAMPLES = 3
+_ZERO_CONFIRM_FROM_MPS = 0.5
+"""A drop to 0.0 from above this speed counts once the receiver repeats it: some
+report a single 0.0 while driving."""
+
+
+@dataclass(frozen=True, slots=True)
+class GpsState:
+    """What gpsd last told us, replaced whole so that other threads read it consistently."""
+
+    connection_state: str
+    speed: TimedValue | None = None
+    speed_history: tuple[TimedValue, ...] = ()
+    fix: TpvReport = NO_FIX
+    """The last position report; its mode says whether the receiver had a fix."""
+    device: str | None = None
+    """The receiver gpsd reads (its device path); ``None`` while gpsd has none."""
+    receivers: tuple[str, ...] = ()
+    fix_wait_since_s: float | None = None
+    """Since when a receiver is present without a fix; ``None`` with a fix or no receiver."""
+    zero_speed_streak: int = 0
+    last_error: str | None = None
+    reconnect_delay_s: float = RECONNECT_DELAY_S
 
 
 class GPSSpeedMonitor:
-    """Runtime-facing GPS monitor over captured transport/policy snapshots.
+    """Track the GPS speed from gpsd's messages."""
 
-    Writers replace immutable transport/policy snapshots atomically; readers
-    capture those snapshots once per resolution/status read so concurrent async
-    ingest and threaded settings updates cannot expose half-applied state.
-    """
-
-    def __init__(self, gps_enabled: bool):
-        self._transport = GPSTransportState(gps_enabled=gps_enabled)
-        self._policy = SpeedResolutionPolicy()
+    def __init__(self, gps_enabled: bool) -> None:
+        self.enabled = gps_enabled
+        self._state = GpsState("disconnected" if gps_enabled else "disabled")
 
     @property
-    def gps_enabled(self) -> bool:
-        return self._transport.gps_enabled
-
-    @gps_enabled.setter
-    def gps_enabled(self, value: bool) -> None:
-        self._transport.set_enabled(bool(value))
-
-    @property
-    def override_speed_mps(self) -> float | None:
-        return self._policy.override_speed_mps
-
-    @override_speed_mps.setter
-    def override_speed_mps(self, value: float | None) -> None:
-        self._policy.override_speed_mps = value
-
-    @property
-    def manual_source_selected(self) -> bool:
-        return self._policy.manual_source_selected
-
-    @manual_source_selected.setter
-    def manual_source_selected(self, value: bool) -> None:
-        self._policy.manual_source_selected = bool(value)
-
-    @property
-    def stale_timeout_s(self) -> float:
-        return self._policy.stale_timeout_s
-
-    @stale_timeout_s.setter
-    def stale_timeout_s(self, value: float) -> None:
-        self._policy.stale_timeout_s = float(value)
-
-    @property
-    def connection_state(self) -> str:
-        return self._transport.connection_state
-
-    @connection_state.setter
-    def connection_state(self, value: str) -> None:
-        self._transport.connection_state = value
+    def state(self) -> GpsState:
+        return self._state
 
     @property
     def speed_mps(self) -> float | None:
-        return self._transport.speed_mps
+        speed = self._state.speed
+        return None if speed is None else speed.value
 
-    @speed_mps.setter
-    def speed_mps(self, value: float | None) -> None:
-        self._transport.speed_mps = value
-
-    @property
-    def _speed_snapshot(self) -> tuple[float | None, float | None]:
-        return self._transport._speed_snapshot
-
-    @_speed_snapshot.setter
-    def _speed_snapshot(self, value: tuple[float | None, float | None]) -> None:
-        self._transport._speed_snapshot = value
-
-    @property
-    def last_error(self) -> str | None:
-        return self._transport.last_error
-
-    @last_error.setter
-    def last_error(self, value: str | None) -> None:
-        self._transport.last_error = value
-
-    @property
-    def current_reconnect_delay(self) -> float:
-        return self._transport.current_reconnect_delay
-
-    @current_reconnect_delay.setter
-    def current_reconnect_delay(self, value: float) -> None:
-        self._transport.current_reconnect_delay = value
-
-    @property
-    def device_info(self) -> str | None:
-        return self._transport.device_info
-
-    @device_info.setter
-    def device_info(self, value: str | None) -> None:
-        self._transport.device_info = value
-
-    @property
-    def last_fix_mode(self) -> int | None:
-        return self._transport.last_fix_mode
-
-    @last_fix_mode.setter
-    def last_fix_mode(self, value: int | None) -> None:
-        self._transport.last_fix_mode = value
-
-    @property
-    def last_epx_m(self) -> float | None:
-        return self._transport.last_epx_m
-
-    @last_epx_m.setter
-    def last_epx_m(self, value: float | None) -> None:
-        self._transport.last_epx_m = value
-
-    @property
-    def last_epy_m(self) -> float | None:
-        return self._transport.last_epy_m
-
-    @last_epy_m.setter
-    def last_epy_m(self, value: float | None) -> None:
-        self._transport.last_epy_m = value
-
-    @property
-    def last_epv_m(self) -> float | None:
-        return self._transport.last_epv_m
-
-    @last_epv_m.setter
-    def last_epv_m(self, value: float | None) -> None:
-        self._transport.last_epv_m = value
-
-    @property
-    def _zero_speed_streak(self) -> int:
-        return self._transport._zero_speed_streak
-
-    @_zero_speed_streak.setter
-    def _zero_speed_streak(self, value: int) -> None:
-        self._transport._zero_speed_streak = value
-
-    @property
-    def gps_speed_mps(self) -> float | None:
-        return self.speed_mps
-
-    @property
-    def engine_rpm(self) -> float | None:
-        return None
-
-    @property
-    def engine_rpm_source(self) -> str | None:
-        return None
-
-    @property
-    def last_update_ts(self) -> float | None:
-        return self._transport.last_update_ts
-
-    def resolve_speed(self) -> SpeedResolution:
-        transport_snapshot, policy_snapshot = self._captured_snapshots()
-        return self._policy.resolve(
-            gps_enabled=transport_snapshot.gps_enabled,
-            connection_state=transport_snapshot.connection_state,
-            speed_snapshot=transport_snapshot.speed_snapshot,
-            snapshot=policy_snapshot,
-        )
-
-    def resolve_speed_context_at(
-        self,
-        target_mono_s: float | None,
-        *,
-        tolerance_s: float | None = None,
-    ) -> AlignedSpeedContextSnapshot:
-        transport_snapshot, policy_snapshot = self._captured_snapshots()
-        selected_source: Literal["gps", "manual"] = (
-            "manual" if policy_snapshot.manual_source_selected else "gps"
-        )
-        raw_speed = self._speed_observation_at(
-            transport_snapshot=transport_snapshot,
-            target_mono_s=target_mono_s,
-            tolerance_s=tolerance_s,
-        )
-        resolution = self._policy.resolve(
-            gps_enabled=transport_snapshot.gps_enabled,
-            connection_state=transport_snapshot.connection_state,
-            speed_snapshot=(raw_speed.value, raw_speed.monotonic_s),
-            snapshot=policy_snapshot,
-            live_source="gps",
-            reference_time_s=target_mono_s,
-        )
-        # The typed-in fallback that stands in live for a lost GPS fix is not a
-        # measurement of this window: with GPS selected its speed is unknown here.
-        resolved_aligned = resolution.speed_mps is not None and (
-            resolution.source == "manual" or (resolution.source == "gps" and raw_speed.aligned)
-        )
-        return AlignedSpeedContextSnapshot(
-            selected_speed_source=selected_source,
-            resolved_speed_mps=resolution.speed_mps,
-            resolved_speed_source=resolution.source,
-            resolved_speed_aligned=resolved_aligned,
-            gps_speed_mps=raw_speed.value if raw_speed.aligned else None,
-            gps_speed_aligned=raw_speed.aligned,
-            measured_engine_rpm=None,
-            measured_engine_rpm_source=None,
-            measured_engine_rpm_aligned=False,
-        )
-
-    def apply_speed_source_settings(
-        self,
-        *,
-        effective_speed_kmh: float | None,
-        manual_source_selected: bool,
-        stale_timeout_s: float | None = None,
-    ) -> float | None:
-        """Apply the full speed-source config atomically for concurrent readers."""
-        return self._policy.apply_speed_source_settings(
-            effective_speed_kmh=effective_speed_kmh,
-            manual_source_selected=manual_source_selected,
-            stale_timeout_s=stale_timeout_s,
-        )
-
-    def _captured_snapshots(
-        self,
-    ) -> tuple[GPSTransportSnapshot, SpeedResolutionPolicySnapshot]:
-        return self._transport.snapshot(), self._policy.snapshot()
-
-    def _captured_status_snapshots(
-        self,
-    ) -> tuple[GPSTransportCapturedState, SpeedResolutionPolicySnapshot]:
-        return self._transport.captured_state(), self._policy.snapshot()
-
-    def _speed_observation_at(
-        self,
-        *,
-        transport_snapshot: GPSTransportSnapshot,
-        target_mono_s: float | None,
-        tolerance_s: float | None,
-    ) -> TimedObservationLookup:
-        if target_mono_s is None:
-            return TimedObservationLookup(value=None, monotonic_s=None, aligned=False)
-        history = transport_snapshot.speed_history
-        if not history and transport_snapshot.speed_snapshot[0] is not None:
-            speed_value, speed_time = transport_snapshot.speed_snapshot
-            if speed_value is not None and speed_time is not None:
-                history = (
-                    TimedScalarObservation(
-                        value=float(speed_value),
-                        monotonic_s=float(speed_time),
-                    ),
-                )
-        return resolve_timed_observation(
-            history,
-            target_mono_s=target_mono_s,
-            tolerance_s=(
-                DEFAULT_ALIGNMENT_TOLERANCE_S if tolerance_s is None else float(tolerance_s)
-            ),
-        )
-
-    def status_snapshot(self) -> SpeedSourceStatusSnapshot:
-        captured_state, policy_snapshot = self._captured_status_snapshots()
-        transport_snapshot = captured_state.transport
-        lifecycle_snapshot = captured_state.lifecycle
-        speed_snapshot = transport_snapshot.speed_snapshot
-        resolution = self._policy.resolve(
-            gps_enabled=transport_snapshot.gps_enabled,
-            connection_state=transport_snapshot.connection_state,
-            speed_snapshot=speed_snapshot,
-            snapshot=policy_snapshot,
-        )
-        status_state = GPSSpeedStatusState(
-            gps_enabled=transport_snapshot.gps_enabled,
-            connection_state=transport_snapshot.connection_state,
-            device_info=transport_snapshot.device_info,
-            fix_wait_since_mono_s=transport_snapshot.fix_wait_since_mono_s,
-            last_fix_mode=transport_snapshot.last_fix_mode,
-            last_epx_m=transport_snapshot.last_epx_m,
-            last_epy_m=transport_snapshot.last_epy_m,
-            last_epv_m=transport_snapshot.last_epv_m,
-            raw_speed_mps=speed_snapshot[0],
-            last_update_ts=speed_snapshot[1],
-            last_error=lifecycle_snapshot.last_error,
-            current_reconnect_delay=lifecycle_snapshot.current_reconnect_delay,
-            stale_timeout_s=policy_snapshot.stale_timeout_s,
-        )
-        return build_status_snapshot(
-            status_state,
-            resolution=resolution,
-            effective_connection_state=self._policy.effective_connection_state(
-                gps_enabled=transport_snapshot.gps_enabled,
-                actual_connection_state=transport_snapshot.connection_state,
-                speed_snapshot=speed_snapshot,
-                snapshot=policy_snapshot,
-            ),
-        )
+    def speed_at(self, target_mono_s: float | None) -> float | None:
+        """The speed measured around *target_mono_s*, if any."""
+        return value_at(self._state.speed_history, target_mono_s)
 
     async def run(self, *, port: int, host: str = GPSD_HOST) -> None:
-        await self._transport.run(host=host, port=port)
+        if not self.enabled:
+            await asyncio.Event().wait()  # the supervisor restarts a task that returns
+        await GpsdClient(self, host=host, port=port).run()
+
+    def mark_connected(self) -> None:
+        self._state = replace(self._state, connection_state="connected", last_error=None)
+
+    def mark_disconnected(self, *, error: str | None, reconnect_delay_s: float) -> None:
+        """Forget the receiver and its speed; the history stays for windows that need it."""
+        self._state = GpsState(
+            "disconnected",
+            speed_history=self._state.speed_history,
+            last_error=error,
+            reconnect_delay_s=reconnect_delay_s,
+        )
+
+    def handle_message(self, payload: JsonObject) -> bool:
+        """Apply one gpsd message; return whether it was a TPV (position) report."""
+        message = classify_gpsd_message(payload)
+        if isinstance(message, GpsdReceivers):
+            self._apply_receivers(message)
+        elif message is not None:
+            self._apply_tpv(message)
+            return True
+        return False
+
+    def _apply_tpv(self, report: TpvReport) -> None:
+        state = self._state
+        now_s = time.monotonic()
+        speed, history, zero_streak = state.speed, state.speed_history, 0
+        if report.has_fix and report.speed is not None and 0 <= report.speed <= _MAX_SPEED_MPS:
+            reading = TimedValue(report.speed, now_s)
+            # The history the recording aligns to keeps every fix, a first 0.0 too:
+            # only the live speed waits for a drop to zero to be confirmed, so a run
+            # records a real stop from its first fix instead of a gap there.
+            history = append_timed_value(history, reading)
+            if reading.value == 0.0 and speed is not None and speed.value > _ZERO_CONFIRM_FROM_MPS:
+                zero_streak = state.zero_speed_streak + 1
+            if zero_streak == 0 or zero_streak >= _ZERO_CONFIRM_SAMPLES:
+                speed = reading
+        receivers = state.receivers
+        if report.device is not None and report.device not in receivers:
+            receivers = (*receivers, report.device)
+        device = report.device or state.device
+        self._state = replace(
+            state,
+            speed=speed,
+            speed_history=history,
+            zero_speed_streak=zero_streak,
+            fix=report,
+            receivers=receivers,
+            device=device,
+            fix_wait_since_s=_fix_wait_since(state, device=device, fix=report, now_s=now_s),
+        )
+
+    def _apply_receivers(self, message: GpsdReceivers) -> None:
+        """Track which receivers gpsd has, from its DEVICES list or a DEVICE change."""
+        state = self._state
+        kept = () if message.replaces_all else state.receivers
+        receivers = tuple(path for path in kept if path not in message.removed)
+        receivers += tuple(path for path in message.added if path not in receivers)
+        device = state.device
+        if device not in receivers:
+            device = receivers[0] if receivers else None
+        # Once the receiver is unplugged, its last fix describes nothing.
+        fix = NO_FIX if device is None else state.fix
+        self._state = replace(
+            state,
+            receivers=receivers,
+            device=device,
+            fix=fix,
+            fix_wait_since_s=_fix_wait_since(state, device=device, fix=fix, now_s=time.monotonic()),
+        )
+
+
+def _fix_wait_since(
+    state: GpsState, *, device: str | None, fix: TpvReport, now_s: float
+) -> float | None:
+    """When the receiver started waiting for a fix: kept while it waits, cleared by a fix."""
+    if device is None or fix.has_fix:
+        return None
+    return now_s if state.fix_wait_since_s is None else state.fix_wait_since_s

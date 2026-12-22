@@ -7,6 +7,7 @@ in ``tests/integration/test_diagnosis_accuracy_benchmark.py``.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
@@ -14,8 +15,10 @@ import numpy as np
 
 from test_support.core import _fault_transfer_fraction, _stable_hash, engine_hz, wheel_hz
 from vibesensor.domain.locations import location_code_for_label
+from vibesensor.dsp.fft_analysis import BlockSpectrum
 from vibesensor.dsp.strength_bands import bucket_for_strength
-from vibesensor.live.payload_types import AxisMetrics
+from vibesensor.dsp.window_spectrum import WindowSpectrum
+from vibesensor.live.models import AnalysisTimeRange, ComputedMetrics, MetricsSnapshot
 
 # The live spectrum's bins: 2048-point FFT at 800 Hz, 5 to 200 Hz.
 _AXIS_SPECTRUM_FREQ_HZ = np.fft.rfftfreq(2048, d=1.0 / 800.0)[13:513].astype(np.float32)
@@ -30,12 +33,59 @@ def sensor_mac_id(sensor_name: str) -> str:
     return "02" + hashlib.sha1(sensor_name.encode("utf-8")).hexdigest()[:10]
 
 
-def axis_spectrum(*tones: tuple[float, float]) -> AxisMetrics:
-    """One axis's live spectrum: a faint flat floor with each ``(hz, amp_g)`` tone on its bin."""
-    amp = np.full(_AXIS_SPECTRUM_FREQ_HZ.shape, 1e-4, dtype=np.float32)
-    for hz, amp_g in tones:
-        amp[int(np.argmin(np.abs(_AXIS_SPECTRUM_FREQ_HZ - hz)))] = amp_g
-    return {"freq": _AXIS_SPECTRUM_FREQ_HZ, "amp": amp}
+def live_metrics(
+    *axis_tones: tuple[float, float] | None,
+    strength_db: float = 22.0,
+    peak_amp_g: float = 0.12,
+    floor_amp_g: float = 0.003,
+    top_peaks: Sequence[tuple[float, float]] = ((15.0, 0.12),),
+    time_range: AnalysisTimeRange | None = None,
+    with_spectrum: bool = True,
+) -> ComputedMetrics:
+    """What the live processor computed for a sensor.
+
+    *top_peaks* are its combined spectrum's ``(hz, amp_g)`` peaks. Each of
+    *axis_tones* is one axis's ``(hz, amp_g)`` tone, on a faint flat floor.
+    """
+    if time_range is None:
+        time_range = AnalysisTimeRange(start_s=0.0, end_s=1.0, synced=False, centre_s=0.5)
+    axis_amp_g = np.full((3, _AXIS_SPECTRUM_FREQ_HZ.size), 1e-4, dtype=np.float32)
+    for axis, tone in enumerate(axis_tones):
+        if tone is not None:
+            axis_amp_g[axis, int(np.argmin(np.abs(_AXIS_SPECTRUM_FREQ_HZ - tone[0])))] = tone[1]
+    spectrum = BlockSpectrum(
+        combined=WindowSpectrum(freq_hz=_AXIS_SPECTRUM_FREQ_HZ, amp_g=axis_amp_g[0]),
+        axis_amp_g=axis_amp_g,
+        strength={
+            "vibration_strength_db": strength_db,
+            "strength_bucket": bucket_for_strength(strength_db),
+            "peak_amp_g": peak_amp_g,
+            "noise_floor_amp_g": floor_amp_g,
+            "top_peaks": [
+                {
+                    "hz": hz,
+                    "amp": amp_g,
+                    "vibration_strength_db": strength_db,
+                    "strength_bucket": bucket_for_strength(strength_db),
+                }
+                for hz, amp_g in top_peaks
+            ],
+        },
+    )
+    return ComputedMetrics(
+        snapshot=MetricsSnapshot(
+            sensor_id="",
+            sample_rate_hz=800,
+            fft_block=None,
+            time_range=time_range,
+            ingest_generation=1,
+            buffer_epoch=0,
+            reset_generation=0,
+        ),
+        spectrum=spectrum if with_spectrum else None,
+        time_range=time_range,
+        duration_s=0.0,
+    )
 
 
 def make_sample(

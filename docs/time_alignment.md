@@ -96,19 +96,19 @@ its window energy present (`FFT_MIN_WINDOW_COVERAGE`).
 
 ### 3. Analysis Time-Range Computation
 
-`SensorBuffer.analysis_time_range()` returns an `AnalysisTimeRange`
-(`start_s`, `end_s`, `synced`) for the newest FFT block (`fft_n` samples,
+`SensorBuffer.newest_time_range()` returns an `AnalysisTimeRange`
+(`start_s`, `end_s`, `synced`, `centre_s`) for the newest FFT block (`fft_n` samples,
 2.56 s at 800 Hz): the spectrum, its peaks and the vibration strength describe
-only that block, not the longer waveform buffer. Each metrics snapshot records
-it, so `SignalProcessor.latest_analysis_time_range()` reports the window the
-latest metrics cover. The recorder uses it to place each sample row on the
+only that block, not the longer waveform buffer. The metrics computed from the
+block carry it (`ComputedMetrics.time_range`, read through
+`SignalProcessor.latest_metrics()`). The recorder uses it to place each sample row on the
 timeline, to take the row's speed at the spectrum's time (`centre_s`: the
 window's midpoint, or where frames were lost, where the samples present weigh
 in under the FFT window, `present_centre()`), and to skip rows
 whose synced window still starts before the recording did (that vibration was
 measured before the user pressed start, and the raw capture cannot replay it).
 The speed is the live reading (GPS or OBD-II) within
-`DEFAULT_ALIGNMENT_TOLERANCE_S` (1 s) of that time, interpolated between two
+1 s (`_ALIGNMENT_TOLERANCE_S` in `speed/timed_observation.py`) of that time, interpolated between two
 readings around it. Without one the row stores no speed and the source
 `gps_unaligned` / `obd2_unaligned`, never the typed-in fallback speed, which
 only stands in on the live view; the analysis leaves such rows out of order
@@ -175,7 +175,7 @@ is older than 8 s. Accepted exchanges still differ by up to half their round
 trip in either direction, and a step beyond 0.75 sample breaks the raw timeline
 (see below); with a re-sync every 2 s and 2.56 s FFT windows, every window
 crosses one. So once a sensor stamps with an offset, each new estimate moves it
-by at most 200 µs (`_SYNC_MAX_SLEW_US`, under the timeline tolerance even at
+by at most 200 µs (`_MAX_SLEW_US` in `ingest/clock_sync.py`, under the timeline tolerance even at
 3200 Hz, and enough for 100 ppm of crystal drift). Only an offset that an
 exchange proves wrong by more than 5 ms beyond that exchange's half round trip
 (a first estimate from a stalled exchange) is replaced outright. Before this,

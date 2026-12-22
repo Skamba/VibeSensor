@@ -40,7 +40,7 @@ def _speed_source_client(fake_state):
     app.include_router(
         create_speed_source_routes(
             speed_source_settings=fake_state.speed_source_settings,
-            speed_source=fake_state.gps_monitor,
+            speed_source=fake_state.speed_source,
         )
     )
     with TestClient(app) as client:
@@ -97,7 +97,7 @@ class TestSpeedSourceEndpoint:
 
     def test_speed_source_status_response_shape(self, _speed_source_client) -> None:
         client, state = _speed_source_client
-        state.gps_monitor.status_snapshot.return_value = _make_speed_source_status_snapshot()
+        state.speed_source.status_snapshot.return_value = _make_speed_source_status_snapshot()
 
         response = client.get("/api/settings/speed-source/status")
 

@@ -6,8 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from vibesensor.ingest.protocol_validator import SENSOR_ID_BYTES, validate_sensor_id
-from vibesensor.ingest.protocol_wire import SENSOR_ID_OFFSET
+from vibesensor.ingest.protocol_wire import SENSOR_ID_BYTES, SENSOR_ID_OFFSET
 
 
 @dataclass(slots=True)
@@ -69,6 +68,12 @@ def extract_sensor_id_hex(data: bytes) -> str | None:
     if len(data) < end:
         return None
     return data[SENSOR_ID_OFFSET:end].hex()
+
+
+def validate_sensor_id(sensor_id: bytes) -> None:
+    """Raise if *sensor_id* is not exactly 6 bytes."""
+    if len(sensor_id) != SENSOR_ID_BYTES:
+        raise ValueError(f"sensor_id must be {SENSOR_ID_BYTES} bytes, got {len(sensor_id)}")
 
 
 def sensor_id_mac(sensor_id: bytes | str) -> str:

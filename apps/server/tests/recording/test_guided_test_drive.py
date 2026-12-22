@@ -1,52 +1,15 @@
+"""The guided test drive during a recording: its steps and the firm stops it counts."""
+
 from __future__ import annotations
 
 import random
 
 import pytest
+from test_support.recorder import record_tick, started_run
 
 from vibesensor.analysis.phase_segmentation import braking_intervals, speed_slopes_kmh_s
 from vibesensor.recording.guided_brake_stops import GuidedBrakeStops
-from vibesensor.recording.raw_capture import RawCaptureLossStats
 from vibesensor.recording.run_schema import RunGuidedPhase
-
-
-def test_recording_session_start_owns_context_snapshots_and_ingest_drop_baseline(
-    make_logger,
-) -> None:
-    recorder = make_logger()
-    active = recorder.registry.get("aabbccddee01")
-    assert active is not None
-    active.server_queue_drops = 2
-
-    snapshot = recorder._recording_session.start_new_run()
-    active.server_queue_drops = 5
-
-    assert recorder.processor.flush_calls == [("aabbccddee01", "recording run start")]
-    assert recorder._lifecycle.run_id == snapshot.run_id
-    assert recorder._recording_session.run_context_snapshot(snapshot.run_id).analysis_settings
-    assert recorder._recording_session.run_sensor_snapshots_for_run(snapshot.run_id)
-    assert recorder._recording_session.ingest_drop_losses() == {
-        "aabbccddee01": RawCaptureLossStats(udp_ingest_queue_drop_count=3),
-    }
-
-
-def test_recording_session_clear_stopped_run_drops_active_context(make_logger) -> None:
-    recorder = make_logger()
-    snapshot = recorder._recording_session.start_new_run()
-    assert recorder._recording_session.run_sensor_snapshots_for_run(snapshot.run_id)
-
-    recorder._recording_session.clear_stopped_run()
-
-    assert recorder._recording_session.run_sensor_snapshots_for_run(snapshot.run_id) == ()
-    assert recorder._recording_session.ingest_drop_losses() is None
-
-
-def _clock(session):
-    """Pin the run clock to exact floats so step times compare exactly."""
-    now = [1000.0]
-    session._live_start_mono_s = now[0]
-    session._monotonic = lambda: now[0]
-    return now
 
 
 def test_guided_phases_close_each_step_when_the_next_starts(
@@ -54,38 +17,26 @@ def test_guided_phases_close_each_step_when_the_next_starts(
 ) -> None:
     recorder = make_logger(history_db=history_db)
     monkeypatch.setattr(recorder.post_analysis, "schedule", lambda _run_id: None)
-    run_id = recorder.start_recording().run_id
-    session = recorder._recording_session
-    now = _clock(session)
+    run = started_run(recorder)
+    # An exact start, so step times compare exactly.
+    run.start_mono_s = 1000.0
 
-    now[0] += 5.0
-    session.mark_guided_phase("sweep")
+    run.mark_guided_phase("sweep", 1005.0)
     assert recorder.status().guided_phases_completed == ()
-    now[0] += 20.0
-    session.mark_guided_phase("hold")
-    now[0] += 10.0
-    session.mark_guided_phase("coast_down")
-    assert session.current_guided_phase() == "coast_down"
+    run.mark_guided_phase("hold", 1025.0)
+    run.mark_guided_phase("coast_down", 1035.0)
+    assert recorder.status().guided_phase == "coast_down"
     assert recorder.status().guided_phases_completed == ("sweep", "hold")
-    now[0] += 8.0
-    session.mark_guided_phase(None)
+    run.mark_guided_phase(None, 1043.0)
 
-    assert session.current_guided_phase() is None
-    assert session.guided_phases_for_run(run_id) == (
-        RunGuidedPhase("sweep", 5.0, 25.0),
-        RunGuidedPhase("hold", 25.0, 35.0),
-        RunGuidedPhase("coast_down", 35.0, 43.0),
-    )
     assert recorder.status().guided_phase is None
     # A reloaded Live page restores the finished guided test from the status.
     assert recorder.status().guided_phases_completed == ("sweep", "hold", "coast_down")
 
     # The finished run's stored metadata carries the guided phases for analysis.
-    active = recorder.registry.get("aabbccddee01")
-    assert active is not None
-    active.frames_total = 1
+    record_tick(recorder)
     recorder.stop_recording()
-    metadata = history_db.get_run_metadata(run_id)
+    metadata = history_db.get_run_metadata(run.run_id)
     assert metadata is not None
     assert metadata.guided_phases == (
         RunGuidedPhase("sweep", 5.0, 25.0),
@@ -107,25 +58,21 @@ def test_repeated_guided_steps_are_listed_once(make_logger) -> None:
 def test_guided_phase_is_ignored_without_an_active_recording(make_logger) -> None:
     recorder = make_logger()
 
-    status = recorder.mark_guided_phase("sweep")
-
-    assert status.guided_phase is None
-    assert recorder._recording_session.current_guided_phase() is None
+    assert recorder.mark_guided_phase("sweep").guided_phase is None
+    assert recorder.start_recording().guided_phase is None
 
 
 def test_guided_phases_reset_with_each_new_run(make_logger) -> None:
     recorder = make_logger()
-    first = recorder.start_recording().run_id
+    recorder.start_recording()
     assert recorder.mark_guided_phase("hold").guided_phase == "hold"
     assert recorder.mark_guided_phase("coast_down").guided_phases_completed == ("hold",)
-    recorder.stop_recording()
-    second = recorder.start_recording().run_id
 
-    session = recorder._recording_session
-    assert session.guided_phases_for_run(first) == ()
-    assert session.guided_phases_for_run(second) == ()
-    assert recorder.status().guided_phase is None
-    assert recorder.status().guided_phases_completed == ()
+    stopped = recorder.stop_recording()
+    restarted = recorder.start_recording()
+
+    for status in (stopped, restarted):
+        assert (status.guided_phase, status.guided_phases_completed) == (None, ())
 
 
 def _brake_step_drive() -> list[tuple[float, float]]:
@@ -154,21 +101,20 @@ def _brake_step_drive() -> list[tuple[float, float]]:
 
 def test_guided_brake_step_counts_the_stops_the_analysis_sees_as_braking(make_logger) -> None:
     recorder = make_logger()
-    recorder.start_recording()
-    session = recorder._recording_session
+    run = started_run(recorder)
     drive = _brake_step_drive()
     start_s = 100.0
 
     # Braking outside the brake step is the analysis's business, not the step's.
-    session.mark_guided_phase("hold")
+    run.mark_guided_phase("hold", 0.0)
     for t_s, speed in drive:
-        session.observe_speed(t_s, speed)
+        run.observe_speed(t_s, speed)
     assert recorder.status().guided_brake_stops == 0
 
-    session.mark_guided_phase("brake")
+    run.mark_guided_phase("brake", 0.0)
     seen: list[int] = []
     for t_s, speed in drive:
-        session.observe_speed(start_s + t_s, speed)
+        run.observe_speed(start_s + t_s, speed)
         if not seen or seen[-1] != recorder.status().guided_brake_stops:
             seen.append(recorder.status().guided_brake_stops)
 

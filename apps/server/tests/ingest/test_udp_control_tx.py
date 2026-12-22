@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from vibesensor.ingest.clock_sync import ClockEstimate
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_ack, pack_ack_sync_clock, pack_hello
 from vibesensor.ingest.protocol_parsing import parse_cmd
@@ -43,7 +44,6 @@ def test_send_identify_accepts_hex_and_mac_sensor_ids(
             firmware_version="fw",
         ),
         ("127.0.0.1", 54000),
-        now=1.0,
     )
 
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
@@ -98,12 +98,11 @@ def test_control_datagram_operational_error_is_logged_and_counted(
             firmware_version="fw",
         ),
         ("127.0.0.1", 54000),
-        now=1.0,
     )
     protocol = ControlDatagramProtocol(registry, lambda _sensor_id: None)
     packet = pack_ack(bytes.fromhex(sensor_hex), cmd_seq=7, status=0)
 
-    def raise_oserror(_ack: object, _now_ts: float, *, now_mono: float | None = None) -> None:
+    def raise_oserror(_ack: object, *, now_mono: float | None = None) -> None:
         raise OSError("socket boom")
 
     monkeypatch.setattr(registry, "update_from_ack", raise_oserror)
@@ -170,7 +169,6 @@ def test_broadcast_sync_clock_rolls_ack_timestamps_into_next_sync_payload(
             firmware_version="fw",
         ),
         ("127.0.0.1", 54000),
-        now=1.0,
     )
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = fake_transport
@@ -201,11 +199,9 @@ def test_broadcast_sync_clock_rolls_ack_timestamps_into_next_sync_payload(
 
     record = registry.get(sensor_hex)
     assert record is not None
-    assert record.sync_offset_us == 5_000
-    assert record.sync_rtt_us == 4_000
-    assert record.last_sync_monotonic_us == 1_004_500
+    assert record.clock.estimate == ClockEstimate(5_000, 4_000, 1_004_500)
     # The first sync carried no offset yet, so nothing has been applied on the sensor.
-    assert record.clock_offset_applied is False
+    assert record.clock.offset_applied is False
 
     current_mono[0] = 2.0
     assert plane.broadcast_sync_clock() == 1
@@ -243,7 +239,6 @@ def test_an_offset_without_a_measured_round_trip_is_not_counted_as_applied(
             firmware_version="fw",
         ),
         ("127.0.0.1", 54000),
-        now=1.0,
     )
     plane = UDPControlPlane(registry=registry, bind_host="127.0.0.1", bind_port=9001)
     plane.transport = fake_transport
@@ -273,7 +268,7 @@ def test_an_offset_without_a_measured_round_trip_is_not_counted_as_applied(
 
     record = registry.get(sensor_hex)
     assert record is not None
-    assert record.clock_offset_applied is False
+    assert record.clock.offset_applied is False
 
 
 @pytest.mark.asyncio

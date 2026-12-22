@@ -8,7 +8,7 @@ tuning values live as constants in the modules that consume them.
 from __future__ import annotations
 
 from vibesensor.common.json_types import JsonObject
-from vibesensor.recording.lifecycle_state import MAX_RECORDING_DURATION_S
+from vibesensor.recording.run_schema import MAX_RECORDING_DURATION_S
 
 DEFAULT_CONFIG: JsonObject = {
     "ap": {

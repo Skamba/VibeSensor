@@ -8,14 +8,13 @@ from typing import Any
 
 import numpy as np
 
-from test_support.speed import observed_speed
 from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.protocol_packing import pack_data
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.live.processor import SignalProcessor
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
-from vibesensor.speed.gps_speed import GPSSpeedMonitor
+from vibesensor.speed.source_coordinator import SpeedSourceService
 
 FRAME_N = 256
 SAMPLE_RATE_HZ = 800
@@ -26,7 +25,6 @@ def build_processor() -> SignalProcessor:
     return SignalProcessor(
         sample_rate_hz=SAMPLE_RATE_HZ,
         waveform_seconds=4,
-        waveform_display_hz=100,
         fft_n=FRAME_N,
         spectrum_max_hz=200,
         accel_scale_g_per_lsb=ACCEL_SCALE_G_PER_LSB,
@@ -37,7 +35,7 @@ def build_recorder(
     *,
     registry: SensorRegistry,
     processor: SignalProcessor,
-    gps_monitor: GPSSpeedMonitor,
+    speed_source: SpeedSourceService,
     history_db: HistoryDB,
     **collaborators: Any,
 ) -> RunRecorder:
@@ -49,10 +47,9 @@ def build_recorder(
             sensor_model="ADXL345",
             default_sample_rate_hz=SAMPLE_RATE_HZ,
             fft_window_size_samples=FRAME_N,
-            persist_history_db=True,
         ),
         registry=registry,
-        gps_monitor=observed_speed(gps_monitor),
+        gps_monitor=speed_source,
         processor=processor,
         history_db=history_db,
         **collaborators,

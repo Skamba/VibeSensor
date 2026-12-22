@@ -44,8 +44,7 @@ from vibesensor.report.view_model import build_report_view
 from vibesensor.simulator.confounders import AccessoryTone, FlatSpot, SensorFixing
 from vibesensor.simulator.fault_forces import OrderForce
 from vibesensor.simulator.profiles import PROFILE_LIBRARY, Profile
-from vibesensor.simulator.scripted_scenario_models import ScenarioPhase
-from vibesensor.simulator.scripted_targeting import apply_phase
+from vibesensor.simulator.scripted_scenarios import ScenarioPhase, apply_phase
 from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 
 _UNEXPLAINED_HEADLINE_EN = "Vibration found, but no checked cause explains it"

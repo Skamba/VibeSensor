@@ -37,7 +37,7 @@ Scope: architecture and data flow for the post-stop diagnostics pipeline in
 | **Stateless?** | Yes — each tick processes the current rolling window | Yes — processes all stored samples in one pass |
 
 Mathematical primitives (e.g. `compute_vibration_strength_db`,
-`noise_floor_amp_p20_g`) live in
+`combined_spectrum_amp_g`) live in
 `apps/server/vibesensor/dsp/vibration_strength.py`; canonical windowing,
 frequency-bin, and peak-detection steps live in
 `apps/server/vibesensor/dsp/fft_analysis.py`; and live snapshot/metric

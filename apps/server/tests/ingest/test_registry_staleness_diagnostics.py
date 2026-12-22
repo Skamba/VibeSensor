@@ -12,14 +12,16 @@ from vibesensor.ingest.sensor_payloads import snapshot_for_api
 
 
 def test_registry_evicts_stale_sensors() -> None:
-    registry = _build_registry(live_ttl_seconds=2.0, retention_ttl_seconds=2.0)
+    registry = _build_registry(live_ttl_seconds=2.0, retention_ttl_seconds=1.0)
 
     fresh = _make_hello_message("001122334455", control_port=9010, name="fresh")
     stale = _make_hello_message(control_port=9011, name="stale")
-    registry.update_from_hello(stale, ("10.4.0.2", 9000), now=1.0, now_mono=1.0)
-    registry.update_from_hello(fresh, ("10.4.0.3", 9001), now=3.0, now_mono=3.0)
+    registry.update_from_hello(stale, ("10.4.0.2", 9000), now_mono=1.0)
+    registry.update_from_hello(fresh, ("10.4.0.3", 9001), now_mono=3.0)
 
     assert set(registry.active_sensor_ids(now_mono=3.1)) == {"001122334455"}
+    # A retention shorter than the live time counts as the live time.
+    assert registry.evict_stale(now_mono=2.9) == []
     evicted = registry.evict_stale(now_mono=3.1)
     assert evicted == ["aabbccddeeff"]
     assert registry.get("aabbccddeeff") is None
@@ -67,16 +69,16 @@ def test_registry_retains_stale_sensor_until_retention_ttl() -> None:
         name="sensor",
         firmware_version="fw",
     )
-    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0, now_mono=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", 9010), now_mono=1.0)
 
-    assert registry.active_sensor_ids(now_mono=4.0) == ["001122334455"]
+    assert registry.active_sensor_ids(now_mono=6.0) == ["001122334455"]
     stale_row = snapshot_for_api(registry, now_mono=9.0)[0]
     assert stale_row["connected"] is False
     assert stale_row["last_seen_age_ms"] == 8000
-    assert registry.active_sensor_ids(now_mono=9.0) == []
-    assert registry.evict_stale(now_mono=9.0) == []
+    assert registry.active_sensor_ids(now_mono=6.1) == []
+    assert registry.evict_stale(now_mono=31.0) == []
 
-    assert registry.evict_stale(now_mono=32.0) == ["001122334455"]
+    assert registry.evict_stale(now_mono=31.1) == ["001122334455"]
     assert registry.get("001122334455") is None
 
 
@@ -91,18 +93,16 @@ def test_registry_data_loss_snapshot_preserves_public_counter_shape() -> None:
         firmware_version="fw",
         queue_overflow_drops=2,
     )
-    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", 9010))
 
     samples = np.zeros((200, 3), dtype=np.int16)
     registry.update_from_data(
         DataMessage(sensor_id=sensor_id, seq=0, t0_us=10, sample_count=200, samples=samples),
         ("10.4.0.2", 50000),
-        now=2.0,
     )
     registry.update_from_data(
         DataMessage(sensor_id=sensor_id, seq=2, t0_us=20, sample_count=200, samples=samples),
         ("10.4.0.2", 50000),
-        now=3.0,
     )
     registry.note_parse_error("001122334455")
     registry.note_server_queue_drop("001122334455")
@@ -127,17 +127,15 @@ def test_registry_tracks_latest_frame_t0() -> None:
         name="node",
         firmware_version="fw",
     )
-    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", 9010))
     samples = np.zeros((100, 3), dtype=np.int16)
     registry.update_from_data(
         DataMessage(sensor_id=sensor_id, seq=1, t0_us=1_000_000, sample_count=100, samples=samples),
         ("10.4.0.2", 50000),
-        now=2.0,
     )
     registry.update_from_data(
         DataMessage(sensor_id=sensor_id, seq=2, t0_us=1_105_000, sample_count=100, samples=samples),
         ("10.4.0.2", 50000),
-        now=3.0,
     )
     record = registry.get(sensor_id.hex())
     assert record is not None

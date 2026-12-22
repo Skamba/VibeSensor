@@ -26,8 +26,12 @@ from vibesensor.simulator.profiles import (
     Profile,
     RoadResonance,
 )
-from vibesensor.simulator.scripted_scenario_catalog import SCRIPTED_SCENARIOS
-from vibesensor.simulator.scripted_scenario_models import PhaseOverride, PhasePulse, ScenarioPhase
+from vibesensor.simulator.scripted_scenarios import (
+    SCRIPTED_SCENARIOS,
+    PhaseOverride,
+    PhasePulse,
+    ScenarioPhase,
+)
 
 DEFAULT_CAR = BenchCar("Default car", 285.0, 30.0, 21.0, 3.08, 0.64)
 # 3.4 x 0.8: engine orders fall between the wheel orders instead of on T2.

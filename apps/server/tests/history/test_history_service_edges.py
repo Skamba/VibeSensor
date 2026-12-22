@@ -24,6 +24,7 @@ from test_support.history_db_lifecycle import (
 from test_support.history_db_sql import execute_statements
 from test_support.persisted_analysis import make_persisted_analysis
 from test_support.report_helpers import minimal_summary
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.common.exceptions import AnalysisNotReadyError
 from vibesensor.domain.run_status import RunStatus
@@ -33,7 +34,6 @@ from vibesensor.history.projection import project_history_run_record
 from vibesensor.history.records import StoredHistoryRun
 from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.report.cache import (
     REPORT_PDF_CACHE_MAX_BYTES,
     REPORT_PDF_CACHE_MAX_ENTRIES,

@@ -13,7 +13,7 @@ from vibesensor.domain.capture_readiness import (
     ReadinessReason,
     WheelCapability,
 )
-from vibesensor.recording.lifecycle_state import RecordingStopReason
+from vibesensor.recording.active_run import RecordingStopReason
 from vibesensor.recording.run_schema import GuidedPhaseName
 
 

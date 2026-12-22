@@ -24,13 +24,13 @@ def test_registry_sequence_gap() -> None:
         name="node-1",
         firmware_version="fw",
     )
-    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", 9010))
 
     samples = np.zeros((200, 3), dtype=np.int16)
     msg0 = DataMessage(sensor_id=sensor_id, seq=0, t0_us=10, sample_count=200, samples=samples)
     msg1 = DataMessage(sensor_id=sensor_id, seq=2, t0_us=20, sample_count=200, samples=samples)
-    registry.update_from_data(msg0, ("10.4.0.2", 50000), now=2.0)
-    registry.update_from_data(msg1, ("10.4.0.2", 50000), now=3.0)
+    registry.update_from_data(msg0, ("10.4.0.2", 50000))
+    registry.update_from_data(msg1, ("10.4.0.2", 50000))
 
     row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 2
@@ -49,13 +49,12 @@ def test_registry_rejects_far_behind_duplicate_without_clearing_dedup() -> None:
         name="node-1",
         firmware_version="fw",
     )
-    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", 9010))
 
     samples = np.zeros((200, 3), dtype=np.int16)
     registry.update_from_data(
         DataMessage(sensor_id=sensor_id, seq=1, t0_us=1_000_000, sample_count=200, samples=samples),
         ("10.4.0.2", 50000),
-        now=2.0,
     )
     registry.update_from_data(
         DataMessage(
@@ -66,13 +65,11 @@ def test_registry_rejects_far_behind_duplicate_without_clearing_dedup() -> None:
             samples=samples,
         ),
         ("10.4.0.2", 50000),
-        now=3.0,
     )
 
     result = registry.update_from_data(
         DataMessage(sensor_id=sensor_id, seq=1, t0_us=1_000_000, sample_count=200, samples=samples),
         ("10.4.0.2", 50000),
-        now=4.0,
     )
 
     record = registry.get(sensor_id.hex())
@@ -94,7 +91,7 @@ def test_registry_detects_sensor_reset_on_large_sequence_backstep() -> None:
         name="node",
         firmware_version="fw",
     )
-    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", 9010))
     samples = np.zeros((200, 3), dtype=np.int16)
     registry.update_from_data(
         DataMessage(
@@ -105,7 +102,6 @@ def test_registry_detects_sensor_reset_on_large_sequence_backstep() -> None:
             samples=samples,
         ),
         ("10.4.0.2", 50000),
-        now=2.0,
     )
     result = registry.update_from_data(
         DataMessage(
@@ -116,7 +112,6 @@ def test_registry_detects_sensor_reset_on_large_sequence_backstep() -> None:
             samples=samples,
         ),
         ("10.4.0.2", 50000),
-        now=3.0,
     )
     assert result.reset_detected is True
     row = snapshot_for_api(registry)[0]
@@ -129,12 +124,12 @@ def test_duplicate_does_not_inflate_frames_total() -> None:
 
     for seq in range(5):
         msg = _data_msg(sensor_id, seq, seq * 10000)
-        registry.update_from_data(msg, ("10.4.0.2", 50000), now=2.0 + seq)
+        registry.update_from_data(msg, ("10.4.0.2", 50000))
 
     # Retransmit seq=2 and seq=3
     for seq in (2, 3):
         msg = _data_msg(sensor_id, seq, seq * 10000)
-        registry.update_from_data(msg, ("10.4.0.2", 50000), now=10.0 + seq)
+        registry.update_from_data(msg, ("10.4.0.2", 50000))
 
     row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 5
@@ -149,10 +144,10 @@ def test_out_of_order_packet_is_marked_late_without_rewinding_live_state() -> No
     # Send seq 0, 2 (skip 1), then 1 arrives late
     for seq in (0, 2):
         msg = _data_msg(sensor_id, seq, seq * 10000)
-        registry.update_from_data(msg, ("10.4.0.2", 50000), now=2.0 + seq)
+        registry.update_from_data(msg, ("10.4.0.2", 50000))
 
     msg1 = _data_msg(sensor_id, 1, 10000)
-    r = registry.update_from_data(msg1, ("10.4.0.2", 50000), now=5.0)
+    r = registry.update_from_data(msg1, ("10.4.0.2", 50000))
     assert r.is_duplicate is False
     assert r.is_late is True
 
@@ -170,17 +165,17 @@ def test_reset_clears_seen_seqs() -> None:
 
     # First session: seq 5000
     msg_high = _data_msg(sensor_id, 5000, 1_000_000)
-    registry.update_from_data(msg_high, ("10.4.0.2", 50000), now=2.0)
+    registry.update_from_data(msg_high, ("10.4.0.2", 50000))
 
     # Reset: seq drops to 0
     msg_low = _data_msg(sensor_id, 0, 2_000_000)
-    r = registry.update_from_data(msg_low, ("10.4.0.2", 50000), now=3.0)
+    r = registry.update_from_data(msg_low, ("10.4.0.2", 50000))
     assert r.reset_detected is True
     assert r.is_duplicate is False
 
     # seq 1 after reset should also be accepted
     msg_1 = _data_msg(sensor_id, 1, 2_010_000)
-    r2 = registry.update_from_data(msg_1, ("10.4.0.2", 50000), now=4.0)
+    r2 = registry.update_from_data(msg_1, ("10.4.0.2", 50000))
     assert r2.is_duplicate is False
 
     row = snapshot_for_api(registry)[0]
@@ -193,15 +188,15 @@ def test_rebooted_sensor_with_rewound_clock_starts_a_new_session() -> None:
     registry, sensor_id = _make_registry_with_hello()
 
     # Previous session ran for a while: seq 400, t0 = 60 s (server-synced clock).
-    registry.update_from_data(_data_msg(sensor_id, 400, 60_000_000), ("10.4.0.2", 50000), now=2.0)
+    registry.update_from_data(_data_msg(sensor_id, 400, 60_000_000), ("10.4.0.2", 50000))
 
     # After a reboot: seq restarts near 0 and t0 restarts on the unsynced device clock.
-    r = registry.update_from_data(_data_msg(sensor_id, 1, 250_000), ("10.4.0.2", 50000), now=3.0)
+    r = registry.update_from_data(_data_msg(sensor_id, 1, 250_000), ("10.4.0.2", 50000))
     assert r.reset_detected is True
     assert r.is_late is False
     assert r.is_duplicate is False
 
-    r2 = registry.update_from_data(_data_msg(sensor_id, 2, 500_000), ("10.4.0.2", 50000), now=3.25)
+    r2 = registry.update_from_data(_data_msg(sensor_id, 2, 500_000), ("10.4.0.2", 50000))
     assert r2.is_late is False
     record = registry.get(sensor_id.hex())
     assert record.last_seq == 2
@@ -211,11 +206,9 @@ def test_rebooted_sensor_with_rewound_clock_starts_a_new_session() -> None:
 def test_reordered_frame_slightly_behind_is_still_late() -> None:
     """Millisecond-scale reordering must keep the late-packet path, not a session reset."""
     registry, sensor_id = _make_registry_with_hello()
-    registry.update_from_data(_data_msg(sensor_id, 400, 60_000_000), ("10.4.0.2", 50000), now=2.0)
+    registry.update_from_data(_data_msg(sensor_id, 400, 60_000_000), ("10.4.0.2", 50000))
 
-    r = registry.update_from_data(
-        _data_msg(sensor_id, 399, 59_750_000), ("10.4.0.2", 50000), now=2.1
-    )
+    r = registry.update_from_data(_data_msg(sensor_id, 399, 59_750_000), ("10.4.0.2", 50000))
     assert r.is_late is True
     assert r.reset_detected is False
 
@@ -233,7 +226,7 @@ def test_short_session_restart_beyond_dedup_window_not_flagged_as_duplicate() ->
     # retention for restart handling).
     for seq in range(200):
         msg = _data_msg(sensor_id, seq, seq * 10000)
-        registry.update_from_data(msg, ("10.4.0.2", 50000), now=2.0 + seq * 0.01)
+        registry.update_from_data(msg, ("10.4.0.2", 50000))
 
     row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 200
@@ -242,7 +235,7 @@ def test_short_session_restart_beyond_dedup_window_not_flagged_as_duplicate() ->
     # Second session: simulator restarts, seq goes back to 0
     for seq in range(50):
         msg = _data_msg(sensor_id, seq, 3_000_000 + seq * 10000)
-        r = registry.update_from_data(msg, ("10.4.0.2", 50000), now=5.0 + seq * 0.01)
+        r = registry.update_from_data(msg, ("10.4.0.2", 50000))
         assert r.is_duplicate is False, f"seq={seq} wrongly flagged as duplicate"
 
     row2 = snapshot_for_api(registry)[0]
@@ -256,7 +249,7 @@ def test_ultra_short_session_restart_not_flagged_as_duplicate() -> None:
 
     for seq in range(4):
         msg = _data_msg(sensor_id, seq, seq * 10_000)
-        registry.update_from_data(msg, ("10.4.0.2", 50000), now=2.0 + seq * 0.01)
+        registry.update_from_data(msg, ("10.4.0.2", 50000))
 
     row = snapshot_for_api(registry)[0]
     assert row["frames_total"] == 4
@@ -264,7 +257,7 @@ def test_ultra_short_session_restart_not_flagged_as_duplicate() -> None:
 
     for seq in range(4):
         msg = _data_msg(sensor_id, seq, 100_000 + seq * 10_000)
-        r = registry.update_from_data(msg, ("10.4.0.2", 50000), now=5.0 + seq * 0.01)
+        r = registry.update_from_data(msg, ("10.4.0.2", 50000))
         assert r.is_duplicate is False, f"seq={seq} wrongly flagged as duplicate"
 
     row2 = snapshot_for_api(registry)[0]
@@ -284,7 +277,6 @@ def test_a_sequence_counter_wrapping_past_32_bits_is_one_unbroken_stream() -> No
             firmware_version="fw",
         ),
         ("10.4.0.2", 9010),
-        now=1.0,
     )
     samples = np.zeros((200, 3), dtype=np.int16)
 
@@ -293,7 +285,7 @@ def test_a_sequence_counter_wrapping_past_32_bits_is_one_unbroken_stream() -> No
         message = DataMessage(
             sensor_id=sensor_id, seq=seq, t0_us=index * 250_000, sample_count=200, samples=samples
         )
-        return registry.update_from_data(message, ("10.4.0.2", 50000), now=2.0 + index * 0.25)
+        return registry.update_from_data(message, ("10.4.0.2", 50000))
 
     results = [send(index) for index in range(400)]
     resent = send(398)  # an unacknowledged frame sent again, 200 frames past the wrap
@@ -317,7 +309,6 @@ def test_a_restart_after_a_long_session_is_one_reset_not_one_per_frame() -> None
         registry.update_from_data(
             _data_msg(sensor_id, seq, 10_000_000 + seq * 250_000),
             ("10.4.0.2", 50000),
-            now=mono,
             now_mono=mono,
         )
         mono += 0.25
@@ -330,7 +321,6 @@ def test_a_restart_after_a_long_session_is_one_reset_not_one_per_frame() -> None
             registry.update_from_data(
                 _data_msg(sensor_id, seq, t0_us + seq * 250_000),
                 ("10.4.0.2", 50000),
-                now=mono,
                 now_mono=mono,
             )
         )
