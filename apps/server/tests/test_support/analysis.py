@@ -9,8 +9,7 @@ from typing import Any
 import numpy as np
 
 from test_support.core import standard_metadata
-from vibesensor.analysis._run_input import build_diagnostics_run_input
-from vibesensor.analysis.orders.matching import MatchedWindows
+from vibesensor.analysis.orders.match_accumulator import MatchedWindows
 from vibesensor.analysis.post_analysis_loader import StoredPeaksReader
 from vibesensor.analysis.run_analysis import analyze_run
 from vibesensor.analysis.summary_payload import analysis_result_to_summary
@@ -108,14 +107,11 @@ def summarize_sensor_frames(
     metadata: RunMetadata,
     samples: Sequence[SensorFrame],
     lang: str | None = None,
-    file_name: str = "run",
 ) -> AnalysisSummary:
     """Analyze typed run data and serialize the summary payload the way the app does."""
-    run = build_diagnostics_run_input(
-        metadata, sample_columns_of(samples), sample_peaks_of(samples), file_name=file_name
+    return analysis_result_to_summary(
+        analyze_run(metadata, sample_columns_of(samples), sample_peaks_of(samples), lang=lang)
     )
-    result = analyze_run(run, file_name=file_name, lang=lang)
-    return analysis_result_to_summary(result)
 
 
 def summarize_mappings(
@@ -123,14 +119,12 @@ def summarize_mappings(
     samples: Sequence[Mapping[str, object]],
     *,
     lang: str | None = None,
-    file_name: str = "run",
 ) -> AnalysisSummary:
     """Decode JSON-shaped metadata and sample rows, then run the production summary."""
     return summarize_sensor_frames(
         run_metadata_from_mapping(metadata),
         sensor_frames_from_mappings(samples),
         lang=lang,
-        file_name=file_name,
     )
 
 

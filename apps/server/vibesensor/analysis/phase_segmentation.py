@@ -20,15 +20,15 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
 from itertools import accumulate, repeat
 from operator import mul
 
 from vibesensor.common.units import MPS_TO_KMH, STANDARD_GRAVITY_MPS2
-from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
-from vibesensor.domain.driving_segment import DrivingPhase
+from vibesensor.domain.driving_segment import DrivingPhase, DrivingSegment
 from vibesensor.recording.sample_columns import SampleColumns, optional_floats
+from vibesensor.summary.contracts import PhaseInfoResponse
 
 # Thresholds (tuneable)
 _IDLE_SPEED_KMH = 3.0  # below this → IDLE
@@ -71,20 +71,6 @@ _BRAKING_MAX_GAP_S = 1.0
 # readings within the gap after it then have final slopes (half a window after
 # them), with half a second to spare.
 BRAKING_SETTLED_AFTER_S = _BRAKING_MAX_GAP_S + _SLOPE_HALF_WINDOW_S + 0.5
-
-
-@dataclass(slots=True)
-class PhaseSegment:
-    """One contiguous segment of a driving phase."""
-
-    phase: DrivingPhase
-    start_idx: int
-    end_idx: int  # inclusive
-    start_t_s: float
-    end_t_s: float
-    speed_min_kmh: float | None = None
-    speed_max_kmh: float | None = None
-    sample_count: int = 0
 
 
 def _speed_series(
@@ -305,14 +291,14 @@ def _interpolate_speed_unknown(phases: list[DrivingPhase]) -> None:
 
 def segment_run_phases(
     samples: SampleColumns,
-) -> tuple[list[DrivingPhase], list[PhaseSegment]]:
+) -> tuple[list[DrivingPhase], list[DrivingSegment]]:
     """Classify every sample into a driving phase and return contiguous segments.
 
     Returns
     -------
     per_sample_phases : list[DrivingPhase]
         One phase label per sample (same order/length as *samples*).
-    segments : list[PhaseSegment]
+    segments : list[DrivingSegment]
         Contiguous segments of identical phase, sorted by time.
 
     """
@@ -338,7 +324,7 @@ def segment_run_phases(
     _interpolate_speed_unknown(per_sample)
 
     # Build contiguous segments
-    segments: list[PhaseSegment] = []
+    segments: list[DrivingSegment] = []
     seg_start = 0
     for i in range(1, n + 1):
         if i < n and per_sample[i] == per_sample[seg_start]:
@@ -347,25 +333,15 @@ def segment_run_phases(
         seg_end = i - 1
         seg_speeds = [s for s in speeds[seg_start : seg_end + 1] if s is not None]
         seg_times = [t for t in times[seg_start : seg_end + 1] if t is not None]
-        # When no time values are available in this segment, preserve
-        # continuity only if the previous segment had a finite end timestamp;
-        # otherwise leave the time bounds unknown.
-        if seg_times:
-            start_t = min(seg_times)
-            end_t = max(seg_times)
-        elif segments and math.isfinite(segments[-1].end_t_s):
-            start_t = segments[-1].end_t_s
-            end_t = start_t
-        else:
-            start_t = math.nan
-            end_t = math.nan
+        # A segment without times stands at the end of the one before it.
+        untimed_at = segments[-1].end_t_s if segments else None
         segments.append(
-            PhaseSegment(
+            DrivingSegment(
                 phase=per_sample[seg_start],
                 start_idx=seg_start,
                 end_idx=seg_end,
-                start_t_s=start_t,
-                end_t_s=end_t,
+                start_t_s=min(seg_times, default=untimed_at),
+                end_t_s=max(seg_times, default=untimed_at),
                 speed_min_kmh=min(seg_speeds) if seg_speeds else None,
                 speed_max_kmh=max(seg_speeds) if seg_speeds else None,
                 sample_count=seg_end - seg_start + 1,
@@ -376,30 +352,24 @@ def segment_run_phases(
     return per_sample, segments
 
 
-def phase_summary(segments: list[PhaseSegment]) -> DrivingPhaseSummary:
-    """Return a typed snapshot suitable for embedding in the run summary."""
-    phase_counts: dict[str, int] = {}
-    total = 0
-    for seg in segments:
-        key = seg.phase.value
-        phase_counts[key] = phase_counts.get(key, 0) + seg.sample_count
-        total += seg.sample_count
-
-    phase_pcts: dict[str, float] = {}
-    for phase, count in phase_counts.items():
-        phase_pcts[phase] = (count / total * 100.0) if total > 0 else 0.0
-
-    return DrivingPhaseSummary(
-        phase_counts=phase_counts,
-        phase_pcts=phase_pcts,
-        total_samples=total,
-        segment_count=len(segments),
-        has_cruise=phase_counts.get(DrivingPhase.CRUISE.value, 0) > 0,
-        has_acceleration=phase_counts.get(DrivingPhase.ACCELERATION.value, 0) > 0,
-        cruise_pct=phase_pcts.get(DrivingPhase.CRUISE.value, 0.0),
-        idle_pct=phase_pcts.get(DrivingPhase.IDLE.value, 0.0),
-        speed_unknown_pct=phase_pcts.get(DrivingPhase.SPEED_UNKNOWN.value, 0.0),
-    )
+def phase_summary(segments: Sequence[DrivingSegment]) -> PhaseInfoResponse:
+    """The stored summary of how much of the run each driving phase took."""
+    counts: Counter[str] = Counter()
+    for segment in segments:
+        counts[segment.phase.value] += segment.sample_count
+    total = counts.total()
+    percents = {phase: count / total * 100.0 for phase, count in counts.items()}
+    return {
+        "phase_counts": dict(counts),
+        "phase_pcts": percents,
+        "total_samples": total,
+        "segment_count": len(segments),
+        "has_cruise": counts["cruise"] > 0,
+        "has_acceleration": counts["acceleration"] > 0,
+        "cruise_pct": percents.get("cruise", 0.0),
+        "idle_pct": percents.get("idle", 0.0),
+        "speed_unknown_pct": percents.get("speed_unknown", 0.0),
+    }
 
 
 def diagnostic_sample_mask(per_sample_phases: list[DrivingPhase]) -> list[bool]:

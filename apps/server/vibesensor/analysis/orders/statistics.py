@@ -1,8 +1,4 @@
-"""Statistical evidence computation for order-tracking analysis.
-
-Pure computation helpers: confidence scoring, per-phase statistics,
-amplitude/error aggregation, and speed-phase evidence derivation.
-"""
+"""An order's confidence, and the speed, phase and amplitude statistics behind it."""
 
 from __future__ import annotations
 
@@ -17,15 +13,11 @@ from vibesensor.analysis.constants import (
     ORDER_MIN_MATCH_POINTS,
 )
 from vibesensor.analysis.math_utils import corr_abs_clamped, mean_or_zero, ramp
-from vibesensor.analysis.orders.matching import MatchedWindows
+from vibesensor.analysis.orders.match_accumulator import MatchedWindows
 from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
-from vibesensor.analysis.speed_profile_helpers import speed_profile_from_points
+from vibesensor.analysis.speed_profile_helpers import strongest_speed_band
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import moving_speed_range
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Statistical evidence functions
-# ═══════════════════════════════════════════════════════════════════════════
 
 
 def compute_order_confidence(
@@ -65,7 +57,7 @@ def compute_order_confidence(
     corner-dominance terms apply unchanged.
 
     *weak_separation_edge* is the dominance at which the hotspot stopped
-    counting as weakly separated (``LocationAnalysisResult``); the spread
+    counting as weakly separated (``OrderLocation``); the spread
     penalty eases out past it instead of vanishing there. *constancy* and
     *steadiness* (0 to 1, ``speed_constancy`` / ``speed_steadiness``) grade how
     close the drive came to one speed. *corroboration* and *phase_evidence* are
@@ -313,10 +305,6 @@ def _zone_credit(
     )
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# Speed-phase evidence
-# ═══════════════════════════════════════════════════════════════════════════
-
 # Transient phases: a match there weighs less on the speed band than one at a
 # cruise, and they make up the onset evidence. Braking is slowing down too.
 _PHASE_ONSET_RELEVANT: frozenset[str] = frozenset(
@@ -333,8 +321,6 @@ _PHASE_ONSET_RELEVANT: frozenset[str] = frozenset(
 class OrderPhaseEvidence:
     """Typed speed/phase evidence derived from matched order observations."""
 
-    peak_speed_kmh: float | None
-    speed_window_kmh: tuple[float, float] | None
     strongest_speed_band: str | None
     cruise_fraction: float
     phases_detected: tuple[str, ...]
@@ -382,15 +368,13 @@ def compute_matched_speed_phase_evidence(
     )
     speed_phase_weights = phase_weight[evidence.phase[inside]].tolist()
 
-    peak_speed_kmh, speed_window_kmh, strongest_speed_band = speed_profile_from_points(
-        speed_points,
-        allowed_speed_bins=[focused_speed_band] if focused_speed_band else None,
-        phase_weights=speed_phase_weights or None,
+    speed_band = (
+        strongest_speed_band(
+            speed_points, only_band=focused_speed_band, weights=speed_phase_weights
+        )
+        or hotspot_speed_band
+        or focused_speed_band
     )
-    if not strongest_speed_band:
-        strongest_speed_band = hotspot_speed_band
-    if focused_speed_band and not strongest_speed_band:
-        strongest_speed_band = focused_speed_band
 
     # Each named phase's matches, in the order the phases first match.
     codes, first, counts = np.unique(matches.phase, return_index=True, return_counts=True)
@@ -413,18 +397,11 @@ def compute_matched_speed_phase_evidence(
             dominant_phase = top_phase
 
     return OrderPhaseEvidence(
-        peak_speed_kmh,
-        speed_window_kmh,
-        strongest_speed_band or None,
+        speed_band or None,
         cruise_fraction,
         phases_detected,
         dominant_phase,
     )
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Per-phase and amplitude statistics
-# ═══════════════════════════════════════════════════════════════════════════
 
 
 def compute_phase_stats(

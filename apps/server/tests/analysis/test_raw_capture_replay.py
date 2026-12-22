@@ -7,14 +7,12 @@ valid bins and a fatal loss policy."""
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any
 
 import numpy as np
 import pytest
 from test_support.analysis import sample_columns_of, sensor_frames_from_mappings, stored_peaks_of
-from test_support.raw_capture_assertions import warning_codes
 from test_support.raw_capture_fixtures import (
     post_analysis_metadata,
     sine_xyz_i16,
@@ -22,8 +20,8 @@ from test_support.raw_capture_fixtures import (
 )
 
 from vibesensor.analysis import raw_capture_replay
-from vibesensor.analysis.post_analysis_input import build_post_analysis_input
-from vibesensor.analysis.post_analysis_loader import LoadedPostAnalysisRun
+from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput, build_post_analysis_input
+from vibesensor.analysis.post_analysis_loader import LoadedPostAnalysisRun, SampleSelection
 from vibesensor.dsp.constants import SPECTRUM_MAX_HZ, SPECTRUM_MIN_HZ
 from vibesensor.recording.raw_capture import (
     RawCaptureChunkIndex,
@@ -36,7 +34,6 @@ from vibesensor.recording.raw_capture import (
     RawCaptureSensorManifest,
     RawRunCapture,
 )
-from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_LOSS_POLICY,
     WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
@@ -50,10 +47,32 @@ _FFT_N = 64
 _RUN_START_MONOTONIC_US = 1_000_000
 
 
-def _loaded(*, samples: Sequence[SensorFrame], **fields: Any) -> LoadedPostAnalysisRun:
-    """A loaded run of *samples*, whose stored peaks are their ``top_peaks``."""
-    return LoadedPostAnalysisRun(
-        samples=sample_columns_of(samples), stored_peaks=stored_peaks_of(samples), **fields
+def _codes(result: PostAnalysisRunInput) -> list[str]:
+    return [warning["code"] for warning in result.raw_replay_warnings]
+
+
+def _replayed(
+    raw_capture: RawRunCapture,
+    rows: Sequence[Mapping[str, object]],
+    *,
+    sample_rate_hz: int = _SAMPLE_RATE_HZ,
+) -> PostAnalysisRunInput:
+    """The run of *rows* (sensor-a's), whose raw capture is replayed over them."""
+    samples = sensor_frames_from_mappings(
+        [{"sensor_id": "sensor-a", "sample_rate_hz": sample_rate_hz, **row} for row in rows]
+    )
+    return build_post_analysis_input(
+        LoadedPostAnalysisRun(
+            metadata=post_analysis_metadata(
+                raw_capture.manifest.run_id, sample_rate_hz=sample_rate_hz
+            ),
+            language="en",
+            samples=sample_columns_of(samples),
+            stored_peaks=stored_peaks_of(samples),
+            total_summary_row_count=len(samples),
+            sampling=SampleSelection(indices=list(range(len(samples)))),
+            raw_capture=raw_capture,
+        )
     )
 
 
@@ -119,35 +138,6 @@ def test_build_post_analysis_input_uses_corrected_observed_sample_rate(
 ) -> None:
     observed_sample_rate_hz = 780
     raw_start_offset_us = 100_000
-    loaded = _loaded(
-        run_id="run-corrected-rate",
-        metadata=post_analysis_metadata("run-corrected-rate"),
-        language="en",
-        samples=sensor_frames_from_mappings(
-            [
-                {
-                    "sensor_id": "sensor-a",
-                    "t_s": 0.0,
-                    "analysis_window_end_us": int(
-                        raw_start_offset_us
-                        + (float(_FFT_N) / float(observed_sample_rate_hz) * 1_000_000.0)
-                    ),
-                    "sample_rate_hz": _SAMPLE_RATE_HZ,
-                    "vibration_strength_db": 0.0,
-                    "dominant_freq_hz": 0.0,
-                }
-            ]
-        ),
-        raw_capture=_rate_capture(
-            run_id="run-corrected-rate",
-            sample_rate_hz=observed_sample_rate_hz,
-            declared_sample_rate_hz=_SAMPLE_RATE_HZ,
-            sample_rate_proof_state="observed_consistent",
-            raw_start_offset_us=raw_start_offset_us,
-        ),
-        total_summary_row_count=1,
-        stride=1,
-    )
     calls: list[int] = []
     original_compute = raw_capture_replay.SpectralAnalysisComputer.combined_spectra
 
@@ -161,15 +151,32 @@ def test_build_post_analysis_input_uses_corrected_observed_sample_rate(
         _counting_compute,
     )
 
-    result = build_post_analysis_input(loaded)
+    result = _replayed(
+        _rate_capture(
+            run_id="run-corrected-rate",
+            sample_rate_hz=observed_sample_rate_hz,
+            declared_sample_rate_hz=_SAMPLE_RATE_HZ,
+            sample_rate_proof_state="observed_consistent",
+            raw_start_offset_us=raw_start_offset_us,
+        ),
+        [
+            {
+                "t_s": 0.0,
+                "analysis_window_end_us": int(
+                    raw_start_offset_us
+                    + (float(_FFT_N) / float(observed_sample_rate_hz) * 1_000_000.0)
+                ),
+                "vibration_strength_db": 0.0,
+                "dominant_freq_hz": 0.0,
+            }
+        ],
+    )
 
-    assert result.raw_replay.raw_backed_summary_row_count == 1
-    assert result.raw_replay.sample_rate_mismatch_count == 1
-    assert result.raw_replay.replay_confidence == "partial"
+    assert result.raw_replay_metadata["raw_backed_sample_count"] == 1
+    assert result.raw_replay_metadata["raw_replay_sample_rate_mismatch_count"] == 1
+    assert result.raw_replay_metadata["raw_replay_confidence"] == "partial"
     assert calls == [observed_sample_rate_hz]
-    assert [warning.code for warning in result.raw_replay.warnings] == [
-        WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE
-    ]
+    assert _codes(result) == [WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE]
 
 
 def _sample_t_s(*, raw_start_offset_us: int, sample_end: int) -> float:
@@ -264,48 +271,35 @@ def test_build_post_analysis_input_marks_gap_windows_partial_and_falls_back() ->
             )
         ],
     )
-    loaded = _loaded(
-        run_id="run-gap",
-        metadata=post_analysis_metadata("run-gap"),
-        language="en",
-        samples=sensor_frames_from_mappings(
-            [
-                {
-                    "sensor_id": "sensor-a",
-                    "t_s": _sample_t_s(raw_start_offset_us=raw_start_offset_us, sample_end=_FFT_N),
-                    "sample_rate_hz": _SAMPLE_RATE_HZ,
-                    "vibration_strength_db": 0.0,
-                    "dominant_freq_hz": 0.0,
-                },
-                {
-                    "sensor_id": "sensor-a",
-                    "t_s": 0.24,
-                    "sample_rate_hz": _SAMPLE_RATE_HZ,
-                    "vibration_strength_db": 12.0,
-                    "dominant_freq_hz": 14.0,
-                    "top_peaks": [{"hz": 14.0, "amp": 0.2, "local_floor_amp_g": 0.01}],
-                },
-            ]
-        ),
-        raw_capture=raw_capture,
-        total_summary_row_count=2,
-        stride=1,
+    result = _replayed(
+        raw_capture,
+        [
+            {
+                "t_s": _sample_t_s(raw_start_offset_us=raw_start_offset_us, sample_end=_FFT_N),
+                "vibration_strength_db": 0.0,
+                "dominant_freq_hz": 0.0,
+            },
+            {
+                "t_s": 0.24,
+                "vibration_strength_db": 12.0,
+                "dominant_freq_hz": 14.0,
+                "top_peaks": [{"hz": 14.0, "amp": 0.2, "local_floor_amp_g": 0.01}],
+            },
+        ],
     )
 
-    result = build_post_analysis_input(loaded)
-
-    assert result.raw_replay.raw_backed_summary_row_count == 1
-    assert result.raw_replay.raw_capture_mode == "partial_raw_backed"
-    assert result.raw_replay.partial_window_count == 1
-    assert result.raw_replay.gap_count == 1
-    assert warning_codes(result.raw_replay.warnings) == [
+    assert result.raw_replay_metadata["raw_backed_sample_count"] == 1
+    assert result.raw_replay_metadata["raw_capture_mode"] == "partial_raw_backed"
+    assert result.raw_replay_metadata["raw_replay_partial_window_count"] == 1
+    assert result.raw_replay_metadata["raw_replay_gap_count"] == 1
+    assert _codes(result) == [
         WARNING_CODE_RAW_REPLAY_TIMING_FALLBACK,
         WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
     ]
-    assert result.raw_replay.complete_window_count == 1
-    assert result.samples.vibration_strength_db[1] == 12.0
+    assert result.raw_replay_metadata["raw_replay_complete_window_count"] == 1
+    assert result.run.samples.vibration_strength_db[1] == 12.0
     # The partial window's sample keeps its stored peaks.
-    peaks = result.diagnostics_run.peaks
+    peaks = result.peaks
     stored = slice(peaks.start[1], peaks.start[2])
     assert list(
         zip(
@@ -339,34 +333,23 @@ def test_build_post_analysis_input_falls_back_for_legacy_raw_capture_without_anc
         ],
         run_start_monotonic_us=None,
     )
-    loaded = _loaded(
-        run_id="run-legacy",
-        metadata=post_analysis_metadata("run-legacy"),
-        language="en",
-        samples=sensor_frames_from_mappings(
-            [
-                {
-                    "sensor_id": "sensor-a",
-                    "t_s": _sample_t_s(raw_start_offset_us=raw_start_offset_us, sample_end=_FFT_N),
-                    "sample_rate_hz": _SAMPLE_RATE_HZ,
-                    "vibration_strength_db": 11.0,
-                    "dominant_freq_hz": 13.0,
-                }
-            ]
-        ),
-        raw_capture=raw_capture,
-        total_summary_row_count=1,
-        stride=1,
+    result = _replayed(
+        raw_capture,
+        [
+            {
+                "t_s": _sample_t_s(raw_start_offset_us=raw_start_offset_us, sample_end=_FFT_N),
+                "vibration_strength_db": 11.0,
+                "dominant_freq_hz": 13.0,
+            }
+        ],
     )
 
-    result = build_post_analysis_input(loaded)
-
-    assert result.raw_replay.raw_backed_summary_row_count == 0
-    assert result.raw_replay.raw_capture_mode == "summary_only"
-    assert result.raw_replay.replay_confidence == "fallback"
-    assert result.raw_replay.unanchored_sensor_count == 1
-    assert warning_codes(result.raw_replay.warnings) == [WARNING_CODE_RAW_REPLAY_LEGACY_FALLBACK]
-    assert result.samples.vibration_strength_db[0] == 11.0
+    assert result.raw_replay_metadata["raw_backed_sample_count"] == 0
+    assert result.raw_replay_metadata["raw_capture_mode"] == "summary_only"
+    assert result.raw_replay_metadata["raw_replay_confidence"] == "fallback"
+    assert result.raw_replay_metadata["raw_replay_unanchored_sensor_count"] == 1
+    assert _codes(result) == [WARNING_CODE_RAW_REPLAY_LEGACY_FALLBACK]
+    assert result.run.samples.vibration_strength_db[0] == 11.0
 
 
 def _outcome_capture(
@@ -434,40 +417,28 @@ def _outcome_capture(
 def test_build_post_analysis_input_marks_no_valid_bin_fft_windows_unusable() -> None:
     sample_rate_hz = 8
     fft_n = 64
-    loaded = _loaded(
-        run_id="run-no-valid-bins",
-        metadata=post_analysis_metadata("run-no-valid-bins", sample_rate_hz=sample_rate_hz),
-        language="en",
-        samples=sensor_frames_from_mappings(
-            [
-                {
-                    "sensor_id": "sensor-a",
-                    "t_s": fft_n / sample_rate_hz,
-                    "sample_rate_hz": sample_rate_hz,
-                    "vibration_strength_db": 0.0,
-                    "dominant_freq_hz": 0.0,
-                    "top_peaks": [{"hz": 3.0, "amp": 0.2}],
-                }
-            ]
-        ),
-        raw_capture=_outcome_capture(
-            "run-no-valid-bins", sample_rate_hz=sample_rate_hz, wave_hz=2.0
-        ),
-        total_summary_row_count=1,
-        stride=1,
+    result = _replayed(
+        _outcome_capture("run-no-valid-bins", sample_rate_hz=sample_rate_hz, wave_hz=2.0),
+        [
+            {
+                "t_s": fft_n / sample_rate_hz,
+                "vibration_strength_db": 0.0,
+                "dominant_freq_hz": 0.0,
+                "top_peaks": [{"hz": 3.0, "amp": 0.2}],
+            }
+        ],
+        sample_rate_hz=sample_rate_hz,
     )
 
-    result = build_post_analysis_input(loaded)
-
-    rebuilt = result.diagnostics_run.samples
-    assert result.raw_replay.raw_backed_summary_row_count == 0
-    assert result.raw_replay.complete_window_count == 1
-    assert result.raw_replay.fft_unusable_window_count == 1
-    assert result.raw_replay.replay_confidence == "fallback"
-    assert result.raw_replay.raw_capture_mode == "summary_only"
-    assert WARNING_CODE_RAW_REPLAY_FFT_UNUSABLE in warning_codes(result.raw_replay.warnings)
+    rebuilt = result.run.samples
+    assert result.raw_replay_metadata["raw_backed_sample_count"] == 0
+    assert result.raw_replay_metadata["raw_replay_complete_window_count"] == 1
+    assert result.raw_replay_metadata["raw_replay_fft_unusable_window_count"] == 1
+    assert result.raw_replay_metadata["raw_replay_confidence"] == "fallback"
+    assert result.raw_replay_metadata["raw_capture_mode"] == "summary_only"
+    assert WARNING_CODE_RAW_REPLAY_FFT_UNUSABLE in _codes(result)
     assert math.isnan(rebuilt.vibration_strength_db[0])
-    assert result.diagnostics_run.peaks.row.size == 0
+    assert result.peaks.row.size == 0
     assert rebuilt.strength_bucket_of[0] == -1
     assert math.isnan(rebuilt.strength_peak_amp_g[0])
     assert math.isnan(rebuilt.strength_floor_amp_g[0])
@@ -484,31 +455,23 @@ def test_build_post_analysis_input_marks_fatal_raw_capture_loss_policy() -> None
         ),
         sensors=raw_capture.sensors,
     )
-    loaded = _loaded(
-        run_id="run-fatal-drops",
-        metadata=post_analysis_metadata("run-fatal-drops"),
-        language="en",
-        samples=sensor_frames_from_mappings(
-            [
-                {
-                    "sensor_id": "sensor-a",
-                    "t_s": 64 / 800,
-                    "sample_rate_hz": 800,
-                    "vibration_strength_db": 0.0,
-                    "dominant_freq_hz": 0.0,
-                }
-            ]
-        ),
-        raw_capture=raw_capture,
-        total_summary_row_count=1,
-        stride=1,
+    result = _replayed(
+        raw_capture,
+        [
+            {
+                "t_s": 64 / 800,
+                "vibration_strength_db": 0.0,
+                "dominant_freq_hz": 0.0,
+            }
+        ],
     )
 
-    result = build_post_analysis_input(loaded)
-
-    assert result.raw_replay.raw_capture_loss_policy_severity == "fatal"
-    assert result.raw_replay.raw_capture_loss_policy_reason == "raw_capture_queue_overflow_fatal"
-    assert WARNING_CODE_RAW_CAPTURE_LOSS_POLICY in warning_codes(result.raw_replay.warnings)
+    assert result.raw_replay_metadata["raw_capture_loss_policy_severity"] == "fatal"
+    assert (
+        result.raw_replay_metadata["raw_capture_loss_policy_reason"]
+        == "raw_capture_queue_overflow_fatal"
+    )
+    assert WARNING_CODE_RAW_CAPTURE_LOSS_POLICY in _codes(result)
 
 
 @pytest.mark.parametrize("stored_in_time_order", [True, False])
@@ -534,34 +497,23 @@ def test_each_replayed_window_is_the_live_spectrum_of_its_samples(
     if not stored_in_time_order:
         chunks = chunks[1::2] + chunks[0::2]
     sample_ends = list(range(_FFT_N, 641, 55))
-    loaded = _loaded(
-        run_id="run-batch",
-        metadata=post_analysis_metadata("run-batch"),
-        language="en",
-        samples=sensor_frames_from_mappings(
-            [
-                {
-                    "sensor_id": "sensor-a",
-                    "t_s": 0.0,
-                    "analysis_window_end_us": raw_start_offset_us + sample_end * period_us,
-                    "sample_rate_hz": _SAMPLE_RATE_HZ,
-                }
-                for sample_end in sample_ends
-            ]
-        ),
-        raw_capture=_timing_capture("run-batch", sensors=[("sensor-a", chunks)]),
-        total_summary_row_count=len(sample_ends),
-        stride=1,
+    result = _replayed(
+        _timing_capture("run-batch", sensors=[("sensor-a", chunks)]),
+        [
+            {
+                "t_s": 0.0,
+                "analysis_window_end_us": raw_start_offset_us + sample_end * period_us,
+            }
+            for sample_end in sample_ends
+        ],
     )
 
-    result = build_post_analysis_input(loaded)
-
-    assert result.raw_replay.raw_backed_summary_row_count == len(sample_ends)
+    assert result.raw_replay_metadata["raw_backed_sample_count"] == len(sample_ends)
     computer = raw_capture_replay.SpectralAnalysisComputer(
         fft_n=_FFT_N, spectrum_min_hz=SPECTRUM_MIN_HZ, spectrum_max_hz=SPECTRUM_MAX_HZ
     )
-    peaks = result.diagnostics_run.peaks
-    samples = result.samples
+    peaks = result.peaks
+    samples = result.run.samples
     for row, sample_end in enumerate(sample_ends):
         # C order, as the live ring buffer hands it over: the mean's summation
         # order, and so its last bit, follows the memory layout.

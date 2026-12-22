@@ -34,7 +34,7 @@ one big state-machine class:
 | `CaptureReadinessTracker` | `recording/capture_readiness_evaluator.py` | Evaluate live-sensor readiness, reference freshness, steady-speed advice, and the live sensors' frame loss over the last 10 s (blocks above 2 %, warns below) for the idle recording gate. |
 | `RunRecorder` | `recording/recorder.py` | Start/stop entrypoint and coordinator for lifecycle, persistence, and post-analysis. |
 | `PostAnalysisWorker` | `analysis/post_analysis.py` | Non-evicting queue and single daemon thread for completed runs. |
-| `execute_post_analysis()` | `analysis/post_analysis_executor.py` | Load metadata/samples/raw capture, run the summary analysis, and store success or failure. |
+| `analyze_stored_run()` | `analysis/post_analysis_executor.py` | Load metadata/samples/raw capture, run the summary analysis, and store success or failure. |
 
 ## Lifecycle phases
 
@@ -260,7 +260,7 @@ centralized:
 |----------------|-----------------|------------------|
 | recording vs stopped | in-memory `RunLifecycleState` while live; persisted `RunStatus` after handoff | `RunRecorder` + `RunPersistenceWriter` |
 | raw capture ready/degraded/missing | raw manifest/files plus `RunMetadata.raw_capture_finalize` | `RunRawCaptureWriter` + history raw-capture store |
-| post-analysis pending/ready/degraded | persisted `RunStatus` plus stored analysis/corruption state | `PostAnalysisWorker` + `execute_post_analysis()` + history DB lifecycle writes |
+| post-analysis pending/ready/degraded | persisted `RunStatus` plus stored analysis/corruption state | `PostAnalysisWorker` + `analyze_stored_run()` + history DB lifecycle writes |
 | report ready/degraded | derived directly from post-analysis readiness | `RunArtifactLifecycle` projection only |
 
 History DB queries, history HTTP payloads, report loading, and the History
@@ -305,7 +305,7 @@ because there is nothing persistent to close.
 - the queue is FIFO and processed by one daemon thread
 - `_run_post_analysis()` retries transient failures with
   `_RETRY_DELAYS_S = (0.5, 1.0, 2.0)`
-- `execute_post_analysis()` loads the stored run, recomputes the summary rows'
+- `analyze_stored_run()` loads the stored run, recomputes the summary rows'
   FFT peaks from raw capture when it is available, calls the injected summary
   analysis runner, and stores either analysis output or an analysis error
   record

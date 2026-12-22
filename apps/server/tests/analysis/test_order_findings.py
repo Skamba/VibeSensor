@@ -19,16 +19,16 @@ from test_support.findings import make_finding
 from test_support.synthetic_samples import make_sample
 
 from vibesensor.analysis._reference_resolution import ESTIMATED_RPM_SOURCE
-from vibesensor.analysis._run_input import normalize_run_metadata
 from vibesensor.analysis.drive_table import build_drive_table
 from vibesensor.analysis.orders.brake_attribution import only_while_braking
 from vibesensor.analysis.orders.heuristics import suppress_engine_aliases
+from vibesensor.analysis.orders.match_accumulator import OrderMatchAccumulator
 from vibesensor.analysis.orders.match_rate import (
     compute_effective_match_rate,
     order_min_match_rate,
 )
-from vibesensor.analysis.orders.matching import OrderMatchAccumulator
 from vibesensor.analysis.orders.physics import ReferenceColumns, reference_columns
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 
@@ -255,7 +255,7 @@ def _brake_check(*, front_left_clear_in_band: int, clear_amp: float) -> bool:
         possible_sample=np.arange(len(rows), dtype=np.intp),
         possible_location=matches.location,
     )
-    return only_while_braking(match, samples, [row[3] for row in rows])
+    return only_while_braking(match, samples, [DrivingPhase(row[3]) for row in rows])
 
 
 def test_brake_judder_is_judged_at_each_sensor_against_its_own_braking_level() -> None:
@@ -299,14 +299,11 @@ def test_engine_order_is_a_wheel_alias_only_when_weaker(
     engine_confidence: float, engine_ranking: float, expected_confidence: float
 ) -> None:
     findings = [
-        (0.5, make_finding(suspected_source="wheel/tire", confidence=0.60, ranking_score=0.5)),
-        (
-            engine_ranking,
-            make_finding(
-                suspected_source="engine",
-                confidence=engine_confidence,
-                ranking_score=engine_ranking,
-            ),
+        make_finding(suspected_source="wheel/tire", confidence=0.60, ranking_score=0.5),
+        make_finding(
+            suspected_source="engine",
+            confidence=engine_confidence,
+            ranking_score=engine_ranking,
         ),
     ]
 
@@ -320,8 +317,8 @@ def test_an_engine_order_is_an_alias_of_brake_judder_as_of_any_wheel_order() -> 
     # Brake judder is a wheel order heard only while braking: an engine order
     # weaker on both measures is its alias like that of any wheel order.
     findings = [
-        (0.5, make_finding(suspected_source="brakes", confidence=0.60, ranking_score=0.5)),
-        (0.4, make_finding(suspected_source="engine", confidence=0.50, ranking_score=0.4)),
+        make_finding(suspected_source="brakes", confidence=0.60, ranking_score=0.5),
+        make_finding(suspected_source="engine", confidence=0.50, ranking_score=0.4),
     ]
 
     result = suppress_engine_aliases(findings)
@@ -431,10 +428,6 @@ def test_spread_engine_tone_loses_to_a_clearly_louder_wheel_at_its_corner(
     assert (diagnosis["source"], diagnosis["order_code"]) == (source, order_code)
 
 
-def _context(overrides: dict | None = None):
-    return normalize_run_metadata(run_metadata_from_mapping(overrides or {}), file_name="test")
-
-
 def _driveshaft(
     sample: dict, overrides: dict | None, tire_circumference_m: float | None
 ) -> ReferenceColumns:
@@ -442,7 +435,7 @@ def _driveshaft(
     return reference_columns(
         "driveshaft",
         build_drive_table(sample_columns_of(frames), sample_peaks_of(frames)),
-        _context(overrides),
+        run_metadata_from_mapping({"run_id": "test", **(overrides or {})}),
         tire_circumference_m,
     )
 

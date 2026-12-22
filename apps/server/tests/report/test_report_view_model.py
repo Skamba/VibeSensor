@@ -19,9 +19,9 @@ from test_support.synthetic_samples import (
 
 from vibesensor.analysis.mount_tilt import LooseMount, loose_mount_warnings
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
+from vibesensor.report.owner_page import build_owner_page
 from vibesensor.report.run_quality import localize_warning_list
-from vibesensor.report.view_model import ReportView, build_owner_page, build_report_view
-from vibesensor.summary.warning_fields import summary_warning_payloads
+from vibesensor.report.view_model import ReportView, build_report_view
 
 _UNRESOLVED_KEY = re.compile(r"\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b")
 _PERCENT_CONFIDENCE = re.compile(r"\d+\s?%\s*(confidence|zekerheid)", re.IGNORECASE)
@@ -591,9 +591,7 @@ def test_no_fault_with_a_loose_sensor_says_on_page_one_to_fix_it_and_record_agai
     warnings."""
     summary = deepcopy(_healthy_summary())
     clean = report_view_for(summary).owner
-    summary["warnings"] = summary_warning_payloads(
-        loose_mount_warnings([LooseMount("sensor-rl", "Rear Left Wheel", 12.4)])
-    )
+    summary["warnings"] = loose_mount_warnings([LooseMount("sensor-rl", "Rear Left Wheel", 12.4)])
     owners = {lang: report_view_for(summary, lang=lang).owner for lang in ("en", "nl")}
 
     assert owners["en"].verdict == "no_fault"
@@ -609,13 +607,11 @@ def test_no_fault_with_a_loose_sensor_says_on_page_one_to_fix_it_and_record_agai
     )
     assert build_owner_page(summary, lang="nl") == owners["nl"]
 
-    summary["warnings"] = summary_warning_payloads(
-        loose_mount_warnings(
-            [
-                LooseMount("sensor-rl", "Rear Left Wheel", 12.4),
-                LooseMount("sensor-fr", "Front Right Wheel", 9.0),
-            ]
-        )
+    summary["warnings"] = loose_mount_warnings(
+        [
+            LooseMount("sensor-rl", "Rear Left Wheel", 12.4),
+            LooseMount("sensor-fr", "Front Right Wheel", 9.0),
+        ]
     )
     assert report_view_for(summary).owner.description.endswith(
         "The rear-left wheel and front-right wheel sensors may be loosely mounted; check"

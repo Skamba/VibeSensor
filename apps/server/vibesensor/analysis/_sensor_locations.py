@@ -3,23 +3,14 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from itertools import pairwise
 
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.domain.locations import is_wheel_location, location_code_for_label
-from vibesensor.domain.locations import label_for_code as _label_for_code
-from vibesensor.recording.run_schema import RunMetadata, RunSensorMetadata
+from vibesensor.domain.locations import is_wheel_location, label_for_code, location_code_for_label
+from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SampleColumns, coded, first_seen, rows_of_groups
-
-
-def _sensor_snapshot_label(snapshot: RunSensorMetadata, *, lang: str = "en") -> str:
-    del lang
-    location_code = snapshot.location_code.strip()
-    if location_code:
-        translated = _label_for_code(location_code)
-        return str(translated) if translated else location_code
-    return _unplaced_sensor_label(snapshot.display_name, snapshot.sensor_id)
 
 
 def location_labels(
@@ -37,9 +28,9 @@ def location_labels(
     for location, sensor_name, sensor_id in samples.sensors:
         snapshot = metadata.sensor_snapshot_for(sensor_id) if metadata is not None else None
         by_sensor.append(
-            _sensor_snapshot_label(snapshot)
+            _sensor_label(snapshot.location_code, snapshot.display_name, snapshot.sensor_id)
             if snapshot is not None
-            else _sample_location_label(location, sensor_name, sensor_id)
+            else _sensor_label(location, sensor_name, sensor_id)
         )
         unplaced.append(not (snapshot.location_code if snapshot is not None else location).strip())
     sensor_ids = [sensor_id.strip() for _location, _name, sensor_id in samples.sensors]
@@ -88,12 +79,11 @@ def _unique_unplaced_labels(
 # A drive's samples come from a few sensors, and each step of the analysis asks
 # for every sample's label.
 @lru_cache(maxsize=256)
-def _sample_location_label(location: str, sensor_name: str, sensor_id: str) -> str:
-    """The label of a sample with location code *location* from sensor *sensor_name*."""
+def _sensor_label(location: str, sensor_name: str, sensor_id: str) -> str:
+    """The label of a sensor at location code *location*, else of its name or id."""
     location_code = location.strip()
     if location_code:
-        translated = _label_for_code(location_code)
-        return str(translated) if translated else location_code
+        return label_for_code(location_code) or location_code
     return _unplaced_sensor_label(sensor_name, sensor_id)
 
 
@@ -124,47 +114,28 @@ def locations_connected_throughout_run(
     *,
     metadata: RunMetadata | None = None,
 ) -> set[str]:
-    """Return locations that remain present across the full run span."""
+    """The locations with samples from the run's start to its end, without a long gap."""
     label_of, labels = location_labels(samples, metadata)
     usable = ~np.isnan(samples.vibration_strength_db) & ~np.isnan(samples.t_s)
-    by_location_times: dict[str, set[float]] = {}
-    all_times: list[float] = []
-    for location, rows in zip(
-        labels, rows_of_groups(np.where(usable, label_of, -1), len(labels)), strict=True
-    ):
-        if location and rows.size:
-            times = samples.t_s[rows].tolist()
-            by_location_times[location] = set(times)
-            all_times.extend(times)
-
-    if not by_location_times:
+    times_at = {
+        location: sorted(set(samples.t_s[rows].tolist()))
+        for location, rows in zip(
+            labels, rows_of_groups(np.where(usable, label_of, -1), len(labels)), strict=True
+        )
+        if location and rows.size
+    }
+    if not times_at:
         return set()
-    if not all_times:
-        return set(by_location_times.keys())
-
-    run_start = min(all_times)
-    run_end = max(all_times)
-    run_duration = max(0.0, run_end - run_start)
-    edge_tolerance_s = max(0.75, min(3.0, run_duration * 0.08))
-
-    max_count = max((len(times) for times in by_location_times.values()), default=0)
-    min_required_count = int(max_count * 0.80) if max_count >= 5 else 1
-
-    connected: set[str] = set()
-    for location, times in by_location_times.items():
-        if not times:
-            continue
-        if len(times) < min_required_count:
-            continue
-        sorted_times = sorted(times)
-        loc_start = sorted_times[0]
-        loc_end = sorted_times[-1]
-        if loc_start <= (run_start + edge_tolerance_s) and loc_end >= (run_end - edge_tolerance_s):
-            max_internal_gap = max(
-                (curr - prev for prev, curr in zip(sorted_times, sorted_times[1:], strict=False)),
-                default=0.0,
-            )
-            if max_internal_gap <= (edge_tolerance_s * 2.0):
-                connected.add(location)
-
-    return connected
+    run_start = min(times[0] for times in times_at.values())
+    run_end = max(times[-1] for times in times_at.values())
+    edge_tolerance_s = max(0.75, min(3.0, (run_end - run_start) * 0.08))
+    max_count = max(map(len, times_at.values()))
+    min_count = int(max_count * 0.80) if max_count >= 5 else 1
+    return {
+        location
+        for location, times in times_at.items()
+        if len(times) >= min_count
+        and times[0] <= run_start + edge_tolerance_s
+        and times[-1] >= run_end - edge_tolerance_s
+        and all(after - before <= edge_tolerance_s * 2.0 for before, after in pairwise(times))
+    }

@@ -1,93 +1,76 @@
-"""Speed and location aggregation helpers for diagnostic summaries."""
+"""Vibration statistics of a run by driving phase, speed bin and sensor location."""
 
 from __future__ import annotations
 
-import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
+import numpy.typing as npt
 
-from vibesensor.analysis._counters import counter_delta
-from vibesensor.analysis._sensor_locations import location_labels
+from vibesensor.analysis._sensor_locations import (
+    location_labels,
+    locations_connected_throughout_run,
+)
 from vibesensor.analysis.math_utils import mean_or_zero
-from vibesensor.analysis.speed_profile_helpers import phase_to_str
+from vibesensor.analysis.run_suitability import counter_increase
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.finding import speed_band_sort_key
-from vibesensor.domain.location_hotspot import (
-    LocationIntensitySummary,
-    PhaseIntensitySummary,
-    StrengthBucketDistribution,
-)
 from vibesensor.dsp.vibration_strength import percentile
-from vibesensor.recording.sample_columns import SampleColumns, optional_floats, rows_of_groups
-from vibesensor.summary.analysis_views import PhaseSpeedBreakdownRow, SpeedBreakdownRow
+from vibesensor.recording.sample_columns import SampleColumns, rows_of_groups
+from vibesensor.summary.contracts import (
+    LocationIntensitySummaryResponse,
+    PhaseIntensityStatsResponse,
+    PhaseSpeedBreakdownRow,
+    SpeedBreakdownRow,
+    StrengthBucketDistributionResponse,
+)
 
 if TYPE_CHECKING:
     from vibesensor.analysis.drive_table import DriveTable
     from vibesensor.recording.run_schema import RunMetadata
 
-
-def _counter_delta(counter_values: Sequence[tuple[float | None, float]]) -> int:
-    """Sort timestamped counter pairs and delegate to shared helper."""
-    min_counter_pairs = 2
-    if len(counter_values) < min_counter_pairs:
-        return 0
-    ordered = sorted(
-        counter_values,
-        key=lambda pair: (
-            pair[0] is None or not math.isfinite(pair[0]),
-            pair[0] if (pair[0] is not None and math.isfinite(pair[0])) else 0.0,
-        ),
-    )
-    return counter_delta([float(v) for _t, v in ordered])
-
-
-_EMPTY_BUCKET_COUNTS: dict[str, int] = {f"l{idx}": 0 for idx in range(6)}
+# A location with at most this share of the best one's windows is thinly covered.
+_LOW_COVERAGE_RATIO = 0.20
+_MIN_WINDOWS_FOR_COVERAGE = 5
 
 
 def phase_speed_breakdown(
     samples: SampleColumns,
     per_sample_phases: Sequence[DrivingPhase],
 ) -> list[PhaseSpeedBreakdownRow]:
-    """Group vibration statistics by driving phase (temporal context)."""
-    grouped_amp: dict[str, list[float]] = defaultdict(list)
-    grouped_speeds: dict[str, list[float]] = defaultdict(list)
-    counts: dict[str, int] = defaultdict(int)
-
-    n_phases = len(per_sample_phases)
-    for idx, (speed, amp) in enumerate(
-        zip(samples.speed_kmh.tolist(), optional_floats(samples.vibration_strength_db), strict=True)
+    """Vibration statistics by driving phase."""
+    counts = Counter(per_sample_phases)
+    speeds: dict[DrivingPhase, list[float]] = defaultdict(list)
+    amps: dict[DrivingPhase, list[float]] = defaultdict(list)
+    for phase, speed, amp in zip(
+        per_sample_phases,
+        samples.speed_kmh.tolist(),
+        samples.vibration_strength_db.tolist(),
+        strict=True,
     ):
-        phase = per_sample_phases[idx] if idx < n_phases else "unknown"
-        phase_key = phase_to_str(phase) or "unknown"
-        counts[phase_key] += 1
-        # A speed of NaN (none) is not over 0.
+        # NaN stands for none: it is not over 0, nor equal to itself.
         if speed > 0:
-            grouped_speeds[phase_key].append(speed)
-        if amp is not None:
-            grouped_amp[phase_key].append(amp)
+            speeds[phase].append(speed)
+        if amp == amp:
+            amps[phase].append(amp)
+    return [
+        {
+            "phase": phase.value,
+            "count": counts[phase],
+            "mean_speed_kmh": _mean(speeds[phase]),
+            "max_speed_kmh": max(speeds[phase], default=None),
+            "mean_vibration_strength_db": _mean(amps[phase]),
+            "max_vibration_strength_db": max(amps[phase], default=None),
+        }
+        for phase in DrivingPhase
+        if phase in counts
+    ]
 
-    phase_order = [p.value for p in DrivingPhase]
-    phase_order_set = set(phase_order)
-    rows: list[PhaseSpeedBreakdownRow] = []
-    for phase_key in [*phase_order, *sorted(k for k in counts if k not in phase_order_set)]:
-        if phase_key not in counts:
-            continue
-        amp_vals = grouped_amp.get(phase_key, [])
-        speed_vals = grouped_speeds.get(phase_key, [])
-        rows.append(
-            {
-                "phase": phase_key,
-                "count": counts[phase_key],
-                "mean_speed_kmh": mean_or_zero(speed_vals) if speed_vals else None,
-                "max_speed_kmh": max(speed_vals) if speed_vals else None,
-                "mean_vibration_strength_db": mean_or_zero(amp_vals) if amp_vals else None,
-                "max_vibration_strength_db": max(amp_vals) if amp_vals else None,
-            },
-        )
-    return rows
+
+def _mean(values: Sequence[float]) -> float | None:
+    return mean_or_zero(values) if values else None
 
 
 def speed_breakdown(samples: SampleColumns, table: DriveTable) -> list[SpeedBreakdownRow]:
@@ -107,8 +90,8 @@ def speed_breakdown(samples: SampleColumns, table: DriveTable) -> list[SpeedBrea
             {
                 "speed_range": label,
                 "count": int(bin_rows.size),
-                "mean_vibration_strength_db": mean_or_zero(values) if values else None,
-                "max_vibration_strength_db": max(values) if values else None,
+                "mean_vibration_strength_db": _mean(values),
+                "max_vibration_strength_db": max(values, default=None),
             },
         )
     return rows
@@ -116,184 +99,114 @@ def speed_breakdown(samples: SampleColumns, table: DriveTable) -> list[SpeedBrea
 
 def sensor_intensity_by_location(
     samples: SampleColumns,
-    include_locations: Sequence[str] | set[str] | None = None,
-    *,
-    metadata: RunMetadata | None = None,
-    connected_locations: Sequence[str] | set[str] | None = None,
-    per_sample_phases: Sequence[DrivingPhase] | None = None,
-) -> list[LocationIntensitySummary]:
-    """Compute per-location vibration intensity statistics."""
-    grouped_amp: dict[str, list[float]] = {}
-    observed_sample_counts: dict[str, int] = {}
-    usable_sample_counts: dict[str, int] = {}
-    # Each location's sensors' cumulative counters, sensor by sensor: two
-    # sensors' counters interleaved in time would read as increases.
-    dropped_totals: dict[str, list[list[tuple[float | None, float]]]] = {}
-    overflow_totals: dict[str, list[list[tuple[float | None, float]]]] = {}
-    strength_bucket_counts: dict[str, dict[str, int]] = {}
-    strength_bucket_totals: dict[str, int] = {}
-    phase_amp: dict[str, dict[str, list[float]]] = {}
-    has_phases = per_sample_phases is not None and len(per_sample_phases) == len(samples)
-    phase_keys = (
-        [phase_to_str(phase) or "unknown" for phase in per_sample_phases]
-        if has_phases and per_sample_phases is not None
-        else []
-    )
-
+    metadata: RunMetadata,
+    per_sample_phases: Sequence[DrivingPhase],
+) -> list[LocationIntensitySummaryResponse]:
+    """How strong the vibration was at each sensor location: the best covered, loudest first."""
     label_of, labels = location_labels(samples, metadata)
+    connected = locations_connected_throughout_run(samples, metadata=metadata)
     strength_db = samples.vibration_strength_db
-    usable = ~np.isnan(strength_db)
-    times = optional_floats(samples.t_s)
-    sensor_id_of, sensor_ids = samples.sensor_ids()
-    for location, group_rows in zip(labels, rows_of_groups(label_of, len(labels)), strict=True):
-        if not location:
-            continue
-        if include_locations is not None and location not in include_locations:
-            continue
-        observed_sample_counts[location] = int(group_rows.size)
-        used = group_rows[usable[group_rows]]
-        if used.size:
-            amps = strength_db[used].tolist()
-            usable_sample_counts[location] = int(used.size)
-            grouped_amp[location] = amps
-            if has_phases:
-                by_phase: dict[str, list[float]] = defaultdict(list)
-                for row, amp in zip(used.tolist(), amps, strict=True):
-                    by_phase[phase_keys[row]].append(amp)
-                phase_amp[location] = by_phase
-        dropped_totals[location] = []
-        overflow_totals[location] = []
-        for sensor_rows in rows_of_groups(sensor_id_of[group_rows], len(sensor_ids)):
-            if not sensor_rows.size:
-                continue
-            of_sensor = group_rows[sensor_rows]
-            row_list = of_sensor.tolist()
-            dropped_totals[location].append(
-                list(
-                    zip(
-                        [times[row] for row in row_list],
-                        samples.frames_dropped_total[of_sensor].tolist(),
-                        strict=True,
-                    )
-                )
-            )
-            overflow_totals[location].append(
-                list(
-                    zip(
-                        [times[row] for row in row_list],
-                        samples.queue_overflow_drops[of_sensor].tolist(),
-                        strict=True,
-                    )
-                )
-            )
-        bucketed = samples.strength_bucket_of[used]
-        bucketed = bucketed[bucketed >= 0]
-        if bucketed.size:
-            bucket_counts = _EMPTY_BUCKET_COUNTS.copy()
-            for code in bucketed.tolist():
-                bucket = samples.strength_buckets[code]
-                bucket_counts[bucket] = bucket_counts.get(bucket, 0) + 1
-            strength_bucket_counts[location] = bucket_counts
-            strength_bucket_totals[location] = int(bucketed.size)
-
-    rows: list[LocationIntensitySummary] = []
-    target_locations = set(observed_sample_counts.keys())
-    if include_locations is not None:
-        target_locations |= set(include_locations)
-    max_observed_sample_count = max(
-        (observed_sample_counts.get(location, 0) for location in target_locations),
-        default=0,
+    located = sorted(
+        (location, rows, rows[~np.isnan(strength_db[rows])])
+        for location, rows in zip(labels, rows_of_groups(label_of, len(labels)), strict=True)
+        if location
     )
-    max_usable_sample_count = max(
-        (usable_sample_counts.get(location, 0) for location in target_locations),
-        default=0,
-    )
-
-    for location in sorted(target_locations):
-        values = grouped_amp.get(location, [])
-        values_sorted = sorted(values)
-        dropped_vals = dropped_totals.get(location, [])
-        overflow_vals = overflow_totals.get(location, [])
-        dropped_delta = sum(_counter_delta(sensor_vals) for sensor_vals in dropped_vals)
-        overflow_delta = sum(_counter_delta(sensor_vals) for sensor_vals in overflow_vals)
-        bucket_counts = strength_bucket_counts.get(location, _EMPTY_BUCKET_COUNTS)
-        bucket_total = max(0, strength_bucket_totals.get(location, 0))
-        bucket_distribution = StrengthBucketDistribution(
-            total=bucket_total,
-            counts=dict(bucket_counts),
-            percent_time_l0=(bucket_counts.get("l0", 0) / bucket_total * 100.0)
-            if bucket_total > 0
-            else 0.0,
-            percent_time_l1=(bucket_counts.get("l1", 0) / bucket_total * 100.0)
-            if bucket_total > 0
-            else 0.0,
-            percent_time_l2=(bucket_counts.get("l2", 0) / bucket_total * 100.0)
-            if bucket_total > 0
-            else 0.0,
-            percent_time_l3=(bucket_counts.get("l3", 0) / bucket_total * 100.0)
-            if bucket_total > 0
-            else 0.0,
-            percent_time_l4=(bucket_counts.get("l4", 0) / bucket_total * 100.0)
-            if bucket_total > 0
-            else 0.0,
-            percent_time_l5=(bucket_counts.get("l5", 0) / bucket_total * 100.0)
-            if bucket_total > 0
-            else 0.0,
-        )
-        sample_count = int(observed_sample_counts.get(location, 0))
-        sample_coverage_ratio = (
-            sample_count / max_observed_sample_count if max_observed_sample_count > 0 else 1.0
-        )
-        sample_coverage_warning = max_observed_sample_count >= 5 and sample_coverage_ratio <= 0.20
-        usable_sample_count = int(usable_sample_counts.get(location, 0))
-        usable_sample_coverage_ratio = (
-            usable_sample_count / max_usable_sample_count if max_usable_sample_count > 0 else 0.0
-        )
-        usable_sample_coverage_warning = (
-            max_usable_sample_count >= 5 and usable_sample_coverage_ratio <= 0.20
-        )
-        partial_coverage = bool(
-            connected_locations is not None and location not in connected_locations,
-        )
-        location_phase_intensity: dict[str, PhaseIntensitySummary] | None = None
-        if has_phases:
-            loc_phases = phase_amp.get(location, {})
-            location_phase_intensity = {
-                phase_key: PhaseIntensitySummary(
-                    count=len(phase_vals),
-                    mean_intensity_db=mean_or_zero(phase_vals) if phase_vals else None,
-                    max_intensity_db=max(phase_vals) if phase_vals else None,
-                )
-                for phase_key, phase_vals in loc_phases.items()
-                if phase_vals
+    most_rows = max((rows.size for _location, rows, _used in located), default=0)
+    most_used = max((used.size for _location, _rows, used in located), default=0)
+    result: list[LocationIntensitySummaryResponse] = []
+    for location, rows, used in located:
+        values: list[float] = strength_db[used].tolist()
+        ordered = sorted(values)
+        coverage = rows.size / most_rows
+        usable_coverage = used.size / most_used if most_used else 0.0
+        by_phase: dict[str, list[float]] = defaultdict(list)
+        for row, amp in zip(used.tolist(), values, strict=True):
+            by_phase[per_sample_phases[row].value].append(amp)
+        phase_intensity: dict[str, PhaseIntensityStatsResponse] = {
+            phase: {
+                "count": len(amps),
+                "mean_intensity_db": mean_or_zero(amps),
+                "max_intensity_db": max(amps),
             }
-        rows.append(
-            LocationIntensitySummary(
-                location=location,
-                partial_coverage=partial_coverage,
-                sample_count=sample_count,
-                sample_coverage_ratio=sample_coverage_ratio,
-                sample_coverage_warning=sample_coverage_warning,
-                usable_sample_count=usable_sample_count,
-                usable_sample_coverage_ratio=usable_sample_coverage_ratio,
-                usable_sample_coverage_warning=usable_sample_coverage_warning,
-                mean_intensity_db=mean_or_zero(values) if values else None,
-                p50_intensity_db=percentile(values_sorted, 0.50) if values else None,
-                p95_intensity_db=percentile(values_sorted, 0.95) if values else None,
-                max_intensity_db=max(values) if values else None,
-                dropped_frames_delta=dropped_delta,
-                queue_overflow_drops_delta=overflow_delta,
-                strength_bucket_distribution=bucket_distribution,
-                phase_intensity=location_phase_intensity,
-            ),
+            for phase, amps in by_phase.items()
+        }
+        result.append(
+            {
+                "location": location,
+                "partial_coverage": location not in connected,
+                "sample_count": rows.size,
+                "sample_coverage_ratio": coverage,
+                "sample_coverage_warning": (
+                    most_rows >= _MIN_WINDOWS_FOR_COVERAGE and coverage <= _LOW_COVERAGE_RATIO
+                ),
+                "usable_sample_count": used.size,
+                "usable_sample_coverage_ratio": usable_coverage,
+                "usable_sample_coverage_warning": (
+                    most_used >= _MIN_WINDOWS_FOR_COVERAGE
+                    and usable_coverage <= _LOW_COVERAGE_RATIO
+                ),
+                "mean_intensity_db": _mean(values),
+                "p50_intensity_db": percentile(ordered, 0.50) if values else None,
+                "p95_intensity_db": percentile(ordered, 0.95) if values else None,
+                "max_intensity_db": max(values, default=None),
+                "dropped_frames_delta": _counter_increase_at(
+                    samples, rows, samples.frames_dropped_total
+                ),
+                "queue_overflow_drops_delta": _counter_increase_at(
+                    samples, rows, samples.queue_overflow_drops
+                ),
+                "strength_bucket_distribution": _bucket_distribution(samples, used),
+                "phase_intensity": phase_intensity or None,
+            }
         )
-    rows.sort(
+    result.sort(
         key=lambda row: (
-            0 if row.partial_coverage else 1,
-            0 if row.diagnostic_sample_coverage_warning else 1,
-            row.p95_intensity_db if isinstance(row.p95_intensity_db, (int, float)) else 0.0,
-            row.max_intensity_db if isinstance(row.max_intensity_db, (int, float)) else 0.0,
+            not row["partial_coverage"],
+            not row["usable_sample_coverage_warning"],
+            row["p95_intensity_db"] or 0.0,
+            row["max_intensity_db"] or 0.0,
         ),
         reverse=True,
     )
-    return rows
+    return result
+
+
+def _counter_increase_at(
+    samples: SampleColumns, rows: npt.NDArray[np.intp], counter: npt.NDArray[np.generic]
+) -> int:
+    """How far the cumulative *counter* rose over *rows*, sensor by sensor in time order.
+
+    Two sensors' counters interleaved in time would read as increases.
+    """
+    sensor_id_of, sensor_ids = samples.sensor_ids()
+    increase = 0
+    for of_sensor in rows_of_groups(sensor_id_of[rows], len(sensor_ids)):
+        sensor_rows = rows[of_sensor]
+        in_time = sensor_rows[np.argsort(samples.t_s[sensor_rows], kind="stable")]
+        increase += counter_increase(counter[in_time])
+    return increase
+
+
+def _bucket_distribution(
+    samples: SampleColumns, rows: npt.NDArray[np.intp]
+) -> StrengthBucketDistributionResponse:
+    """How *rows* spread over the strength levels l0 to l5."""
+    counts = {f"l{level}": 0 for level in range(6)}
+    codes = samples.strength_bucket_of[rows]
+    for code in codes[codes >= 0].tolist():
+        counts[samples.strength_buckets[code]] += 1
+    total = sum(counts.values())
+
+    def percent(level: str) -> float:
+        return counts[level] / total * 100.0 if total else 0.0
+
+    return {
+        "total": total,
+        "counts": counts,
+        "percent_time_l0": percent("l0"),
+        "percent_time_l1": percent("l1"),
+        "percent_time_l2": percent("l2"),
+        "percent_time_l3": percent("l3"),
+        "percent_time_l4": percent("l4"),
+        "percent_time_l5": percent("l5"),
+    }

@@ -1,79 +1,39 @@
-"""Raw peak-bin accumulation helpers for diagnostics."""
+"""A drive's ranked peaks, gathered by frequency bin."""
 
 from __future__ import annotations
 
-import numpy as np
-import numpy.typing as npt
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
-from vibesensor.analysis._types import PhaseLabels
+import numpy as np
+
 from vibesensor.analysis.drive_table import DriveTable, counts_by_group, groups_in_order
-from vibesensor.analysis.speed_profile_helpers import phase_to_str
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.recording.sample_columns import coded
 
-
-class PeakBinStats:
-    """Accumulated per-frequency-bin statistics collected from samples.
-
-    The bins come in the order the drive's peaks first fall in them, each
-    bin's values in the order of its peaks.
-    """
-
-    __slots__ = (
-        "bin_amps",
-        "bin_floors",
-        "bin_location_counts",
-        "bin_phase_counts",
-        "bin_speed_amp_pairs",
-        "bin_speed_bin_counts",
-        "n_samples",
-        "total_location_sample_counts",
-        "total_locations",
-        "total_speed_bin_counts",
-    )
-
-    def __init__(self) -> None:
-        self.bin_amps: dict[float, list[float]] = {}
-        self.bin_floors: dict[float, list[float]] = {}
-        self.bin_speed_amp_pairs: dict[float, list[tuple[float, float]]] = {}
-        self.bin_location_counts: dict[float, dict[str, int]] = {}
-        self.bin_speed_bin_counts: dict[float, dict[str, int]] = {}
-        self.bin_phase_counts: dict[float, dict[str, int]] = {}
-        self.total_speed_bin_counts: dict[str, int] = {}
-        self.total_locations: set[str] = set()
-        self.total_location_sample_counts: dict[str, int] = {}
-        self.n_samples: int = 0
+FREQ_BIN_HZ = 2.0
 
 
-def accumulate_peak_bin_stats(
-    table: DriveTable,
-    *,
-    freq_bin_hz: float,
-    freq_bin_hz_half: float,
-    per_sample_phases: PhaseLabels | None,
-    has_phases: bool,
-) -> PeakBinStats:
-    """Accumulate the drive's analysed peaks into frequency-bin statistics.
+@dataclass(frozen=True, slots=True)
+class PeakBin:
+    """The peaks of one frequency bin, in the drive's order, and where they were."""
 
-    Each peak counts in its bin with its sample's floor (0 where it has none),
-    its speed and speed bin where the sample is moving, its sensor's label and
-    its sample's phase label.
-    """
-    stats = PeakBinStats()
-    stats.n_samples = table.size
-    moving = table.moving
-    stats.total_speed_bin_counts = table.speed_bin_counts()
-    located = table.located
-    location_counts = np.bincount(table.location_of, minlength=len(table.locations)).tolist()
-    for location, count, is_located in zip(
-        table.locations, location_counts, located.tolist(), strict=True
-    ):
-        if is_located and count:
-            stats.total_locations.add(location)
-            stats.total_location_sample_counts[location] = count
-    phase_of, phases = _phase_codes(table, per_sample_phases, has_phases)
+    center_hz: float
+    amps: Sequence[float]
+    # Each peak's window floor, 0 where it has none.
+    floors: Sequence[float]
+    # Of the peaks while the car was moving.
+    speed_amp_pairs: Sequence[tuple[float, float]]
+    # How many of the peaks came from each sensor, speed bin and driving phase.
+    location_counts: Mapping[str, int]
+    speed_bin_counts: Mapping[str, int]
+    phase_counts: Mapping[str, int]
 
+
+def peak_bins(table: DriveTable, per_sample_phases: Sequence[DrivingPhase]) -> list[PeakBin]:
+    """The drive's analysed peaks by frequency bin, the bins as its peaks first fall in them."""
     row = table.peak_row
-    centre = np.floor(table.peak_hz / freq_bin_hz) * freq_bin_hz + freq_bin_hz_half
+    centre = np.floor(table.peak_hz / FREQ_BIN_HZ) * FREQ_BIN_HZ + FREQ_BIN_HZ * 0.5
     bins, bin_of = groups_in_order(centre)
     # The peaks bin by bin, each bin's in the drive's order.
     order = np.argsort(bin_of, kind="stable")
@@ -81,7 +41,7 @@ def accumulate_peak_bin_stats(
     ordered_row = row[order]
     amps = table.peak_amp[order].tolist()
     floors = table.floor_or_zero[ordered_row].tolist()
-    peak_moving = moving[ordered_row]
+    peak_moving = table.moving[ordered_row]
     moving_bounds = np.concatenate(([0], np.cumsum(peak_moving)))[bounds].tolist()
     speed_amp_pairs = list(
         zip(
@@ -94,46 +54,29 @@ def accumulate_peak_bin_stats(
     location_counts_by_bin = counts_by_group(
         ordered_bin,
         table.location_of[ordered_row],
-        located[table.location_of[ordered_row]],
+        table.located[table.location_of[ordered_row]],
         table.locations,
     )
     speed_bin_of = table.speed_bin_of[ordered_row]
     speed_bin_counts_by_bin = counts_by_group(
         ordered_bin, speed_bin_of, speed_bin_of >= 0, table.speed_bins
     )
-    phase_counts_by_bin = (
-        counts_by_group(ordered_bin, phase_of[ordered_row], phase_of[ordered_row] >= 0, phases)
-        if phases
-        else {}
+    phase_of, phases = coded([phase.value for phase in per_sample_phases])
+    phase_counts_by_bin = counts_by_group(
+        ordered_bin, phase_of[ordered_row], np.ones(row.size, dtype=np.bool_), phases
     )
-    for number, centre_hz in enumerate(bins):
+    result: list[PeakBin] = []
+    for number, center_hz in enumerate(bins):
         start, end = bounds[number], bounds[number + 1]
-        stats.bin_amps[centre_hz] = amps[start:end]
-        stats.bin_floors[centre_hz] = floors[start:end]
-        moving_start, moving_end = moving_bounds[number], moving_bounds[number + 1]
-        if moving_end > moving_start:
-            stats.bin_speed_amp_pairs[centre_hz] = speed_amp_pairs[moving_start:moving_end]
-        for counts, by_bin in (
-            (stats.bin_location_counts, location_counts_by_bin),
-            (stats.bin_speed_bin_counts, speed_bin_counts_by_bin),
-            (stats.bin_phase_counts, phase_counts_by_bin),
-        ):
-            if number in by_bin:
-                counts[centre_hz] = by_bin[number]
-    return stats
-
-
-def _phase_codes(
-    table: DriveTable, per_sample_phases: PhaseLabels | None, has_phases: bool
-) -> tuple[npt.NDArray[np.intp], list[str]]:
-    """Each sample's phase label (``phase_to_str``) as an index into the labels; -1 for none."""
-    if not has_phases or per_sample_phases is None:
-        return np.full(table.size, -1, dtype=np.intp), []
-    labels = [phase_to_str(phase) for phase in per_sample_phases[: table.size]]
-    labels += [None] * (table.size - len(labels))
-    codes, names = coded(labels)
-    # A sample without a label is not counted.
-    none_at = names.index(None) if None in names else -1
-    if none_at >= 0:
-        codes = np.where(codes == none_at, -1, codes)
-    return codes, [name if name is not None else "" for name in names]
+        result.append(
+            PeakBin(
+                center_hz=center_hz,
+                amps=amps[start:end],
+                floors=floors[start:end],
+                speed_amp_pairs=speed_amp_pairs[moving_bounds[number] : moving_bounds[number + 1]],
+                location_counts=location_counts_by_bin.get(number, {}),
+                speed_bin_counts=speed_bin_counts_by_bin.get(number, {}),
+                phase_counts=phase_counts_by_bin.get(number, {}),
+            )
+        )
+    return result

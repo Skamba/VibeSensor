@@ -28,9 +28,10 @@ from vibesensor.common.json_utils import i18n_ref
 from vibesensor.domain.locations import location_code_for_label
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SampleColumns
+from vibesensor.summary.contracts import SummaryWarningResponse
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_SENSOR_LOOSE_MOUNT,
-    RunContextWarning,
+    run_context_warning,
 )
 
 __all__ = ["LooseMount", "find_loose_mounts", "loose_mount_warnings"]
@@ -133,22 +134,18 @@ def find_loose_mounts(
     return tuple(found)
 
 
-def loose_mount_warnings(loose: Sequence[LooseMount]) -> list[RunContextWarning]:
+def loose_mount_warnings(loose: Sequence[LooseMount]) -> list[SummaryWarningResponse]:
     """One run-quality warning per loose sensor."""
-    warnings: list[RunContextWarning] = []
+    warnings: list[SummaryWarningResponse] = []
     for mount in loose:
         code = location_code_for_label(mount.location)
-        location = i18n_ref(f"LOC_{code.upper()}") if code else mount.location
         warnings.append(
-            RunContextWarning(
-                code=WARNING_CODE_SENSOR_LOOSE_MOUNT,
-                severity="warn",
+            run_context_warning(
+                WARNING_CODE_SENSOR_LOOSE_MOUNT,
+                "SENSOR_LOOSE_MOUNT",
                 applies_to="location_analysis",
-                title=i18n_ref("RUN_CONTEXT_WARNING_SENSOR_LOOSE_MOUNT_TITLE", location=location),
-                detail=i18n_ref(
-                    "RUN_CONTEXT_WARNING_SENSOR_LOOSE_MOUNT_DETAIL",
-                    degrees=f"{math.floor(mount.turn_deg):.0f}",
-                ),
+                title={"location": i18n_ref(f"LOC_{code.upper()}") if code else mount.location},
+                detail={"degrees": f"{math.floor(mount.turn_deg):.0f}"},
             )
         )
     return warnings

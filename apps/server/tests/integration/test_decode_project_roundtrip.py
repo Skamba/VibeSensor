@@ -1,7 +1,4 @@
-"""Decode/project integration test for the persistence reload boundary.
-
-Domain meaning must survive analysis -> persistence -> history reload projection.
-"""
+"""A stored analysis comes back from the database and History as it was written."""
 
 from __future__ import annotations
 
@@ -13,7 +10,7 @@ from test_support.history_db_lifecycle import create_completed_run
 from test_support.synthetic_samples import make_fault_samples, make_noise_samples
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.history.projection import project_persisted_analysis
+from vibesensor.history.projection import project_history_run_record
 
 _RUN_ID = "integration-roundtrip"
 
@@ -30,25 +27,15 @@ def _wheel_fault_samples() -> list[dict[str, object]]:
     ]
 
 
-def test_reprojecting_a_stored_analysis_changes_nothing(history_db: HistoryDB) -> None:
-    """History re-serializes a stored analysis through the domain. What the analysis
-    wrote is stored as it was, and findings, top causes, the most likely origin and
-    the suitability checks come back from the reload projection as stored: strengths
-    below the floor stay negative, the origin keeps its translatable explanation and
-    its locations as the analysis named them."""
-    summary = run_analysis(_wheel_fault_samples(), language="en")
+def test_history_serves_a_stored_analysis_as_the_analysis_wrote_it(history_db: HistoryDB) -> None:
+    summary = json.loads(json.dumps(run_analysis(_wheel_fault_samples(), language="en")))
+    assert summary["top_causes"], "the scenario no longer has a top cause"
+    assert any(finding["amplitude_metric"]["value"] < 0 for finding in summary["findings"]), (
+        "the scenario no longer has a finding below the floor"
+    )
     create_completed_run(history_db, _RUN_ID, analysis=summary)
     run = history_db.get_run(_RUN_ID)
     assert run is not None and run.analysis is not None
 
-    stored = json.loads(json.dumps(dict(run.analysis.payload)))
-    assert stored == json.loads(json.dumps(summary))
-    assert stored["top_causes"], "the scenario no longer has a top cause"
-    assert any(finding["amplitude_metric"]["value"] < 0 for finding in stored["findings"]), (
-        "the scenario no longer has a finding below the floor"
-    )
-
-    projected = json.loads(json.dumps(project_persisted_analysis(run.analysis)[0]))
-
-    for key in ("findings", "top_causes", "most_likely_origin", "run_suitability"):
-        assert projected[key] == stored[key], key
+    assert dict(run.analysis) == summary
+    assert project_history_run_record(run)["analysis"] == summary

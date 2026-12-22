@@ -11,6 +11,7 @@ from typing import cast
 
 import pytest
 from test_support.analysis import run_analysis
+from test_support.findings import make_finding_payload
 from test_support.history_db_lifecycle import create_completed_run, create_recording_run
 from test_support.report_helpers import minimal_summary
 from test_support.report_record_builders import report_sample
@@ -190,65 +191,16 @@ async def test_projected_run_service_adds_current_context_overlay_explicitly(db:
 
 
 @pytest.mark.asyncio
-async def test_projected_run_service_projects_persisted_summary_through_domain(
-    db: HistoryDB,
-) -> None:
-    finding = {
-        "finding_id": "F001",
-        "suspected_source": "wheel/tire",
-        "strongest_location": "front-left",
-        "strongest_speed_band": "50-80 km/h",
-        "confidence": 0.71,
-        "evidence_metrics": {"vibration_strength_db": 21.0},
-    }
-    service = _projected_run_service(
-        db,
-        _projectable_analysis(
-            lang="en",
-            findings=[finding],
-            top_causes=[finding],
-            run_suitability=[],
-            most_likely_origin={},
-        ),
-    )
+async def test_a_run_is_served_with_its_stored_causes_and_origin(db: HistoryDB) -> None:
+    finding = make_finding_payload("F001", strongest_location="front-left")
+    stored = _projectable_analysis(findings=[finding], top_causes=[finding])
+    service = _projected_run_service(db, stored)
 
-    run = await service.get_run("run-1")
+    analysis = (await service.get_run("run-1")).analysis
 
-    analysis = run.analysis
     assert analysis is not None
     assert analysis["top_causes"][0]["finding_id"] == "F001"
-    assert analysis["most_likely_origin"]["suspected_source"] == "wheel/tire"
-
-
-@pytest.mark.asyncio
-async def test_projected_run_service_drops_persisted_origin_without_primary_finding(
-    db: HistoryDB,
-) -> None:
-    service = _projected_run_service(
-        db,
-        _projectable_analysis(
-            lang="en",
-            findings=[],
-            top_causes=[],
-            run_suitability=[],
-            most_likely_origin={
-                "location": "rear left",
-                "suspected_source": "wheel/tire",
-                "weak_spatial_separation": True,
-            },
-        ),
-    )
-
-    run = await service.get_run("run-1")
-
-    analysis = run.analysis
-    assert analysis is not None
-    # The origin analysis writes when it ranked no finding, not the stale one.
-    assert analysis["most_likely_origin"]["location"] == "unknown"
-    assert analysis["most_likely_origin"]["suspected_source"] == "unknown"
-    assert analysis["most_likely_origin"]["explanation"] == {
-        "_i18n_key": "ORIGIN_NO_RANKED_FINDING_AVAILABLE"
-    }
+    assert analysis["most_likely_origin"] == stored["most_likely_origin"]
 
 
 @pytest.mark.asyncio

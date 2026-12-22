@@ -41,14 +41,7 @@ def strip_internal_fields(analysis: Mapping[str, object]) -> JsonObject:
 
 
 def require_analysis_ready(run: StoredHistoryRun) -> PersistedAnalysis:
-    """Return the internal persisted-analysis object or raise a domain exception."""
-    lifecycle = run.lifecycle
-    if (
-        lifecycle is not None
-        and lifecycle.stage != "recording"
-        and lifecycle.post_analysis in {"pending", "running"}
-    ):
-        raise AnalysisNotReadyError("Analysis is still in progress", status="in_progress")
+    """The run's analysis, or a domain exception that says why it has none."""
     if run.status == RunStatus.RECORDING:
         raise AnalysisNotReadyError(
             "Analysis is not available while recording is still active",

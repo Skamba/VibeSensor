@@ -22,10 +22,9 @@ from test_support.synthetic_samples import make_fault_samples, make_noise_sample
 from vibesensor.analysis.mount_tilt import LooseMount, loose_mount_warnings
 from vibesensor.report import pdf as report_pdf
 from vibesensor.report.car_diagram import DIAGRAM_POSITIONS
+from vibesensor.report.owner_page import CarDiagram, DiagramMarker
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.pdf_text import text_lines, text_width
-from vibesensor.report.view_model import CarDiagram, DiagramMarker
-from vibesensor.summary.warning_fields import summary_warning_payloads
 
 _FORBIDDEN = ("None", "nan", "{", "}", "_i18n_key")
 
@@ -202,9 +201,7 @@ def _page_one_fills(pdf: bytes) -> str:
 def test_a_clean_run_with_a_loose_sensor_draws_its_verdict_box_amber() -> None:
     """A loose sensor can hide a fault: page 1 is not drawn as all clear."""
     loose = _passing(_HEALTHY)
-    loose["warnings"] = summary_warning_payloads(
-        loose_mount_warnings([LooseMount("sensor-rl", "Rear Left Wheel", 12.4)])
-    )
+    loose["warnings"] = loose_mount_warnings([LooseMount("sensor-rl", "Rear Left Wheel", 12.4)])
     amber, green = (
         f"{fp_str(*color.rgb())} rg" for color in (report_pdf.WARN_SOFT, report_pdf.GOOD_SOFT)
     )

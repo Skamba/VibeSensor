@@ -3,7 +3,7 @@
 ``Run`` tracks the in-memory lifecycle of a single diagnostic run
 through start/stop guards.  It is a mutable lifecycle object — NOT a
 domain aggregate.  The diagnostic aggregate is ``TestRun``, which
-extracts immutable context from a completed ``Run`` via ``RunCapture``.
+the analysis builds from the stored run.
 
 The *persisted* run lifecycle is tracked by ``RunStatus`` in
 ``domain/run_status.py`` (RECORDING → ANALYZING → COMPLETE | ERROR).

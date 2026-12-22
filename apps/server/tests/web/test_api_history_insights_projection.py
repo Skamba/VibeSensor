@@ -19,7 +19,8 @@ from test_support.analysis import summarize_mappings
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
-from vibesensor.report.view_model import build_history_checks, build_owner_page
+from vibesensor.report.owner_page import build_owner_page
+from vibesensor.report.source_checks import build_history_checks
 from vibesensor.summary.contracts import AnalysisSummary
 from vibesensor.web.history_services import ProjectedHistoryRunService
 

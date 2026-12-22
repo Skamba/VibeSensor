@@ -359,7 +359,7 @@ the form.
 - A car saved with different front and rear tires says so in the editor;
   changing the size there sets one size on all four wheels.
 - Runs recorded under the old values keep them and History shows "car
-  settings changed" (`add_current_context_warnings` in
+  settings changed" (`car_settings_changed_warning` in
   `apps/server/vibesensor/summary/run_context_warning.py`).
 - **EVs and PHEVs:** a library row carries its powertrain (`fuel_type`:
   ICE, PHEV or EV). Where the library does not say (a car entered by hand, or
@@ -647,7 +647,7 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
   Before the diagnosis loads the title says the run is being analyzed,
   recorded, or that the diagnosis is unavailable.
 - An opened run starts with the PDF's page 1, built by the server
-  (`build_owner_page` in `report/view_model.py`, the `owner` field of
+  (`build_owner_page` in `report/owner_page.py`, the `owner` field of
   `GET /api/history/{run_id}/insights`), so its wording, color (`tone`) and
   language are the PDF's: the likely-cause headline, the confidence level and
   its hint, the explanation, the car diagram with mg per location (only where
@@ -669,7 +669,7 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
   top gear ratio, engine layout and firing order, engine RPM source, as on PDF
   page 2) and the heatmap. The server words the checks and references
   (`checks` in the insights response, `build_history_checks` in
-  `report/view_model.py`). The heatmap places each sensor by the
+  `report/source_checks.py`). The heatmap places each sensor by the
   `location_code` the server adds to its `sensor_intensity_by_location` row;
   a location without a code is listed under the diagram by name. Run facts, reload, export and delete sit in a small footer; delete
   all runs is a quiet action at the end of the list and asks for
@@ -706,8 +706,8 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
   - amplitude vs speed;
   - the shop request.
 - **Tell:**
-  - Every reference shows its provenance (`_conditions` in
-    `apps/server/vibesensor/report/view_model.py`, `PROVENANCE_*`): "Final
+  - Every reference shows its provenance (`car_references` in
+    `apps/server/vibesensor/report/car_references.py`, `PROVENANCE_*`): "Final
     drive 3.15 (car library, model-family estimate)", "Top gear ratio not
     provided", "Tire size 225/45R18, circumference 1.984 m (entered by you)",
     and "Engine RPM not measured; estimated from speed assuming top gear".
@@ -725,7 +725,7 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
     were not checked", and a manual speed gives "not testable".
   - A no-fault page 1 names what was checked, hedged where it rests on an
     estimate, and what was not. Its "Not covered" list comes from
-    `source_checks` (`_coverage` in `view_model.py`): each untested or
+    `source_checks` (`_source_coverage` in `report/coverage.py`): each untested or
     estimate-based source with how to close the gap ("Driveline: no
     final-drive ratio — add it to the car in Settings if you know it
     (optional)."), then the speeds and driving the run left out, and last
@@ -897,7 +897,7 @@ Legend:
 | One sensor (anywhere) | ~ source type (wheel/driveline/engine), with `single_sensor` as the weak reason, always shown (`weak_reasons_for` in `diagnosis/verdict.py`); a wheel or brake fault is Moderate at most | ✗ wheel/tire: "could not be pinned to one wheel (only the front-left wheel had a sensor)"; driveline: the zone the drive layout gives (tunnel, or a FWD car's front axle) |
 | Cabin only (seat/trunk) | ✓ | wheel/tire: "could not be pinned to one wheel (felt strongest at the {zone})" |
 | One wheel + cabin | ✓ (`single_wheel_sensor`, Moderate at most) | ✗ no corner or axle: the one wheel sensor feels every wheel (`fault_zone` in `diagnosis/zones.py`) |
-| Four wheels (± cabin) | ✓ | ✓ corner / axle / all four; all four gets the neutral coast check, not an axle swap (`_confirm_check` in `view_model.py`) |
+| Four wheels (± cabin) | ✓ | ✓ corner / axle / all four; all four gets the neutral coast check, not an axle swap (`_confirm_check` in `report/owner_page.py`) |
 | Engine bay / tunnel / transmission sensors | ✓ | ✓ driveline/engine zone (`fault_zone`) |
 
 **Today:** as the table; the Sensors tab's mounting panel and the Live
@@ -929,10 +929,10 @@ capability line state the current layout's consequence.
   confirm step is a repeat drive instead of a neutral coast. The report's
   test conditions print "Powertrain: electric (EV)" and say plainly that the
   motor's electrical and gear-mesh orders are not analysed
-  (`build_source_checks` and `_order_markers` in the `analysis/diagnosis/` package; `_conditions`,
-  `_Ctx.source_key` in `report/view_model.py`). The motor's check names its
+  (`build_source_checks` and `_order_markers` in the `analysis/diagnosis/` package; `car_references` in `report/car_references.py`,
+  `Wording.source_key` in `report/wording.py`). The motor's check names its
   reduction ratio, never a final drive ("Electric motor: not testable: no
-  reduction ratio"; `_MOTOR_CHECK_KEYS` in `view_model.py`). Readiness reports the engine
+  reduction ratio"; `_REASON_KEYS` in `report/source_checks.py`). Readiness reports the engine
   as `not_applicable` and an EV on OBD-II speed does not wait for RPM
   (`capture_readiness_evaluator.py`).
 - **PHEV:** without OBD-II RPM, an engine no-match is `ruled_out_estimated`

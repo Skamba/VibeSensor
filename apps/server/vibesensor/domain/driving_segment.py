@@ -1,20 +1,11 @@
-"""Driving phase and segment — tightly coupled driving classification types.
-
-Co-locates DrivingPhase (the classification enum) and DrivingSegment
-(the data container for a classified portion of a run).
-"""
+"""Driving phases, and the segments of a run they divide it into."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
 
-__all__ = ["DrivingPhase", "DrivingPhaseInterval", "DrivingSegment"]
-
-
-# ---------------------------------------------------------------------------
-# DrivingPhase
-# ---------------------------------------------------------------------------
+__all__ = ["DrivingPhase", "DrivingSegment"]
 
 
 class DrivingPhase(StrEnum):
@@ -30,63 +21,15 @@ class DrivingPhase(StrEnum):
     SPEED_UNKNOWN = "speed_unknown"
 
 
-# ---------------------------------------------------------------------------
-# DrivingSegment
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, slots=True)
 class DrivingSegment:
-    """Phase-aligned segment of a run."""
+    """One contiguous stretch of a driving phase; ``None`` times where no sample has one."""
 
     phase: DrivingPhase
-    start_idx: int | None = None
-    end_idx: int | None = None
+    start_idx: int
+    end_idx: int  # inclusive
     start_t_s: float | None = None
     end_t_s: float | None = None
     speed_min_kmh: float | None = None
     speed_max_kmh: float | None = None
     sample_count: int = 0
-
-    @property
-    def duration_s(self) -> float | None:
-        """Duration of the segment in seconds, or None if timestamps are missing."""
-        if self.start_t_s is not None and self.end_t_s is not None:
-            return self.end_t_s - self.start_t_s
-        return None
-
-
-# ---------------------------------------------------------------------------
-# DrivingPhaseInterval
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class DrivingPhaseInterval:
-    """A time interval within a driving phase, annotated with fault evidence.
-
-    Unlike ``DrivingSegment``, this carries ``has_fault_evidence`` and is used
-    for diagnostics/reconstruction timeline representation.
-    """
-
-    phase: DrivingPhase
-    start_t_s: float | None = None
-    end_t_s: float | None = None
-    speed_min_kmh: float | None = None
-    speed_max_kmh: float | None = None
-    has_fault_evidence: bool = False
-
-    def __post_init__(self) -> None:
-        if (
-            self.start_t_s is not None
-            and self.end_t_s is not None
-            and self.start_t_s > self.end_t_s
-        ):
-            raise ValueError("start_t_s must be <= end_t_s")
-
-    @property
-    def duration_s(self) -> float | None:
-        """Duration in seconds, or None if timestamps are missing."""
-        if self.start_t_s is not None and self.end_t_s is not None:
-            return self.end_t_s - self.start_t_s
-        return None

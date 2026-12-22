@@ -20,11 +20,6 @@ from test_support.synthetic_samples import (
     make_noise_samples,
 )
 
-from vibesensor.summary.run_suitability_codec import (
-    run_suitability_from_payload,
-    run_suitability_payload,
-)
-
 
 def _driven(
     samples: list[dict[str, Any]], *, speed_source: str = "gps", rpm: str | None = "estimated"
@@ -278,13 +273,11 @@ def test_the_speed_check_passes_only_for_a_live_speed_that_varied(
         for check in report_view_for(summary).quality.checks
         if check.label == "Speed variation"
     )
-    persisted = summary["run_suitability"]
 
     assert check.passed is (detail is None)
     assert check.detail == (
         detail or "The speed was usable for matching the wheel and drivetrain orders."
     )
-    assert run_suitability_payload(run_suitability_from_payload(persisted)) == persisted
 
 
 def test_the_speed_check_explains_a_typed_in_speed_in_dutch() -> None:

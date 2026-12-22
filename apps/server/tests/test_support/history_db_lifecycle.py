@@ -11,6 +11,7 @@ from test_support.persisted_analysis import make_persisted_analysis
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.records import StoredHistoryRun
+from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
 from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.run_schema import RunMetadata
@@ -65,6 +66,14 @@ def make_stored_run(
         created_at=metadata.start_time_utc,
         sample_count=sample_count,
         raw_capture_manifest=raw_capture_manifest,
+        lifecycle=derive_run_artifact_lifecycle(
+            status=RunStatus.ANALYZING,
+            has_raw_capture_manifest=raw_capture_manifest is not None,
+            raw_capture_artifacts_present=raw_capture_manifest is not None,
+            raw_capture_finalize=metadata.raw_capture_finalize,
+            has_analysis=False,
+            analysis_corrupt=False,
+        ),
     )
 
 

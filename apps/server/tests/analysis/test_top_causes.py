@@ -3,45 +3,39 @@
 from __future__ import annotations
 
 import pytest
-from test_support.findings import make_finding_payload
+from test_support.findings import make_finding
 
 from vibesensor.analysis.felt_ranking import rank_by_felt
 from vibesensor.analysis.findings import finalize_findings
-from vibesensor.analysis.run_analysis import _final_top_causes
 from vibesensor.analysis.top_cause_selection import group_findings_by_source, select_top_causes
 from vibesensor.domain.finding import Finding
-from vibesensor.domain.finding_types import VibrationSource
-from vibesensor.summary.finding_fields import finding_from_payload
+from vibesensor.domain.finding_types import FindingKind, VibrationSource
 
 
 class TestSelectTopCauses:
     """Direct unit tests for select_top_causes grouping and drop-off."""
-
-    @staticmethod
-    def _to_domain(*payloads: dict[str, object]) -> tuple[Finding, ...]:
-        return tuple(finding_from_payload(p) for p in payloads)
 
     @pytest.mark.parametrize(
         ("findings", "max_causes", "expected_ids", "expected_first_signatures"),
         [
             pytest.param(
                 (
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_WHEEL",
                         suspected_source="wheel/tire",
                         confidence=0.90,
                     ),
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_DRIVELINE",
                         suspected_source="driveline",
                         confidence=0.85,
                     ),
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_ENGINE",
                         suspected_source="engine",
                         confidence=0.80,
                     ),
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_BODY",
                         suspected_source="body resonance",
                         confidence=0.75,
@@ -54,19 +48,19 @@ class TestSelectTopCauses:
             ),
             pytest.param(
                 (
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_WHEEL_BEST",
                         suspected_source="wheel/tire",
                         confidence=0.90,
-                        frequency_hz_or_order="2x wheel order",
+                        order="2x wheel order",
                     ),
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_WHEEL_WEAKER",
                         suspected_source="wheel/tire",
                         confidence=0.60,
-                        frequency_hz_or_order="1x wheel order",
+                        order="1x wheel order",
                     ),
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_ENGINE",
                         suspected_source="engine",
                         confidence=0.80,
@@ -79,17 +73,17 @@ class TestSelectTopCauses:
             ),
             pytest.param(
                 (
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_TOP",
                         suspected_source="wheel/tire",
                         confidence=0.90,
                     ),
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_CLOSE",
                         suspected_source="engine",
                         confidence=0.79,
                     ),
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_BELOW",
                         suspected_source="body resonance",
                         confidence=0.60,
@@ -102,18 +96,18 @@ class TestSelectTopCauses:
             ),
             pytest.param(
                 (
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_WHEEL",
                         suspected_source="wheel/tire",
                         confidence=0.80,
                         strongest_location="front-left wheel",
                     ),
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_ENGINE",
                         suspected_source="engine",
                         confidence=0.80,
                     ),
-                    make_finding_payload(
+                    make_finding(
                         finding_id="F_DRIVELINE",
                         suspected_source="driveline",
                         confidence=0.50,
@@ -128,39 +122,35 @@ class TestSelectTopCauses:
     )
     def test_select_top_causes_selection_cases(
         self,
-        findings: tuple[dict[str, object], ...],
+        findings: tuple[Finding, ...],
         max_causes: int,
         expected_ids: tuple[str, ...],
         expected_first_signatures: tuple[str, ...] | None,
     ) -> None:
-        domain_findings = select_top_causes(
-            self._to_domain(*findings),
-            max_causes=max_causes,
-        )
+        domain_findings = select_top_causes(findings, max_causes=max_causes)
         assert tuple(finding.finding_id for finding in domain_findings) == expected_ids
         if expected_first_signatures is not None:
-            assert domain_findings[0].signature_labels == expected_first_signatures
+            assert domain_findings[0].signatures == expected_first_signatures
             assert domain_findings[0].confidence == pytest.approx(0.90)
             assert domain_findings[0].suspected_source is VibrationSource.WHEEL_TIRE
 
 
 def test_group_findings_by_source_keeps_tied_wheel_locations_separate_in_input_order() -> None:
     findings = tuple(
-        finding_from_payload(payload)
-        for payload in [
-            make_finding_payload(
+        [
+            make_finding(
                 finding_id="F_FRONT_LEFT",
                 suspected_source="wheel/tire",
                 confidence=0.62,
                 strongest_location="front-left wheel",
             ),
-            make_finding_payload(
+            make_finding(
                 finding_id="F_FRONT_RIGHT",
                 suspected_source="wheel/tire",
                 confidence=0.62,
                 strongest_location="front-right wheel",
             ),
-            make_finding_payload(
+            make_finding(
                 finding_id="F_ENGINE",
                 suspected_source="engine",
                 confidence=0.50,
@@ -214,7 +204,7 @@ def test_a_source_is_represented_by_its_order_heard_while_cruising() -> None:
     (representative,) = select_top_causes((second, first))
 
     assert representative.finding_id == "F_T1"
-    assert representative.signature_labels == ("1x wheel", "2x wheel")
+    assert representative.signatures == ("1x wheel", "2x wheel")
 
 
 def test_the_top_causes_keep_the_selection_ranking_not_the_findings_order() -> None:
@@ -225,17 +215,17 @@ def test_the_top_causes_keep_the_selection_ranking_not_the_findings_order() -> N
     wheel = _cause("F_WHEEL", VibrationSource.WHEEL_TIRE, 0.76, cruise=1.0)
     findings = (engine, wheel)
 
-    top_causes = _final_top_causes(findings, select_top_causes(findings))
+    top_causes = select_top_causes(findings)
 
     assert [cause.finding_id for cause in top_causes] == ["F_WHEEL", "F_ENGINE"]
     assert rank_by_felt(top_causes, findings) == top_causes
 
 
 def test_findings_are_listed_by_kind_then_rank_and_numbered_without_the_references() -> None:
-    reference = Finding(finding_id="REF_SPEED", confidence=None)
+    reference = Finding(finding_id="REF_SPEED", kind=FindingKind.REFERENCE)
     weaker = Finding(finding_id="weak", confidence=0.40, severity="")
     stronger = Finding(finding_id="strong", confidence=0.80, severity="")
-    info = Finding(finding_id="note", confidence=0.90, severity="info")
+    info = Finding(finding_id="note", kind=FindingKind.INFORMATIONAL, confidence=0.90)
 
     finalized = finalize_findings((info, weaker, reference, stronger))
 

@@ -31,10 +31,6 @@ LOCATION_CODES: Final[dict[str, str]] = {
     "trunk": "Trunk",
 }
 
-LOCATION_OPTIONS: tuple[tuple[str, str], ...] = tuple(LOCATION_CODES.items())
-
-LOCATION_LABEL_BY_CODE: dict[str, str] = dict(LOCATION_OPTIONS)
-
 # ---------------------------------------------------------------------------
 # Sensor-type classification
 # ---------------------------------------------------------------------------
@@ -136,9 +132,9 @@ def wheel_axle(label_or_code: str) -> Axle | None:
 
 def all_locations() -> list[dict[str, str]]:
     """Return all known sensor location options as a list of ``{code, label}`` dicts."""
-    return [{"code": code, "label": label} for code, label in LOCATION_OPTIONS]
+    return [{"code": code, "label": label} for code, label in LOCATION_CODES.items()]
 
 
 def label_for_code(code: str) -> str | None:
     """Return the human-readable label for location *code*, or ``None`` if unknown."""
-    return LOCATION_LABEL_BY_CODE.get(code)
+    return LOCATION_CODES.get(code)

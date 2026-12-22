@@ -1,201 +1,71 @@
-"""Persistent-peak finding helpers for diagnostics orchestration."""
+"""Findings of persistent frequency peaks that no rotation order explains."""
 
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Sequence
-
-import numpy as np
-import numpy.typing as npt
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import replace
 
 from vibesensor.analysis._sample_metrics import run_noise_baseline_g_from_table
-from vibesensor.analysis._types import PhaseLabels
 from vibesensor.analysis.constants import ORDER_SUPPRESS_PERSISTENT_MIN_CONF
 from vibesensor.analysis.drive_table import DriveTable
-from vibesensor.analysis.peaks.accumulation import (
-    PeakBinStats,
-    accumulate_peak_bin_stats,
-)
-from vibesensor.analysis.peaks.finding_builder import assemble_peak_finding
-from vibesensor.analysis.peaks.scoring import PeakBin
-from vibesensor.analysis.phase_segmentation import diagnostic_sample_mask, segment_run_phases
+from vibesensor.analysis.peaks.accumulation import FREQ_BIN_HZ, peak_bins
+from vibesensor.analysis.peaks.scoring import DriveTotals, peak_finding
+from vibesensor.analysis.speed_profile_helpers import strongest_speed_band
 from vibesensor.domain.driving_segment import DrivingPhase
-from vibesensor.domain.finding import Finding as DomainFinding
-from vibesensor.recording.sample_columns import SampleColumns
+from vibesensor.domain.finding import Finding
 
+# Of the persistent peaks, and as many of the transient ones.
 PERSISTENT_PEAK_MAX_FINDINGS = 3
 
-__all__ = [
-    "PeakFindingAnalyzer",
-    "build_persistent_peak_findings",
-    "collect_order_frequencies",
-    "prepare_analysis_samples",
-]
-
-_MIN_DIAGNOSTIC_SAMPLES = 5
+__all__ = ["build_persistent_peak_findings", "collect_order_frequencies"]
 
 
-def prepare_analysis_samples(
-    samples: SampleColumns,
-    *,
-    per_sample_phases: PhaseLabels | None,
-) -> tuple[SampleColumns, npt.NDArray[np.intp] | None, Sequence[DrivingPhase]]:
-    """The samples the findings analyse, their indexes among *samples*, and their phases.
-
-    The indexes are ``None`` where all samples are kept: too few are left once
-    the idle ones are left out.
-    """
-    if per_sample_phases is not None and len(per_sample_phases) == len(samples):
-        resolved_phases: list[DrivingPhase] = [
-            phase if isinstance(phase, DrivingPhase) else DrivingPhase(str(phase))
-            for phase in per_sample_phases
-        ]
-    else:
-        resolved_phases, _ = segment_run_phases(samples)
-
-    diagnostic_mask = diagnostic_sample_mask(resolved_phases)
-    rows = np.flatnonzero(np.asarray(diagnostic_mask, dtype=np.bool_))
-    if rows.size < _MIN_DIAGNOSTIC_SAMPLES:
-        return samples, None, list(resolved_phases)
-    analysis_phases: Sequence[DrivingPhase] = [
-        phase for phase, keep in zip(resolved_phases, diagnostic_mask, strict=True) if keep
-    ]
-    return samples.subset(rows), rows, analysis_phases
-
-
-def collect_order_frequencies(order_findings: list[DomainFinding]) -> set[float]:
-    """Collect order-match frequencies used to suppress duplicate peak findings."""
-    order_freqs: set[float] = set()
-    for order_finding in order_findings:
-        if order_finding.effective_confidence < ORDER_SUPPRESS_PERSISTENT_MIN_CONF:
-            continue
-        for point in order_finding.matched_points:
-            matched_hz = point.matched_hz
-            if matched_hz is not None and matched_hz > 0:
-                order_freqs.add(matched_hz)
-    return order_freqs
+def collect_order_frequencies(order_findings: Iterable[Finding]) -> set[float]:
+    """The frequencies confident order findings explain: no peak finding repeats them."""
+    return {
+        point.matched_hz
+        for finding in order_findings
+        if finding.effective_confidence >= ORDER_SUPPRESS_PERSISTENT_MIN_CONF
+        for point in finding.matched_points
+        if point.matched_hz > 0
+    }
 
 
 def build_persistent_peak_findings(
     *,
     table: DriveTable,
-    order_finding_freqs: set[float],
-    freq_bin_hz: float = 2.0,
-    per_sample_phases: PhaseLabels | None = None,
+    order_finding_freqs: Collection[float],
+    per_sample_phases: Sequence[DrivingPhase],
     run_noise_baseline_g: float | None = None,
-) -> list[DomainFinding]:
-    """Build findings for non-order persistent frequency peaks."""
-    analyzer = PeakFindingAnalyzer(
-        table=table,
-        order_finding_freqs=order_finding_freqs,
-        freq_bin_hz=freq_bin_hz,
-        per_sample_phases=per_sample_phases,
-        run_noise_baseline_g=run_noise_baseline_g,
+) -> list[Finding]:
+    """The best persistent peaks of the drive away from its orders, then the best transient ones."""
+    if run_noise_baseline_g is None:
+        run_noise_baseline_g = run_noise_baseline_g_from_table(table)
+    drive = DriveTotals.of(table, run_noise_baseline_g)
+    # The order frequencies nearest a bin are the ones either side of it.
+    order_hz = sorted(order_finding_freqs)
+
+    def is_order(center_hz: float) -> bool:
+        at = bisect_left(order_hz, center_hz)
+        return any(abs(center_hz - hz) < FREQ_BIN_HZ for hz in order_hz[max(0, at - 1) : at + 1])
+
+    found = sorted(
+        (
+            (peak_finding(peaks, drive), peaks)
+            for peaks in peak_bins(table, per_sample_phases)
+            if not is_order(peaks.center_hz)
+        ),
+        key=lambda item: item[0].ranking_score,
+        reverse=True,
     )
-    return analyzer.analyze()
-
-
-class PeakFindingAnalyzer:
-    """Coordinate frequency-bin accumulation from a drive's peaks and score findings."""
-
-    __slots__ = (
-        "_table",
-        "_order_finding_freqs",
-        "_freq_bin_hz",
-        "_per_sample_phases",
-        "run_noise_baseline_g",
-    )
-
-    def __init__(
-        self,
-        *,
-        table: DriveTable,
-        order_finding_freqs: set[float],
-        freq_bin_hz: float = 2.0,
-        per_sample_phases: PhaseLabels | None = None,
-        run_noise_baseline_g: float | None = None,
-    ) -> None:
-        self._table = table
-        self._order_finding_freqs = order_finding_freqs
-        self._freq_bin_hz = max(freq_bin_hz, 0.01)
-        self._per_sample_phases = per_sample_phases
-        self.run_noise_baseline_g = run_noise_baseline_g
-
-    def analyze(self) -> list[DomainFinding]:
-        """Run the full peak-finding analysis and return ordered findings."""
-        freq_bin_hz = self._freq_bin_hz
-        has_phases = (
-            self._per_sample_phases is not None and len(self._per_sample_phases) == self._table.size
+    persistent = [item for item in found if not item[0].is_informational]
+    transient = [item for item in found if item[0].is_informational]
+    # The speed band is a pass over a bin's peaks, so only the ones kept get it.
+    return [
+        replace(finding, strongest_speed_band=strongest_speed_band(peaks.speed_amp_pairs))
+        for finding, peaks in (
+            *persistent[:PERSISTENT_PEAK_MAX_FINDINGS],
+            *transient[:PERSISTENT_PEAK_MAX_FINDINGS],
         )
-        stats = accumulate_peak_bin_stats(
-            self._table,
-            freq_bin_hz=freq_bin_hz,
-            freq_bin_hz_half=freq_bin_hz * 0.5,
-            per_sample_phases=self._per_sample_phases,
-            has_phases=has_phases,
-        )
-        if stats.n_samples == 0:
-            return []
-
-        run_noise_baseline_g = self.run_noise_baseline_g
-        if run_noise_baseline_g is None:
-            run_noise_baseline_g = run_noise_baseline_g_from_table(self._table)
-
-        bins = self._score_bins(
-            stats,
-            run_noise_baseline_g=run_noise_baseline_g,
-        )
-        return self._select_top_findings(bins, n_samples=stats.n_samples)
-
-    def _score_bins(
-        self,
-        stats: PeakBinStats,
-        *,
-        run_noise_baseline_g: float | None,
-    ) -> list[PeakBin]:
-        """Project accumulated peak-bin statistics into scored peak bins."""
-        bins: list[PeakBin] = []
-        # The order frequencies nearest a bin are the ones either side of it.
-        order_hz = sorted(self._order_finding_freqs)
-        for bin_center, amps in stats.bin_amps.items():
-            at = bisect_left(order_hz, bin_center)
-            nearest = order_hz[max(0, at - 1) : at + 1]
-            if any(abs(bin_center - of) < self._freq_bin_hz for of in nearest):
-                continue
-            bins.append(
-                PeakBin(
-                    bin_center=bin_center,
-                    amps=amps,
-                    floor_vals=stats.bin_floors.get(bin_center, []),
-                    speed_amp_pairs=stats.bin_speed_amp_pairs.get(bin_center, []),
-                    loc_counts_for_bin=stats.bin_location_counts.get(bin_center, {}),
-                    speed_bin_counts_for_bin=stats.bin_speed_bin_counts.get(bin_center, {}),
-                    phases_for_bin=stats.bin_phase_counts.get(bin_center, {}),
-                    n_samples=stats.n_samples,
-                    total_locations=stats.total_locations,
-                    total_location_sample_counts=stats.total_location_sample_counts,
-                    total_speed_bin_counts=stats.total_speed_bin_counts,
-                    run_noise_baseline_g=run_noise_baseline_g,
-                ),
-            )
-        return bins
-
-    @staticmethod
-    def _select_top_findings(bins: list[PeakBin], *, n_samples: int) -> list[DomainFinding]:
-        """Rank persistent bins ahead of transient bins and export the top findings."""
-        del n_samples
-        persistent: list[tuple[float, PeakBin]] = []
-        transient: list[tuple[float, PeakBin]] = []
-        for peak_bin in bins:
-            bucket = transient if peak_bin.is_transient else persistent
-            bucket.append((peak_bin.ranking_score, peak_bin))
-
-        persistent.sort(key=lambda item: item[0], reverse=True)
-        transient.sort(key=lambda item: item[0], reverse=True)
-
-        results: list[DomainFinding] = []
-        for _, peak_bin in persistent[:PERSISTENT_PEAK_MAX_FINDINGS]:
-            results.append(assemble_peak_finding(peak_bin))
-        for _, peak_bin in transient[:PERSISTENT_PEAK_MAX_FINDINGS]:
-            results.append(assemble_peak_finding(peak_bin))
-        return results
+    ]

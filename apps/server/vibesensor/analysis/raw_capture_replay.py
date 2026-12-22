@@ -1,62 +1,45 @@
-"""Raw-capture replay helpers for post-stop analysis."""
+"""Rebuild a run's sample strengths from its raw capture (the raw replay)."""
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
-from collections.abc import Sequence
+from collections import Counter, defaultdict, deque
+from collections.abc import Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from itertools import batched
 from math import nan
-from typing import Literal, cast
+from typing import cast
 
 import numpy as np
 import numpy.typing as npt
 from numpy.lib.stride_tricks import as_strided
 
-from vibesensor.common.json_utils import i18n_ref
+from vibesensor.analysis.raw_replay_coverage import (
+    WindowOutcome,
+    raw_replay_metadata,
+    raw_replay_warnings,
+)
 from vibesensor.dsp.constants import SPECTRUM_MAX_HZ, SPECTRUM_MIN_HZ
 from vibesensor.dsp.fft_analysis import SpectralAnalysisComputer
 from vibesensor.dsp.vibration_strength import StrengthRows
 from vibesensor.dsp.window_spectrum import WindowSpectrum
 from vibesensor.recording.raw_capture import RawCaptureSensorData, RawRunCapture
-from vibesensor.recording.raw_capture_quality import (
-    RawCaptureLossPolicyAssessment,
-    assess_raw_capture_loss_policy,
-)
 from vibesensor.recording.raw_capture_timeline import (
     RawSensorTimeline,
-    RawWindowSegment,
     assemble_raw_window_samples,
     build_raw_sensor_timeline,
     contiguous_raw_window_starts,
-    raw_timeline_has_unverified_sync,
-    raw_timeline_is_legacy,
     resolve_raw_window_end_time,
 )
 from vibesensor.recording.run_schema import RunMetadata
-from vibesensor.recording.sample_columns import SampleColumns, optional_floats, rows_of_groups
+from vibesensor.recording.sample_columns import SampleColumns, rows_of_groups
 from vibesensor.recording.sample_peaks import SamplePeaks
-from vibesensor.summary.run_context_warning import (
-    WARNING_CODE_RAW_CAPTURE_LOSS_POLICY,
-    WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
-    WARNING_CODE_RAW_REPLAY_DROPPED_CHUNKS,
-    WARNING_CODE_RAW_REPLAY_FFT_UNUSABLE,
-    WARNING_CODE_RAW_REPLAY_LEGACY_FALLBACK,
-    WARNING_CODE_RAW_REPLAY_SYNC_UNVERIFIED,
-    WARNING_CODE_RAW_REPLAY_TIMING_FALLBACK,
-    RunContextWarning,
-)
+from vibesensor.summary.analysis_metadata import AnalysisMetadataPayload
+from vibesensor.summary.contracts import SummaryWarningResponse
 
-__all__ = [
-    "RawReplayResult",
-    "RawReplaySummary",
-    "RawReplayWindowCoverage",
-    "replay_raw_windows",
-]
+__all__ = ["RawReplayResult", "replay_raw_windows"]
 
-type RawReplayCoverageState = Literal["complete", "partial", "missing"]
-type RawReplayConfidence = Literal["full", "partial", "fallback", "unavailable"]
-type RawCaptureMode = Literal["raw_backed", "partial_raw_backed", "summary_only"]
+type WindowMean = tuple[float, float, float]
 
 # Raw windows whose strengths are taken together: enough to share the per-call
 # cost of the strength pipeline, few enough to hold little memory.
@@ -78,95 +61,39 @@ _FFT_CHUNKS_AHEAD = 3
 
 
 @dataclass(frozen=True, slots=True)
-class RawReplayWindowCoverage:
-    """Per-window replay coverage classification for one persisted summary sample."""
-
-    sensor_id: str
-    t_s: float | None
-    coverage_state: RawReplayCoverageState
-    raw_backed: bool
-    reason: str | None = None
-    # The window's mean reading per axis (its 0 Hz part: gravity and the car's
-    # own acceleration), in g (counts when the run has no scale); None without
-    # a complete raw window.
-    mean_xyz: tuple[float, float, float] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class RawReplaySummary:
-    """Rolled-up replay coverage facts persisted into analysis metadata."""
-
-    raw_capture_available: bool
-    raw_backed_summary_row_count: int
-    replay_window_count: int
-    complete_window_count: int
-    partial_window_count: int
-    missing_window_count: int
-    gap_count: int
-    overlap_count: int
-    dropped_chunk_count: int
-    late_packet_chunk_count: int
-    queue_overflow_chunk_count: int
-    invalid_chunk_count: int
-    write_error_chunk_count: int
-    timing_fallback_count: int
-    sample_rate_mismatch_count: int
-    fft_unusable_window_count: int
-    sample_rate_unverified_sensor_count: int
-    unanchored_sensor_count: int
-    legacy_sensor_count: int
-    sync_unverified_sensor_count: int
-    stale_sync_sensor_count: int
-    high_rtt_sensor_count: int
-    timing_unreliable_sensor_count: int
-    replay_confidence: RawReplayConfidence
-    raw_capture_mode: RawCaptureMode
-    raw_capture_loss_policy_severity: str = "ok"
-    raw_capture_loss_policy_reason: str = "raw_capture_loss_ok"
-    raw_capture_loss_policy_max_sensor_drop_ratio: float = 0.0
-    raw_capture_loss_policy_max_events_per_minute: float = 0.0
-    udp_ingest_queue_drop_count: int = 0
-    warnings: tuple[RunContextWarning, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class RawReplayResult:
-    """The replay's coverage facts, and the peaks of the samples it rebuilt.
+    """The samples the replay rebuilt, and how much of the run the raw capture covered.
 
     The replay rebuilds a sample's strength fields in place; ``rebuilt`` says
     which samples it rebuilt, and ``peaks`` holds their peaks (none for the
     others, whose stored peaks stand).
     """
 
-    summary: RawReplaySummary
+    # The ``raw_*`` part of the stored analysis metadata, and its warnings.
+    metadata: AnalysisMetadataPayload
+    warnings: list[SummaryWarningResponse]
     peaks: SamplePeaks
     rebuilt: npt.NDArray[np.bool_]
-    window_coverages: tuple[RawReplayWindowCoverage, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class _ResolvedWindow:
-    coverage_state: RawReplayCoverageState
-    reason: str | None
-    segments: tuple[RawWindowSegment, ...] = ()
-    timing_source: str = "explicit_window"
+    # Each sample's window mean per axis (its 0 Hz part: gravity and the car's
+    # own acceleration), in g (counts when the run has no scale); None without
+    # a complete raw window.
+    window_means: list[WindowMean | None]
 
 
 @dataclass(frozen=True, slots=True)
 class _SensorRequests:
     """One sensor's samples whose raw window is looked for, and when each window ends."""
 
-    sensor_id: str
     timeline: RawSensorTimeline
     sensor_data: RawCaptureSensorData
     sample_rate_hz: int
     rows: npt.NDArray[np.intp]
     # On the sensor's clock (``_requested_end_us``); NaN without a sample time.
     requested_end_us: npt.NDArray[np.float64]
-    # Those whose window end is the sample time's (``legacy_t_s``).
-    by_sample_time: list[bool]
-    # The coverage reason each window has when complete.
-    reasons: list[str | None]
+    # What a complete window still leaves to doubt: a sample rate other than the
+    # capture's, or a window placed by the sample time alone.
+    rate_mismatch: npt.NDArray[np.bool_]
+    by_sample_time: npt.NDArray[np.bool_]
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,7 +105,8 @@ class _RawWindow:
     """
 
     row: int
-    reason: str | None
+    # Counted when its spectrum has analysis bins (``_SensorRequests``).
+    doubt: WindowOutcome | None
     raw_start: int
     samples_i16: npt.NDArray[np.int16] | None = None
 
@@ -191,50 +119,6 @@ class _WindowSpectra:
     # ``(N, 3)``.
     last_xyz: npt.NDArray[np.float32]
     mean_xyz: list[tuple[float, float, float]]
-
-
-@dataclass(frozen=True, slots=True)
-class _ReplayBuildContext:
-    fft_n: int
-    timelines: dict[str, RawSensorTimeline]
-    fft_computer: SpectralAnalysisComputer
-    accel_scale_g_per_lsb: float | None
-
-
-@dataclass(frozen=True, slots=True)
-class _ReplayWindowBuildResult:
-    coverages: tuple[RawReplayWindowCoverage, ...]
-    peaks: _RebuiltPeaks
-    raw_backed_count: int
-    complete_window_count: int
-    partial_window_count: int
-    missing_window_count: int
-    sample_rate_mismatch_count: int
-    timing_fallback_count: int
-    fft_unusable_window_count: int
-
-
-@dataclass(frozen=True, slots=True)
-class _RawTimelineSummary:
-    gap_count: int
-    overlap_count: int
-    sample_rate_unverified_sensor_count: int
-    unanchored_sensor_count: int
-    legacy_sensor_count: int
-    sync_unverified_sensor_count: int
-    stale_sync_sensor_count: int
-    high_rtt_sensor_count: int
-    timing_unreliable_sensor_count: int
-
-
-@dataclass(frozen=True, slots=True)
-class _RawCaptureLossCounts:
-    dropped_chunk_count: int
-    late_packet_chunk_count: int
-    queue_overflow_chunk_count: int
-    invalid_chunk_count: int
-    write_error_chunk_count: int
-    udp_ingest_queue_drop_count: int
 
 
 class _RebuiltPeaks:
@@ -290,213 +174,242 @@ def replay_raw_windows(
     peaks are the result's. A sample without a complete raw window keeps its
     stored ones.
     """
-
-    if raw_capture is None:
-        return _build_raw_capture_unavailable_replay_result(samples)
     fft_n = int(metadata.fft_window_size_samples or 0)
-    if fft_n <= 0:
-        return _build_fft_unavailable_replay_result(samples=samples, raw_capture=raw_capture)
-    context = _build_replay_context(
-        metadata=metadata,
+    if raw_capture is None or fft_n <= 0:
+        timelines: list[RawSensorTimeline] = []
+        outcomes = Counter({WindowOutcome.MISSING: len(samples)})
+        peaks = _RebuiltPeaks(len(samples))
+        window_means: list[WindowMean | None] = [None] * len(samples)
+    else:
+        replay = _Replay(samples, raw_capture, fft_n, metadata.accel_scale_g_per_lsb)
+        replay.run()
+        timelines = list(replay.timelines.values())
+        outcomes, peaks, window_means = replay.outcomes, replay.peaks, replay.window_means
+    replay_metadata = raw_replay_metadata(
+        outcomes=outcomes,
+        window_count=len(samples),
         raw_capture=raw_capture,
-        fft_n=fft_n,
-    )
-    windows = _build_replay_windows(
-        samples=samples,
-        raw_capture=raw_capture,
-        context=context,
-    )
-    timeline_summary = _summarize_raw_timelines(
-        raw_capture=raw_capture,
-        timelines=context.timelines,
-    )
-    loss_counts = _summarize_raw_capture_losses(raw_capture)
-    loss_policy = assess_raw_capture_loss_policy(raw_capture.manifest)
-    replay_confidence = _replay_confidence(
-        windows, timeline_summary, loss_counts, replay_window_count=len(samples)
-    )
-    return _assemble_raw_replay_result(
-        windows=windows,
-        timeline_summary=timeline_summary,
-        loss_counts=loss_counts,
-        loss_policy=loss_policy,
-        replay_window_count=len(samples),
-        replay_confidence=replay_confidence,
-        raw_capture_mode=_raw_capture_mode(
-            raw_backed_count=windows.raw_backed_count,
-            replay_confidence=replay_confidence,
-        ),
-    )
-
-
-def _assemble_raw_replay_result(
-    *,
-    windows: _ReplayWindowBuildResult,
-    timeline_summary: _RawTimelineSummary,
-    loss_counts: _RawCaptureLossCounts,
-    loss_policy: RawCaptureLossPolicyAssessment,
-    replay_window_count: int,
-    replay_confidence: RawReplayConfidence,
-    raw_capture_mode: RawCaptureMode,
-) -> RawReplayResult:
-    summary = RawReplaySummary(
-        raw_capture_available=True,
-        raw_backed_summary_row_count=windows.raw_backed_count,
-        replay_window_count=replay_window_count,
-        complete_window_count=windows.complete_window_count,
-        partial_window_count=windows.partial_window_count,
-        missing_window_count=windows.missing_window_count,
-        gap_count=timeline_summary.gap_count,
-        overlap_count=timeline_summary.overlap_count,
-        dropped_chunk_count=loss_counts.dropped_chunk_count,
-        late_packet_chunk_count=loss_counts.late_packet_chunk_count,
-        queue_overflow_chunk_count=loss_counts.queue_overflow_chunk_count,
-        invalid_chunk_count=loss_counts.invalid_chunk_count,
-        write_error_chunk_count=loss_counts.write_error_chunk_count,
-        timing_fallback_count=windows.timing_fallback_count,
-        sample_rate_mismatch_count=windows.sample_rate_mismatch_count,
-        fft_unusable_window_count=windows.fft_unusable_window_count,
-        sample_rate_unverified_sensor_count=(timeline_summary.sample_rate_unverified_sensor_count),
-        unanchored_sensor_count=timeline_summary.unanchored_sensor_count,
-        legacy_sensor_count=timeline_summary.legacy_sensor_count,
-        sync_unverified_sensor_count=timeline_summary.sync_unverified_sensor_count,
-        stale_sync_sensor_count=timeline_summary.stale_sync_sensor_count,
-        high_rtt_sensor_count=timeline_summary.high_rtt_sensor_count,
-        timing_unreliable_sensor_count=timeline_summary.timing_unreliable_sensor_count,
-        replay_confidence=replay_confidence,
-        raw_capture_mode=raw_capture_mode,
-        raw_capture_loss_policy_severity=loss_policy.severity,
-        raw_capture_loss_policy_reason=loss_policy.reason,
-        raw_capture_loss_policy_max_sensor_drop_ratio=(loss_policy.max_sensor_drop_ratio),
-        raw_capture_loss_policy_max_events_per_minute=(
-            loss_policy.max_sensor_loss_events_per_minute
-        ),
-        udp_ingest_queue_drop_count=loss_counts.udp_ingest_queue_drop_count,
+        timelines=timelines,
     )
     return RawReplayResult(
-        peaks=windows.peaks.peaks(),
-        rebuilt=windows.peaks.rebuilt,
-        summary=replace(summary, warnings=_build_replay_warnings(summary, loss_policy)),
-        window_coverages=windows.coverages,
+        metadata=replay_metadata,
+        warnings=raw_replay_warnings(replay_metadata, raw_capture),
+        peaks=peaks.peaks(),
+        rebuilt=peaks.rebuilt,
+        window_means=window_means,
     )
 
 
-def _sensor_requests(
-    *,
-    samples: SampleColumns,
-    raw_capture: RawRunCapture,
-    timelines: dict[str, RawSensorTimeline],
-    coverages: list[RawReplayWindowCoverage | None],
-    times: list[float | None],
-) -> list[_SensorRequests]:
-    """Each sensor's samples whose raw window is looked for, in the order their first comes.
+class _Replay:
+    """One run's replay: the samples it rebuilds, and what became of each raw window.
 
-    The others get their coverage, and why they have no raw window, in *coverages*.
+    Sensor by sensor, the windows are found in the raw capture all at once
+    (``contiguous_raw_window_starts``; one at a time only where a window is
+    incomplete or in pieces). Their spectra are computed ``_WINDOWS_PER_FFT``
+    at a time on ``_FFT_WORKERS`` threads (``combined_spectra``, most of whose
+    work runs with the GIL released), while this thread takes the finished spectra's
+    strengths ``_WINDOWS_PER_BATCH`` at a time. Each result is the one the
+    window has on its own.
     """
-    sensor_id_of, sensor_ids = samples.sensor_ids()
-    found: list[_SensorRequests] = []
-    for sensor_id, rows in zip(
-        sensor_ids, rows_of_groups(sensor_id_of, len(sensor_ids)), strict=True
-    ):
-        timeline = timelines.get(sensor_id)
-        sensor_data = raw_capture.sensor_data(sensor_id)
-        if timeline is None or sensor_data is None:
-            _uncover(coverages, rows, sensor_id, times, "sensor_missing")
-            continue
-        sensor_manifest = sensor_data.manifest
-        sample_rate_hz = int(sensor_manifest.sample_rate_hz or timeline.sample_rate_hz or 0)
-        if sample_rate_hz <= 0:
-            _uncover(coverages, rows, sensor_id, times, "sample_rate_missing")
-            continue
-        requested_rates = samples.sample_rate_hz[rows]
-        mismatch = (requested_rates > 0) & (requested_rates != sample_rate_hz)
-        if sensor_manifest.sample_rate_unverified:
-            _uncover(coverages, rows[mismatch], sensor_id, times, "sample_rate_mismatch")
-            rows, mismatch = rows[~mismatch], mismatch[~mismatch]
-            if not rows.size:
-                continue
-        requested_end_us, by_sample_time = _requested_end_us(
-            timeline=timeline, samples=samples, rows=rows
-        )
-        found.append(
-            _SensorRequests(
-                sensor_id=sensor_id,
-                timeline=timeline,
-                sensor_data=sensor_data,
-                sample_rate_hz=sample_rate_hz,
-                rows=rows,
-                requested_end_us=requested_end_us,
-                by_sample_time=by_sample_time.tolist(),
-                reasons=[
-                    "sample_rate_mismatch"
-                    if mismatched
-                    else ("timing_fallback" if legacy else None)
-                    for mismatched, legacy in zip(
-                        mismatch.tolist(), by_sample_time.tolist(), strict=True
-                    )
-                ],
+
+    def __init__(
+        self,
+        samples: SampleColumns,
+        raw_capture: RawRunCapture,
+        fft_n: int,
+        accel_scale_g_per_lsb: float | None,
+    ) -> None:
+        self.timelines = {
+            sensor.manifest.sensor_id: build_raw_sensor_timeline(
+                raw_capture, sensor_id=sensor.manifest.sensor_id
             )
+            for sensor in raw_capture.sensors
+        }
+        self.outcomes: Counter[WindowOutcome] = Counter()
+        self.peaks = _RebuiltPeaks(len(samples))
+        self.window_means: list[WindowMean | None] = [None] * len(samples)
+        self._samples = samples
+        self._raw_capture = raw_capture
+        self._fft_n = fft_n
+        self._accel_scale_g_per_lsb = accel_scale_g_per_lsb
+        self._fft_computer = SpectralAnalysisComputer(
+            fft_n=fft_n, spectrum_min_hz=SPECTRUM_MIN_HZ, spectrum_max_hz=SPECTRUM_MAX_HZ
         )
-    found.sort(key=lambda sensor: int(sensor.rows[0]))
-    return found
+        # Each sample rate's spectra, kept together as the rows of one array
+        # (``WindowSpectrum.rows``), and how many rows are filled. Rows are taken
+        # in turn, so only those filled take up memory.
+        self._spectra: dict[int, npt.NDArray[np.float32]] = {}
+        self._filled: Counter[int] = Counter()
+        # Each sample rate's samples whose strength is still to be taken: those
+        # of its last filled rows, in order.
+        self._pending: dict[int, list[int]] = defaultdict(list)
+        self._in_flight: deque[tuple[int, Sequence[_RawWindow], Future[_WindowSpectra]]] = deque()
 
+    def run(self) -> None:
+        with ThreadPoolExecutor(
+            max_workers=_FFT_WORKERS, thread_name_prefix="raw-replay-fft"
+        ) as pool:
+            for sensor in self._sensor_requests():
+                for chunk in batched(
+                    self._complete_windows(sensor), _WINDOWS_PER_FFT, strict=False
+                ):
+                    self._submit(pool, sensor, chunk)
+            while self._in_flight:
+                self._take_oldest()
+        for sample_rate_hz, waiting in self._pending.items():
+            if waiting:
+                self._take_strengths(sample_rate_hz)
 
-def _uncover(
-    coverages: list[RawReplayWindowCoverage | None],
-    rows: npt.NDArray[np.intp],
-    sensor_id: str,
-    times: list[float | None],
-    reason: str,
-) -> None:
-    """The coverage of samples *rows* (of sensor *sensor_id*), which have no raw window."""
-    for row in rows.tolist():
-        coverages[row] = _uncovered(sensor_id, times[row], "missing", reason)
+    def _sensor_requests(self) -> list[_SensorRequests]:
+        """Each sensor's samples whose raw window is looked for, in the order their first comes."""
+        samples = self._samples
+        sensor_id_of, sensor_ids = samples.sensor_ids()
+        found: list[_SensorRequests] = []
+        for sensor_id, rows in zip(
+            sensor_ids, rows_of_groups(sensor_id_of, len(sensor_ids)), strict=True
+        ):
+            sensor_data = self._raw_capture.sensor_data(sensor_id)
+            if sensor_data is None or sensor_data.manifest.sample_rate_hz <= 0:
+                self.outcomes[WindowOutcome.MISSING] += rows.size
+                continue
+            sample_rate_hz = int(sensor_data.manifest.sample_rate_hz)
+            stored_rates = samples.sample_rate_hz[rows]
+            mismatch = (stored_rates > 0) & (stored_rates != sample_rate_hz)
+            if sensor_data.manifest.sample_rate_unverified:
+                # Nothing says which of the two rates is right.
+                self.outcomes[WindowOutcome.MISSING] += int(np.count_nonzero(mismatch))
+                self.outcomes[WindowOutcome.RATE_MISMATCH] += int(np.count_nonzero(mismatch))
+                rows, mismatch = rows[~mismatch], mismatch[~mismatch]
+                if not rows.size:
+                    continue
+            timeline = self.timelines[sensor_id]
+            requested_end_us, by_sample_time = _requested_end_us(
+                timeline=timeline, samples=samples, rows=rows
+            )
+            found.append(
+                _SensorRequests(
+                    timeline=timeline,
+                    sensor_data=sensor_data,
+                    sample_rate_hz=sample_rate_hz,
+                    rows=rows,
+                    requested_end_us=requested_end_us,
+                    rate_mismatch=mismatch,
+                    by_sample_time=by_sample_time,
+                )
+            )
+        found.sort(key=lambda sensor: int(sensor.rows[0]))
+        return found
 
-
-def _uncovered(
-    sensor_id: str, t_s: float | None, coverage_state: RawReplayCoverageState, reason: str | None
-) -> RawReplayWindowCoverage:
-    """A sample's coverage without a complete raw window, and why: it is not rebuilt."""
-    return RawReplayWindowCoverage(
-        sensor_id=sensor_id,
-        t_s=t_s,
-        coverage_state=coverage_state,
-        raw_backed=False,
-        reason=reason,
-    )
-
-
-def _segmented_window(
-    *,
-    sensor: _SensorRequests,
-    position: int,
-    t_s: float | None,
-    fft_n: int,
-) -> RawReplayWindowCoverage | _RawWindow:
-    """Sensor request *position*'s window, resolved on its own: incomplete, or in pieces."""
-    requested_end_us = float(sensor.requested_end_us[position])
-    window = _resolve_window(
-        timeline=sensor.timeline,
-        requested_end_us=None if np.isnan(requested_end_us) else requested_end_us,
-        timing_source="legacy_t_s" if sensor.by_sample_time[position] else "explicit_window",
-        fft_n=fft_n,
-    )
-    if window.coverage_state != "complete" or not window.segments:
-        coverage_reason = (
-            "timing_fallback" if window.timing_source == "legacy_t_s" else window.reason
+    def _complete_windows(self, sensor: _SensorRequests) -> Iterator[_RawWindow]:
+        """*sensor*'s complete raw windows, in sample order; every window's outcome is counted."""
+        raw_starts = contiguous_raw_window_starts(
+            timeline=sensor.timeline,
+            requested_end_us=sensor.requested_end_us,
+            sample_count=self._fft_n,
         )
-        return _uncovered(sensor.sensor_id, t_s, window.coverage_state, coverage_reason)
-    window_i16 = assemble_raw_window_samples(
-        sensor_data=sensor.sensor_data, segments=window.segments
-    )
-    if window_i16.shape[0] != fft_n:
-        return _uncovered(sensor.sensor_id, t_s, "partial", "window_truncated")
-    return _RawWindow(
-        row=int(sensor.rows[position]),
-        reason=sensor.reasons[position],
-        raw_start=-1,
-        samples_i16=window_i16,
-    )
+        for position, (row, raw_start) in enumerate(
+            zip(sensor.rows.tolist(), raw_starts.tolist(), strict=True)
+        ):
+            counts = None
+            if raw_start < 0:
+                counts = self._segmented_window(sensor, float(sensor.requested_end_us[position]))
+                if counts is None:
+                    continue
+            self.outcomes[WindowOutcome.COMPLETE] += 1
+            doubt = None
+            if sensor.rate_mismatch[position]:
+                doubt = WindowOutcome.RATE_MISMATCH
+            elif sensor.by_sample_time[position]:
+                doubt = WindowOutcome.TIMING_FALLBACK
+            yield _RawWindow(row=row, doubt=doubt, raw_start=raw_start, samples_i16=counts)
+
+    def _segmented_window(
+        self, sensor: _SensorRequests, requested_end_us: float
+    ) -> npt.NDArray[np.int16] | None:
+        """The ``(N, 3)`` counts of a window in pieces, or None when it is not complete."""
+        if np.isnan(requested_end_us):
+            self.outcomes[WindowOutcome.MISSING] += 1
+            return None
+        window = resolve_raw_window_end_time(
+            timeline=sensor.timeline, requested_end_us=requested_end_us, sample_count=self._fft_n
+        )
+        if window.coverage_state != "complete":
+            self.outcomes[WindowOutcome(window.coverage_state)] += 1
+            return None
+        counts = assemble_raw_window_samples(
+            sensor_data=sensor.sensor_data, segments=window.segments
+        )
+        if counts.shape[0] != self._fft_n:
+            self.outcomes[WindowOutcome.PARTIAL] += 1
+            return None
+        return counts
+
+    def _submit(
+        self, pool: ThreadPoolExecutor, sensor: _SensorRequests, chunk: Sequence[_RawWindow]
+    ) -> None:
+        spectra = pool.submit(
+            _window_spectra,
+            chunk,
+            sensor.sensor_data,
+            sensor.sample_rate_hz,
+            self._fft_computer,
+            self._fft_n,
+            self._accel_scale_g_per_lsb,
+        )
+        self._in_flight.append((sensor.sample_rate_hz, chunk, spectra))
+        while len(self._in_flight) > _FFT_CHUNKS_AHEAD:
+            self._take_oldest()
+
+    def _take_oldest(self) -> None:
+        """Keep the oldest chunk's spectra; its samples' strengths follow a batch at a time."""
+        sample_rate_hz, chunk, future = self._in_flight.popleft()
+        computed = future.result()
+        samples = self._samples
+        indexes = np.array([window.row for window in chunk], dtype=np.intp)
+        samples.accel_x_g[indexes] = computed.last_xyz[:, 0]
+        samples.accel_y_g[indexes] = computed.last_xyz[:, 1]
+        samples.accel_z_g[indexes] = computed.last_xyz[:, 2]
+        for window, mean_xyz in zip(chunk, computed.mean_xyz, strict=True):
+            self.window_means[window.row] = mean_xyz
+        if computed.spectra is None:
+            # The sample rate leaves the spectrum no analysis bins: no strength, no peaks.
+            self.outcomes[WindowOutcome.NO_FFT_BINS] += len(chunk)
+            samples.vibration_strength_db[indexes] = nan
+            samples.strength_bucket_of[indexes] = -1
+            samples.strength_peak_amp_g[indexes] = nan
+            samples.strength_floor_amp_g[indexes] = nan
+            self.peaks.rebuilt[indexes] = True
+            return
+        freq_hz = self._fft_computer.freq_slice(sample_rate_hz)
+        if sample_rate_hz not in self._spectra:
+            self._spectra[sample_rate_hz] = np.empty((len(samples), freq_hz.size), dtype=np.float32)
+        rows = self._spectra[sample_rate_hz]
+        first = self._filled[sample_rate_hz]
+        rows[first : first + len(chunk)] = computed.spectra
+        self._filled[sample_rate_hz] += len(chunk)
+        for row, window in enumerate(chunk, start=first):
+            samples.spectra[window.row] = WindowSpectrum(
+                freq_hz=freq_hz, amp_g=rows[row], rows=rows, row=row
+            )
+            if window.doubt is not None:
+                self.outcomes[window.doubt] += 1
+        waiting = self._pending[sample_rate_hz]
+        waiting.extend(indexes.tolist())
+        while len(waiting) >= _WINDOWS_PER_BATCH:
+            self._take_strengths(sample_rate_hz)
+
+    def _take_strengths(self, sample_rate_hz: int) -> None:
+        """Take the strengths of the first ``_WINDOWS_PER_BATCH`` (at most) pending samples."""
+        waiting = self._pending[sample_rate_hz]
+        first = self._filled[sample_rate_hz] - len(waiting)
+        count = min(len(waiting), _WINDOWS_PER_BATCH)
+        indexes = np.array(waiting[:count], dtype=np.intp)
+        del waiting[:count]
+        strengths = self._fft_computer.combined_strengths(
+            self._spectra[sample_rate_hz][first : first + count], sample_rate_hz
+        )
+        self.peaks.add(indexes, strengths)
+        _set_strengths(self._samples, indexes, strengths)
 
 
 def _window_spectra(
@@ -565,23 +478,6 @@ def _window_spectra(
     )
 
 
-def _set_last_readings(
-    samples: SampleColumns, rows: npt.NDArray[np.intp], last_xyz: npt.NDArray[np.float32]
-) -> None:
-    """Set samples *rows*' last reading per axis to *last_xyz*' rows in turn."""
-    samples.accel_x_g[rows] = last_xyz[:, 0]
-    samples.accel_y_g[rows] = last_xyz[:, 1]
-    samples.accel_z_g[rows] = last_xyz[:, 2]
-
-
-def _set_no_strengths(samples: SampleColumns, rows: npt.NDArray[np.intp]) -> None:
-    """Rebuild samples *rows* without strength, where the spectrum has no analysis bins."""
-    samples.vibration_strength_db[rows] = nan
-    samples.strength_bucket_of[rows] = -1
-    samples.strength_peak_amp_g[rows] = nan
-    samples.strength_floor_amp_g[rows] = nan
-
-
 def _set_strengths(
     samples: SampleColumns, rows: npt.NDArray[np.intp], strengths: StrengthRows
 ) -> None:
@@ -599,402 +495,6 @@ def _set_strengths(
     samples.set_strength_buckets(rows.tolist(), strengths.strength_buckets())
 
 
-def _raw_capture_mode(
-    *,
-    raw_backed_count: int,
-    replay_confidence: RawReplayConfidence,
-) -> RawCaptureMode:
-    if raw_backed_count <= 0:
-        return "summary_only"
-    if replay_confidence == "full":
-        return "raw_backed"
-    return "partial_raw_backed"
-
-
-def _missing_coverages(samples: SampleColumns, reason: str) -> tuple[RawReplayWindowCoverage, ...]:
-    """Each sample's coverage where none has a raw window, for *reason*."""
-    sensor_id_of, sensor_ids = samples.sensor_ids()
-    return tuple(
-        _uncovered(sensor_ids[sensor_index], t_s, "missing", reason)
-        for sensor_index, t_s in zip(
-            sensor_id_of.tolist(), optional_floats(samples.t_s), strict=True
-        )
-    )
-
-
-def _build_raw_capture_unavailable_replay_result(
-    samples: SampleColumns,
-) -> RawReplayResult:
-    return RawReplayResult(
-        peaks=SamplePeaks.none(len(samples)),
-        rebuilt=np.zeros(len(samples), dtype=np.bool_),
-        summary=RawReplaySummary(
-            raw_capture_available=False,
-            raw_backed_summary_row_count=0,
-            replay_window_count=len(samples),
-            complete_window_count=0,
-            partial_window_count=0,
-            missing_window_count=len(samples),
-            gap_count=0,
-            overlap_count=0,
-            dropped_chunk_count=0,
-            late_packet_chunk_count=0,
-            queue_overflow_chunk_count=0,
-            invalid_chunk_count=0,
-            write_error_chunk_count=0,
-            timing_fallback_count=0,
-            sample_rate_mismatch_count=0,
-            fft_unusable_window_count=0,
-            sample_rate_unverified_sensor_count=0,
-            unanchored_sensor_count=0,
-            legacy_sensor_count=0,
-            sync_unverified_sensor_count=0,
-            stale_sync_sensor_count=0,
-            high_rtt_sensor_count=0,
-            timing_unreliable_sensor_count=0,
-            replay_confidence="unavailable",
-            raw_capture_mode="summary_only",
-            udp_ingest_queue_drop_count=0,
-        ),
-        window_coverages=_missing_coverages(samples, "raw_capture_unavailable"),
-    )
-
-
-def _build_replay_context(
-    *,
-    metadata: RunMetadata,
-    raw_capture: RawRunCapture,
-    fft_n: int,
-) -> _ReplayBuildContext:
-    timelines = {
-        sensor.manifest.sensor_id: build_raw_sensor_timeline(
-            raw_capture, sensor_id=sensor.manifest.sensor_id
-        )
-        for sensor in raw_capture.sensors
-    }
-    return _ReplayBuildContext(
-        fft_n=fft_n,
-        timelines=timelines,
-        fft_computer=SpectralAnalysisComputer(
-            fft_n=fft_n,
-            spectrum_min_hz=SPECTRUM_MIN_HZ,
-            spectrum_max_hz=SPECTRUM_MAX_HZ,
-        ),
-        accel_scale_g_per_lsb=metadata.accel_scale_g_per_lsb,
-    )
-
-
-def _build_replay_windows(
-    *,
-    samples: SampleColumns,
-    raw_capture: RawRunCapture,
-    context: _ReplayBuildContext,
-) -> _ReplayWindowBuildResult:
-    coverages, rebuilt = _rebuild_samples(samples=samples, raw_capture=raw_capture, context=context)
-    raw_backed_count = 0
-    complete_window_count = 0
-    partial_window_count = 0
-    missing_window_count = 0
-    sample_rate_mismatch_count = 0
-    timing_fallback_count = 0
-    fft_unusable_window_count = 0
-    for coverage in coverages:
-        if coverage.raw_backed:
-            raw_backed_count += 1
-        if coverage.coverage_state == "complete":
-            complete_window_count += 1
-        elif coverage.coverage_state == "partial":
-            partial_window_count += 1
-        else:
-            missing_window_count += 1
-        if coverage.reason == "sample_rate_mismatch":
-            sample_rate_mismatch_count += 1
-        if coverage.reason == "timing_fallback":
-            timing_fallback_count += 1
-        if coverage.reason == "fft_no_valid_bins":
-            fft_unusable_window_count += 1
-    return _ReplayWindowBuildResult(
-        coverages=tuple(coverages),
-        peaks=rebuilt,
-        raw_backed_count=raw_backed_count,
-        complete_window_count=complete_window_count,
-        partial_window_count=partial_window_count,
-        missing_window_count=missing_window_count,
-        sample_rate_mismatch_count=sample_rate_mismatch_count,
-        timing_fallback_count=timing_fallback_count,
-        fft_unusable_window_count=fft_unusable_window_count,
-    )
-
-
-def _rebuild_samples(
-    *,
-    samples: SampleColumns,
-    raw_capture: RawRunCapture,
-    context: _ReplayBuildContext,
-) -> tuple[list[RawReplayWindowCoverage], _RebuiltPeaks]:
-    """Rebuild each sample from its raw window: each one's window coverage, in order, and the peaks.
-
-    Sensor by sensor, the windows are found in the raw capture all at once
-    (``contiguous_raw_window_starts``; one at a time only where a window is
-    incomplete or in pieces). Their spectra are computed ``_WINDOWS_PER_FFT``
-    at a time on ``_FFT_WORKERS`` threads (``combined_spectra``, most of whose
-    work runs with the GIL released), while this thread takes the finished spectra's
-    strengths ``_WINDOWS_PER_BATCH`` at a time. Each result is the one the
-    window has on its own.
-    """
-    rebuilt = _RebuiltPeaks(len(samples))
-    coverages: list[RawReplayWindowCoverage | None] = [None] * len(samples)
-    times = optional_floats(samples.t_s)
-    # Each sample rate's spectra, kept together as the rows of one array
-    # (``WindowSpectrum.rows``), and how many rows are filled. Rows are taken
-    # in turn, so only those filled take up memory.
-    kept: dict[int, tuple[npt.NDArray[np.float32], list[int]]] = {}
-    # Each sample rate's samples whose strength is still to be taken: those of
-    # its last filled rows, in order.
-    pending: dict[int, list[int]] = defaultdict(list)
-    in_flight: deque[tuple[_SensorRequests, list[_RawWindow], Future[_WindowSpectra]]] = deque()
-
-    def finish(sample_rate_hz: int) -> None:
-        """Take the strengths of the first ``_WINDOWS_PER_BATCH`` (at most) pending samples."""
-        waiting = pending[sample_rate_hz]
-        rows, filled = kept[sample_rate_hz]
-        first = filled[0] - len(waiting)
-        count = min(len(waiting), _WINDOWS_PER_BATCH)
-        indexes = np.array(waiting[:count], dtype=np.intp)
-        del waiting[:count]
-        strengths = context.fft_computer.combined_strengths(
-            rows[first : first + count], sample_rate_hz
-        )
-        rebuilt.add(indexes, strengths)
-        _set_strengths(samples, indexes, strengths)
-
-    def take_oldest() -> None:
-        sensor, chunk, future = in_flight.popleft()
-        computed = future.result()
-        indexes = np.array([window.row for window in chunk], dtype=np.intp)
-        _set_last_readings(samples, indexes, computed.last_xyz)
-        if computed.spectra is None:
-            # The sample rate leaves the spectrum no analysis bins: no strength, no peaks.
-            _set_no_strengths(samples, indexes)
-            rebuilt.rebuilt[indexes] = True
-            for window, mean_xyz in zip(chunk, computed.mean_xyz, strict=True):
-                coverages[window.row] = RawReplayWindowCoverage(
-                    sensor_id=sensor.sensor_id,
-                    t_s=times[window.row],
-                    coverage_state="complete",
-                    raw_backed=False,
-                    reason="fft_no_valid_bins",
-                    mean_xyz=mean_xyz,
-                )
-            return
-        sample_rate_hz = sensor.sample_rate_hz
-        freq_hz = context.fft_computer.freq_slice(sample_rate_hz)
-        if sample_rate_hz not in kept:
-            kept[sample_rate_hz] = (np.empty((len(samples), freq_hz.size), dtype=np.float32), [0])
-        rows, filled = kept[sample_rate_hz]
-        first = filled[0]
-        rows[first : first + len(chunk)] = computed.spectra
-        filled[0] += len(chunk)
-        waiting = pending[sample_rate_hz]
-        # Each sample's strength follows, with its batch's (``finish``).
-        for position, (window, mean_xyz) in enumerate(zip(chunk, computed.mean_xyz, strict=True)):
-            samples.spectra[window.row] = WindowSpectrum(
-                freq_hz=freq_hz, amp_g=rows[first + position], rows=rows, row=first + position
-            )
-            coverages[window.row] = RawReplayWindowCoverage(
-                sensor_id=sensor.sensor_id,
-                t_s=times[window.row],
-                coverage_state="complete",
-                raw_backed=True,
-                reason=window.reason,
-                mean_xyz=mean_xyz,
-            )
-        waiting.extend(indexes.tolist())
-        while len(waiting) >= _WINDOWS_PER_BATCH:
-            finish(sample_rate_hz)
-
-    sensors = _sensor_requests(
-        samples=samples,
-        raw_capture=raw_capture,
-        timelines=context.timelines,
-        coverages=coverages,
-        times=times,
-    )
-    with ThreadPoolExecutor(max_workers=_FFT_WORKERS, thread_name_prefix="raw-replay-fft") as pool:
-
-        def submit(sensor: _SensorRequests, chunk: list[_RawWindow]) -> None:
-            in_flight.append(
-                (
-                    sensor,
-                    chunk,
-                    pool.submit(
-                        _window_spectra,
-                        chunk,
-                        sensor.sensor_data,
-                        sensor.sample_rate_hz,
-                        context.fft_computer,
-                        context.fft_n,
-                        context.accel_scale_g_per_lsb,
-                    ),
-                )
-            )
-            while len(in_flight) > _FFT_CHUNKS_AHEAD:
-                take_oldest()
-
-        for sensor in sensors:
-            raw_starts = contiguous_raw_window_starts(
-                timeline=sensor.timeline,
-                requested_end_us=sensor.requested_end_us,
-                sample_count=context.fft_n,
-            )
-            chunk: list[_RawWindow] = []
-            for position, (row, reason, raw_start) in enumerate(
-                zip(sensor.rows.tolist(), sensor.reasons, raw_starts.tolist(), strict=True)
-            ):
-                window = (
-                    _RawWindow(row=row, reason=reason, raw_start=raw_start)
-                    if raw_start >= 0
-                    else _segmented_window(
-                        sensor=sensor, position=position, t_s=times[row], fft_n=context.fft_n
-                    )
-                )
-                if not isinstance(window, _RawWindow):
-                    coverages[row] = window
-                    continue
-                chunk.append(window)
-                if len(chunk) >= _WINDOWS_PER_FFT:
-                    submit(sensor, chunk)
-                    chunk = []
-            if chunk:
-                submit(sensor, chunk)
-        while in_flight:
-            take_oldest()
-    for sample_rate_hz, waiting in pending.items():
-        if waiting:
-            finish(sample_rate_hz)
-    # Every sample has its coverage by now.
-    return cast("list[RawReplayWindowCoverage]", coverages), rebuilt
-
-
-def _summarize_raw_timelines(
-    *,
-    raw_capture: RawRunCapture,
-    timelines: dict[str, RawSensorTimeline],
-) -> _RawTimelineSummary:
-    return _RawTimelineSummary(
-        gap_count=sum(len(timeline.gap_intervals) for timeline in timelines.values()),
-        overlap_count=sum(len(timeline.overlap_intervals) for timeline in timelines.values()),
-        sample_rate_unverified_sensor_count=sum(
-            1 for sensor in raw_capture.sensors if sensor.manifest.sample_rate_unverified
-        ),
-        unanchored_sensor_count=sum(1 for timeline in timelines.values() if not timeline.anchored),
-        legacy_sensor_count=sum(
-            1 for timeline in timelines.values() if raw_timeline_is_legacy(timeline)
-        ),
-        sync_unverified_sensor_count=sum(
-            1 for timeline in timelines.values() if raw_timeline_has_unverified_sync(timeline)
-        ),
-        stale_sync_sensor_count=sum(
-            1
-            for timeline in timelines.values()
-            if timeline.clock_sync is not None and timeline.clock_sync.proof_state == "stale_sync"
-        ),
-        high_rtt_sensor_count=sum(
-            1
-            for timeline in timelines.values()
-            if timeline.clock_sync is not None and timeline.clock_sync.proof_state == "high_rtt"
-        ),
-        timing_unreliable_sensor_count=sum(
-            1
-            for timeline in timelines.values()
-            if timeline.clock_sync is not None
-            and timeline.clock_sync.proof_state == "timing_unreliable"
-        ),
-    )
-
-
-def _summarize_raw_capture_losses(raw_capture: RawRunCapture) -> _RawCaptureLossCounts:
-    return _RawCaptureLossCounts(
-        dropped_chunk_count=raw_capture.manifest.total_dropped_chunk_count,
-        late_packet_chunk_count=raw_capture.manifest.total_late_packet_chunk_count,
-        queue_overflow_chunk_count=raw_capture.manifest.losses.queue_overflow_chunk_count,
-        invalid_chunk_count=raw_capture.manifest.losses.invalid_chunk_count,
-        write_error_chunk_count=raw_capture.manifest.losses.write_error_chunk_count,
-        udp_ingest_queue_drop_count=raw_capture.manifest.losses.udp_ingest_queue_drop_count,
-    )
-
-
-def _build_fft_unavailable_replay_result(
-    *,
-    samples: SampleColumns,
-    raw_capture: RawRunCapture,
-) -> RawReplayResult:
-    loss_policy = assess_raw_capture_loss_policy(raw_capture.manifest)
-    summary = RawReplaySummary(
-        raw_capture_available=True,
-        raw_backed_summary_row_count=0,
-        replay_window_count=len(samples),
-        complete_window_count=0,
-        partial_window_count=0,
-        missing_window_count=len(samples),
-        gap_count=0,
-        overlap_count=0,
-        dropped_chunk_count=raw_capture.manifest.total_dropped_chunk_count,
-        late_packet_chunk_count=raw_capture.manifest.total_late_packet_chunk_count,
-        queue_overflow_chunk_count=raw_capture.manifest.losses.queue_overflow_chunk_count,
-        invalid_chunk_count=raw_capture.manifest.losses.invalid_chunk_count,
-        write_error_chunk_count=raw_capture.manifest.losses.write_error_chunk_count,
-        timing_fallback_count=0,
-        sample_rate_mismatch_count=0,
-        fft_unusable_window_count=0,
-        sample_rate_unverified_sensor_count=0,
-        unanchored_sensor_count=0,
-        legacy_sensor_count=0,
-        sync_unverified_sensor_count=0,
-        stale_sync_sensor_count=0,
-        high_rtt_sensor_count=0,
-        timing_unreliable_sensor_count=0,
-        replay_confidence="fallback",
-        raw_capture_mode="summary_only",
-        raw_capture_loss_policy_severity=loss_policy.severity,
-        raw_capture_loss_policy_reason=loss_policy.reason,
-        raw_capture_loss_policy_max_sensor_drop_ratio=loss_policy.max_sensor_drop_ratio,
-        raw_capture_loss_policy_max_events_per_minute=(
-            loss_policy.max_sensor_loss_events_per_minute
-        ),
-        udp_ingest_queue_drop_count=raw_capture.manifest.losses.udp_ingest_queue_drop_count,
-    )
-    return RawReplayResult(
-        peaks=SamplePeaks.none(len(samples)),
-        rebuilt=np.zeros(len(samples), dtype=np.bool_),
-        summary=replace(summary, warnings=_build_replay_warnings(summary, loss_policy)),
-        window_coverages=_missing_coverages(samples, "fft_window_missing"),
-    )
-
-
-def _resolve_window(
-    *,
-    timeline: RawSensorTimeline,
-    requested_end_us: float | None,
-    timing_source: str,
-    fft_n: int,
-) -> _ResolvedWindow:
-    if requested_end_us is None:
-        return _ResolvedWindow(coverage_state="missing", reason="sample_time_missing")
-    resolved = resolve_raw_window_end_time(
-        timeline=timeline,
-        requested_end_us=requested_end_us,
-        sample_count=fft_n,
-        timing_source=timing_source,
-    )
-    return _ResolvedWindow(
-        coverage_state=resolved.coverage_state,
-        reason=resolved.reason,
-        segments=resolved.segments,
-        timing_source=resolved.timing_source,
-    )
-
-
 def _requested_end_us(
     *,
     timeline: RawSensorTimeline,
@@ -1003,8 +503,7 @@ def _requested_end_us(
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
     """When samples *rows*' raw windows end on the sensor's clock (NaN: no sample time).
 
-    And which of them go by the sample time (``legacy_t_s``): those without
-    an analysis window end.
+    And which of them go by the sample time: those without an analysis window end.
     """
     run_start_monotonic_us = float(timeline.run_start_monotonic_us or 0)
     analysis_window_end_us = samples.analysis_window_end_us[rows]
@@ -1017,177 +516,3 @@ def _requested_end_us(
         run_start_monotonic_us + analysis_window_end_us,
     )
     return requested_end_us, by_sample_time
-
-
-def _replay_confidence(
-    windows: _ReplayWindowBuildResult,
-    timeline_summary: _RawTimelineSummary,
-    loss_counts: _RawCaptureLossCounts,
-    *,
-    replay_window_count: int,
-) -> RawReplayConfidence:
-    if replay_window_count <= 0:
-        return "unavailable"
-    if windows.raw_backed_count <= 0:
-        return "fallback"
-    if (
-        windows.raw_backed_count == replay_window_count
-        and windows.partial_window_count <= 0
-        and windows.missing_window_count <= 0
-        and timeline_summary.gap_count <= 0
-        and timeline_summary.overlap_count <= 0
-        and loss_counts.dropped_chunk_count <= 0
-        and loss_counts.late_packet_chunk_count <= 0
-        and windows.sample_rate_mismatch_count <= 0
-        and windows.fft_unusable_window_count <= 0
-        and timeline_summary.sample_rate_unverified_sensor_count <= 0
-        and timeline_summary.sync_unverified_sensor_count <= 0
-        and timeline_summary.unanchored_sensor_count <= 0
-    ):
-        return "full"
-    return "partial"
-
-
-def _build_replay_warnings(
-    summary: RawReplaySummary,
-    loss_policy: RawCaptureLossPolicyAssessment,
-) -> tuple[RunContextWarning, ...]:
-    if summary.legacy_sensor_count > 0 and summary.raw_backed_summary_row_count <= 0:
-        return (
-            RunContextWarning(
-                code=WARNING_CODE_RAW_REPLAY_LEGACY_FALLBACK,
-                severity="warn",
-                applies_to="raw_replay",
-                title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_LEGACY_TITLE"),
-                detail=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_LEGACY_DETAIL"),
-            ),
-        )
-    warnings: list[RunContextWarning] = []
-    if summary.legacy_sensor_count > 0:
-        warnings.append(
-            RunContextWarning(
-                code=WARNING_CODE_RAW_REPLAY_LEGACY_FALLBACK,
-                severity="warn",
-                applies_to="raw_replay",
-                title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_LEGACY_TITLE"),
-                detail=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_LEGACY_DETAIL"),
-            )
-        )
-    if summary.sync_unverified_sensor_count > 0:
-        missing_sync_sensor_count = max(
-            0,
-            summary.sync_unverified_sensor_count
-            - max(0, summary.stale_sync_sensor_count)
-            - max(0, summary.high_rtt_sensor_count)
-            - max(0, summary.timing_unreliable_sensor_count),
-        )
-        warnings.append(
-            RunContextWarning(
-                code=WARNING_CODE_RAW_REPLAY_SYNC_UNVERIFIED,
-                severity="warn",
-                applies_to="raw_replay",
-                title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_SYNC_UNVERIFIED_TITLE"),
-                detail=i18n_ref(
-                    "RUN_CONTEXT_WARNING_RAW_REPLAY_SYNC_UNVERIFIED_DETAIL",
-                    sensors=str(max(0, summary.sync_unverified_sensor_count)),
-                    missing_sync=str(missing_sync_sensor_count),
-                    stale=str(max(0, summary.stale_sync_sensor_count)),
-                    high_rtt=str(max(0, summary.high_rtt_sensor_count)),
-                    timing=str(max(0, summary.timing_unreliable_sensor_count)),
-                ),
-            )
-        )
-    if summary.timing_fallback_count > 0:
-        warnings.append(
-            RunContextWarning(
-                code=WARNING_CODE_RAW_REPLAY_TIMING_FALLBACK,
-                severity="warn",
-                applies_to="raw_replay",
-                title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_TIMING_FALLBACK_TITLE"),
-                detail=i18n_ref(
-                    "RUN_CONTEXT_WARNING_RAW_REPLAY_TIMING_FALLBACK_DETAIL",
-                    count=str(max(0, summary.timing_fallback_count)),
-                ),
-            )
-        )
-    if summary.fft_unusable_window_count > 0:
-        warnings.append(
-            RunContextWarning(
-                code=WARNING_CODE_RAW_REPLAY_FFT_UNUSABLE,
-                severity="warn",
-                applies_to="raw_replay",
-                title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_FFT_UNUSABLE_TITLE"),
-                detail=i18n_ref(
-                    "RUN_CONTEXT_WARNING_RAW_REPLAY_FFT_UNUSABLE_DETAIL",
-                    count=str(max(0, summary.fft_unusable_window_count)),
-                ),
-            )
-        )
-    if summary.dropped_chunk_count > 0 or summary.late_packet_chunk_count > 0:
-        warnings.append(
-            RunContextWarning(
-                code=WARNING_CODE_RAW_REPLAY_DROPPED_CHUNKS,
-                severity="warn",
-                applies_to="raw_replay",
-                title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_DROPPED_CHUNKS_TITLE"),
-                detail=i18n_ref(
-                    "RUN_CONTEXT_WARNING_RAW_REPLAY_DROPPED_CHUNKS_DETAIL",
-                    count=str(
-                        max(0, summary.dropped_chunk_count + summary.late_packet_chunk_count)
-                    ),
-                    late=str(max(0, summary.late_packet_chunk_count)),
-                    udp_ingest=str(max(0, summary.udp_ingest_queue_drop_count)),
-                    queue_overflow=str(max(0, summary.queue_overflow_chunk_count)),
-                    invalid=str(max(0, summary.invalid_chunk_count)),
-                    write_errors=str(max(0, summary.write_error_chunk_count)),
-                ),
-            )
-        )
-    if loss_policy.severity in {"degraded", "fatal"}:
-        max_drop_percent = max(0.0, loss_policy.max_sensor_drop_ratio) * 100.0
-        max_events_per_minute = max(0.0, loss_policy.max_sensor_loss_events_per_minute)
-        warnings.append(
-            RunContextWarning(
-                code=WARNING_CODE_RAW_CAPTURE_LOSS_POLICY,
-                severity="error" if loss_policy.severity == "fatal" else "warn",
-                applies_to="raw_capture",
-                title=i18n_ref("RUN_CONTEXT_WARNING_RAW_CAPTURE_LOSS_POLICY_TITLE"),
-                detail=i18n_ref(
-                    "RUN_CONTEXT_WARNING_RAW_CAPTURE_LOSS_POLICY_DETAIL",
-                    severity=loss_policy.severity,
-                    reason=loss_policy.reason,
-                    sensors=str(max(0, int(loss_policy.affected_sensor_count))),
-                    queue_overflow=str(max(0, summary.queue_overflow_chunk_count)),
-                    dropped=str(max(0, summary.dropped_chunk_count)),
-                    max_drop_percent=f"{max_drop_percent:.2f}",
-                    max_events_per_minute=f"{max_events_per_minute:.2f}",
-                ),
-            )
-        )
-    if (
-        summary.partial_window_count <= 0
-        and summary.missing_window_count <= 0
-        and summary.gap_count <= 0
-        and summary.overlap_count <= 0
-        and summary.sample_rate_mismatch_count <= 0
-        and summary.sample_rate_unverified_sensor_count <= 0
-    ):
-        return tuple(warnings)
-    warnings.append(
-        RunContextWarning(
-            code=WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
-            severity="warn",
-            applies_to="raw_replay",
-            title=i18n_ref("RUN_CONTEXT_WARNING_RAW_REPLAY_INCOMPLETE_TITLE"),
-            detail=i18n_ref(
-                "RUN_CONTEXT_WARNING_RAW_REPLAY_INCOMPLETE_DETAIL",
-                partial=str(max(0, summary.partial_window_count)),
-                missing=str(max(0, summary.missing_window_count)),
-                gaps=str(max(0, summary.gap_count)),
-                overlaps=str(max(0, summary.overlap_count)),
-                mismatches=str(max(0, summary.sample_rate_mismatch_count)),
-                unverified_rates=str(max(0, summary.sample_rate_unverified_sensor_count)),
-            ),
-        )
-    )
-    return tuple(warnings)

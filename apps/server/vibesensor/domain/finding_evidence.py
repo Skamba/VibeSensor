@@ -1,15 +1,10 @@
-"""Supporting value objects for the finding domain model."""
+"""The measured support behind a finding."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from vibesensor.domain.finding_types import VibrationSource
-
-__all__ = [
-    "FindingEvidence",
-    "Signature",
-]
+__all__ = ["FindingEvidence"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,29 +28,3 @@ class FindingEvidence:
     phases_with_evidence: int | None = None
     phase_confidences: tuple[tuple[str, float], ...] = ()
     vibration_strength_db: float | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class Signature:
-    """A meaningful vibration pattern label attached to a finding."""
-
-    key: str
-    source: VibrationSource
-    label: str
-    support_score: float = 0.0
-
-    @classmethod
-    def from_label(
-        cls,
-        label: str,
-        *,
-        source: VibrationSource,
-        support_score: float = 0.0,
-    ) -> Signature:
-        key = label.strip().lower().replace("/", "_").replace(" ", "_") or "unknown_signature"
-        return cls(
-            key=key,
-            source=source,
-            label=label.strip() or "unknown signature",
-            support_score=support_score,
-        )

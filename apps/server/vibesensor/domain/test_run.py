@@ -1,4 +1,4 @@
-"""Run-level aggregate within a diagnostic case."""
+"""What one analysed run found, and the cause and order its diagnosis names."""
 
 from __future__ import annotations
 
@@ -8,77 +8,17 @@ from typing import ClassVar
 from vibesensor.domain.driving_segment import DrivingSegment
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
-from vibesensor.domain.run_capture import RunCapture
-from vibesensor.domain.run_suitability import RunSuitability
-from vibesensor.domain.speed_profile import SpeedProfile
 
 __all__ = ["TestRun"]
 
 
 @dataclass(frozen=True, slots=True)
 class TestRun:
-    """Canonical run-level diagnostic aggregate."""
+    """The run's findings and driving segments; ``top_causes`` are some of the findings, ranked."""
 
-    capture: RunCapture
     driving_segments: tuple[DrivingSegment, ...] = ()
     findings: tuple[Finding, ...] = ()
     top_causes: tuple[Finding, ...] = ()
-    speed_profile: SpeedProfile | None = None
-    suitability: RunSuitability | None = None
-
-    def __post_init__(self) -> None:
-        if not self.top_causes:
-            return
-        if not self.findings:
-            raise ValueError("TestRun.top_causes must be drawn from findings when present")
-        unmatched = tuple(
-            top_cause
-            for top_cause in self.top_causes
-            if not self._matches_top_cause_to_findings(top_cause, self.findings)
-        )
-        if unmatched:
-            detail = ", ".join(
-                top_cause.finding_id or str(top_cause.suspected_source) for top_cause in unmatched
-            )
-            raise ValueError(
-                "TestRun.top_causes must be a subset or derivation of findings; "
-                f"unmatched top causes: {detail}"
-            )
-
-    @staticmethod
-    def _matches_top_cause_to_findings(
-        top_cause: Finding,
-        findings: tuple[Finding, ...],
-    ) -> bool:
-        for finding in findings:
-            if top_cause == finding:
-                return True
-            if top_cause.finding_id and top_cause.finding_id == finding.finding_id:
-                return True
-        return False
-
-    @property
-    def run_id(self) -> str:
-        return self.capture.run_id
-
-    @property
-    def sensor_count(self) -> int:
-        return len(self.capture.setup.sensors)
-
-    @property
-    def diagnostic_findings(self) -> tuple[Finding, ...]:
-        return tuple(f for f in self.findings if f.is_diagnostic)
-
-    @property
-    def non_reference_findings(self) -> tuple[Finding, ...]:
-        return tuple(f for f in self.findings if not f.is_reference)
-
-    @property
-    def primary_finding(self) -> Finding | None:
-        if self.top_causes:
-            return self.top_causes[0]
-        diagnostics = self.diagnostic_findings
-        return diagnostics[0] if diagnostics else None
 
     _NON_FAULT_SOURCES = frozenset(
         {VibrationSource.BASELINE_NOISE, VibrationSource.TRANSIENT_IMPACT}
@@ -89,8 +29,7 @@ class TestRun:
         """The finding the verdict names: the best surfaced, actionable fault candidate."""
         for finding in self.top_causes:
             if (
-                finding.is_diagnostic
-                and finding.should_surface
+                finding.should_surface
                 and finding.is_actionable
                 and finding.suspected_source not in self._NON_FAULT_SOURCES
             ):
@@ -149,18 +88,6 @@ class TestRun:
         if excess_db is None:
             return candidate
         return higher if excess_db >= self.HIGHER_ORDER_DOMINANCE_DB else lower
-
-    def effective_top_causes(self) -> tuple[Finding, ...]:
-        """The top causes the stored analysis reports: the actionable ones, else every one.
-
-        Reference findings are never top causes. The analysis stores these and
-        a History projection of the stored run reports the same ones: a run
-        whose analysis selected no top cause has none, however many findings
-        stayed under the surfacing threshold.
-        """
-        non_reference = tuple(f for f in self.top_causes if not f.is_reference)
-        actionable = tuple(f for f in non_reference if f.is_actionable)
-        return actionable or non_reference
 
 
 def _order_multiple(finding: Finding) -> float:

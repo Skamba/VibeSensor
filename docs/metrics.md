@@ -501,7 +501,7 @@ amber, not green. A fault strongest
 at a loose sensor is capped at Moderate and says so in its description instead.
 
 1. Each replayed raw window's mean per axis is that window's 0 Hz reading:
-   gravity plus the car's own acceleration (`RawReplayWindowCoverage.mean_xyz`).
+   gravity plus the car's own acceleration (`PostAnalysisRunInput.window_means`).
    Windows below 25 km/h are left out: a car parking may steer its front
    wheels to full lock (about 35°), which tilts a front knuckle about 8.5°.
 2. Each sensor's windows are averaged (as unit vectors) per 5 s stretch of the

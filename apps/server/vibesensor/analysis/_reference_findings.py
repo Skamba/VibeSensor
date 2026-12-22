@@ -7,13 +7,12 @@ import numpy as np
 from vibesensor.analysis._reference_resolution import effective_engine_rpm
 from vibesensor.analysis.constants import SPEED_COVERAGE_MIN_PCT
 from vibesensor.analysis.drive_table import DriveTable
-from vibesensor.domain.finding import Finding as DomainFinding
+from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import FindingKind, VibrationSource
 from vibesensor.recording.run_schema import RunMetadata
 
 __all__ = [
     "SPEED_REFERENCE_FINDING_ID",
-    "_reference_missing_finding",
     "build_reference_findings",
     "engine_reference_coverage_pct",
     "has_engine_reference",
@@ -24,45 +23,31 @@ __all__ = [
 SPEED_REFERENCE_FINDING_ID = "REF_SPEED"
 
 
-def _reference_missing_finding(
-    *,
-    finding_id: str,
-    suspected_source: VibrationSource,
-    kind: FindingKind = FindingKind.REFERENCE,
-) -> DomainFinding:
-    """Build a bare reference-gap finding with the standard diagnostics shape."""
-    return DomainFinding(
-        finding_id=finding_id,
-        suspected_source=suspected_source,
-        confidence=None,
-        kind=kind,
-    )
-
-
 def build_reference_findings(
     *,
     context: RunMetadata,
     table: DriveTable,
     speed_sufficient: bool,
     tire_circumference_m: float | None,
-    raw_sample_rate_hz: float | None,
-) -> tuple[list[DomainFinding], bool]:
+) -> tuple[list[Finding], bool]:
     """Build reference-missing findings and return engine reference sufficiency."""
-    findings: list[DomainFinding] = []
+    findings: list[Finding] = []
     if not speed_sufficient:
         findings.append(
-            _reference_missing_finding(
+            Finding(
                 finding_id=SPEED_REFERENCE_FINDING_ID,
                 suspected_source=VibrationSource.UNKNOWN,
-            ),
+                kind=FindingKind.REFERENCE,
+            )
         )
 
     if speed_sufficient and not (tire_circumference_m and tire_circumference_m > 0):
         findings.append(
-            _reference_missing_finding(
+            Finding(
                 finding_id="REF_WHEEL",
                 suspected_source=VibrationSource.WHEEL_TIRE,
-            ),
+                kind=FindingKind.REFERENCE,
+            )
         )
 
     # An EV has no engine: its motor turns at the driveshaft order (the final
@@ -74,18 +59,20 @@ def build_reference_findings(
     )
     if not engine_ref_sufficient and not context.electric:
         findings.append(
-            _reference_missing_finding(
+            Finding(
                 finding_id="REF_ENGINE",
                 suspected_source=VibrationSource.ENGINE,
-            ),
+                kind=FindingKind.REFERENCE,
+            )
         )
 
-    if raw_sample_rate_hz is None or raw_sample_rate_hz <= 0:
+    if not context.raw_sample_rate_hz or context.raw_sample_rate_hz <= 0:
         findings.append(
-            _reference_missing_finding(
+            Finding(
                 finding_id="REF_SAMPLE_RATE",
                 suspected_source=VibrationSource.UNKNOWN,
-            ),
+                kind=FindingKind.REFERENCE,
+            )
         )
     return findings, engine_ref_sufficient
 

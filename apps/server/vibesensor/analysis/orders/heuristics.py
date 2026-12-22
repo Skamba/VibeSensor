@@ -1,17 +1,18 @@
-"""Heuristic filters and tuning constants for order-tracking analysis."""
+"""Rules of thumb over matched orders: diffuse excitation, aliases and lone sensors."""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import replace
 
 import numpy as np
 
 from vibesensor.analysis.constants import ORDER_MIN_CONFIDENCE, ORDER_MIN_MATCH_POINTS
 from vibesensor.analysis.math_utils import mean_or_zero, ramp
-from vibesensor.analysis.orders.matching import MatchedWindows
+from vibesensor.analysis.orders.match_accumulator import MatchedWindows
 from vibesensor.analysis.orders.settings import ORDER_HEURISTIC_SETTINGS
-from vibesensor.domain.finding import Finding as DomainFinding
+from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.locations import is_wheel_location
 
@@ -86,11 +87,11 @@ _WHEEL_ORDER_SOURCES = frozenset({VibrationSource.WHEEL_TIRE, VibrationSource.BR
 
 
 def suppress_engine_aliases(
-    findings: list[tuple[float, DomainFinding]],
+    findings: Sequence[Finding],
     *,
     wheel_locked_engine_keys: frozenset[str] = frozenset(),
     min_confidence: float = ORDER_MIN_CONFIDENCE,
-) -> list[DomainFinding]:
+) -> list[Finding]:
     """Suppress engine findings likely to be aliases of stronger wheel findings.
 
     A brake finding counts as a wheel finding here: it is a wheel order.
@@ -117,47 +118,47 @@ def suppress_engine_aliases(
     wheel's own corner (in the windows both matched), the wheel is the
     vibration and the engine tone the whole car shares is suppressed.
     """
-    wheels = [
-        (score, finding)
-        for score, finding in findings
-        if finding.suspected_source in _WHEEL_ORDER_SOURCES
+    wheels = [finding for finding in findings if finding.suspected_source in _WHEEL_ORDER_SOURCES]
+    best_wheel_conf = max((finding.effective_confidence for finding in wheels), default=0.0)
+    best_wheel_ranking = max((finding.ranking_score for finding in wheels), default=0.0)
+    located_wheels = [finding for finding in wheels if not finding.weak_spatial_separation]
+    settings = ORDER_HEURISTIC_SETTINGS
+
+    def is_alias(finding: Finding) -> bool:
+        if finding.suspected_source is not VibrationSource.ENGINE or best_wheel_conf <= 0:
+            return False
+        if finding.finding_key in wheel_locked_engine_keys and any(
+            _level_at_wheel_corner_db(wheel, finding) >= settings.wheel_locked_alias_margin_db
+            for wheel in wheels
+        ):
+            return True
+        if finding.weak_spatial_separation and any(
+            _level_at_wheel_corner_db(wheel, finding) >= settings.spread_engine_alias_margin_db
+            for wheel in located_wheels
+        ):
+            return True
+        return (
+            finding.ranking_score < best_wheel_ranking
+            and finding.effective_confidence <= best_wheel_conf * settings.harmonic_alias_ratio
+        )
+
+    kept = [
+        _scaled(finding, settings.engine_alias_suppression) if is_alias(finding) else finding
+        for finding in findings
     ]
-    best_wheel_conf = max((finding.effective_confidence for _, finding in wheels), default=0.0)
-    best_wheel_ranking = max((score for score, _ in wheels), default=0.0)
-    located_wheels = [finding for _, finding in wheels if not finding.weak_spatial_separation]
-    if best_wheel_conf > 0:
-        settings = ORDER_HEURISTIC_SETTINGS
-        for index, (ranking_score, finding) in enumerate(findings):
-            if finding.suspected_source is not VibrationSource.ENGINE:
-                continue
-            wheel_harmonic = finding.finding_key in wheel_locked_engine_keys and any(
-                _level_at_wheel_corner_db(wheel, finding) >= settings.wheel_locked_alias_margin_db
-                for _, wheel in wheels
-            )
-            spread_under_wheel = finding.weak_spatial_separation and any(
-                _level_at_wheel_corner_db(wheel, finding) >= settings.spread_engine_alias_margin_db
-                for wheel in located_wheels
-            )
-            if not (wheel_harmonic or spread_under_wheel):
-                if ranking_score >= best_wheel_ranking:
-                    continue
-                if finding.effective_confidence > best_wheel_conf * settings.harmonic_alias_ratio:
-                    continue
-            new_ranking_score = ranking_score * settings.engine_alias_suppression
-            findings[index] = (
-                new_ranking_score,
-                replace(
-                    finding,
-                    confidence=finding.effective_confidence * settings.engine_alias_suppression,
-                    ranking_score=new_ranking_score,
-                ),
-            )
-    findings.sort(key=lambda item: item[0], reverse=True)
-    valid = [item[1] for item in findings if item[1].effective_confidence >= min_confidence]
-    return valid[:5]
+    kept.sort(key=lambda finding: finding.ranking_score, reverse=True)
+    return [finding for finding in kept if finding.effective_confidence >= min_confidence][:5]
 
 
-def _level_at_wheel_corner_db(wheel: DomainFinding, other: DomainFinding) -> float:
+def _scaled(finding: Finding, factor: float) -> Finding:
+    return replace(
+        finding,
+        confidence=finding.effective_confidence * factor,
+        ranking_score=finding.ranking_score * factor,
+    )
+
+
+def _level_at_wheel_corner_db(wheel: Finding, other: Finding) -> float:
     """dB by which *wheel* exceeds *other* at the wheel's strongest corner (-inf if unknown)."""
     location = (
         wheel.location.strongest_location

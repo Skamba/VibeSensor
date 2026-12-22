@@ -4,18 +4,14 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from typing import cast
 
 import pytest
 from test_support.history_db_lifecycle import create_recording_run
 from test_support.history_db_lifecycle import make_analysis_summary as _analysis
-from test_support.history_db_lifecycle import make_run_metadata as _metadata
 from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
-from vibesensor.summary.contracts import AnalysisSummary
 
 
 def test_create_run_sanitizes_non_finite_metadata(db: HistoryDB) -> None:
@@ -29,52 +25,6 @@ def test_create_run_sanitizes_non_finite_metadata(db: HistoryDB) -> None:
 def test_append_samples_rejects_missing_run_id(db: HistoryDB, run_id: str) -> None:
     with pytest.raises(ValueError, match="run_id"):
         db.append_samples(run_id, [sensor_frame_from_mapping({"i": 1})])
-
-
-# -- metadata validation warning tests ----------------------------------------
-
-
-def test_create_run_warns_on_missing_metadata_keys(
-    db: HistoryDB,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    incomplete_meta = run_metadata_from_mapping(
-        {
-            "run_id": "run-w",
-            "start_time_utc": "2026-01-01T00:00:00Z",
-            "source": "test",
-        }
-    )
-    with caplog.at_level("WARNING"):
-        db.create_run("run-w", "2026-01-01T00:00:00Z", incomplete_meta)
-    assert "missing recommended keys" in caplog.text
-    assert "raw_sample_rate_hz" in caplog.text
-
-
-def test_create_run_no_warning_when_metadata_complete(
-    db: HistoryDB,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    meta = _metadata("run-ok", sensor_model="a", raw_sample_rate_hz=100)
-    with caplog.at_level("WARNING"):
-        db.create_run("run-ok", "2026-01-01T00:00:00Z", meta)
-    assert "missing recommended keys" not in caplog.text
-
-
-# -- analysis summary validation warning tests --------------------------------
-
-
-def test_store_analysis_warns_on_missing_summary_keys(
-    db: HistoryDB,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    meta = _metadata("run-w2", sensor_model="a", raw_sample_rate_hz=100)
-    db.create_run("run-w2", "2026-01-01T00:00:00Z", meta)
-    db.finalize_run("run-w2", "2026-01-01T00:10:00Z")
-    incomplete_summary = cast(AnalysisSummary, {"run_id": "run-w2", "score": 42})
-    with caplog.at_level("WARNING"):
-        db.store_analysis("run-w2", make_persisted_analysis(incomplete_summary))
-    assert "missing expected keys" in caplog.text
 
 
 # -- atomic state transition tests ---------------------------------------------
@@ -103,7 +53,7 @@ def test_a_finished_run_keeps_its_result_when_a_late_one_arrives(
 def test_delete_refuses_a_run_that_is_still_recording(db: HistoryDB) -> None:
     create_recording_run(db, "run-live")
 
-    assert db.delete_run_if_safe("run-live") == (False, "active")
+    assert db.delete_run_if_safe("run-live") == "active"
     assert db.get_run("run-live") is not None
 
 
