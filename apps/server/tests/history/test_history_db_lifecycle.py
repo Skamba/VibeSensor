@@ -21,15 +21,13 @@ from test_support.history_db_lifecycle import (
 from test_support.history_db_lifecycle import (
     make_run_metadata as _metadata,
 )
-from test_support.history_db_lifecycle import (
-    make_settings_snapshot as _settings_snapshot,
-)
 from test_support.history_db_sql import execute_statements as _execute_statements
 from test_support.history_db_sql import fetch_one as _fetch_one
 from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
+from vibesensor.settings.settings_store import SettingsSnapshot
 
 
 def test_append_samples_large_batch_persists_all_rows(db: HistoryDB) -> None:
@@ -83,7 +81,7 @@ def test_close_then_reopen_preserves_persisted_state(tmp_path: Path) -> None:
         "run-close",
         [sensor_frame_from_mapping({"i": 1}), sensor_frame_from_mapping({"i": 2})],
     )
-    db.settings_store().save(_settings_snapshot())
+    db.settings_store().save(SettingsSnapshot(language="nl"))
     db.close()
 
     reopened = HistoryDB(db_path)
@@ -91,7 +89,7 @@ def test_close_then_reopen_preserves_persisted_state(tmp_path: Path) -> None:
         run = reopened.get_run("run-close")
         assert run is not None
         assert run.sample_count == 2
-        assert reopened.settings_store().load() == _settings_snapshot()
+        assert reopened.settings_store().load() == SettingsSnapshot(language="nl")
     finally:
         reopened.close()
 

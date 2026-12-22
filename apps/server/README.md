@@ -59,10 +59,10 @@ state. Current `main` is intentionally split more narrowly:
   speed-source preferences (`SpeedSourceSettingsService`, which also pushes
   the saved selection into the live speed source), language/units
   (`UiPreferencesService`), and canonical sensor metadata
-  (`SensorSettingsService`). A shared settings snapshot coordinator owns only
-  the single stored snapshot's load/save/rollback mechanics.
+  (`SensorSettingsService`). `SettingsPersistence` holds the current settings
+  for all of them and saves each change before it takes effect.
   `build_settings_services()` in `vibesensor.settings.services` builds those
-  focused services around one coordinator. Sensor location
+  focused services around it. Sensor location
   assignment also delegates through `SensorSettingsService`.
   Routes and runtime collaborators take the focused settings service they
   need rather than reaching into persistence internals; `web/sensors.py`
@@ -171,13 +171,13 @@ against. Dev-only tools are not pinned.
 Updater status persistence and `/api/update/status` now share one msgspec-owned
 boundary in `vibesensor/updates/status/payload_codec.py`. Persisted
 settings snapshots now follow the same pattern in
-`vibesensor/settings/snapshot_codec.py`.
+`vibesensor/settings/settings_store.py`.
 
 - Keep the domain models (`UpdateJobStatus`, `UpdateRuntimeDetails`,
   `UpdateIssue`) as the internal source of truth.
 - Use `Update*Payload` `msgspec.Struct` types only at the persistence/HTTP
   boundary, then route both JSON file I/O and FastAPI response shaping through
-  `update_status_to_payload()`, `update_status_to_builtins()`,
+  `update_status_to_builtins()`,
   `update_status_to_json()`, and `update_status_from_json()`.
 - Keep compatibility code narrow: legacy persisted status oddities normalize in
   one decode fallback path instead of leaking loose coercion into domain models
@@ -456,9 +456,9 @@ The previous slot is kept until the next update.
 Firmware update code lives under
 `apps/server/vibesensor/updates/firmware/`:
 `firmware_cache.py` is the thin public cache/CLI surface,
-`firmware_release_fetcher.py` owns GitHub firmware HTTP access,
+`firmware_release_fetcher.py` picks and downloads the GitHub firmware release,
 `firmware_bundle.py` owns bundle extraction/validation/metadata helpers,
-`firmware_types.py` owns updater-local cache/release contracts, and
+and
 `esp_flash_manager.py` owns ESP flashing orchestration (erase, then write the
 bundle plus `sensor_wifi_nvs.py`'s NVS image carrying the current `ap.ssid` /
 `ap.psk`, so flashed sensors join this hotspot). An update and a flash never

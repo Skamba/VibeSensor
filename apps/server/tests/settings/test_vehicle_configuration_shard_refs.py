@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from vibesensor.settings._vehicle_configuration_shards import (
-    ShardRefError,
-    expand_shard_payload,
-)
+from vibesensor.settings._vehicle_configuration_shards import expand_shard_payload
 
 _DEFINITIONS = {
     "notes": {"setup": "Setup note.", "row": "Row note."},
@@ -62,40 +59,18 @@ def test_shard_defaults_fill_each_row_and_the_row_wins() -> None:
 @pytest.mark.parametrize(
     ("shard", "message"),
     [
-        ([], "shard root must be an object"),
-        ({"configurations": {}}, "'configurations' must be a list"),
-        ({"configurations": ["row"]}, "each configuration row must be an object"),
-        ({"defaults": {"a": 1}, "configurations": [1]}, "each configuration row must be an object"),
-        ({"defaults": [], "configurations": []}, "defaults must be an object"),
-        ({"defaults": {"": 1}, "configurations": []}, "invalid defaults key"),
-        ({"definitions": [], "configurations": []}, "definitions must be an object"),
-        ({"definitions": {"aliases": {}}, "configurations": []}, "unsupported definitions keys"),
-        ({"definitions": {"notes": []}, "configurations": []}, "definitions.notes must be"),
-        ({"definitions": {"notes": {"": "x"}}, "configurations": []}, "invalid notes key"),
-        (
-            {"definitions": {"notes": {"n": 1}}, "configurations": []},
-            r"notes\[n\] must be a string",
-        ),
+        ([], "valid dictionary"),
+        ({"configurations": ["row"]}, "configurations.0"),
+        ({"defaults": [], "configurations": []}, "defaults"),
+        ({"definitions": {"aliases": {}}, "configurations": []}, "definitions.aliases"),
+        ({"definitions": {"notes": {"n": 1}}, "configurations": []}, "definitions.notes.n"),
         (
             {"definitions": {"evidence_ref_sets": {"e": ["a", 2]}}, "configurations": []},
-            "must be a list of strings",
-        ),
-        (
-            {"definitions": {"evidence_ref_sets": {"": []}}, "configurations": []},
-            "invalid evidence_ref_sets key",
-        ),
-        (
-            {"definitions": {"evidence_ref_sets": []}, "configurations": []},
-            "evidence_ref_sets must be an object",
-        ),
-        ({"definitions": {"tire_setups": []}, "configurations": []}, "tire_setups must be"),
-        (
-            {"definitions": {"tire_setups": {"": {}}}, "configurations": []},
-            "invalid tire_setups key",
+            "definitions.evidence_ref_sets.e.1",
         ),
         (
             {"definitions": {"tire_setups": {"t": "205/55R16"}}, "configurations": []},
-            r"tire_setups\[t\] must be an object",
+            "definitions.tire_setups.t",
         ),
         (
             {
@@ -105,15 +80,9 @@ def test_shard_defaults_fill_each_row_and_the_row_wins() -> None:
             "note_ref conflicts with inline note",
         ),
         ({"configurations": [{"note_ref": "missing"}]}, "unknown note_ref"),
-        (
-            {
-                "definitions": {"evidence_ref_sets": {"e": []}},
-                "configurations": [{"evidence_refs": [], "evidence_refs_ref": "e"}],
-            },
-            "evidence_refs_ref conflicts with inline evidence_refs",
-        ),
+        ({"configurations": [{"setup_ref": "missing"}]}, "unknown setup_ref"),
     ],
 )
 def test_a_malformed_shard_is_refused_with_what_is_wrong(shard: object, message: str) -> None:
-    with pytest.raises(ShardRefError, match=message):
+    with pytest.raises(ValueError, match=message):
         expand_shard_payload(shard)

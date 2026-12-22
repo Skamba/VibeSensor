@@ -16,7 +16,6 @@ from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
-from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
 from vibesensor.summary.contracts import AnalysisSummary
 
 
@@ -97,20 +96,6 @@ def make_analysis_summary(run_id: str, **overrides: object) -> AnalysisSummary:
     }
     payload.update(overrides)
     return cast(AnalysisSummary, payload)
-
-
-def make_settings_snapshot() -> SettingsSnapshotPayload:
-    return {
-        "cars": [],
-        "activeCarId": None,
-        "speedSource": "gps",
-        "manualSpeedKph": None,
-        "staleTimeoutS": 10.0,
-        "language": "en",
-        "speedUnit": "kmh",
-        "timeZone": None,
-        "sensorsByMac": {},
-    }
 
 
 def create_recording_run(

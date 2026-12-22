@@ -1,163 +1,146 @@
-"""Shared snapshot persistence coordinator for focused settings services."""
+"""The settings held in memory, and the one place that loads and saves them."""
 
 from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from threading import RLock
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
+
+import msgspec
 
 from vibesensor.common.exceptions import PersistenceError
+from vibesensor.common.structured_logging import log_extra
+from vibesensor.domain.car import Car
 from vibesensor.settings.car_config import (
     car_from_persistence_dict,
     car_to_persistence_dict,
     needs_library_fields,
 )
-from vibesensor.settings.car_settings import CarSettingsState
 from vibesensor.settings.sensor_config import SensorConfig
-from vibesensor.settings.sensor_settings import SensorSettingsState
-from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
-from vibesensor.settings.settings_transaction import update_with_rollback
-from vibesensor.settings.speed_source_settings import SpeedSourceSettingsState
-from vibesensor.settings.ui_preferences import UiPreferencesState
+from vibesensor.settings.settings_store import SensorConfigRecord, SettingsSnapshot
+from vibesensor.settings.settings_types import LanguageCode, SpeedUnitCode
 from vibesensor.speed.speed_source_config import SpeedSourceConfig
 
 if TYPE_CHECKING:
-    from vibesensor.domain.car import Car
     from vibesensor.settings.settings_store import SettingsSnapshotStore
 
-__all__ = ["SettingsPersistenceCoordinator"]
+__all__ = ["SettingsPersistence", "SettingsState", "settings_snapshot"]
 
 LOGGER = logging.getLogger(__name__)
 
-_SettingsSnapshotT = TypeVar("_SettingsSnapshotT")
-_SettingsResultT = TypeVar("_SettingsResultT")
+
+@dataclass(frozen=True, slots=True)
+class SettingsState:
+    """Every persisted setting. A change replaces the whole state."""
+
+    cars: tuple[Car, ...] = ()
+    active_car_id: str | None = None
+    speed_source: SpeedSourceConfig = field(default_factory=SpeedSourceConfig.default)
+    language: LanguageCode = "en"
+    speed_unit: SpeedUnitCode = "kmh"
+    time_zone: str | None = None
+    """The user's IANA time zone, as reported by the browser; ``None`` until known."""
+    sensors: Mapping[str, SensorConfig] = field(default_factory=dict)
 
 
-class SettingsPersistenceCoordinator:
-    """Own only the shared load/save/rollback mechanics for settings snapshots."""
+class SettingsPersistence:
+    """Hold the current ``SettingsState`` for the settings services and save every change.
 
-    __slots__ = (
-        "_car_state",
-        "_lock",
-        "_sensor_state",
-        "_speed_source_state",
-        "_store",
-        "_ui_preferences_state",
-    )
+    A service changes a setting under ``lock``: it reads ``state``, builds the
+    new one and passes that to ``commit``.
+    """
 
-    def __init__(
-        self,
-        store: SettingsSnapshotStore | None = None,
-    ) -> None:
-        self._lock = RLock()
+    __slots__ = ("_store", "lock", "state")
+
+    def __init__(self, store: SettingsSnapshotStore | None = None) -> None:
+        self.lock = RLock()
         self._store = store
-        self._car_state = CarSettingsState()
-        self._sensor_state = SensorSettingsState()
-        self._speed_source_state = SpeedSourceSettingsState()
-        self._ui_preferences_state = UiPreferencesState()
-        self._load()
+        snapshot = store.load() if store is not None else None
+        self.state = SettingsState() if snapshot is None else _state_from_snapshot(snapshot)
+        cars = _with_library_fields(self.state.cars)
+        if cars != self.state.cars:
+            self.state = replace(self.state, cars=cars)
+            try:
+                self._save(self.state)
+            except PersistenceError:
+                LOGGER.warning("Drive layouts filled in from the car library were not saved")
 
-    @property
-    def lock(self) -> RLock:
-        return self._lock
+    def commit(
+        self, state: SettingsState, *, action: str, before: object, after: object, **fields: object
+    ) -> None:
+        """Save *state* and make it the current one, then log *action* for the audit trail.
 
-    @property
-    def car_state(self) -> CarSettingsState:
-        return self._car_state
+        The settings in memory change only after the save: when it fails, for
+        whatever reason, they stay as they were and never differ from the disk.
+        """
+        with self.lock:
+            self._save(state)
+            self.state = state
+        LOGGER.info(
+            "settings_change",
+            extra=log_extra(
+                event="settings_change",
+                settings_action=action,
+                before=before,
+                after=after,
+                **fields,
+            ),
+        )
 
-    @property
-    def sensor_state(self) -> SensorSettingsState:
-        return self._sensor_state
-
-    @property
-    def speed_source_state(self) -> SpeedSourceSettingsState:
-        return self._speed_source_state
-
-    @property
-    def ui_preferences_state(self) -> UiPreferencesState:
-        return self._ui_preferences_state
-
-    def _load(self) -> None:
+    def _save(self, state: SettingsState) -> None:
         if self._store is None:
             return
-        snapshot = self._store.load()
-        if snapshot is None:
-            return
-
-        with self._lock:
-            cars = [car_from_persistence_dict(car) for car in snapshot["cars"]]
-            self._car_state.cars = _with_library_fields(cars)
-            filled_in = any(
-                new is not old for new, old in zip(self._car_state.cars, cars, strict=True)
-            )
-
-            active_id = snapshot["activeCarId"] or ""
-            car_ids = {car.id for car in self._car_state.cars}
-            self._car_state.active_car_id = active_id if active_id in car_ids else None
-
-            self._speed_source_state.config = SpeedSourceConfig.from_dict(snapshot)
-            self._ui_preferences_state.language = snapshot["language"]
-            self._ui_preferences_state.speed_unit = snapshot["speedUnit"]
-            self._ui_preferences_state.time_zone = snapshot["timeZone"]
-
-            self._sensor_state.sensors = {
-                sensor_id: SensorConfig.from_dict(sensor_id, value)
-                for sensor_id, value in snapshot["sensorsByMac"].items()
-            }
-            if filled_in:
-                try:
-                    self._persist()
-                except PersistenceError:
-                    LOGGER.warning("Drive layouts filled in from the car library were not saved")
-
-    def snapshot(self) -> SettingsSnapshotPayload:
-        with self._lock:
-            return {
-                "cars": [car_to_persistence_dict(car) for car in self._car_state.cars],
-                "activeCarId": self._car_state.active_car_id,
-                **self._speed_source_state.config.to_dict(),
-                "language": self._ui_preferences_state.language,
-                "speedUnit": self._ui_preferences_state.speed_unit,
-                "timeZone": self._ui_preferences_state.time_zone,
-                "sensorsByMac": {
-                    sensor_id: config.to_dict()
-                    for sensor_id, config in self._sensor_state.sensors.items()
-                },
-            }
-
-    def _persist(self) -> None:
-        if self._store is None:
-            return
-        payload = self.snapshot()
         try:
-            self._store.save(payload)
+            self._store.save(settings_snapshot(state))
         except (sqlite3.Error, OSError) as exc:
             LOGGER.error("Failed to persist settings to SQLite", exc_info=True)
             raise PersistenceError("Failed to persist settings to SQLite") from exc
 
-    def update_with_rollback(
-        self,
-        *,
-        snapshot: Callable[[], _SettingsSnapshotT],
-        apply: Callable[[_SettingsSnapshotT], bool],
-        restore: Callable[[_SettingsSnapshotT], None],
-        audit_log: Callable[[_SettingsSnapshotT], None] | None = None,
-        result: Callable[[], _SettingsResultT],
-    ) -> _SettingsResultT:
-        return update_with_rollback(
-            lock=self._lock,
-            persist=self._persist,
-            snapshot=snapshot,
-            apply=apply,
-            restore=restore,
-            audit_log=audit_log,
-            result=result,
-        )
+
+def settings_snapshot(state: SettingsState) -> SettingsSnapshot:
+    """*state* in its stored form."""
+    speed_source = state.speed_source
+    return SettingsSnapshot(
+        cars=[car_to_persistence_dict(car) for car in state.cars],
+        activeCarId=state.active_car_id,
+        speedSource=speed_source.speed_source,
+        speedSourceChosen=speed_source.speed_source_chosen,
+        manualSpeedKph=speed_source.manual_speed_kph,
+        staleTimeoutS=speed_source.stale_timeout_s,
+        obdDeviceMac=speed_source.obd_device_mac,
+        obdDeviceName=speed_source.obd_device_name,
+        language=state.language,
+        speedUnit=state.speed_unit,
+        timeZone=state.time_zone,
+        sensorsByMac={
+            sensor_id: SensorConfigRecord(name=sensor.name, location_code=sensor.location_code)
+            for sensor_id, sensor in state.sensors.items()
+        },
+    )
 
 
-def _with_library_fields(cars: list[Car]) -> list[Car]:
+def _state_from_snapshot(snapshot: SettingsSnapshot) -> SettingsState:
+    cars = tuple(car_from_persistence_dict(car) for car in snapshot.cars)
+    return SettingsState(
+        cars=cars,
+        active_car_id=(
+            snapshot.activeCarId if any(car.id == snapshot.activeCarId for car in cars) else None
+        ),
+        speed_source=SpeedSourceConfig.from_dict(msgspec.structs.asdict(snapshot)),
+        language=snapshot.language,
+        speed_unit=snapshot.speedUnit,
+        time_zone=snapshot.timeZone,
+        sensors={
+            sensor_id: SensorConfig.from_dict(sensor_id, msgspec.structs.asdict(sensor))
+            for sensor_id, sensor in snapshot.sensorsByMac.items()
+        },
+    )
+
+
+def _with_library_fields(cars: tuple[Car, ...]) -> tuple[Car, ...]:
     """Fill the drive layout, powertrain and engine of cars saved before they existed.
 
     Only a car picked from the library (it has a variant) and missing one of
@@ -168,4 +151,4 @@ def _with_library_fields(cars: list[Car]) -> list[Car]:
         return cars
     from vibesensor.settings.car_library import with_library_fields
 
-    return [with_library_fields(car) for car in cars]
+    return tuple(with_library_fields(car) for car in cars)

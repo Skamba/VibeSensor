@@ -147,7 +147,7 @@ Single-row table for persistent application settings.
 | `updated_at` | TEXT | Last update timestamp |
 
 `value_json` is decoded by `SettingsSnapshotRecord` in
-`settings/snapshot_codec.py` (msgspec, defaults for missing top-level keys).
+`settings/settings_store.py` (msgspec, defaults for missing top-level keys).
 Each entry in `cars` is a `CarConfigPayload` (`settings/car_config.py`): the
 same shape is served by `GET /api/settings/cars`, and it carries the car's
 `aspects` (`AnalysisSettingsPayload`) and optional `order_reference_status`.

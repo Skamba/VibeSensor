@@ -12,7 +12,7 @@ from vibesensor.domain.car import Car
 from vibesensor.domain.engine_profile import EngineLayout, EngineProfile
 from vibesensor.domain.tire_spec import AxleTireSetup
 from vibesensor.domain.vehicle_configuration import VehicleConfiguration
-from vibesensor.settings.car_config import needs_library_fields
+from vibesensor.settings.car_config import needs_library_fields, replace_car
 from vibesensor.settings.vehicle_configurations import load_vehicle_configurations
 
 __all__ = [
@@ -485,19 +485,8 @@ def with_library_fields(car: Car) -> Car:
     if fuel_type is None and len(fuel_types) == 1:
         fuel_type = fuel_types.pop()
     engine_profile = car.engine_profile or (_agreed_engine_profile(rows) if rows else None)
-    if (drive_layout, fuel_type, engine_profile) == (
-        car.drive_layout,
-        car.fuel_type,
-        car.engine_profile,
-    ):
-        return car
-    return Car(
-        id=car.id,
-        name=car.name,
-        car_type=car.car_type,
-        aspects=car.aspects,
-        variant=car.variant,
-        order_reference_status=car.order_reference_status,
+    return replace_car(
+        car,
         fuel_type=fuel_type,
         drive_layout=drive_layout,
         final_drive_axle=final_drive_axle,

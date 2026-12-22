@@ -52,7 +52,7 @@ def test_sync_all_pushes_current_speed_source_to_monitor() -> None:
     )
     monitor = _FakeSpeedSourceSync()
 
-    SpeedSourceSettingsService(services.coordinator, monitor).sync_all()
+    SpeedSourceSettingsService(services.persistence, monitor).sync_all()
 
     assert monitor.calls == [
         {
@@ -78,7 +78,7 @@ def test_sync_all_keeps_live_source_manual_fallback_and_obd_device() -> None:
     )
     monitor = _FakeSpeedSourceSync()
 
-    SpeedSourceSettingsService(services.coordinator, monitor).sync_all()
+    SpeedSourceSettingsService(services.persistence, monitor).sync_all()
 
     assert monitor.calls == [
         {

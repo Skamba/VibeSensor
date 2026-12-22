@@ -69,8 +69,8 @@ def main(argv: list[str] | None = None) -> int:
             analysis.payload,
             run.metadata,
             lang=lang,
-            time_zone=settings["timeZone"] if settings is not None else None,
-            speed_unit=settings["speedUnit"] if settings is not None else "kmh",
+            time_zone=settings.timeZone if settings is not None else None,
+            speed_unit=settings.speedUnit if settings is not None else "kmh",
         )
     )
     out_pdf = args.output or Path(f"{safe_filename(args.run_id)}_report.pdf")

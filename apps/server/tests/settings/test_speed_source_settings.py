@@ -9,7 +9,7 @@ from typing import cast
 import pytest
 
 from vibesensor.settings.services import build_settings_services
-from vibesensor.settings.settings_persistence import SettingsPersistenceCoordinator
+from vibesensor.settings.settings_persistence import SettingsPersistence
 from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
 from vibesensor.speed.speed_source_config import (
     SpeedSourceConfig,
@@ -116,7 +116,7 @@ def test_parse_manual_speed_returns_none_for_invalid() -> None:
 
 
 class _ContentionLock:
-    """The coordinator's RLock, signalling when another thread has to wait for it."""
+    """The settings' RLock, signalling when another thread has to wait for it."""
 
     def __init__(self, waiting: threading.Event) -> None:
         self._lock = threading.RLock()
@@ -141,9 +141,9 @@ def test_concurrent_speed_source_updates_keep_both_changes(
     taking the settings lock, so the later write dropped the other's change.
     """
     second_done_or_waiting = threading.Event()
-    coordinator = SettingsPersistenceCoordinator()
-    coordinator._lock = cast(RLock, _ContentionLock(second_done_or_waiting))
-    service = SpeedSourceSettingsService(coordinator)
+    settings = SettingsPersistence()
+    settings.lock = cast(RLock, _ContentionLock(second_done_or_waiting))
+    service = SpeedSourceSettingsService(settings)
 
     def edit_timeout() -> None:
         service.update_speed_source({"staleTimeoutS": 30.0})

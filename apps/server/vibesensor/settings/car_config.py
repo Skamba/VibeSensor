@@ -5,12 +5,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, NotRequired, TypedDict, cast
+from typing import Annotated, Any, NotRequired, TypedDict, cast
 
 from pydantic import AfterValidator, StringConstraints
 
 from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
-from vibesensor.domain.car import CarOrderReferenceSourceStatus, CarOrderReferenceStatus
+from vibesensor.domain.car import Car, CarOrderReferenceSourceStatus, CarOrderReferenceStatus
 from vibesensor.domain.drive_layout import Axle
 from vibesensor.domain.engine_profile import (
     EngineLayout,
@@ -33,9 +33,6 @@ from vibesensor.settings.settings_types import (
     analysis_settings_payload_from_mapping,
 )
 
-if TYPE_CHECKING:
-    from vibesensor.domain.car import Car
-
 __all__ = [
     "CarAspectsUpdatePayload",
     "CarConfigPayload",
@@ -52,6 +49,8 @@ __all__ = [
     "fuel_type_or_none",
     "needs_library_fields",
     "new_car_id",
+    "optional_text",
+    "replace_car",
 ]
 
 
@@ -76,16 +75,12 @@ class CarOrderReferenceStatusPayload(TypedDict):
 
 def _possible_engine_profile(payload: EngineProfilePayload) -> EngineProfilePayload:
     """Reject a profile no engine has (``EngineProfile`` says why)."""
-    _engine_profile_from_payload(payload)
-    return payload
-
-
-def _engine_profile_from_payload(payload: EngineProfilePayload) -> EngineProfile:
-    return EngineProfile(
+    EngineProfile(
         layout=payload["layout"],
         cylinders=payload["cylinders"],
         bank_angle_deg=payload.get("bank_angle_deg"),
     )
+    return payload
 
 
 class CarConfigPayload(TypedDict):
@@ -163,25 +158,38 @@ def new_car_id() -> str:
     return str(uuid.uuid4())
 
 
+def replace_car(car: Car, **changes: Any) -> Car:
+    """*car* with *changes* to its constructor arguments (``Car`` normalizes the rest)."""
+    current: dict[str, Any] = {
+        "id": car.id,
+        "name": car.name,
+        "car_type": car.car_type,
+        "aspects": car.aspects,
+        "variant": car.variant,
+        "order_reference_status": car.order_reference_status,
+        "fuel_type": car.fuel_type,
+        "drive_layout": car.drive_layout,
+        "final_drive_axle": car.final_drive_axle,
+        "engine_profile": car.engine_profile,
+    }
+    return Car(**(current | changes))
+
+
 def car_from_persistence_dict(payload: Mapping[str, object]) -> Car:
     """Decode one persisted/shared car payload into the canonical domain object."""
 
-    from vibesensor.domain.car import Car
-
     raw_aspects = payload.get("aspects")
     # Only tuning values have defaults; tire size and ratios stay absent when unknown.
-    aspects: dict[str, float | str] = dict(ANALYSIS_SETTINGS_DEFAULTS)
+    aspects: dict[str, object] = dict(ANALYSIS_SETTINGS_DEFAULTS)
     if isinstance(raw_aspects, Mapping):
-        for key, value in sanitize_analysis_settings(raw_aspects).items():
-            if isinstance(value, float | str):
-                aspects[key] = value
+        aspects.update(sanitize_analysis_settings(raw_aspects))
     raw_order_reference_status = payload.get("order_reference_status")
     return Car(
-        id=_text_or_default(payload.get("id"), default=new_car_id(), max_length=128),
-        name=_text_or_default(payload.get("name"), default="Unnamed Car", max_length=64),
-        car_type=_text_or_default(payload.get("type"), default="sedan", max_length=32),
+        id=optional_text(payload.get("id"), max_length=128) or new_car_id(),
+        name=optional_text(payload.get("name"), max_length=64) or "Unnamed Car",
+        car_type=optional_text(payload.get("type"), max_length=32) or "sedan",
         aspects=aspects,
-        variant=_optional_text(payload.get("variant"), max_length=64),
+        variant=optional_text(payload.get("variant"), max_length=64),
         order_reference_status=(
             car_order_reference_status_from_mapping(raw_order_reference_status)
             if isinstance(raw_order_reference_status, Mapping)
@@ -286,7 +294,7 @@ def car_order_reference_status_from_mapping(
         current_gear_ratio_confidence=_optional_confidence(
             payload.get("current_gear_ratio_confidence")
         ),
-        transmission_name=_optional_text(payload.get("transmission_name"), max_length=128),
+        transmission_name=optional_text(payload.get("transmission_name"), max_length=128),
         transmission_confidence=_optional_confidence(payload.get("transmission_confidence")),
     )
 
@@ -311,15 +319,8 @@ def car_order_reference_status_payload_from_domain(
     return payload
 
 
-def _text_or_default(value: object, *, default: str, max_length: int) -> str:
-    if value is not None:
-        text = str(value).strip()[:max_length]
-        if text:
-            return text
-    return default
-
-
-def _optional_text(value: object, *, max_length: int) -> str | None:
+def optional_text(value: object, *, max_length: int) -> str | None:
+    """*value* as trimmed text of at most *max_length* characters; ``None`` when empty."""
     if value is None:
         return None
     text = str(value).strip()[:max_length]

@@ -22,7 +22,7 @@ class SensorConfigPayload(TypedDict):
 type SensorsByMacPayload = dict[str, SensorConfigPayload]
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class SensorConfig:
     """Persisted configuration for a sensor node (ID, name, location_code)."""
 

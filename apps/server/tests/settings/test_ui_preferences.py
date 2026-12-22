@@ -9,20 +9,20 @@ from test_support.settings_services import write_raw_settings_snapshot
 
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.settings.services import build_settings_services
-from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
+from vibesensor.settings.settings_store import SettingsSnapshot
 
 
 class _CountingStore:
     """A settings store that remembers the last snapshot and counts the writes."""
 
     def __init__(self) -> None:
-        self.snapshot: SettingsSnapshotPayload | None = None
+        self.snapshot: SettingsSnapshot | None = None
         self.saves = 0
 
-    def load(self) -> SettingsSnapshotPayload | None:
+    def load(self) -> SettingsSnapshot | None:
         return self.snapshot
 
-    def save(self, snapshot: SettingsSnapshotPayload) -> None:
+    def save(self, snapshot: SettingsSnapshot) -> None:
         self.snapshot = snapshot
         self.saves += 1
 
