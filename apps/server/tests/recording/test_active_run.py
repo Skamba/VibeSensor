@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
+import pytest
+
 from vibesensor.domain.run_context import RunContextSnapshot
 from vibesensor.recording.active_run import ActiveRun, AutoStopReason
 from vibesensor.recording.run_schema import MAX_RECORDING_DURATION_S
@@ -55,3 +59,11 @@ def test_a_silent_sensor_counts_toward_the_stop_even_when_it_leaves_the_live_set
     # The sensor reconnects inside the grace period: recording carries on.
     run.note_frames(120, 45.0)
     assert _auto_stop(run, 61.0) is None
+
+
+@pytest.mark.parametrize("clock_trusted", [True, False])
+def test_a_run_ends_as_long_after_its_start_as_it_lasted(clock_trusted: bool) -> None:
+    """Not at the wall clock's now: NTP can step that during the run, which changed its duration."""
+    run = replace(_run(), start_mono_s=100.0, clock_trusted=clock_trusted)
+
+    assert run.end_time_utc(110.5) == "2026-01-01T00:00:10.500000+00:00"

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,12 +9,10 @@ from test_support.power import FakePiSysfs
 from test_support.recorder import started_run, started_run_with_sample
 
 from vibesensor.clock.boot import current_boot_id
-from vibesensor.common.time_utils import parse_iso8601
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.power.monitor import PowerMonitor
-from vibesensor.recording import active_run
 from vibesensor.recording.run_schema import RunStartClock
 
 
@@ -81,21 +78,16 @@ def test_run_metadata_records_the_users_time_zone_offset_not_the_servers(
 
 
 def test_a_run_started_before_the_pi_clock_was_set_is_marked_unverified(
-    make_logger, history_db: HistoryDB, monkeypatch: pytest.MonkeyPatch
+    make_logger, history_db: HistoryDB
 ) -> None:
     """No RTC, no NTP, no browser yet: the run's wall times are wrong and say so.
 
-    It also keeps its start on the monotonic clock, and its end stays on the same
-    wrong clock base when NTP steps the clock mid-run, so a later correction can
-    shift both and the duration stays the monotonic one.
+    It also keeps its start on the monotonic clock, so a later correction can shift it.
     """
     clock = {"trusted": False}
     logger = make_logger(clock_trusted=lambda: clock["trusted"])
 
     started = started_run_with_sample(logger)
-    # NTP sets the clock three days forward mid-run.
-    stepped_now = (parse_iso8601(started.start_time_utc) + timedelta(days=3)).isoformat()
-    monkeypatch.setattr(active_run, "utc_now_iso", lambda: stepped_now)
     clock["trusted"] = True
     logger.stop_recording()
     verified = started_run_with_sample(logger).run_id
@@ -118,14 +110,6 @@ def test_a_run_started_before_the_pi_clock_was_set_is_marked_unverified(
         RunStartClock(boot_id=boot_id, monotonic_s=started.start_mono_s) if boot_id else None,
     )
     assert stored(verified) == (False, False, None)
-    unverified_run = history_db.get_run(started.run_id)
-    verified_run = history_db.get_run(verified)
-    assert unverified_run is not None and verified_run is not None
-    duration = parse_iso8601(unverified_run.end_time_utc) - parse_iso8601(
-        unverified_run.start_time_utc
-    )
-    assert timedelta(0) <= duration < timedelta(seconds=30)
-    assert verified_run.end_time_utc == stepped_now
 
 
 def test_a_run_during_which_the_supply_dipped_stores_it_and_the_next_run_does_not(

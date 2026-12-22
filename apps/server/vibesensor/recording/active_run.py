@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
-from vibesensor.common.time_utils import parse_iso8601, utc_now_iso
 from vibesensor.domain.run_context import RunContextSnapshot
 from vibesensor.recording.guided_brake_stops import GuidedBrakeStops
 from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult
@@ -141,13 +140,10 @@ class ActiveRun:
         return RunStartClock(boot_id=self.boot_id, monotonic_s=self.start_mono_s)
 
     def end_time_utc(self, now_mono_s: float) -> str:
-        """The run's end, on the clock its start was stamped with.
+        """The run's end: its start plus the monotonic time since.
 
-        An unverified run ends at its start plus the monotonic time since, so an NTP
-        step during the run cannot stretch or shrink it, and a later correction
-        shifts start and end alike. A trusted start's end is the wall clock now.
+        So a step of the wall clock during the run (NTP) cannot stretch or shrink
+        it, and correcting an unverified run's start shifts its end alike.
         """
-        start = parse_iso8601(self.start_time_utc)
-        if self.clock_trusted or start is None:
-            return utc_now_iso()
+        start = datetime.fromisoformat(self.start_time_utc)
         return (start + timedelta(seconds=now_mono_s - self.start_mono_s)).isoformat()

@@ -78,10 +78,10 @@ The Pi has no clock battery, so it can start a run at the wrong time. The clock
 is trusted once NTP has set it or a browser has confirmed it.
 
 - The browser sends its time before Start, which steps a wrong clock, and again
-  after Stop. The clock is never stepped during a recording.
+  after Stop. VibeSensor never steps the clock during a recording, but NTP can: a
+  run's end is its start plus elapsed time, so its duration stays right.
 - A run started on an untrusted clock is marked `start_time_unverified` and
-  keeps its start on the monotonic clock plus the boot id. Its end is start plus
-  elapsed time.
+  keeps its start on the monotonic clock plus the boot id.
 - Once the clock is trusted, runs of the same boot get their right times. This
   is tried at startup, after a browser report, after each analysis, and when NTP
   sets the clock with no browser open. Exports re-time their rows too. After a
