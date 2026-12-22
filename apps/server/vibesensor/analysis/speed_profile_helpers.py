@@ -26,8 +26,6 @@ from vibesensor.summary.contracts import SpeedStatsResponse
 
 # Fewer matched points than this in a speed bin say little about how hard it shakes there.
 _MIN_POINTS_PER_BAND = 3
-# A speed typed in by hand is not a measurement: every sample carries the set value.
-_MANUAL_SPEED_SOURCES = frozenset({"manual", "fallback_manual"})
 
 
 def speed_steadiness(stddev_kmh: float | None, range_kmh: float | None) -> float:
@@ -88,11 +86,6 @@ def _most_common(codes: npt.NDArray[np.intp], names: Sequence[str]) -> str | Non
         return None
     ordered, ordered_names = first_seen(codes, names)
     return ordered_names[int(np.argmax(np.bincount(ordered)))]
-
-
-def speed_typed_in(speed_source: str | None) -> bool:
-    """The run speed was entered by hand, not measured live (GPS/OBD-II)."""
-    return speed_source in _MANUAL_SPEED_SOURCES
 
 
 def speed_stats(speeds: Sequence[float], *, sample_count: int = 0) -> SpeedStatsResponse:

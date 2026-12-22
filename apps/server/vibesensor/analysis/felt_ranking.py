@@ -20,7 +20,7 @@ from typing import Literal
 
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import ConfidenceLevel, VibrationSource
-from vibesensor.domain.locations import location_code_for_label
+from vibesensor.domain.locations import SEAT_LOCATION_CODES, location_code_for_label
 from vibesensor.domain.order_match import heard_speed_range
 from vibesensor.dsp.window_spectrum import tone_line_level_g
 
@@ -42,15 +42,7 @@ __all__ = [
 # the body behind the rear seats), then the propshaft tunnel (the cabin floor).
 # Wheel, subframe, engine-bay and gearbox sensors sit on the source side of
 # the bushings and mounts that keep a vibration out of the body.
-FELT_LOCATIONS: tuple[str, ...] = (
-    "driver_seat",
-    "front_passenger_seat",
-    "rear_left_seat",
-    "rear_center_seat",
-    "rear_right_seat",
-    "trunk",
-    "driveshaft_tunnel",
-)
+FELT_LOCATIONS: tuple[str, ...] = (*SEAT_LOCATION_CODES, "trunk", "driveshaft_tunnel")
 
 type FeltFallback = Literal["no_cabin_sensor", "no_order_levels"]
 type FeltSeverity = Literal["workshop", "below_workshop", "normal"]

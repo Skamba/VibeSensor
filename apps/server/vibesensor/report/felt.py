@@ -4,15 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from vibesensor.domain.locations import location_code_for_label
+from vibesensor.domain.locations import SEAT_LOCATION_CODES, location_code_for_label
 from vibesensor.report.wording import Wording
 from vibesensor.summary.diagnosis_contracts import DiagnosisPayload, FeltCauseRow, FeltPayload
 
 __all__ = ["FeltRow", "felt_sentence", "felt_table"]
 
-_FELT_SEATS = frozenset(
-    {"driver_seat", "front_passenger_seat", "rear_left_seat", "rear_center_seat", "rear_right_seat"}
-)
 # The share in words follows the number: "about half" around 50 %, "most" only
 # clearly above half.
 _FELT_SHARE_KEYS = (
@@ -69,7 +66,7 @@ def felt_sentence(words: Wording, diagnosis: DiagnosisPayload) -> str | None:
     severity = _felt_severity(words, row, diagnosis["source"])
     if severity is not None:
         parts.append(severity)
-        if location_code_for_label(reference) not in _FELT_SEATS:
+        if location_code_for_label(reference) not in SEAT_LOCATION_CODES:
             parts.append(words.t("FELT_NOT_SEAT", location=where))
     return " ".join(parts)
 
@@ -99,7 +96,7 @@ def felt_table(words: Wording, diagnosis: DiagnosisPayload) -> _FeltTable:
         return (words.t("FELT_TABLE_TITLE") if note else None), (), (), note
     where = words.location(reference)
     note = words.t("FELT_TABLE_BASIS")
-    if location_code_for_label(reference) not in _FELT_SEATS:
+    if location_code_for_label(reference) not in SEAT_LOCATION_CODES:
         note = f"{note} {words.t('FELT_NOT_SEAT', location=where)}"
     header = tuple(
         words.t(key, location=where)

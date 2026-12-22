@@ -7,7 +7,6 @@ from functools import partial
 from typing import Literal
 
 from vibesensor.analysis.constants import STEADY_SPEED_RANGE_KMH, STEADY_SPEED_STDDEV_KMH
-from vibesensor.analysis.speed_profile_helpers import speed_typed_in
 from vibesensor.domain.capture_readiness import (
     CaptureCapabilities,
     CaptureReadiness,
@@ -30,6 +29,7 @@ from vibesensor.recording.capture_readiness_state import (
     IntegrityState,
     SpeedObservation,
 )
+from vibesensor.speed.speed_source_config import speed_typed_in
 
 __all__ = ["CaptureReadinessTracker", "evaluate_capture_readiness"]
 

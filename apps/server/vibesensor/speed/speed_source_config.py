@@ -17,9 +17,15 @@ __all__ = [
     "SpeedSourceConfig",
     "SpeedSourcePayload",
     "SpeedSourceUpdatePayload",
+    "speed_typed_in",
 ]
 
 type ResolvedSpeedSource = Literal["gps", "obd2", "manual", "fallback_manual", "none"]
+
+
+def speed_typed_in(source: str | None) -> bool:
+    """The speed was entered by hand, not measured live: every sample carries the set value."""
+    return source in ("manual", "fallback_manual")
 
 
 class SpeedSourceUpdatePayload(TypedDict, total=False):

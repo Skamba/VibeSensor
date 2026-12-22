@@ -12,6 +12,7 @@ from vibesensor.report.felt import FeltRow, felt_table
 from vibesensor.report.i18n import speed_in_unit
 from vibesensor.report.source_checks import checked_anything, ruled_out_lines
 from vibesensor.report.wording import Fact, Wording
+from vibesensor.speed.speed_source_config import speed_typed_in
 from vibesensor.summary.contracts import AnalysisSummary
 from vibesensor.summary.diagnosis_contracts import (
     DiagnosisPayload,
@@ -39,8 +40,6 @@ _SPEED_SOURCE_KEYS = {
     "gps_unaligned": "SPEED_SOURCE_GPS_NO_SPEED",
     "obd2_unaligned": "SPEED_SOURCE_OBD_NO_SPEED",
 }
-# Speeds entered by hand (the analysis's ``speed_typed_in``); reports never import analysis.
-_TYPED_IN_SPEED_SOURCES = frozenset({"manual", "fallback_manual"})
 _SHOP_KEYS = {
     "WHEEL": (
         "SHOP_TIRE_BALANCE",
@@ -253,7 +252,7 @@ def _guided_steps(words: Wording, diagnosis: DiagnosisPayload) -> str:
     if undetected:
         # A typed-in speed never changes, so no step can show in it: say so
         # rather than suggest the steps were driven wrong.
-        typed_in = diagnosis["conditions"]["speed_source"] in _TYPED_IN_SPEED_SOURCES
+        typed_in = speed_typed_in(diagnosis["conditions"]["speed_source"])
         key = "GUIDED_NOT_CHECKABLE_MANUAL" if typed_in else "GUIDED_UNDETECTED"
         missing = words.t(key, steps=names(undetected))
         return f"{done}; {missing}" if done else f"{missing[:1].upper()}{missing[1:]}"

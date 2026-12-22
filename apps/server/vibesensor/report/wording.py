@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from vibesensor.domain.engine_profile import EngineProfilePayload
-from vibesensor.domain.locations import location_code_for_label
+from vibesensor.domain.locations import WHEEL_LOCATION_CODES, location_code_for_label
 from vibesensor.report.i18n import (
     PHASE_I18N_KEYS,
     format_speed,
@@ -27,20 +27,14 @@ _SOURCE_KEYS = {
     "engine": "ENGINE",
     "brakes": "BRAKES",
 }
-_ZONE_KEYS = frozenset(
-    {
-        "front_left_wheel",
-        "front_right_wheel",
-        "rear_left_wheel",
-        "rear_right_wheel",
-        "front_axle",
-        "rear_axle",
-        "all_wheels",
-        "engine_bay",
-        "driveshaft_tunnel",
-        "transmission",
-    }
-)
+_ZONE_KEYS = WHEEL_LOCATION_CODES | {
+    "front_axle",
+    "rear_axle",
+    "all_wheels",
+    "engine_bay",
+    "driveshaft_tunnel",
+    "transmission",
+}
 # The speeds the test-drive tips name (the guided test's sweep and firm stops).
 _BRAKE_TEST_FROM_KMH = 100.0
 _BRAKE_TEST_TO_KMH = 40.0

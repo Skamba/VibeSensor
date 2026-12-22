@@ -17,13 +17,14 @@ from vibesensor.analysis.run_suitability import (
     frame_loss_counts,
     run_suitability_checks,
 )
-from vibesensor.analysis.speed_profile_helpers import run_speed_source, speed_typed_in
+from vibesensor.analysis.speed_profile_helpers import run_speed_source
 from vibesensor.analysis.top_cause_selection import select_top_causes
 from vibesensor.domain.test_run import TestRun
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.report.i18n import normalize_lang
+from vibesensor.speed.speed_source_config import speed_typed_in
 from vibesensor.summary.contracts import RunSuitabilityCheck
 
 __all__ = ["AnalysisResult", "MissingStrengthMetricsError", "analyze_run"]

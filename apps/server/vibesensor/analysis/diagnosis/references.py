@@ -9,7 +9,7 @@ import numpy as np
 
 from vibesensor.analysis._reference_resolution import effective_engine_rpm
 from vibesensor.analysis.constants import SPEED_COVERAGE_MIN_PCT
-from vibesensor.analysis.speed_profile_helpers import run_speed_source, speed_typed_in
+from vibesensor.analysis.speed_profile_helpers import run_speed_source
 from vibesensor.domain.capture_readiness import CaptureCapabilities, capture_capabilities
 from vibesensor.domain.car import ReferenceProvenance, reference_is_estimate, reference_provenance
 from vibesensor.domain.engine_profile import (
@@ -19,6 +19,7 @@ from vibesensor.domain.engine_profile import (
     engine_profile_payload,
 )
 from vibesensor.recording.sample_columns import SampleColumns
+from vibesensor.speed.speed_source_config import speed_typed_in
 from vibesensor.summary.diagnosis_contracts import (
     DriveLayoutValue,
     FinalDriveAxleValue,
