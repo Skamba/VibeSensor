@@ -2,14 +2,15 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { HistoryEntry, HistoryInsightsPayload } from "../src/api/types";
 import { fmtShortTs, fmtTs, speedUnit } from "../src/format";
 import {
-  buildDetails,
   buildHeatmap,
-  buildRow,
+  diagnosedFinding,
   EMPTY_RUN_DETAIL,
-  heatColor,
-  normalizeUnit,
+  otherFindings,
   type RunDetail,
-  sourceLabel,
+  runFacts,
+  runSubtitle,
+  runTitle,
+  runWarnings,
   speedBandLabel,
 } from "../src/pages/history/history_model";
 import { useCatalog } from "./echo_i18n";
@@ -156,33 +157,16 @@ function loaded(summary: HistoryInsightsPayload): RunDetail {
 const STARTED = "2026-01-01T00:00:00Z";
 const TITLE_TIME = fmtShortTs(STARTED);
 
-/** The workshop findings behind "More details". */
-function moreFindings(run: HistoryEntry, detail: RunDetail) {
-  const more = buildDetails(run, detail).more;
-  if (!more) {
-    throw new Error("expected a diagnosis");
-  }
-  return more.findings;
-}
-
 test("titles a run by its date and the server's result, and opens with the PDF's page 1", () => {
   const run = historyListRun("run-001", "missing");
   const summary = populatedInsights("run-001");
-  const row = buildRow(run, loaded(summary), true);
-  expect(row.title).toBe(`${TITLE_TIME} · Front-left wheel · Moderate`);
-  // The car is secondary; the run ID is never in the row.
-  expect(row.subtitle).toBe("Track Car · 1:12");
-  expect(`${row.title} ${row.subtitle} ${row.toggleTitle}`).not.toContain(
-    "run-001",
+  expect(runTitle(run, loaded(summary))).toBe(
+    `${TITLE_TIME} · Front-left wheel · Moderate`,
   );
-  expect(row.chips).toEqual([]);
-  expect(row.reportPendingHint).toBeNull();
-
-  const details = buildDetails(run, loaded(summary));
-  expect(details.owner).toBe(summary.owner);
-  expect(details.stateMessage).toBeNull();
+  // The car is secondary; the run ID is only in the footer.
+  expect(runSubtitle(run, loaded(summary))).toBe("Track Car · 1:12");
   // Raw-capture warning first, then the diagnosis' own.
-  expect(details.warnings).toEqual([
+  expect(runWarnings(run, summary)).toMatchObject([
     {
       severity: "warn",
       title: "history.raw_capture_missing_title",
@@ -190,8 +174,7 @@ test("titles a run by its date and the server's result, and opens with the PDF's
     },
     { severity: "warn", title: "history.warning.speed_gap", detail: "Gap" },
   ]);
-  // The run ID, times and size once, in the footer.
-  expect(details.facts).toEqual([
+  expect(runFacts(run, loaded(summary))).toEqual([
     { label: "report.run_id", value: "run-001" },
     { label: "history.started", value: fmtTs(STARTED) },
     { label: "history.ended", value: fmtTs("2026-01-01T00:00:12Z") },
@@ -199,10 +182,7 @@ test("titles a run by its date and the server's result, and opens with the PDF's
     { label: "history.summary_sensor_count", value: "2" },
     { label: "history.raw_samples", value: "9,600" },
   ]);
-  expect(details.reloadLabel).toBe("history.reload_insights");
-
-  const findings = moreFindings(run, loaded(summary));
-  expect(findings.primary).toEqual({
+  expect(diagnosedFinding(summary)).toEqual({
     source: "history.source.wheel_tire",
     signature: "T1 · 12.1 Hz @ 85 km/h",
     confidence:
@@ -210,25 +190,13 @@ test("titles a run by its date and the server's result, and opens with the PDF's
     tone: "success",
     location: "location.front_right_wheel",
     speedBand: "63–105 km/h",
-    alsoAt: null,
+    alsoAt: undefined,
     evidence: "Front-right wheel imbalance",
   });
-  expect(findings.visibleSecondary).toHaveLength(2);
-  expect(findings.hiddenSecondary).toHaveLength(1);
-  const heatmap = buildDetails(run, loaded(summary)).more?.heatmap;
-  expect(
-    heatmap?.zones.find((zone) => zone.key === "front_right_wheel"),
-  ).toMatchObject({
-    // Translated from the location code, not the server's English label.
-    label: "location.front_right_wheel",
-    valueLabel: "32.0 dB",
-    strongest: true,
-  });
-  expect(heatmap?.extras).toEqual(["custom bracket · 21.1 dB"]);
+  expect(otherFindings(summary)).toHaveLength(3);
 });
 
 test("a near tie's location names both corners in the UI language", () => {
-  const run = historyListRun("run-001", "missing");
   const summary = populatedInsights("run-001");
   summary.findings[1] = {
     ...summary.findings[1],
@@ -243,7 +211,7 @@ test("a near tie's location names both corners in the UI language", () => {
     },
   };
 
-  expect(moreFindings(run, loaded(summary)).visibleSecondary[0]).toMatchObject({
+  expect(otherFindings(summary)[0]).toMatchObject({
     source: "history.source.wheel_tire",
     location: "location.front_left_wheel / location.front_right_wheel",
   });
@@ -254,7 +222,7 @@ test("a run without a fault, or without enough evidence, is titled by its result
   const title = (owner: Partial<HistoryInsightsPayload["owner"]>) => {
     const summary = populatedInsights("run-005");
     summary.owner = makeOwnerPage(owner);
-    return buildRow(run, loaded(summary), false).title;
+    return runTitle(run, loaded(summary));
   };
   const noFault = {
     verdict: "no_fault",
@@ -284,10 +252,10 @@ test("a run without a fault, or without enough evidence, is titled by its result
 test("a run started before the Pi clock was set shows no wall times", () => {
   const run = { ...historyListRun("run-clock"), start_time_unverified: true };
   const detail = loaded(populatedInsights("run-clock"));
-  expect(buildRow(run, detail, false).title).toBe(
+  expect(runTitle(run, detail)).toBe(
     "history.date_unknown · Front-left wheel · Moderate",
   );
-  const facts = buildDetails(run, detail).facts;
+  const facts = runFacts(run, detail);
   expect(facts[1]).toEqual({
     label: "history.started",
     value: "history.time_unknown",
@@ -298,47 +266,25 @@ test("a run started before the Pi clock was set shows no wall times", () => {
   });
 });
 
-test("a run cut off before Stop says so in its row", () => {
-  const run = historyListRun("run-cut");
-  const detail = loaded(populatedInsights("run-cut"));
-  expect(buildRow(run, detail, false).chips).toEqual([]);
-  expect(buildRow({ ...run, interrupted: true }, detail, false).chips).toEqual([
-    { key: "interrupted", text: "history.interrupted", tone: "warn" },
-  ]);
-});
-
 test("a closed run keeps its loaded title; only a first load or a failure says so", () => {
   const run = historyListRun("run-002");
   const summary = populatedInsights("run-002");
   // Reloading (a language switch) keeps the title until the new one arrives.
-  const reloading = { ...loaded(summary), loading: true };
-  expect(buildRow(run, reloading, false).title).toBe(
+  expect(runTitle(run, { ...loaded(summary), loading: true })).toBe(
     `${TITLE_TIME} · Front-left wheel · Moderate`,
   );
-
-  const first = { ...EMPTY_RUN_DETAIL, loading: true, pdfLoading: true };
-  const row = buildRow(run, first, true);
-  expect(row.title).toBe(`${TITLE_TIME} · history.row_summary_loading`);
-  expect(row.subtitle).toBe("Track Car · 0:12");
-  expect(row.pdfLabel).toBe("history.generating_pdf");
-  expect(row.pdfLoading).toBe(true);
-  const details = buildDetails(run, first);
-  expect(details.owner).toBeNull();
-  expect(details.more).toBeNull();
-  expect(details.stateMessage).toBe("history.loading_insights");
-  expect(details.reloadDisabled).toBe(true);
-
+  const first = { ...EMPTY_RUN_DETAIL, loading: true };
+  expect(runTitle(run, first)).toBe(
+    `${TITLE_TIME} · history.row_summary_loading`,
+  );
+  expect(runSubtitle(run, first)).toBe("Track Car · 0:12");
   const failedLoad = { ...EMPTY_RUN_DETAIL, error: "history.error.insights" };
-  expect(buildRow(run, failedLoad, false).title).toBe(
+  expect(runTitle(run, failedLoad)).toBe(
     `${TITLE_TIME} · history.row_status.unavailable`,
   );
-  const failedDetails = buildDetails(run, failedLoad);
-  expect(failedDetails.error).toBe("history.error.insights");
-  expect(failedDetails.stateMessage).toBe("history.diagnosis_unavailable");
-  expect(failedDetails.reloadLabel).toBe("history.load_insights");
 });
 
-test("a run still recording, analysing or failed says so in its title; the PDF waits", () => {
+test("a run still recording, analysing or failed says so in its title", () => {
   const lifecycle = (
     stage: NonNullable<HistoryEntry["lifecycle"]>["stage"],
     state: "pending" | "degraded",
@@ -353,11 +299,8 @@ test("a run still recording, analysing or failed says so in its title; the PDF w
     status: "analyzing",
     lifecycle: lifecycle("post_analysis_pending", "pending"),
   };
-  const row = buildRow(analyzing, EMPTY_RUN_DETAIL, false);
-  expect(row.title).toBe(`${TITLE_TIME} · history.row_status.analyzing`);
-  expect(row.reportPendingHint).toBe("history.quick_report_pending");
-  expect(buildDetails(analyzing, EMPTY_RUN_DETAIL).stateMessage).toBe(
-    "history.findings_pending",
+  expect(runTitle(analyzing, EMPTY_RUN_DETAIL)).toBe(
+    `${TITLE_TIME} · history.row_status.analyzing`,
   );
 
   const recording: HistoryEntry = {
@@ -365,7 +308,7 @@ test("a run still recording, analysing or failed says so in its title; the PDF w
     status: "recording",
     lifecycle: lifecycle("recording", "pending"),
   };
-  expect(buildRow(recording, EMPTY_RUN_DETAIL, false).title).toBe(
+  expect(runTitle(recording, EMPTY_RUN_DETAIL)).toBe(
     `${TITLE_TIME} · history.row_status.recording`,
   );
 
@@ -374,12 +317,9 @@ test("a run still recording, analysing or failed says so in its title; the PDF w
     error_message: "analysis crashed",
     lifecycle: lifecycle("post_analysis_degraded", "degraded"),
   };
-  const degradedRow = buildRow(degraded, EMPTY_RUN_DETAIL, false);
-  expect(degradedRow.title).toBe(`${TITLE_TIME} · history.row_status.error`);
-  expect(degradedRow.chips).toEqual([
-    { key: "error-message", text: "analysis crashed", tone: "muted" },
-  ]);
-  expect(degradedRow.reportPendingHint).toBe("history.quick_report_pending");
+  expect(runTitle(degraded, EMPTY_RUN_DETAIL)).toBe(
+    `${TITLE_TIME} · history.row_status.error`,
+  );
 });
 
 test("explains degraded raw capture", () => {
@@ -389,8 +329,8 @@ test("explains degraded raw capture", () => {
     queue_depth: 3,
     error_summary: "raw capture finalize timed out",
   };
-  const details = buildDetails(run, loaded(populatedInsights("run-004")));
-  expect(details.warnings[0]).toEqual({
+  const [warning] = runWarnings(run, populatedInsights("run-004"));
+  expect(warning).toEqual({
     severity: "warn",
     title: "history.raw_capture_degraded_title",
     detail:
@@ -402,8 +342,8 @@ test("a degraded raw capture without a queue depth says so in Dutch", async () =
   await useCatalog("nl");
   const run = historyListRun("run-005", "degraded");
   run.raw_capture_finalize = { status: "enqueue_timeout" };
-  const details = buildDetails(run, loaded(populatedInsights("run-005")));
-  expect(details.warnings[0]?.detail).toBe(
+  const [warning] = runWarnings(run, populatedInsights("run-005"));
+  expect(warning?.detail).toBe(
     "De ruwe-opnamefinalisatie kon niet meer in de wachtrij worden gezet voordat stoppen was voltooid. Wachtrijdiepte bij falen: niet gemeld. Fout: niet gemeld.",
   );
 });
@@ -463,16 +403,11 @@ test("the same wheel's twice-per-turn order is part of the diagnosed finding, no
     }),
     ...summary.findings.slice(1),
   ];
-  const findings = moreFindings(historyListRun("run-014"), loaded(summary));
-  expect(findings.primary?.alsoAt).toBe(
+  expect(diagnosedFinding(summary)?.alsoAt).toBe(
     'history.also_at:{"orders":"T2 (24.2 Hz)"}',
   );
   // The driveline order elsewhere stays a candidate of its own.
-  expect(
-    [...findings.visibleSecondary, ...findings.hiddenSecondary].map(
-      (finding) => finding.evidence,
-    ),
-  ).toEqual([
+  expect(otherFindings(summary).map((finding) => finding.evidence)).toEqual([
     "Secondary driveline contribution",
     "Engine harmonics remain visible",
     "Cabin resonance remains possible",
@@ -483,8 +418,7 @@ test("an EV motor fault is named for the motor, not the driveline", () => {
   const summary = populatedInsights("run-010");
   Object.assign(summary.diagnosis, { source: "driveline", order_code: "P1" });
   summary.diagnosis.conditions.fuel_type = "EV";
-  const findings = moreFindings(historyListRun("run-010"), loaded(summary));
-  expect(findings.primary?.source).toBe("history.source.motor");
+  expect(diagnosedFinding(summary)?.source).toBe("history.source.motor");
 });
 
 test("an engine order on the propshaft's rhythm without measured RPM names both causes", () => {
@@ -495,8 +429,7 @@ test("an engine order on the propshaft's rhythm without measured RPM names both 
     frequency_hz: null,
     alternative: { source: "driveline", order_code: "P2" },
   });
-  const findings = moreFindings(historyListRun("run-010"), loaded(summary));
-  expect(findings.primary).toMatchObject({
+  expect(diagnosedFinding(summary)).toMatchObject({
     source:
       'history.source_or:{"source":"history.source.engine","other":"history.source.driveline"}',
     signature: "E3 / P2",
@@ -505,19 +438,16 @@ test("an engine order on the propshaft's rhythm without measured RPM names both 
 
 test("shows every History speed in the m/s setting", () => {
   speedUnit.value = "mps";
-  const findings = moreFindings(
-    historyListRun("run-007"),
-    loaded(populatedInsights("run-007")),
-  );
-  expect(findings.primary).toMatchObject({
+  const summary = populatedInsights("run-007");
+  expect(diagnosedFinding(summary)).toMatchObject({
     signature: "T1 · 12.1 Hz @ 24 m/s",
     speedBand: "18–29 m/s",
   });
-  expect(
-    [...findings.visibleSecondary, ...findings.hiddenSecondary].map(
-      (finding) => finding.speedBand,
-    ),
-  ).toEqual(["17–22 m/s", "idle", "28–33 m/s"]);
+  expect(otherFindings(summary).map((finding) => finding.speedBand)).toEqual([
+    "17–22 m/s",
+    "idle",
+    "28–33 m/s",
+  ]);
 });
 
 test("relabels the analysis speed bands in the display unit", () => {
@@ -531,22 +461,7 @@ test("relabels the analysis speed bands in the display unit", () => {
   expect(speedBandLabel("80-100 mph")).toBe("80-100 mph");
 });
 
-test("labels sources, folding unknown keys into title case", () => {
-  // Backend source values (VibrationSource) use "wheel/tire" and "body resonance".
-  expect(sourceLabel("wheel/tire")).toBe("history.source.wheel_tire");
-  expect(sourceLabel("body resonance")).toBe("history.source.body_resonance");
-  expect(sourceLabel("rear_axle-hub")).toBe("Rear Axle Hub");
-  expect(sourceLabel("Custom Thing")).toBe("Custom Thing");
-  expect(sourceLabel("")).toBe("report.missing");
-});
-
 test("places heatmap rows by location code and scales the colour", () => {
-  expect(normalizeUnit(5, 0, 10)).toBe(0.5);
-  expect(normalizeUnit(15, 10, 20)).toBe(0.5);
-  expect(normalizeUnit(7, 7, 7)).toBe(0.5);
-  expect(normalizeUnit(0, 0, 0)).toBe(0);
-  expect(heatColor(0)).toBe("hsl(212 76% 48%)");
-  expect(heatColor(1)).toBe("hsl(22 76% 48%)");
   const single = buildHeatmap(
     makeHistoryInsightsPayload({
       sensor_intensity_by_location: [
@@ -563,6 +478,18 @@ test("places heatmap rows by location code and scales the colour", () => {
     strongest: true,
     accent: { fillPercent: 50 },
   });
+  const heatmap = buildHeatmap(populatedInsights("run-008"));
+  const zone = (key: string) => heatmap.zones.find((item) => item.key === key);
+  expect(zone("front_right_wheel")).toMatchObject({
+    // Translated from the location code, not the server's English label.
+    label: "location.front_right_wheel",
+    valueLabel: "32.0 dB",
+    strongest: true,
+    accent: { color: "hsl(22 76% 48%)", fillPercent: 100 },
+  });
+  expect(zone("driveshaft_tunnel")?.strongest).toBe(false);
+  // A location without a code is listed under the diagram by its name.
+  expect(heatmap.extras).toEqual(["custom bracket · 21.1 dB"]);
 });
 
 test("heatmap says 'no sensor' where none was assigned, 'missing' where one sent nothing", () => {

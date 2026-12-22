@@ -433,6 +433,32 @@ test("journey: a diagnosis that fails to load says so and a retry shows it", asy
   await expect(retry).toHaveText("Refresh diagnosis");
 });
 
+test("journey: a run cut off before Stop, one being analyzed and one that failed say so in their rows", async ({
+  page,
+}) => {
+  const server = createServer();
+  server.runs = [
+    run("run-cut", { interrupted: true }),
+    run("run-new", { status: "analyzing" }),
+    run("run-bad", { status: "error", error_message: "No usable samples" }),
+  ];
+  await bootWithHistory(page, server);
+  await openHistoryTab(page);
+  const row = (runId: string) =>
+    page.locator(`[data-run-row="1"][data-run="${runId}"]`);
+  await expect(row("run-cut").locator(".history-row__chip")).toHaveCount(1);
+  await expect(row("run-cut")).toContainText("Cut off: power lost before Stop");
+  await expect(
+    row("run-cut").getByRole("button", { name: "PDF" }),
+  ).toBeVisible();
+  await expect(row("run-new")).toContainText("Analyzing");
+  await expect(row("run-new")).toContainText("PDF after analysis");
+  await expect(row("run-bad").locator(".history-row__chip")).toHaveText(
+    "No usable samples",
+  );
+  await expect(row("run-bad")).toContainText("PDF after analysis");
+});
+
 test("journey: history downloads the PDF report and shows a failed download", async ({
   page,
 }) => {
