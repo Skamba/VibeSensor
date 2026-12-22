@@ -35,10 +35,8 @@ _COMPUTER = SpectralAnalysisComputer(fft_n=_N, spectrum_min_hz=5.0, spectrum_max
 def _spectrum(signal: np.ndarray, rng: np.random.Generator, noise_g: float = 0.002):
     block = rng.normal(0.0, noise_g, size=(3, _N))
     block[2] += signal
-    spectrum = _COMPUTER.combined_spectrum(block.astype(np.float32), _FS)
-    assert spectrum is not None
-    metrics = _COMPUTER.combined_strengths(spectrum.amp_g[None, :], _FS).metrics(0)
-    return metrics, spectrum
+    spectrum = _COMPUTER.compute_fft_spectrum(block.astype(np.float32), _FS)
+    return spectrum.strength, spectrum.combined
 
 
 def test_a_steady_tone_reads_its_peak_level() -> None:

@@ -25,7 +25,6 @@ def build_processor() -> SignalProcessor:
     return SignalProcessor(
         sample_rate_hz=SAMPLE_RATE_HZ,
         waveform_seconds=4,
-        waveform_display_hz=100,
         fft_n=FRAME_N,
         spectrum_max_hz=200,
         accel_scale_g_per_lsb=ACCEL_SCALE_G_PER_LSB,

@@ -4,7 +4,7 @@ The simulator's own sensor model (``SimSensor.make_frame``, its device clock and
 its ``CMD_SYNC_CLOCK`` handling) talks to the production services built by
 ``build_runtime()``: HELLO/ACK over ``ControlDatagramProtocol``, clock sync from
 ``UDPControlPlane``, DATA through ``DataDatagramProtocol`` into the DSP and the
-raw capture, processing ticks from ``ProcessingTickRunner`` and sample flushes from
+raw capture, processing ticks from ``ProcessingLoop`` and sample flushes from
 ``RunRecorder.flush_tick()``. Post-analysis then runs on the persisted run, and the
 report view is built from the stored diagnosis, exactly as for a real recording.
 
@@ -46,8 +46,8 @@ from vibesensor.ingest.protocol_wire import HELLO_CAP_EXPLICIT_ACK
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.live.processing_loop import (
     CLOCK_SYNC_INTERVAL_S,
+    ProcessingLoop,
     ProcessingLoopState,
-    ProcessingTickRunner,
 )
 from vibesensor.recording.lifecycle_state import RecordingStopReason
 from vibesensor.recording.recorder import RunRecorder
@@ -554,8 +554,9 @@ def _record(
 
     clock = _VirtualClock(_VIRTUAL_CLOCK_START_S)
     loop = _EventLoop(clock)
-    tick_runner = ProcessingTickRunner(
+    processing_loop = ProcessingLoop(
         state=ProcessingLoopState(),
+        fft_update_hz=FFT_UPDATE_HZ,
         sample_rate_hz=_SAMPLE_RATE_HZ,
         fft_n=FFT_N,
         registry=registry,
@@ -641,7 +642,7 @@ def _record(
 
         loop.every(
             1.0 / FFT_UPDATE_HZ,
-            _processing_ticker(runner, tick_runner, clock),
+            _processing_ticker(runner, processing_loop, clock),
             first_s=start_s + 0.1,
         )
         loop.every(
@@ -849,7 +850,7 @@ def _start_sensor(
 
 def _processing_ticker(
     runner: asyncio.Runner,
-    tick_runner: ProcessingTickRunner,
+    processing_loop: ProcessingLoop,
     clock: _VirtualClock,
 ) -> Callable[[], None]:
     next_sync_s: list[float | None] = [None]
@@ -861,7 +862,7 @@ def _processing_ticker(
         sync_clock = now_s >= next_sync_s[0]
         if sync_clock:
             next_sync_s[0] += CLOCK_SYNC_INTERVAL_S
-        runner.run(tick_runner.run(sync_clock=sync_clock))
+        runner.run(processing_loop.run_tick(sync_clock=sync_clock))
 
     return tick
 

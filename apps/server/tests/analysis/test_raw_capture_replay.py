@@ -568,10 +568,10 @@ def test_each_replayed_window_is_the_live_spectrum_of_its_samples(
         block = np.ascontiguousarray(waveform[sample_end - _FFT_N : sample_end].T, dtype=np.float32)
         block *= np.float32(0.001)
         live = computer.compute_fft_spectrum(block, _SAMPLE_RATE_HZ)
-        metrics = live["strength_metrics"]
+        metrics = live.strength
         spectrum = samples.spectra[row]
         assert spectrum is not None
-        np.testing.assert_array_equal(spectrum.amp_g, live["combined_amp"])
+        np.testing.assert_array_equal(spectrum.amp_g, live.combined.amp_g)
         assert samples.vibration_strength_db[row] == metrics["vibration_strength_db"]
         assert samples.strength_floor_amp_g[row] == metrics["noise_floor_amp_g"]
         start, end = peaks.start[row], peaks.start[row + 1]

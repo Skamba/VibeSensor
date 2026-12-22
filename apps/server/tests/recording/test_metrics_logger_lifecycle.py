@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from test_support.persisted_analysis import make_persisted_analysis
 from test_support.polling import wait_until
+from test_support.synthetic_samples import live_metrics
 
 from vibesensor.history.history_db import HistoryDB
 
@@ -213,31 +214,13 @@ def test_stop_recording_refreshes_recent_metrics_before_final_flush(
     active = logger.registry.get("aabbccddee01")
     assert active is not None
     active.frames_total = 1
-    active.latest_metrics = {"combined": {"peaks": []}}
+    active.latest_metrics = live_metrics(with_spectrum=False)
 
     compute_calls: list[tuple[str, int | None]] = []
     captured_rows = []
     original_append_rows = logger._persistence.append_rows
 
-    refreshed_metrics = {
-        "combined": {
-            "peaks": [{"hz": 15.0, "amp": 0.12}],
-            "strength_metrics": {
-                "vibration_strength_db": 18.0,
-                "strength_bucket": "l2",
-                "peak_amp_g": 0.12,
-                "noise_floor_amp_g": 0.003,
-                "top_peaks": [
-                    {
-                        "hz": 15.0,
-                        "amp": 0.12,
-                        "vibration_strength_db": 18.0,
-                        "strength_bucket": "l2",
-                    },
-                ],
-            },
-        },
-    }
+    refreshed_metrics = live_metrics(strength_db=18.0)
 
     def fake_compute_metrics(sensor_id: str, sample_rate_hz: int | None = None):
         compute_calls.append((sensor_id, sample_rate_hz))

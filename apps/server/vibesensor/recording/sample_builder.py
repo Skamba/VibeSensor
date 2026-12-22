@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 
 
 LIVE_SAMPLE_WINDOW_S = 2.0
-_MAX_RECORDED_PEAKS = 8
 
 
 class SensorPresentation(Protocol):
@@ -71,38 +70,36 @@ def build_sample_records(
         if record is None:
             continue
         metrics = processor.latest_metrics(sensor_id)
-        if not metrics:
+        if metrics is None:
             continue
-        window = processor.latest_analysis_time_range(sensor_id)
-        window_start_us = window_end_us = window_centre_s = None
-        if window is not None:
-            window_start_us = round((window.start_s - run_start_mono_s) * 1_000_000.0)
-            window_end_us = round((window.end_s - run_start_mono_s) * 1_000_000.0)
-            window_centre_s = window.centre_s
-            if window.synced and window_start_us < 0:
-                # The spectrum still reaches back before the recording started: that
-                # vibration is not part of this recording (nor of its raw capture).
-                # Only a clock-synced window has an exact start to tell.
-                continue
+        window = metrics.time_range
+        window_start_us = round((window.start_s - run_start_mono_s) * 1_000_000.0)
+        window_end_us = round((window.end_s - run_start_mono_s) * 1_000_000.0)
+        if window.synced and window_start_us < 0:
+            # The spectrum still reaches back before the recording started: that
+            # vibration is not part of this recording (nor of its raw capture).
+            # Only a clock-synced window has an exact start to tell.
+            continue
 
         accel_x_g, accel_y_g, accel_z_g = processor.latest_sample_xyz(sensor_id) or (
             None,
             None,
             None,
         )
-        strength_db = peak_amp_g = floor_amp_g = None
+        strength_db = peak_amp_g = floor_amp_g = dominant_hz = None
+        axis = ""
         top_peaks: tuple[StrengthPeak, ...] = ()
-        strength = metrics.get("combined", {}).get("strength_metrics")
-        if strength is not None:
+        if metrics.spectrum is not None:
+            strength = metrics.spectrum.strength
             strength_db = strength["vibration_strength_db"]
             peak_amp_g = strength["peak_amp_g"]
             floor_amp_g = strength["noise_floor_amp_g"]
-            top_peaks = tuple(
-                StrengthPeak(**peak) for peak in strength["top_peaks"][:_MAX_RECORDED_PEAKS]
-            )
-        dominant_hz = top_peaks[0].hz if top_peaks else None
+            top_peaks = tuple(StrengthPeak(**peak) for peak in strength["top_peaks"])
+            if top_peaks:
+                dominant_hz = top_peaks[0].hz
+                axis = dominant_axis(metrics.spectrum, dominant_hz)
         speed = resolve_speed_context(
-            speed_provider.speed_context_at(window_centre_s), analysis_settings_snapshot
+            speed_provider.speed_context_at(window.centre_s), analysis_settings_snapshot
         )
         sample_rate_hz = sensor_sample_rate_hz(record, processor, default_hz=default_sample_rate_hz)
         sensor_name, location = sensor_presentation(record, sample_rate_hz=sample_rate_hz)
@@ -127,7 +124,7 @@ def build_sample_records(
                 accel_y_g=accel_y_g,
                 accel_z_g=accel_z_g,
                 dominant_freq_hz=dominant_hz,
-                dominant_axis=dominant_axis(metrics, dominant_hz),
+                dominant_axis=axis,
                 top_peaks=top_peaks,
                 vibration_strength_db=strength_db,
                 strength_bucket=None if strength_db is None else bucket_for_strength(strength_db),
@@ -141,7 +138,7 @@ def build_sample_records(
                 ),
                 analysis_window_start_us=window_start_us,
                 analysis_window_end_us=window_end_us,
-                analysis_window_synced=None if window is None else window.synced,
+                analysis_window_synced=window.synced,
             )
         )
     return records

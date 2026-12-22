@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from vibesensor.dsp.fft_analysis import axis_peaks_from_spectrum
 from vibesensor.live.buffers import MAX_SENSOR_SAMPLE_RATE_HZ, SensorBuffer
-from vibesensor.live.models import MetricsComputationResult, MetricsSnapshot
+from vibesensor.live.models import AnalysisTimeRange, ComputedMetrics, MetricsSnapshot
 from vibesensor.live.processor import SignalProcessor
 
 
@@ -17,7 +17,6 @@ def _processor(**overrides: object) -> SignalProcessor:
     kwargs: dict[str, object] = {
         "sample_rate_hz": 200,
         "waveform_seconds": 2,
-        "waveform_display_hz": 50,
         "fft_n": 128,
         "spectrum_max_hz": 100.0,
     }
@@ -33,21 +32,21 @@ def _buffer(capacity: int = 4) -> SensorBuffer:
     return SensorBuffer(data=np.zeros((3, capacity), dtype=np.float32), capacity=capacity)
 
 
-def _result(buf: SensorBuffer, **overrides: object) -> MetricsComputationResult:
-    fields: dict[str, object] = {
-        "sensor_id": "c",
-        "sample_rate_hz": 200,
-        "ingest_generation": buf.ingest_generation,
-        "metrics": {"combined": {"peaks": [{"hz": 12.0, "amp": 1.0}]}},
-        "spectrum_by_axis": {},
-        "strength_metrics": {},
-        "has_fft_data": False,
-        "duration_s": 0.01,
-        "buffer_epoch": buf.buffer_epoch,
-        "reset_generation": buf.reset_generation,
-    }
-    fields.update(overrides)
-    return MetricsComputationResult(**fields)  # type: ignore[arg-type]
+def _computed(buf: SensorBuffer, **state: int) -> ComputedMetrics:
+    """Metrics computed from *buf* as it is now, or in the given *state*."""
+    time_range = AnalysisTimeRange(start_s=0.0, end_s=1.0, synced=False, centre_s=0.5)
+    snapshot = MetricsSnapshot(
+        sensor_id="c",
+        sample_rate_hz=200,
+        fft_block=None,
+        time_range=time_range,
+        ingest_generation=buf.ingest_generation,
+        buffer_epoch=buf.buffer_epoch,
+        reset_generation=buf.reset_generation,
+    )
+    return ComputedMetrics(
+        snapshot=replace(snapshot, **state), spectrum=None, time_range=time_range, duration_s=0.01
+    )
 
 
 def _intercept_compute(
@@ -59,7 +58,7 @@ def _intercept_compute(
     snapshots: list[MetricsSnapshot] = []
     real_compute = proc._metrics.compute
 
-    def _compute(snapshot: MetricsSnapshot) -> MetricsComputationResult:
+    def _compute(snapshot: MetricsSnapshot) -> ComputedMetrics:
         snapshots.append(snapshot)
         result = real_compute(snapshot)
         if during_compute is not None:
@@ -124,8 +123,8 @@ def test_resize_keeps_newest_samples(
 def test_reset_clears_samples_and_bumps_generations() -> None:
     buf = _buffer(capacity=8)
     buf.append(np.ones((8, 3), dtype=np.float32), t0_us=5_000_000)
-    buf.commit_metrics(_result(buf))
-    buf.cached_spectrum_payload = {"combined_spectrum_amp_g": [], "strength_metrics": {}}  # type: ignore[typeddict-item]
+    buf.commit(_computed(buf))
+    buf.cached_payload = {"combined_spectrum_amp_g": [], "strength_metrics": {}}  # type: ignore[typeddict-item]
     reset_generation = buf.reset_generation
     ingest_generation = buf.ingest_generation
 
@@ -134,9 +133,8 @@ def test_reset_clears_samples_and_bumps_generations() -> None:
     assert (buf.count, buf.write_idx, buf.last_t0_us, buf.samples_since_t0) == (0, 0, 0, 0)
     assert buf.reset_generation == reset_generation + 1
     assert buf.ingest_generation == ingest_generation + 1
-    assert (buf.compute_generation, buf.compute_sample_rate_hz) == (-1, 0)
-    assert buf.latest_metrics == {}
-    assert buf.cached_spectrum_payload is None
+    assert buf.latest is None
+    assert buf.cached_payload is None
     np.testing.assert_array_equal(buf.data, np.zeros_like(buf.data))
 
 
@@ -151,13 +149,11 @@ def test_commit_rejects_results_from_replaced_reset_or_older_buffer_state(
     buf.append(np.ones((4, 3), dtype=np.float32), t0_us=None)
     buf.buffer_epoch = 3
     buf.reset_generation = 2
-    buf.compute_generation = buf.ingest_generation
-    stale_value = getattr(buf, stale_field) - 1
+    current = _computed(buf)
 
-    assert buf.commit_metrics(_result(buf, **{stale_field: stale_value})) is False
-    assert buf.latest_metrics == {}
-    assert buf.commit_metrics(_result(buf)) is True
-    assert buf.latest_metrics["combined"]["peaks"] == [{"hz": 12.0, "amp": 1.0}]
+    assert buf.commit(current) is True
+    assert buf.commit(_computed(buf, **{stale_field: getattr(buf, stale_field) - 1})) is False
+    assert buf.latest is current
 
 
 def test_a_sensor_rate_resizes_its_buffer_and_is_clamped(
@@ -174,13 +170,6 @@ def test_a_sensor_rate_resizes_its_buffer_and_is_clamped(
     proc.ingest("c", _noise(MAX_SENSOR_SAMPLE_RATE_HZ * 2, seed=2), sample_rate_hz=250_000)
     assert proc.buffer_overflow_drops() == 100  # a rate learned by compute resized too
     assert "Clamped sensor sample_rate_hz from 250000" in caplog.text
-
-
-def test_repr_is_compact() -> None:
-    buf = _buffer(capacity=1024)
-    assert repr(buf) == (
-        "SensorBuffer(capacity=1024, count=0, write_idx=0, sr=0Hz, igen=0, cgen=-1)"
-    )
 
 
 # -- SignalProcessor ingest --------------------------------------------------
@@ -200,9 +189,7 @@ def test_oversized_ingest_keeps_newest_samples_and_shifts_t0(
     assert proc.buffer_overflow_drops() == 2
     assert proc.intake_stats()["total_ingested_samples"] == 4
     assert proc.latest_sample_xyz("c") == (15.0, 16.0, 17.0)
-    proc.compute_metrics("c")
-    time_range = proc.latest_analysis_time_range("c")
-    assert time_range is not None
+    time_range = proc.compute_metrics("c").time_range
     assert time_range.start_s == pytest.approx(1.5)
     assert time_range.end_s == pytest.approx(2.5)
     assert time_range.synced is True
@@ -279,7 +266,7 @@ def test_result_computed_before_flush_is_discarded(monkeypatch: pytest.MonkeyPat
 
     proc.compute_metrics("c")
 
-    assert proc.latest_metrics("c") == {}
+    assert proc.latest_metrics("c") is None
     assert proc.latest_sample_xyz("c") is None
 
 
@@ -295,13 +282,13 @@ def test_result_computed_before_evict_and_reconnect_is_discarded(
 
     _intercept_compute(proc, monkeypatch, during_compute=_evict_and_reconnect)
     proc.compute_metrics("c")
-    assert proc.latest_metrics("c") == {}
+    assert proc.latest_metrics("c") is None
 
     monkeypatch.undo()
     fresh = proc.compute_metrics("c")
     assert proc.latest_metrics("c") is fresh
     # The reconnected sensor's 10x louder signal, not the evicted one's.
-    assert fresh["combined"]["strength_metrics"]["noise_floor_amp_g"] > 1.0
+    assert fresh.spectrum.strength["noise_floor_amp_g"] > 1.0
 
 
 def test_older_result_does_not_overwrite_newer_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -319,7 +306,7 @@ def test_older_result_does_not_overwrite_newer_metrics(monkeypatch: pytest.Monke
     latest = proc.latest_metrics("c")
     assert latest is not stale
     # The newer, 10x louder signal's metrics survive.
-    assert latest["combined"]["strength_metrics"]["noise_floor_amp_g"] > 1.0
+    assert latest.spectrum.strength["noise_floor_amp_g"] > 1.0
 
 
 def test_compute_all_skips_failing_sensor(
@@ -331,17 +318,17 @@ def test_compute_all_skips_failing_sensor(
     proc.ingest("good", _noise(256, seed=1), sample_rate_hz=200)
     real_compute = proc._metrics.compute
 
-    def _compute(snapshot: MetricsSnapshot) -> MetricsComputationResult:
+    def _compute(snapshot: MetricsSnapshot) -> ComputedMetrics:
         if snapshot.sensor_id == "bad":
             raise ValueError("boom")
         return real_compute(snapshot)
 
     monkeypatch.setattr(proc._metrics, "compute", _compute)
     with caplog.at_level("WARNING"):
-        result = proc.compute_all(["bad", "good", "missing"])
+        proc.compute_all(["bad", "good", "missing"])
 
-    assert set(result) == {"good", "missing"}
-    assert result["missing"] == {}
+    assert proc.latest_metrics("bad") is None
+    assert proc.latest_metrics("good") is not None
     assert "compute_metrics failed for bad" in caplog.text
     assert proc.intake_stats()["last_compute_all_duration_s"] > 0
 
@@ -357,8 +344,7 @@ def test_spectrum_is_computed_from_the_newest_fft_block() -> None:
     # Older samples carry 31.25 Hz; the newest 128-sample FFT block carries 9.375 Hz.
     proc.ingest("c", np.vstack([tone(272, 31.25), tone(128, 9.375)]), sample_rate_hz=200)
 
-    x_spectrum = proc.compute_metrics("c")["x"]
-    peaks = axis_peaks_from_spectrum(freq_slice=x_spectrum["freq"], amp_slice=x_spectrum["amp"])
+    peaks = proc.compute_metrics("c").spectrum.strength["top_peaks"]
     # The peak frequency is placed between bins, to well within a bin (1.56 Hz).
     assert peaks[0]["hz"] == pytest.approx(9.375, abs=0.05)
 
@@ -383,8 +369,7 @@ def test_a_low_rate_sensor_still_fills_an_fft_block(rate_first_seen_by: str) -> 
     for start in range(0, rest.shape[0], 16):
         proc.ingest("c", rest[start : start + 16], sample_rate_hz=rate_hz)
 
-    x_spectrum = proc.compute_metrics("c", sample_rate_hz=rate_hz)["x"]
-    peaks = axis_peaks_from_spectrum(freq_slice=x_spectrum["freq"], amp_slice=x_spectrum["amp"])
+    peaks = proc.compute_metrics("c", sample_rate_hz=rate_hz).spectrum.strength["top_peaks"]
     assert peaks[0]["hz"] == pytest.approx(5.0, abs=0.1)
     assert proc.buffer_overflow_drops() == 0
 
@@ -401,8 +386,6 @@ def test_a_synced_sensor_back_after_a_gap_longer_than_its_buffer_keeps_streaming
     processor.ingest("s", chunk, sample_rate_hz=200, t0_us=1_025_000_000)
 
     assert processor.latest_sample_xyz("s") == pytest.approx(tuple(chunk[-1]))
-    processor.compute_metrics("s", sample_rate_hz=200)
-    time_range = processor.latest_analysis_time_range("s")
-    assert time_range is not None
+    time_range = processor.compute_metrics("s", sample_rate_hz=200).time_range
     assert time_range.synced is True
     assert time_range.end_s == pytest.approx(1_025.25)

@@ -4,13 +4,10 @@ from __future__ import annotations
 
 from typing import Final
 
-from vibesensor.dsp.vibration_strength import PEAK_BANDWIDTH_HZ as _PEAK_BANDWIDTH_HZ
-from vibesensor.dsp.vibration_strength import PEAK_SEPARATION_HZ as _PEAK_SEPARATION_HZ
-
-PEAK_BANDWIDTH_HZ: Final[float] = _PEAK_BANDWIDTH_HZ
+PEAK_BANDWIDTH_HZ: Final[float] = 1.2
 """Bandwidth around each detected strength peak (Hz)."""
 
-PEAK_SEPARATION_HZ: Final[float] = _PEAK_SEPARATION_HZ
+PEAK_SEPARATION_HZ: Final[float] = 1.2
 """Minimum separation between neighbouring detected peaks (Hz)."""
 
 SAMPLE_RATE_HZ: Final[int] = 800
@@ -18,9 +15,6 @@ SAMPLE_RATE_HZ: Final[int] = 800
 
 WAVEFORM_BUFFER_SECONDS: Final[int] = 8
 """Per-sensor ring-buffer window length (seconds)."""
-
-WAVEFORM_DISPLAY_HZ: Final[int] = 120
-"""Decimated sample rate sent to the UI waveform chart (Hz)."""
 
 FFT_UPDATE_HZ: Final[int] = 4
 """FFT recomputation rate (Hz)."""

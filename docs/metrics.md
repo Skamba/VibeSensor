@@ -25,8 +25,8 @@ above the floor.
 ### Peak local floor
 
 Each peak in `top_peaks` also carries `local_floor_amp_g`: the median of the
-floor bins (the spectrum without the bins within `PEAK_SEPARATION_HZ` of the
-`top_n` strongest candidates) within `LOCAL_FLOOR_HALF_WIDTH_HZ` (5 Hz) of the
+floor bins (the spectrum without the bins within `PEAK_SEPARATION_HZ` of a
+ranked peak) within 5 Hz of the
 peak; where peaks crowd that whole neighbourhood, the median of every bin
 there. It is what the peak stands out from where it sits, the reference an
 ordered-statistic CFAR detector uses (Rohling, *IEEE Trans. AES* 19(4), 1983).

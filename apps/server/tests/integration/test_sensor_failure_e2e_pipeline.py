@@ -22,13 +22,14 @@ from test_support.power import unknown_power
 from test_support.speed import manual_speed, observed_speed
 from test_support.udp_transports import DiscardTransport
 
+from vibesensor.dsp.constants import FFT_UPDATE_HZ
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_packing import pack_hello
 from vibesensor.ingest.protocol_parsing import parse_hello
 from vibesensor.ingest.registry import STREAM_START_GRACE_S, SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
-from vibesensor.live.processing_loop import ProcessingLoopState, ProcessingTickRunner
+from vibesensor.live.processing_loop import ProcessingLoop, ProcessingLoopState
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.view_model import QualityCheck, ReportView, build_report_view
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
@@ -91,8 +92,8 @@ def _stream_start_mono(registry: SensorRegistry, sensor: _SensorConfig) -> float
     return record.stream_start_mono
 
 
-def _run_tick(runner: ProcessingTickRunner) -> int:
-    return anyio.run(lambda: runner.run(sync_clock=False))
+def _run_tick(loop: ProcessingLoop) -> int:
+    return anyio.run(lambda: loop.run_tick(sync_clock=False))
 
 
 def _run_suitability_state(analysis: dict[str, object], check_key: str) -> str | None:
@@ -137,8 +138,9 @@ def _run_pipeline(
     proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=256)
     proto.connection_made(DiscardTransport())
     loop_state = ProcessingLoopState()
-    tick_runner = ProcessingTickRunner(
+    loop = ProcessingLoop(
         state=loop_state,
+        fft_update_hz=FFT_UPDATE_HZ,
         sample_rate_hz=SAMPLE_RATE_HZ,
         fft_n=FRAME_N,
         registry=registry,
@@ -173,7 +175,7 @@ def _run_pipeline(
             proto._process_datagram(packet, ("127.0.0.1", 5005))
             seq_by_sensor[sensor_id] += 1
 
-        _run_tick(tick_runner)
+        _run_tick(loop)
         logger.flush_tick()
 
     logger.stop_recording()

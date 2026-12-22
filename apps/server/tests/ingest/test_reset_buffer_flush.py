@@ -20,7 +20,6 @@ def _make_processor(**kwargs) -> SignalProcessor:
     defaults = {
         "sample_rate_hz": 800,
         "waveform_seconds": 8,
-        "waveform_display_hz": 100,
         "fft_n": 1024,
         "spectrum_max_hz": 200,
     }
@@ -35,14 +34,13 @@ def test_flush_sensor_buffer_resets_count_and_write_idx() -> None:
     proc.ingest("c1", samples, sample_rate_hz=800)
 
     proc.compute_metrics("c1", sample_rate_hz=800)
-    assert proc.latest_metrics("c1")
+    assert proc.latest_metrics("c1") is not None
 
     proc.flush_sensor_buffer("c1")
 
     assert proc.latest_sample_xyz("c1") is None
-    assert proc.latest_metrics("c1") == {}
-    assert proc.latest_analysis_time_range("c1") is None
-    assert proc.compute_metrics("c1") == {}
+    assert proc.latest_metrics("c1") is None
+    assert proc.compute_metrics("c1") is None
     assert proc.multi_spectrum_payload(["c1"])["sensors"] == {}
 
 
@@ -64,7 +62,7 @@ def test_fft_waits_for_new_samples_after_flush() -> None:
     proc.ingest("c1", samples, sample_rate_hz=800)
     metrics = proc.compute_metrics("c1", sample_rate_hz=800)
     # A full window yields the spectrum and strength the flush must then withhold.
-    assert "strength_metrics" in metrics["combined"]
+    assert metrics.spectrum is not None
     assert list(proc.multi_spectrum_payload(["c1"])["sensors"]) == ["c1"]
 
     # Flush
@@ -75,7 +73,7 @@ def test_fft_waits_for_new_samples_after_flush() -> None:
     proc.ingest("c1", partial, sample_rate_hz=800)
     metrics = proc.compute_metrics("c1", sample_rate_hz=800)
     # Should NOT have spectrum data because count < fft_n
-    assert "strength_metrics" not in metrics["combined"]
+    assert metrics.spectrum is None
     assert proc.multi_spectrum_payload(["c1"])["sensors"] == {}
 
 
@@ -92,7 +90,7 @@ def test_no_pre_reset_samples_contaminate_post_reset_fft() -> None:
     proc.ingest("c1", pre_reset, sample_rate_hz=800)
 
     pre_metrics = proc.compute_metrics("c1", sample_rate_hz=800)
-    pre_peaks = pre_metrics.get("combined", {}).get("peaks", [])
+    pre_peaks = pre_metrics.spectrum.strength["top_peaks"]
     assert any(abs(p["hz"] - 50.0) < 2.0 for p in pre_peaks), "Pre-reset should detect 50 Hz"
 
     # --- Sensor reset ---
@@ -105,7 +103,7 @@ def test_no_pre_reset_samples_contaminate_post_reset_fft() -> None:
     proc.ingest("c1", post_reset, sample_rate_hz=800)
 
     post_metrics = proc.compute_metrics("c1", sample_rate_hz=800)
-    post_peaks = post_metrics.get("combined", {}).get("peaks", [])
+    post_peaks = post_metrics.spectrum.strength["top_peaks"]
     # Should see 120 Hz, NOT 50 Hz residual
     assert any(abs(p["hz"] - 120.0) < 2.0 for p in post_peaks), "Post-reset should detect 120 Hz"
     # No residual 50 Hz peak

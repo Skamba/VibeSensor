@@ -2,11 +2,8 @@ from __future__ import annotations
 
 from typing import Literal, NotRequired, TypedDict
 
-import numpy as np
-import numpy.typing as npt
-
 from vibesensor.dsp.order_bands import OrderBandPayload
-from vibesensor.dsp.vibration_strength import StrengthPeak, VibrationStrengthMetrics
+from vibesensor.dsp.vibration_strength import VibrationStrengthMetrics
 from vibesensor.ingest.sensor_payloads import SensorApiRow
 
 # Bump this when the payload shape changes in a backwards-incompatible way.
@@ -19,25 +16,6 @@ class IntakeStatsPayload(TypedDict):
     last_compute_duration_s: float
     last_compute_all_duration_s: float
     last_ingest_duration_s: float
-
-
-class AxisMetrics(TypedDict):
-    """One axis's amplitude spectrum (g) on its frequency bins (Hz)."""
-
-    freq: npt.NDArray[np.float32]
-    amp: npt.NDArray[np.float32]
-
-
-class CombinedMetrics(TypedDict, total=False):
-    peaks: list[StrengthPeak]
-    strength_metrics: VibrationStrengthMetrics
-
-
-class SensorMetrics(TypedDict, total=False):
-    x: AxisMetrics
-    y: AxisMetrics
-    z: AxisMetrics
-    combined: CombinedMetrics
 
 
 class SpectrumSeriesPayload(TypedDict, total=False):

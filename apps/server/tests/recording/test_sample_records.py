@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import create_autospec
 
 import pytest
-from test_support.synthetic_samples import axis_spectrum
+from test_support.synthetic_samples import live_metrics
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.ingest.registry import SensorRegistry
-from vibesensor.live.analysis_time_range import AnalysisTimeRange
+from vibesensor.live.models import AnalysisTimeRange, ComputedMetrics
 from vibesensor.live.processor import SignalProcessor
 from vibesensor.recording.sample_builder import build_sample_records
 from vibesensor.recording.sensor_frame import SensorFrame
@@ -29,7 +29,7 @@ def _window(start_s: float, end_s: float, *, synced: bool = True) -> AnalysisTim
 
 def _build(
     *sensor_ids: str,
-    metrics: dict[str, Any] | None = None,
+    metrics: ComputedMetrics | None = None,
     windows: dict[str, AnalysisTimeRange] | None = None,
     speeds: dict[float | None, AlignedSpeedContext] | None = None,
 ) -> list[SensorFrame]:
@@ -45,10 +45,12 @@ def _build(
     )
     processor = create_autospec(SignalProcessor, instance=True)
     processor.sensors_with_recent_data.side_effect = lambda ids, max_age_s: ids
-    processor.latest_metrics.return_value = metrics or {"combined": {}}
+    metrics = metrics or live_metrics()
+    processor.latest_metrics.side_effect = lambda sensor_id: replace(
+        metrics, time_range=(windows or {}).get(sensor_id, _window(100.0, 101.0))
+    )
     processor.latest_sample_xyz.return_value = (0.1, 0.2, 0.3)
     processor.latest_sample_rate_hz.return_value = 416
-    processor.latest_analysis_time_range.side_effect = (windows or {}).get
     no_speed = AlignedSpeedContext("gps", None, None)
     return build_sample_records(
         run_id="r1",
@@ -69,22 +71,6 @@ def _build(
     )
 
 
-def _strength_metrics(*top_peaks: dict[str, object]) -> dict[str, Any]:
-    return {
-        "strength_metrics": {
-            "vibration_strength_db": 22.0,
-            "strength_bucket": "l2",
-            "peak_amp_g": 0.15,
-            "noise_floor_amp_g": 0.003,
-            "top_peaks": list(top_peaks),
-        }
-    }
-
-
-_PEAK = {"hz": 15.0, "amp": 0.12, "vibration_strength_db": 22.0, "strength_bucket": "l2"}
-_PEAK_AT_ZERO_HZ = {"hz": 0.0, "amp": 0.99, "vibration_strength_db": 99.0, "strength_bucket": "l5"}
-
-
 def test_no_active_sensors() -> None:
     assert _build() == []
 
@@ -92,7 +78,7 @@ def test_no_active_sensors() -> None:
 def test_a_record_holds_the_sensor_its_strength_and_its_window() -> None:
     (frame,) = _build(
         "sensor-1",
-        metrics={"combined": _strength_metrics(_PEAK, _PEAK_AT_ZERO_HZ)},
+        metrics=live_metrics(peak_amp_g=0.15),
         windows={"sensor-1": _window(100.5, 101.0)},
     )
 
@@ -110,7 +96,9 @@ def test_a_record_holds_the_sensor_its_strength_and_its_window() -> None:
     assert frame.frames_dropped_total == 3
     # Without the drops that were expected.
     assert frame.queue_overflow_drops == 3
-    assert sensor_frame_to_json_object(frame)["top_peaks"] == [_PEAK]
+    assert sensor_frame_to_json_object(frame)["top_peaks"] == [
+        {"hz": 15.0, "amp": 0.12, "vibration_strength_db": 22.0, "strength_bucket": "l2"}
+    ]
 
 
 @pytest.mark.parametrize(
@@ -120,12 +108,7 @@ def test_a_record_holds_the_sensor_its_strength_and_its_window() -> None:
 def test_the_dominant_axis_follows_the_axis_peaks(y_amp_g: float, axis: str) -> None:
     (frame,) = _build(
         "sensor-1",
-        metrics={
-            "x": axis_spectrum((15.0, 0.12)),
-            "y": axis_spectrum((15.0, y_amp_g)),
-            "z": axis_spectrum(),
-            "combined": _strength_metrics(_PEAK),
-        },
+        metrics=live_metrics((15.0, 0.12), (15.0, y_amp_g)),
     )
 
     assert frame.dominant_axis == axis
@@ -165,3 +148,11 @@ def test_a_synced_window_from_before_the_recording_is_left_out() -> None:
     )
 
     assert [frame.sensor_id for frame in frames] == ["early-unsynced"]
+
+
+def test_a_sensor_without_a_spectrum_yet_is_recorded_without_a_strength() -> None:
+    (frame,) = _build("sensor-1", metrics=live_metrics(with_spectrum=False))
+
+    assert (frame.vibration_strength_db, frame.strength_bucket) == (None, None)
+    assert (frame.dominant_freq_hz, frame.dominant_axis, frame.top_peaks) == (None, "", ())
+    assert frame.accel_x_g == 0.1

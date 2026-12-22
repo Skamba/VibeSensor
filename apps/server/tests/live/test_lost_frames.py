@@ -14,6 +14,7 @@ import pytest
 
 from vibesensor.dsp.constants import FFT_N, SAMPLE_RATE_HZ
 from vibesensor.dsp.fft_analysis import SpectralAnalysisComputer
+from vibesensor.live.models import ComputedMetrics
 from vibesensor.live.processor import SignalProcessor
 
 _SENSOR_ID = "aabbccddeeff"
@@ -38,7 +39,6 @@ def _stream(signal: Signal, *, frames: int, lost: Collection[int] = ()) -> Signa
     processor = SignalProcessor(
         sample_rate_hz=SAMPLE_RATE_HZ,
         waveform_seconds=8,
-        waveform_display_hz=120,
         fft_n=FFT_N,
         spectrum_min_hz=5.0,
         spectrum_max_hz=200.0,
@@ -57,9 +57,17 @@ def _stream(signal: Signal, *, frames: int, lost: Collection[int] = ()) -> Signa
     return processor
 
 
+def _metrics(processor: SignalProcessor) -> ComputedMetrics:
+    metrics = processor.latest_metrics(_SENSOR_ID)
+    assert metrics is not None
+    return metrics
+
+
 def _peaks(processor: SignalProcessor) -> list[tuple[float, float]]:
-    combined = processor.latest_metrics(_SENSOR_ID)["combined"]
-    return [(peak["hz"], peak["amp"]) for peak in combined["peaks"]]
+    spectrum = _metrics(processor).spectrum
+    if spectrum is None:
+        return []
+    return [(peak["hz"], peak["amp"]) for peak in spectrum.strength["top_peaks"]]
 
 
 def _peak_near(processor: SignalProcessor, hz: float) -> tuple[float, float] | None:
@@ -81,8 +89,7 @@ def test_spectrum_holds_nothing_from_before_its_time_range() -> None:
 
     processor = _stream(shake, frames=frames, lost={22, 23})
 
-    time_range = processor.latest_analysis_time_range(_SENSOR_ID)
-    assert time_range is not None
+    time_range = _metrics(processor).time_range
     assert time_range.start_s - _T0_US / 1e6 == pytest.approx(block_start_s)
     assert time_range.end_s - time_range.start_s == pytest.approx(FFT_N / SAMPLE_RATE_HZ)
     assert _peak_near(processor, 15.0) is not None, _peaks(processor)
@@ -112,13 +119,13 @@ def test_lossy_spectrum_reads_the_noise_floor_the_raw_replay_reads() -> None:
         return 0.005 * np.sin(2 * np.pi * 15.0 * t_s)
 
     replay = SpectralAnalysisComputer(fft_n=FFT_N, spectrum_min_hz=5.0, spectrum_max_hz=200.0)
-    spectrum = replay.combined_spectrum(_samples(hum, frames=30)[-FFT_N:].T, SAMPLE_RATE_HZ)
-    assert spectrum is not None
-    replayed = replay.combined_strengths(spectrum.amp_g[None, :], SAMPLE_RATE_HZ).metrics(0)
+    block = _samples(hum, frames=30)[-FFT_N:].T
+    replayed = replay.compute_fft_spectrum(block, SAMPLE_RATE_HZ).strength
 
     def live_floor(lost: set[int]) -> float:
-        combined = _stream(hum, frames=30, lost=lost).latest_metrics(_SENSOR_ID)["combined"]
-        return combined["strength_metrics"]["noise_floor_amp_g"]
+        spectrum = _metrics(_stream(hum, frames=30, lost=lost)).spectrum
+        assert spectrum is not None
+        return spectrum.strength["noise_floor_amp_g"]
 
     assert live_floor(set()) == pytest.approx(replayed["noise_floor_amp_g"], rel=1e-4)
     lossy_db = 20 * np.log10(live_floor({22, 23}) / replayed["noise_floor_amp_g"])
@@ -132,8 +139,7 @@ def test_mostly_lost_block_has_no_spectrum() -> None:
     processor = _stream(tone, frames=30, lost=set(range(21, 28)))
 
     assert _peaks(processor) == []
-    time_range = processor.latest_analysis_time_range(_SENSOR_ID)
-    assert time_range is not None
+    time_range = _metrics(processor).time_range
     assert time_range.end_s - _T0_US / 1e6 == pytest.approx(30 * _FRAME_US / 1e6)
 
 
@@ -153,8 +159,7 @@ def test_spectrum_time_is_where_its_samples_present_weigh_in(lost: set[int], mov
 
     processor = _stream(tone, frames=30, lost=lost)
 
-    time_range = processor.latest_analysis_time_range(_SENSOR_ID)
-    assert time_range is not None
+    time_range = _metrics(processor).time_range
     middle_s = (time_range.start_s + time_range.end_s) / 2
     shift_s = time_range.centre_s - middle_s
     if moves == 0:

@@ -10,21 +10,20 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from test_support.obd_runtime import OBD_CONFIG, build_obd_runtime_parts, pid_read
 from test_support.speed import manual_speed, set_gps
-from test_support.synthetic_samples import axis_spectrum
+from test_support.synthetic_samples import live_metrics
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
-from vibesensor.live.analysis_time_range import AnalysisTimeRange
-from vibesensor.live.payload_types import SensorMetrics
+from vibesensor.live.models import AnalysisTimeRange, ComputedMetrics
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
@@ -44,7 +43,7 @@ class _FakeRecord:
     sensor_id: str
     name: str
     sample_rate_hz: int
-    latest_metrics: SensorMetrics
+    latest_metrics: ComputedMetrics
     firmware_version: str = "1.0.0"
     frames_total: int = 0
     frames_dropped: int = 0
@@ -70,55 +69,23 @@ class _FakeRegistry:
                 sensor_id="aabbccddee01",
                 name="front-left wheel",
                 sample_rate_hz=800,
-                latest_metrics={
-                    "combined": {
-                        "peaks": [{"hz": 15.0, "amp": 0.12}],
-                        "strength_metrics": {
-                            "vibration_strength_db": 22.0,
-                            "strength_bucket": "l2",
-                            "peak_amp_g": 0.15,
-                            "noise_floor_amp_g": 0.003,
-                            "top_peaks": [
-                                {
-                                    "hz": 15.0,
-                                    "amp": 0.12,
-                                    "vibration_strength_db": 22.0,
-                                    "strength_bucket": "l2",
-                                },
-                            ],
-                        },
-                    },
-                    "x": axis_spectrum((15.0, 0.12)),
-                    "y": axis_spectrum((16.0, 0.08)),
-                    "z": axis_spectrum((14.0, 0.07)),
-                },
+                latest_metrics=live_metrics(
+                    (15.0, 0.12), (16.0, 0.08), (14.0, 0.07), peak_amp_g=0.15
+                ),
             ),
             "aabbccddee02": _FakeRecord(
                 sensor_id="aabbccddee02",
                 name="rear-right wheel",
                 sample_rate_hz=800,
-                latest_metrics={
-                    "combined": {
-                        "peaks": [{"hz": 28.0, "amp": 0.26}],
-                        "strength_metrics": {
-                            "vibration_strength_db": 28.0,
-                            "strength_bucket": "l4",
-                            "peak_amp_g": 0.26,
-                            "noise_floor_amp_g": 0.004,
-                            "top_peaks": [
-                                {
-                                    "hz": 28.0,
-                                    "amp": 0.26,
-                                    "vibration_strength_db": 28.0,
-                                    "strength_bucket": "l4",
-                                },
-                            ],
-                        },
-                    },
-                    "x": axis_spectrum((28.0, 0.26)),
-                    "y": axis_spectrum((29.0, 0.20)),
-                    "z": axis_spectrum((27.0, 0.19)),
-                },
+                latest_metrics=live_metrics(
+                    (28.0, 0.26),
+                    (29.0, 0.20),
+                    (27.0, 0.19),
+                    strength_db=28.0,
+                    peak_amp_g=0.26,
+                    floor_amp_g=0.004,
+                    top_peaks=[(28.0, 0.26)],
+                ),
             ),
         }
 
@@ -222,18 +189,18 @@ class _FakeProcessor:
     def latest_sample_rate_hz(self, sensor_id: str):
         return 800
 
-    def latest_analysis_time_range(self, sensor_id: str) -> AnalysisTimeRange:
-        now = time.monotonic()
-        return AnalysisTimeRange(start_s=now - 1.0, end_s=now, synced=False, centre_s=now - 0.5)
-
-    def compute_metrics(self, sensor_id: str, sample_rate_hz: int | None = None) -> SensorMetrics:
+    def compute_metrics(
+        self, sensor_id: str, sample_rate_hz: int | None = None
+    ) -> ComputedMetrics | None:
         return self.latest_metrics(sensor_id)
 
-    def latest_metrics(self, sensor_id: str) -> SensorMetrics:
-        if self._registry is None:
-            return {}
-        rec = self._registry.get(sensor_id)
-        return rec.latest_metrics if rec is not None else {}
+    def latest_metrics(self, sensor_id: str) -> ComputedMetrics | None:
+        record = self._registry.get(sensor_id) if self._registry is not None else None
+        if record is None:
+            return None
+        now = time.monotonic()
+        window = AnalysisTimeRange(start_s=now - 1.0, end_s=now, synced=False, centre_s=now - 0.5)
+        return replace(record.latest_metrics, time_range=window)
 
     def sensors_with_recent_data(self, sensor_ids: list[str], max_age_s: float = 3.0) -> list[str]:
         return list(sensor_ids)

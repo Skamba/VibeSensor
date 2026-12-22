@@ -26,7 +26,6 @@ from vibesensor.dsp.constants import (
     SPECTRUM_MAX_HZ,
     SPECTRUM_MIN_HZ,
     WAVEFORM_BUFFER_SECONDS,
-    WAVEFORM_DISPLAY_HZ,
 )
 from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.db_quarantine import list_quarantined_databases, open_history_db
@@ -38,10 +37,9 @@ from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB, SENSOR_MODEL
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
-from vibesensor.live.broadcaster import LiveBroadcaster
+from vibesensor.live.broadcaster import UI_HEAVY_PUSH_HZ, UI_PUSH_HZ, LiveBroadcaster
 from vibesensor.live.processing_loop import ProcessingLoop, ProcessingLoopState
 from vibesensor.live.processor import SignalProcessor
-from vibesensor.live.ui_constants import UI_HEAVY_PUSH_HZ, UI_PUSH_HZ
 from vibesensor.live.ws_payload_projection import LiveWsPayloadProjector
 from vibesensor.power.monitor import PowerMonitor
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
@@ -175,7 +173,6 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     processor = SignalProcessor(
         sample_rate_hz=SAMPLE_RATE_HZ,
         waveform_seconds=WAVEFORM_BUFFER_SECONDS,
-        waveform_display_hz=WAVEFORM_DISPLAY_HZ,
         fft_n=FFT_N,
         spectrum_min_hz=SPECTRUM_MIN_HZ,
         spectrum_max_hz=SPECTRUM_MAX_HZ,

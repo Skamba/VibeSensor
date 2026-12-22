@@ -3,7 +3,7 @@ from __future__ import annotations
 from unittest.mock import ANY
 
 import pytest
-from test_support.synthetic_samples import axis_spectrum
+from test_support.synthetic_samples import live_metrics
 
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.history_db import HistoryDB
@@ -56,27 +56,6 @@ def test_build_sample_records_uses_only_active_sensors(make_logger) -> None:
     assert peaks[0].strength_bucket == "l2"
     assert rows[0].strength_peak_amp_g == 0.15
     assert rows[0].strength_floor_amp_g == 0.003
-
-
-def test_build_sample_records_caps_combined_top_peak_list(make_logger, fake_registry) -> None:
-    active = fake_registry.get("aabbccddee01")
-    assert active is not None
-    active.latest_metrics["combined"]["strength_metrics"]["top_peaks"] = [
-        {"hz": float(i + 1), "amp": 0.2, "vibration_strength_db": 22.0, "strength_bucket": "l2"}
-        for i in range(12)
-    ]
-    active.latest_metrics["x"] = axis_spectrum(*((float(i + 10), 0.1) for i in range(6)))
-
-    logger = make_logger(registry=fake_registry)
-
-    rows = logger._sample_flush.build_sample_records(
-        run_id="run-1",
-        t_s=1.0,
-        run_start_mono_s=0.0,
-        timestamp_utc="2026-02-16T12:00:00+00:00",
-    )
-
-    assert len(rows[0].top_peaks) == 8
 
 
 @pytest.mark.parametrize(
@@ -221,9 +200,6 @@ def test_stop_recording_salvages_final_batch_when_recent_window_is_too_strict(
         def latest_sample_rate_hz(self, sensor_id: str):
             return 800
 
-        def latest_analysis_time_range(self, sensor_id: str):
-            return None
-
         def compute_metrics(self, sensor_id: str, sample_rate_hz: int | None = None):
             self._refreshed = True
             return self.latest_metrics(sensor_id)
@@ -231,10 +207,8 @@ def test_stop_recording_salvages_final_batch_when_recent_window_is_too_strict(
         def latest_metrics(self, sensor_id: str):
             record = fake_registry.get(sensor_id)
             if record is None:
-                return {}
-            if not self._refreshed:
-                return {"combined": {"peaks": []}}
-            return record.latest_metrics
+                return None
+            return record.latest_metrics if self._refreshed else live_metrics(with_spectrum=False)
 
         def sensors_with_recent_data(
             self,

@@ -96,12 +96,12 @@ its window energy present (`FFT_MIN_WINDOW_COVERAGE`).
 
 ### 3. Analysis Time-Range Computation
 
-`SensorBuffer.analysis_time_range()` returns an `AnalysisTimeRange`
-(`start_s`, `end_s`, `synced`) for the newest FFT block (`fft_n` samples,
+`SensorBuffer.newest_time_range()` returns an `AnalysisTimeRange`
+(`start_s`, `end_s`, `synced`, `centre_s`) for the newest FFT block (`fft_n` samples,
 2.56 s at 800 Hz): the spectrum, its peaks and the vibration strength describe
-only that block, not the longer waveform buffer. Each metrics snapshot records
-it, so `SignalProcessor.latest_analysis_time_range()` reports the window the
-latest metrics cover. The recorder uses it to place each sample row on the
+only that block, not the longer waveform buffer. The metrics computed from the
+block carry it (`ComputedMetrics.time_range`, read through
+`SignalProcessor.latest_metrics()`). The recorder uses it to place each sample row on the
 timeline, to take the row's speed at the spectrum's time (`centre_s`: the
 window's midpoint, or where frames were lost, where the samples present weigh
 in under the FFT window, `present_centre()`), and to skip rows
