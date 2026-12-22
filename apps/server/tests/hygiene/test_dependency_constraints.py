@@ -55,9 +55,8 @@ def test_update_constraints_writes_the_pi_resolution_and_checks_the_host_install
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     module = load_script(_MAIN_RELEASE_SCRIPT)
-    server_dir = tmp_path / "apps" / "server"
-    server_dir.mkdir(parents=True)
-    (server_dir / "pyproject.toml").write_text(
+    monkeypatch.setattr(module, "SERVER_DIR", tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
         '[project]\ndependencies = ["numpy>=2"]\n'
         '[project.optional-dependencies]\nesp = ["pyserial>=3"]\n',
         encoding="utf-8",
@@ -82,9 +81,9 @@ def test_update_constraints_writes_the_pi_resolution_and_checks_the_host_install
     monkeypatch.setattr(module.subprocess, "run", _fake_run)
     monkeypatch.setattr(module.sys, "executable", "/fake/python")
 
-    assert module.main(["update-constraints", "--repo-root", str(tmp_path)]) == 0
+    module.main(["update-constraints"])
 
-    output = server_dir / "constraints.txt"
+    output = tmp_path / "constraints.txt"
     assert capsys.readouterr().out.strip() == str(output)
     assert _pins(output.read_text(encoding="utf-8")) == {"numpy": "2.5.5", "pyserial": "3.5"}
     pi_resolve, host_check = commands
@@ -94,4 +93,4 @@ def test_update_constraints_writes_the_pi_resolution_and_checks_the_host_install
     assert "linux_armv7l" not in host_check
     assert "https://www.piwheels.org/simple" not in host_check
     assert host_check[host_check.index("--constraint") + 1] == str(output)
-    assert host_check[-1] == f"{server_dir}[dev,esp]"
+    assert host_check[-1] == f"{tmp_path}[dev,esp]"
