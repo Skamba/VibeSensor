@@ -156,7 +156,7 @@ def build_run_metadata(
     metadata.start_time_unverified = start_time_unverified
     metadata.start_clock = start_clock
     metadata.power_issues = power_issues
-    metadata.incomplete_for_order_analysis = not order_reference_context_complete(metadata)
+    metadata.incomplete_for_order_analysis = not metadata.reference_complete
     if ui_preferences is not None:
         metadata.language = str(ui_preferences.language).strip().lower() or "en"
     return metadata
@@ -211,16 +211,3 @@ def _run_car_metadata_for_run(
     if any(token.startswith("sim-") for token in tokens if token):
         return _SIMULATOR_DEFAULT_CAR
     return None
-
-
-def order_reference_context_complete(metadata: RunMetadata) -> bool:
-    """Return True when typed run metadata is sufficient for order references."""
-    raw_sample_rate_hz = metadata.raw_sample_rate_hz
-    order_reference_spec = metadata.order_reference_spec
-    tire_circumference_m = metadata.tire_circumference_m
-    return bool(
-        raw_sample_rate_hz
-        and tire_circumference_m
-        and order_reference_spec is not None
-        and order_reference_spec.supports_engine_reference
-    )

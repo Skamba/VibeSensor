@@ -176,28 +176,31 @@ class TestBuildRunMetadata:
         )
         assert meta.language == "en"
 
-    def test_uses_order_reference_spec_for_tire_circumference(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
+    @pytest.mark.parametrize(
+        ("fuel_type", "ratios", "incomplete"),
+        [
+            pytest.param("ICE", {}, True, id="tires-only"),
+            pytest.param("ICE", {"final_drive_ratio": 3.0}, True, id="ice-without-gear"),
+            pytest.param(
+                "ICE", {"final_drive_ratio": 3.0, "current_gear_ratio": 0.8}, False, id="ice"
+            ),
+            # An EV has no engine order, so it needs no gear ratio.
+            pytest.param("EV", {"final_drive_ratio": 9.0}, False, id="ev-without-gear"),
+        ],
+    )
+    def test_a_run_is_incomplete_without_the_references_its_car_needs(
+        self, fuel_type: str, ratios: dict[str, float], incomplete: bool
     ) -> None:
-        class _FakeSpec:
-            supports_engine_reference = True
-            supports_wheel_reference = True
-            tire_circumference_m = 2.345
-
-        monkeypatch.setattr(
-            "vibesensor.recording.run_schema.order_reference_spec_from_snapshot",
-            lambda snapshot: _FakeSpec(),
-        )
+        aspects = {"tire_width_mm": 245.0, "tire_aspect_pct": 40.0, "rim_in": 18.0, **ratios}
 
         meta = build_run_metadata(
             **_default_run_metadata_kwargs(
-                analysis_settings_snapshot=AnalysisSettingsSnapshot(),
+                analysis_settings_snapshot=analysis_settings_snapshot_from_mapping(aspects),
+                active_car_snapshot=CarSnapshot(car_id="car-1", name="Car", fuel_type=fuel_type),
             ),
         )
 
-        assert meta.incomplete_for_order_analysis is False
-        assert meta.tire_circumference_m == pytest.approx(2.345)
+        assert meta.incomplete_for_order_analysis is incomplete
 
     def test_uses_default_simulator_car_when_active_car_missing(self) -> None:
         meta = build_run_metadata(
