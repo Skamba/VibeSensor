@@ -11,15 +11,14 @@ import type {
   CarLibraryVariant,
 } from "../../api/types";
 import type { FuelType } from "../../capabilities";
-import { fmt } from "../../format";
 import { t } from "../../i18n";
 import { carSettings } from "../../settings_store";
 import { createAndActivateCar, saveCarEdits } from "./cars_store";
 import {
   carRequest,
   type DriveLayout,
-  type EngineChoice,
   EMPTY_MANUAL_INPUTS,
+  type EngineChoice,
   editRequest,
   editTarget,
   INITIAL_WIZARD_STATE,
@@ -280,7 +279,7 @@ export function openEditor(carId: string): void {
     return;
   }
   loadGeneration += 1;
-  const { target, inputs } = editTarget(car, fmt);
+  const { target, inputs } = editTarget(car);
   batch(() => {
     wizard.value = {
       ...INITIAL_WIZARD_STATE,

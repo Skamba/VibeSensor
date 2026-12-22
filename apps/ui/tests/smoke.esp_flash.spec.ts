@@ -1,13 +1,4 @@
 import type { Page, Route } from "@playwright/test";
-
-import {
-  bootLiveDashboard,
-  expect,
-  fulfillJson,
-  openEspFlashTab,
-  requestPath,
-  test,
-} from "./smoke.helpers";
 import type {
   EspFlashCancelPayload,
   EspFlashHistoryAttemptPayload,
@@ -19,6 +10,14 @@ import type {
   EspSerialPortPayload,
 } from "../src/api/types";
 import type { components } from "../src/generated/http_api_contracts";
+import {
+  bootLiveDashboard,
+  expect,
+  fulfillJson,
+  openEspFlashTab,
+  requestPath,
+  test,
+} from "./smoke.helpers";
 
 type EspFlashStartRequest = components["schemas"]["EspFlashStartRequest"];
 

@@ -1,11 +1,10 @@
+import { t } from "../../i18n";
 import type { LiveSensor } from "../../live_store";
 
 /**
  * Settings > Sensors places sensors on a top-down car diagram: the owner
  * selects a sensor, then taps the spot where it is mounted.
  */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
 
 /** A tap target on the car diagram, front at the top, driver on the left. */
 export interface Spot {
@@ -57,7 +56,7 @@ const SHORT_LABEL_CODES: ReadonlySet<string> = new Set(
 );
 
 /** The text inside a spot; its accessible name always uses the full label. */
-export function spotLabel(code: string, t: Translate): string {
+export function spotLabel(code: string): string {
   return SHORT_LABEL_CODES.has(code)
     ? t(`settings.sensors.spot.${code}`)
     : t(`location.${code}`);

@@ -13,10 +13,9 @@ import type {
   Variant,
 } from "../../components/maintenance";
 import { formatEpochTimestamp } from "../../format";
+import { t } from "../../i18n";
 
 /** Pure text and state derivations for the ESP flash page. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
 
 export const AUTO_PORT = "__auto__";
 const JOURNEY_PHASES = [
@@ -76,7 +75,7 @@ export function nextJourneyPhase(
   return state === "idle" || state === "success" ? null : previous;
 }
 
-function phaseLabel(t: Translate, phase: string | null | undefined): string {
+function phaseLabel(phase: string | null | undefined): string {
   const key = `settings.esp_flash.phase.${phase || "idle"}`;
   const text = t(key);
   return text === key ? phase || "idle" : text;
@@ -86,14 +85,14 @@ export function portLabel(port: EspSerialPortPayload): string {
   return port.description ? `${port.port} — ${port.description}` : port.port;
 }
 
-function targetLabel(view: FlashView, t: Translate): string {
+function targetLabel(view: FlashView): string {
   const picked = view.selectedPort !== AUTO_PORT ? view.selectedPort : null;
   return (
     view.status.selected_port || picked || t("settings.esp_flash.auto_detect")
   );
 }
 
-function detectedPortsLabel(view: FlashView, t: Translate): string {
+function detectedPortsLabel(view: FlashView): string {
   if (view.ports.length === 0) {
     return t("settings.esp_flash.readiness.no_ports");
   }
@@ -111,10 +110,10 @@ function stateVariant(state: string): Variant {
   return STATE_VARIANTS[state] ?? "muted";
 }
 
-export function statusBadge(
-  view: FlashView,
-  t: Translate,
-): { text: string; variant: Variant } {
+export function statusBadge(view: FlashView): {
+  text: string;
+  variant: Variant;
+} {
   const state = flashState(view.status);
   const label = t(`settings.esp_flash.state.${state}`);
   return {
@@ -127,7 +126,7 @@ export function canStart(view: FlashView): boolean {
   return flashState(view.status) !== "running" && view.ports.length > 0;
 }
 
-export function startLabel(view: FlashView, t: Translate): string {
+export function startLabel(view: FlashView): string {
   return t(
     stopped(flashState(view.status))
       ? "settings.esp_flash.retry"
@@ -137,7 +136,6 @@ export function startLabel(view: FlashView, t: Translate): string {
 
 function recoveryItems(
   view: FlashView,
-  t: Translate,
   portsDetected: boolean,
 ): ReadinessItem[] {
   const state = flashState(view.status);
@@ -154,7 +152,7 @@ function recoveryItems(
   return [
     {
       label: t("settings.esp_flash.recovery.item.failed_step"),
-      detail: phaseLabel(t, phase),
+      detail: phaseLabel(phase),
       state: "attention",
     },
     {
@@ -174,7 +172,7 @@ function recoveryItems(
 }
 
 /** The start (or, after a failure, recovery) checklist above the buttons. */
-export function startReadiness(view: FlashView, t: Translate): Readiness {
+export function startReadiness(view: FlashView): Readiness {
   const state = flashState(view.status);
   const portsDetected = view.ports.length > 0;
   if (stopped(state)) {
@@ -189,7 +187,7 @@ export function startReadiness(view: FlashView, t: Translate): Readiness {
         ? t(`settings.esp_flash.state.${state}`)
         : t("maintenance.readiness.blocked"),
       stateVariant: "bad",
-      items: recoveryItems(view, t, portsDetected),
+      items: recoveryItems(view, portsDetected),
     };
   }
   const running = state === "running";
@@ -206,7 +204,7 @@ export function startReadiness(view: FlashView, t: Translate): Readiness {
         label: t("settings.esp_flash.start_readiness.item.connection"),
         detail: portsDetected
           ? t("settings.esp_flash.start_readiness.item.connection_ready", {
-              ports: detectedPortsLabel(view, t),
+              ports: detectedPortsLabel(view),
             })
           : t("settings.esp_flash.start_readiness.item.connection_blocked"),
         state: readiness,
@@ -215,7 +213,7 @@ export function startReadiness(view: FlashView, t: Translate): Readiness {
         label: t("settings.esp_flash.start_readiness.item.target"),
         detail: portsDetected
           ? t("settings.esp_flash.start_readiness.item.target_ready", {
-              target: targetLabel(view, t),
+              target: targetLabel(view),
             })
           : t("settings.esp_flash.start_readiness.item.target_blocked"),
         state: readiness,
@@ -265,7 +263,7 @@ function attempts(view: FlashView): Attempt[] {
   ];
 }
 
-export function readinessSummary(view: FlashView, t: Translate): string {
+export function readinessSummary(view: FlashView): string {
   const state = flashState(view.status);
   if (state === "running" || state === "success" || stopped(state)) {
     return t(`settings.esp_flash.readiness.summary.${state}`);
@@ -277,21 +275,21 @@ export function readinessSummary(view: FlashView, t: Translate): string {
   );
 }
 
-export function readinessRows(view: FlashView, t: Translate): StatusRow[] {
+export function readinessRows(view: FlashView): StatusRow[] {
   const rows: StatusRow[] = [
     {
       label: t("settings.esp_flash.readiness.detected_ports"),
-      value: detectedPortsLabel(view, t),
+      value: detectedPortsLabel(view),
     },
     {
       label: t("settings.esp_flash.readiness.selected_target"),
-      value: targetLabel(view, t),
+      value: targetLabel(view),
     },
   ];
   if (flashState(view.status) === "running") {
     rows.push({
       label: t("settings.esp_flash.readiness.current_step"),
-      value: phaseLabel(t, view.status.phase),
+      value: phaseLabel(view.status.phase),
     });
   }
   if (view.status.last_success_at != null) {
@@ -335,7 +333,7 @@ function stageState(view: FlashView, index: number): StageState {
   return stopped(state) ? "attention" : "active";
 }
 
-export function journeyStages(view: FlashView, t: Translate): Stage[] {
+export function journeyStages(view: FlashView): Stage[] {
   return JOURNEY_PHASES.map((phase, index) => {
     const state = stageState(view, index);
     return {
@@ -348,7 +346,7 @@ export function journeyStages(view: FlashView, t: Translate): Stage[] {
   });
 }
 
-export function journeyNote(view: FlashView, t: Translate): string | null {
+export function journeyNote(view: FlashView): string | null {
   const state = flashState(view.status);
   return stopped(state)
     ? t(`settings.esp_flash.journey_terminal.${state}`)
@@ -359,7 +357,6 @@ export function journeyNote(view: FlashView, t: Translate): string | null {
 export function logPlaceholder(
   view: FlashView,
   logText: string,
-  t: Translate,
 ): { title: string; body: string } | null {
   if (view.status.log_count > 0 || logText.length > 0) {
     return null;
@@ -373,7 +370,7 @@ export function logPlaceholder(
   };
 }
 
-export function historyItems(view: FlashView, t: Translate): AttemptItem[] {
+export function historyItems(view: FlashView): AttemptItem[] {
   return attempts(view)
     .slice(0, 5)
     .map((attempt) => {

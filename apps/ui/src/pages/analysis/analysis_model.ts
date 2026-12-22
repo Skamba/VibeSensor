@@ -1,13 +1,12 @@
 import type { AnalysisSettingsRequest } from "../../api/types";
 import { fmt } from "../../format";
+import { t } from "../../i18n";
 import {
   type AnalysisTuningSettings,
   defaultAnalysisTuningSettings,
 } from "../../vehicle_settings";
 
 /** Field specs, formatting, and validation for the analysis settings page. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
 
 export type FieldKey = keyof AnalysisTuningSettings;
 export type Drafts = Record<FieldKey, string>;
@@ -100,7 +99,6 @@ export function draftsFrom(settings: AnalysisTuningSettings): Drafts {
 
 export function guidanceLines(
   field: FieldSpec,
-  t: Translate,
 ): Array<{ label: string; value: string }> {
   return [
     {
@@ -127,7 +125,7 @@ export type DraftCheck =
  * Rejects empty or out-of-bounds values (first problem wins); values outside
  * the guided range need a confirmation listing each of them.
  */
-export function checkDrafts(drafts: Drafts, t: Translate): DraftCheck {
+export function checkDrafts(drafts: Drafts): DraftCheck {
   const values = FIELDS.map((field) => {
     const raw = drafts[field.key].trim();
     return { field, raw, value: Number(raw) };

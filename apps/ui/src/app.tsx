@@ -3,23 +3,23 @@ import { useEffect, useRef } from "preact/hooks";
 
 import {
   ADVANCED_SETTINGS_TAB_IDS,
+  type AdvancedSettingsTabId,
   activeView,
   confirmation,
   DAILY_SETTINGS_TAB_IDS,
   dismissHotspotHint,
   errorBanner,
-  hotspotHintVisible,
   errorMessage,
+  hotspotHintVisible,
   isAdvancedSettingsTab,
   isDemoMode,
   loadPreferences,
   navigate,
-  settleConfirmation,
+  type SettingsTabId,
   settingsTab,
+  settleConfirmation,
   showError,
   VIEW_IDS,
-  type AdvancedSettingsTabId,
-  type SettingsTabId,
   type ViewId,
 } from "./app_store";
 import { t } from "./i18n";
@@ -33,10 +33,10 @@ import { Dashboard, DriveAlerts } from "./pages/dashboard/Dashboard";
 import { actionBar, health } from "./pages/dashboard/dashboard_store";
 import { EspFlash } from "./pages/esp_flash/EspFlash";
 import { History } from "./pages/history/History";
+import { Preferences } from "./pages/preferences/Preferences";
 import { Sensors } from "./pages/sensors/Sensors";
 import { Spectrum } from "./pages/spectrum/Spectrum";
 import { SpeedSource } from "./pages/speed_source/SpeedSource";
-import { Preferences } from "./pages/preferences/Preferences";
 import { SystemUpdate } from "./pages/update/Update";
 import { loadCars, loadSpeedSource } from "./settings_store";
 

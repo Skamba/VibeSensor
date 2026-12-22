@@ -1,10 +1,11 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type {
   ObdDevicePayload,
   ObdStatusPayload,
   SpeedSourceStatusPayload,
 } from "../src/api/types";
+import { speedUnit } from "../src/format";
 import {
   checkSave,
   choiceState,
@@ -28,11 +29,16 @@ import {
   type SpeedSourceSnapshot,
 } from "../src/speed_source";
 
+vi.mock("../src/i18n", async (original) =>
+  (await import("./echo_i18n")).withEchoT(await original()),
+);
+
+afterEach(() => {
+  speedUnit.value = "kmh";
+});
+
 // Pure speed-source logic. The page journeys (save, validation feedback,
 // failed save, OBD scan/pair, double-click) live in smoke.speed_source.spec.ts.
-
-const t = (key: string, vars?: Record<string, unknown>) =>
-  vars ? `${key}:${JSON.stringify(vars)}` : key;
 
 function device(overrides: Partial<ObdDevicePayload> = {}): ObdDevicePayload {
   return {
@@ -123,7 +129,6 @@ describe("speed source save validation", () => {
   const draft = {
     source: "gps" as const,
     manualSpeed: "",
-    speedUnit: "kmh" as const,
     staleTimeout: "10",
     obdDeviceMac: null,
   };
@@ -158,23 +163,24 @@ describe("speed source save validation", () => {
   });
 
   test("takes the manual speed in m/s and saves it in km/h to 0.1 km/h", () => {
-    const mps = { ...draft, speedUnit: "mps" as const };
-    expect(checkSave({ ...mps, manualSpeed: "25" })).toMatchObject({
+    speedUnit.value = "mps";
+    expect(checkSave({ ...draft, manualSpeed: "25" })).toMatchObject({
       request: { manual_speed_kph: 90 },
     });
-    expect(maxManualSpeed("mps")).toBe(138.8);
-    expect(checkSave({ ...mps, manualSpeed: "138.8" }).ok).toBe(true);
-    expect(checkSave({ ...mps, manualSpeed: "139" }).ok).toBe(false);
+    expect(maxManualSpeed()).toBe(138.8);
+    expect(checkSave({ ...draft, manualSpeed: "138.8" }).ok).toBe(true);
+    expect(checkSave({ ...draft, manualSpeed: "139" }).ok).toBe(false);
     // The field's two decimals read back as the saved km/h.
     for (const kph of [80, 100, 72.5, 0.1, 500]) {
-      const shown = manualSpeedFieldValue(kph, "mps");
-      expect(checkSave({ ...mps, manualSpeed: shown })).toMatchObject({
+      const shown = manualSpeedFieldValue(kph);
+      expect(checkSave({ ...draft, manualSpeed: shown })).toMatchObject({
         request: { manual_speed_kph: kph },
       });
     }
-    expect(manualSpeedFieldValue(80, "mps")).toBe("22.22");
-    expect(manualSpeedFieldValue(80, "kmh")).toBe("80");
-    expect(manualSpeedFieldValue(null, "mps")).toBe("");
+    expect(manualSpeedFieldValue(80)).toBe("22.22");
+    expect(manualSpeedFieldValue(null)).toBe("");
+    speedUnit.value = "kmh";
+    expect(manualSpeedFieldValue(80)).toBe("80");
   });
 
   test("requires a 3-120 s stale timeout unless manual is selected", () => {
@@ -219,24 +225,24 @@ describe("speed source summary", () => {
       resolvedSpeedSource: null,
     };
     const live = (settings: SpeedSourceSnapshot, liveSpeedKph: number | null) =>
-      liveSourceText({ settings, status: null, liveSpeedKph, unit: "kmh" }, t);
-    expect(selectedSourceLabel("gps", t)).toBe("settings.speed.gps");
-    expect(selectedSourceLabel("obd2", t)).toBe("settings.speed.obd");
-    expect(selectedSourceLabel("manual", t)).toBe("settings.speed.manual");
+      liveSourceText({ settings, status: null, liveSpeedKph });
+    expect(selectedSourceLabel("gps")).toBe("settings.speed.gps");
+    expect(selectedSourceLabel("obd2")).toBe("settings.speed.obd");
+    expect(selectedSourceLabel("manual")).toBe("settings.speed.manual");
 
     // The live source with its speed, or waiting for its first reading.
     expect(live({ ...gps, resolvedSpeedSource: "gps" }, 52)).toBe(
-      'settings.speed.live_source:{"source":"settings.speed.gps","speed":"52.0 speed.unit.kmh"}',
+      'settings.speed.live_source:{"source":"settings.speed.gps","speed":"52.0 km/h"}',
     );
     expect(live(gps, null)).toBe(
       'settings.speed.live_waiting:{"source":"settings.speed.gps"}',
     );
     // The typed-in speed, chosen or standing in for a live source (and why).
     expect(live({ ...gps, speedSource: "manual" }, 52)).toBe(
-      'settings.speed.live_manual:{"speed":"80.0 speed.unit.kmh"}',
+      'settings.speed.live_manual:{"speed":"80.0 km/h"}',
     );
     expect(live({ ...gps, resolvedSpeedSource: "fallback_manual" }, 52)).toBe(
-      'settings.speed.live_fallback:{"reason":"speed.fallback_reason.gps_no_fix","speed":"80.0 speed.unit.kmh"}',
+      'settings.speed.live_fallback:{"reason":"speed.fallback_reason.gps_no_fix","speed":"80.0 km/h"}',
     );
     // A live source that gives no speed and has no typed-in fallback.
     expect(
@@ -252,22 +258,22 @@ describe("speed source summary", () => {
   });
 
   test("marks the saved card active and a different draft as pending", () => {
+    expect(choiceState({ active: true, pending: false, error: false })).toEqual(
+      {
+        selected: true,
+        state: "active",
+        badge: "settings.speed.choice_active",
+      },
+    );
+    expect(choiceState({ active: false, pending: true, error: false })).toEqual(
+      {
+        selected: false,
+        state: "draft",
+        badge: "settings.speed.choice_pending",
+      },
+    );
     expect(
-      choiceState({ active: true, pending: false, error: false, t }),
-    ).toEqual({
-      selected: true,
-      state: "active",
-      badge: "settings.speed.choice_active",
-    });
-    expect(
-      choiceState({ active: false, pending: true, error: false, t }),
-    ).toEqual({
-      selected: false,
-      state: "draft",
-      badge: "settings.speed.choice_pending",
-    });
-    expect(
-      choiceState({ active: false, pending: true, error: true, t }).state,
+      choiceState({ active: false, pending: true, error: true }).state,
     ).toBe("error");
   });
 });
@@ -301,22 +307,22 @@ describe("OBD adapters", () => {
   test("badges and actions reflect pairing state", () => {
     const trusted = device({ paired: true, trusted: true, connected: true });
     expect(
-      deviceBadges(trusted, trusted.mac_address, t).map((badge) => badge.label),
+      deviceBadges(trusted, trusted.mac_address).map((badge) => badge.label),
     ).toEqual([
       "settings.speed.obd_configured_badge",
       "settings.speed.obd_paired_badge",
       "settings.speed.obd_trusted_badge",
       "settings.speed.obd_connected_badge",
     ]);
-    expect(deviceActionLabel(trusted, null, t)).toBe("settings.speed.obd_use");
-    expect(deviceActionLabel(device(), null, t)).toBe(
+    expect(deviceActionLabel(trusted, null)).toBe("settings.speed.obd_use");
+    expect(deviceActionLabel(device(), null)).toBe(
       "settings.speed.obd_pair_and_use",
     );
-    expect(deviceActionLabel(trusted, trusted.mac_address, t)).toBe(
+    expect(deviceActionLabel(trusted, trusted.mac_address)).toBe(
       "settings.speed.obd_pairing",
     );
-    expect(configuredDeviceText("AA", "Link", t)).toBe("Link (AA)");
-    expect(configuredDeviceText(null, null, t)).toBe(
+    expect(configuredDeviceText("AA", "Link")).toBe("Link (AA)");
+    expect(configuredDeviceText(null, null)).toBe(
       "settings.speed.obd_not_configured",
     );
   });
@@ -328,7 +334,7 @@ describe("diagnostics", () => {
       Object.fromEntries(rows.map((row) => [row.id, row.value]));
     const placeholders = (ids: string[]) =>
       Object.fromEntries(ids.map((id) => [id, "--"]));
-    expect(values(gpsDiagnostics(null, "kmh", t))).toEqual(
+    expect(values(gpsDiagnostics(null))).toEqual(
       placeholders([
         "gpsStatusState",
         "gpsStatusDevice",
@@ -340,7 +346,7 @@ describe("diagnostics", () => {
         "gpsStatusFallback",
       ]),
     );
-    expect(values(obdDiagnostics(null, t))).toEqual(
+    expect(values(obdDiagnostics(null))).toEqual(
       placeholders([
         "obdStatusConfiguredDevice",
         "obdStatusPairing",
@@ -363,36 +369,32 @@ describe("diagnostics", () => {
   });
 
   test("formats GPS and OBD status values", () => {
-    const gps = gpsDiagnostics(
-      {
-        connection_state: "connected",
-        device: "/dev/ttyACM0",
-        fix_wait_s: null,
-        effective_speed_kmh: 50,
-        epv_m: null,
-        epx_m: null,
-        epy_m: null,
-        fallback_active: false,
-        fix_dimension: "3d",
-        fix_mode: 3,
-        gps_enabled: true,
-        last_error: null,
-        last_update_age_s: null,
-        raw_speed_kmh: 49.5,
-        reconnect_delay_s: 2.5,
-        speed_confidence: "high",
-        speed_source: "gps",
-        stale_timeout_s: 10,
-      },
-      "kmh",
-      t,
-    );
+    const gps = gpsDiagnostics({
+      connection_state: "connected",
+      device: "/dev/ttyACM0",
+      fix_wait_s: null,
+      effective_speed_kmh: 50,
+      epv_m: null,
+      epx_m: null,
+      epy_m: null,
+      fallback_active: false,
+      fix_dimension: "3d",
+      fix_mode: 3,
+      gps_enabled: true,
+      last_error: null,
+      last_update_age_s: null,
+      raw_speed_kmh: 49.5,
+      reconnect_delay_s: 2.5,
+      speed_confidence: "high",
+      speed_source: "gps",
+      stale_timeout_s: 10,
+    });
     expect(Object.fromEntries(gps.map((row) => [row.id, row.value]))).toEqual({
       gpsStatusState: "settings.speed.state_connected",
       gpsStatusDevice: "/dev/ttyACM0",
       gpsStatusLastUpdate: "settings.speed.last_update_never",
-      gpsStatusRawSpeed: "49.5 speed.unit.kmh",
-      gpsStatusEffectiveSpeed: "50.0 speed.unit.kmh",
+      gpsStatusRawSpeed: "49.5 km/h",
+      gpsStatusEffectiveSpeed: "50.0 km/h",
       gpsStatusLastError: "--",
       gpsStatusReconnect: "2.5s",
       gpsStatusFallback: "settings.speed.fallback_no",
@@ -424,7 +426,7 @@ describe("diagnostics", () => {
       trusted: true,
     };
     const rows = Object.fromEntries(
-      obdDiagnostics(obd, t).map((row) => [row.id, row.value]),
+      obdDiagnostics(obd).map((row) => [row.id, row.value]),
     );
     expect(rows).toMatchObject({
       obdStatusConfiguredDevice: "AA",
@@ -496,22 +498,19 @@ test("GPS without a receiver: gpsd on, but never a device or a reading", () => {
     null,
   );
   expect(
-    liveSourceText(
-      { settings: gps, status: gpsd, liveSpeedKph: null, unit: "kmh" },
-      t,
-    ),
+    liveSourceText({
+      settings: gps,
+      status: gpsd,
+      liveSpeedKph: null,
+    }),
   ).toBe(
-    'settings.speed.live_fallback:{"reason":"speed.gps_no_receiver.title","speed":"50.0 speed.unit.kmh"}',
+    'settings.speed.live_fallback:{"reason":"speed.gps_no_receiver.title","speed":"50.0 km/h"}',
   );
   expect(
-    liveSourceText(
-      {
-        settings: { ...gps, resolvedSpeedSource: "none" },
-        status: gpsd,
-        liveSpeedKph: null,
-        unit: "kmh",
-      },
-      t,
-    ),
+    liveSourceText({
+      settings: { ...gps, resolvedSpeedSource: "none" },
+      status: gpsd,
+      liveSpeedKph: null,
+    }),
   ).toBe('settings.speed.live_none:{"reason":"speed.gps_no_receiver.title"}');
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-
+import { t } from "../src/i18n";
 import type { SeriesEntry } from "../src/pages/spectrum/spectrum_frame";
 import {
   bandStatus,
@@ -10,7 +10,6 @@ import {
   orderBands,
   overlayMessage,
 } from "../src/pages/spectrum/spectrum_model";
-import { echoT as t } from "./echo_i18n";
 
 vi.mock("../src/i18n", async (original) =>
   (await import("./echo_i18n")).withEchoT(await original()),

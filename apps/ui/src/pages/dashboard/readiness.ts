@@ -9,12 +9,10 @@ import {
   capabilityNoteKey,
   type FuelType,
 } from "../../capabilities";
-import { fmt, formatSpeed, type SpeedUnit } from "../../format";
+import { fmt, formatInt, formatSpeed } from "../../format";
+import { t } from "../../i18n";
 
 /** Text for the server's capture-readiness checks. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
-type FormatInt = (value: number) => string;
 
 export type Readiness = NonNullable<
   RecordingStatusPayload["capture_readiness"]
@@ -95,12 +93,7 @@ function detailNumber(check: ReadinessCheck, key: string): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-export function checkDetail(
-  check: ReadinessCheck,
-  t: Translate,
-  formatInt: FormatInt,
-  unit: SpeedUnit,
-): string {
+export function checkDetail(check: ReadinessCheck): string {
   const key = check.check_key;
   const group = key in KNOWN_REASONS ? key : "capture_ready";
   const reasonKey = check.reason_key ?? null;
@@ -128,8 +121,6 @@ export function checkDetail(
       vars = {
         minimumSpeed: formatSpeed(
           detailCount(check, "minimum_speed_kmh", 20),
-          unit,
-          t,
           0,
         ),
       };
@@ -141,12 +132,7 @@ export function checkDetail(
 }
 
 /** The most relevant problem (or warning, when ready) as one sentence. */
-export function readinessSummary(
-  readiness: Readiness | null,
-  t: Translate,
-  formatInt: FormatInt,
-  unit: SpeedUnit,
-): string {
+export function readinessSummary(readiness: Readiness | null): string {
   if (!readiness) {
     return "";
   }
@@ -155,22 +141,19 @@ export function readinessSummary(
     (check) => check.state === wanted && check.check_key !== "capture_ready",
   );
   if (primary) {
-    return checkDetail(primary, t, formatInt, unit);
+    return checkDetail(primary);
   }
   if (readiness.is_ready) {
     return "";
   }
   const overall = findCheck(readiness, "capture_ready");
-  return overall ? checkDetail(overall, t, formatInt, unit) : "";
+  return overall ? checkDetail(overall) : "";
 }
 
 /** Checks to list; while setting up only the ones still failing. */
 export function checklist(
   readiness: Readiness | null,
   setupMode: boolean,
-  t: Translate,
-  formatInt: FormatInt,
-  unit: SpeedUnit,
 ): ChecklistItem[] {
   return CHECK_ORDER.map((key) => findCheck(readiness, key))
     .filter(
@@ -189,7 +172,7 @@ export function checklist(
             : check.state
         }`,
       ),
-      detail: checkDetail(check, t, formatInt, unit),
+      detail: checkDetail(check),
     }));
 }
 
@@ -231,7 +214,6 @@ export function capabilityModel(
   fuelType: FuelType,
   manualSpeedText: string,
   fallbackReason: string | null,
-  t: Translate,
 ): CapabilityModel | null {
   if (!capabilities) {
     return null;

@@ -13,15 +13,13 @@ import type {
   StatusRow,
   Variant,
 } from "../../components/maintenance";
-import { formatEpochTimestamp, formatIntLocale } from "../../format";
-import { lang } from "../../i18n";
+import { formatEpochTimestamp, formatInt } from "../../format";
+import { t } from "../../i18n";
 
 /** Pure text and state derivations for the System update page. */
 
 /** A count in the active language ("12,345", nl "12.345"). */
-const count = (value: number) => formatIntLocale(value, lang.value);
 
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
 export type Transport = UpdateStartRequestPayload["transport"];
 
 export interface UpdateView {
@@ -87,7 +85,7 @@ const HEALTH_VARIANTS: Record<HealthStatusPayload["status"], Variant> = {
 };
 const SUBSYSTEM_RANK = { ready: 0, degraded: 1, unhealthy: 2 } as const;
 
-export function offlineInternetStatus(t: Translate): UsbInternetStatusPayload {
+export function offlineInternetStatus(): UsbInternetStatusPayload {
   return {
     detected: false,
     usable: false,
@@ -135,10 +133,7 @@ function normalizePhase(phase: string | null | undefined): string {
   return phase === "restore" ? "restoring_hotspot" : phase;
 }
 
-export function formatPhase(
-  phase: string | null | undefined,
-  t: Translate,
-): string {
+export function formatPhase(phase: string | null | undefined): string {
   const normalized = normalizePhase(phase);
   const key = `settings.update.phase.${normalized}`;
   const text = t(key);
@@ -158,7 +153,6 @@ function primaryIssue(status: UpdateStatusPayload): UpdateIssue | null {
 
 export function failureSummary(
   status: UpdateStatusPayload,
-  t: Translate,
 ): FailureSummary | null {
   if (status.state !== "failed") {
     return null;
@@ -167,7 +161,7 @@ export function failureSummary(
   const phase = issue?.phase ?? status.phase;
   const guidance = RECOVERY_GUIDANCE[normalizePhase(phase)] ?? "generic";
   return {
-    phaseLabel: formatPhase(phase, t),
+    phaseLabel: formatPhase(phase),
     message: issue?.message ?? null,
     detail: issue?.detail ?? null,
     recoveryTitle: t(`settings.update.recovery.${guidance}.title`),
@@ -189,7 +183,7 @@ function healthNeedsAttention(health: HealthStatusPayload | null): boolean {
   );
 }
 
-function readinessItems(view: UpdateView, t: Translate): ReadinessItem[] {
+function readinessItems(view: UpdateView): ReadinessItem[] {
   const usingUsb = activeTransport(view) === "usb_internet";
   const ssid = view.ssid.trim();
   const items: ReadinessItem[] = [
@@ -235,10 +229,10 @@ function readinessItems(view: UpdateView, t: Translate): ReadinessItem[] {
 }
 
 /** The start checklist, or the recovery checklist after a failed update. */
-export function startReadiness(view: UpdateView, t: Translate): Readiness {
-  const items = readinessItems(view, t);
+export function startReadiness(view: UpdateView): Readiness {
+  const items = readinessItems(view);
   const blocked = items.some((item) => item.state === "blocked");
-  const failure = view.status ? failureSummary(view.status, t) : null;
+  const failure = view.status ? failureSummary(view.status) : null;
   if (failure) {
     const captured = failure.message
       ? failure.detail
@@ -296,18 +290,17 @@ export function startReadiness(view: UpdateView, t: Translate): Readiness {
   };
 }
 
-export function canStart(view: UpdateView, t: Translate): boolean {
+export function canStart(view: UpdateView): boolean {
   if (isRunning(view)) {
     return false;
   }
   const recovering = view.status?.state === "failed";
   return (
-    recovering ||
-    !readinessItems(view, t).some((item) => item.state === "blocked")
+    recovering || !readinessItems(view).some((item) => item.state === "blocked")
   );
 }
 
-export function startLabel(view: UpdateView, t: Translate): string {
+export function startLabel(view: UpdateView): string {
   return t(
     view.status?.state === "failed"
       ? "settings.update.retry"
@@ -315,10 +308,7 @@ export function startLabel(view: UpdateView, t: Translate): string {
   );
 }
 
-export function usbSummary(
-  internet: UsbInternetStatusPayload,
-  t: Translate,
-): string {
+export function usbSummary(internet: UsbInternetStatusPayload): string {
   if (!internet.usable) {
     return t("settings.update.transport.usb_summary_unavailable");
   }
@@ -329,10 +319,7 @@ export function usbSummary(
     : t("settings.update.transport.usb_summary");
 }
 
-export function internetBadge(
-  internet: UsbInternetStatusPayload,
-  t: Translate,
-): Badge {
+export function internetBadge(internet: UsbInternetStatusPayload): Badge {
   const state = internet.usable
     ? "usable"
     : internet.detected
@@ -344,10 +331,7 @@ export function internetBadge(
   };
 }
 
-export function internetSummary(
-  internet: UsbInternetStatusPayload,
-  t: Translate,
-): string {
+export function internetSummary(internet: UsbInternetStatusPayload): string {
   const state = internet.usable
     ? "usable"
     : internet.detected
@@ -356,10 +340,7 @@ export function internetSummary(
   return t(`settings.internet.summary.${state}`);
 }
 
-export function internetRows(
-  internet: UsbInternetStatusPayload,
-  t: Translate,
-): StatusRow[] {
+export function internetRows(internet: UsbInternetStatusPayload): StatusRow[] {
   const yesNo = (value: boolean) =>
     t(value ? "settings.internet.bool.yes" : "settings.internet.bool.no");
   const optional: Array<[string, string | null | undefined]> = [
@@ -383,14 +364,14 @@ export function internetRows(
   ];
 }
 
-export function stateBadge(status: UpdateStatusPayload, t: Translate): Badge {
+export function stateBadge(status: UpdateStatusPayload): Badge {
   return {
     text: t(`settings.update.state.${status.state}`),
     variant: STATE_VARIANTS[status.state] ?? "muted",
   };
 }
 
-function transportValue(status: UpdateStatusPayload, t: Translate): string {
+function transportValue(status: UpdateStatusPayload): string {
   if (status.transport === "usb_internet") {
     return status.uplink_interface
       ? t("settings.update.transport_value.usb_interface", {
@@ -406,7 +387,6 @@ function transportValue(status: UpdateStatusPayload, t: Translate): string {
 export function currentStatusSummary(
   status: UpdateStatusPayload,
   health: HealthStatusPayload,
-  t: Translate,
 ): string {
   const kind =
     status.state === "idle"
@@ -417,19 +397,16 @@ export function currentStatusSummary(
   return t(`settings.update.current_status_summary.${kind}`);
 }
 
-export function currentStatusRows(
-  status: UpdateStatusPayload,
-  t: Translate,
-): StatusRow[] {
+export function currentStatusRows(status: UpdateStatusPayload): StatusRow[] {
   const active = status.state !== "idle";
   const rows: StatusRow[] = [];
   const add = (key: string, value: string) =>
     rows.push({ label: t(key), value });
   if (status.transport === "usb_internet" || status.ssid) {
-    add("settings.update.transport_label", transportValue(status, t));
+    add("settings.update.transport_label", transportValue(status));
   }
   if (active) {
-    add("settings.update.phase_label", formatPhase(status.phase, t));
+    add("settings.update.phase_label", formatPhase(status.phase));
   }
   if (status.started_at != null) {
     add("settings.update.started_at", formatEpochTimestamp(status.started_at));
@@ -507,10 +484,7 @@ export interface RootSideFix {
  * In-app updates replace only the venv, so an operator reinstalls them from
  * the release's tree (docs/operational-runbooks.md).
  */
-export function rootSideFix(
-  view: UpdateView,
-  t: Translate,
-): RootSideFix | null {
+export function rootSideFix(view: UpdateView): RootSideFix | null {
   if (view.health?.root_side.state !== "outdated") {
     return null;
   }
@@ -527,7 +501,7 @@ export function rootSideFix(
   };
 }
 
-export function healthBadge(health: HealthStatusPayload, t: Translate): Badge {
+export function healthBadge(health: HealthStatusPayload): Badge {
   return {
     text: t(`settings.update.health.state.${health.status}`),
     variant: health.persistence.write_error
@@ -536,10 +510,7 @@ export function healthBadge(health: HealthStatusPayload, t: Translate): Badge {
   };
 }
 
-export function healthSummary(
-  health: HealthStatusPayload,
-  t: Translate,
-): string {
+export function healthSummary(health: HealthStatusPayload): string {
   const kind =
     health.persistence.write_error || health.status === "degraded"
       ? "degraded"
@@ -558,33 +529,29 @@ export function healthSummary(
 function healthCodeText(
   family: "reason" | "subsystem" | "processing_state_value",
   code: string,
-  t: Translate,
 ): string {
   return t(`settings.update.health.${family}.${code.replaceAll(":", ".")}`);
 }
 
-export function healthRows(
-  health: HealthStatusPayload,
-  t: Translate,
-): StatusRow[] {
+export function healthRows(health: HealthStatusPayload): StatusRow[] {
   const rows: StatusRow[] = [];
   const add = (key: string, value: string) =>
     rows.push({ label: t(key), value });
   add(
     "settings.update.health.processing_state",
-    healthCodeText("processing_state_value", health.processing_state, t),
+    healthCodeText("processing_state_value", health.processing_state),
   );
   if (health.processing_failures > 0) {
     add(
       "settings.update.health.processing_failures",
-      count(health.processing_failures),
+      formatInt(health.processing_failures),
     );
   }
   if (health.degradation_reasons.length) {
     add(
       "settings.update.health.reasons",
       health.degradation_reasons
-        .map((reason) => healthCodeText("reason", reason, t))
+        .map((reason) => healthCodeText("reason", reason))
         .join(", "),
     );
   }
@@ -605,10 +572,10 @@ export function healthRows(
           );
           const reasons = subsystem.reason_codes.length
             ? ` (${subsystem.reason_codes
-                .map((reason) => healthCodeText("reason", reason, t))
+                .map((reason) => healthCodeText("reason", reason))
                 .join(", ")})`
             : "";
-          return `${healthCodeText("subsystem", name, t)}: ${state}${reasons}`;
+          return `${healthCodeText("subsystem", name)}: ${state}${reasons}`;
         })
         .join("; "),
     );
@@ -618,17 +585,17 @@ export function healthRows(
     add(
       "settings.update.health.affected_sensors",
       t("settings.update.health.affected_sensors_value", {
-        affected: count(loss.affected_sensors),
-        tracked: count(loss.tracked_sensors),
+        affected: formatInt(loss.affected_sensors),
+        tracked: formatInt(loss.tracked_sensors),
       }),
     );
     add(
       "settings.update.health.data_loss",
       t("settings.update.health.data_loss_value", {
-        frames: count(loss.frames_dropped),
-        queue: count(loss.queue_overflow_drops),
-        server: count(loss.server_queue_drops),
-        parse: count(loss.parse_errors),
+        frames: formatInt(loss.frames_dropped),
+        queue: formatInt(loss.queue_overflow_drops),
+        server: formatInt(loss.server_queue_drops),
+        parse: formatInt(loss.parse_errors),
       }),
     );
   }
@@ -668,7 +635,7 @@ export function healthRows(
       );
     }
     if (queueDepth > 0) {
-      add("settings.update.health.analysis_queue_depth", count(queueDepth));
+      add("settings.update.health.analysis_queue_depth", formatInt(queueDepth));
     }
   }
   return rows;
@@ -694,7 +661,6 @@ function stageState(
 export function journeyStages(
   status: UpdateStatusPayload,
   view: UpdateView,
-  t: Translate,
 ): Stage[] {
   const transport =
     status.state === "idle"
@@ -720,7 +686,6 @@ export function journeyStages(
 
 export function latestAttemptRows(
   status: UpdateStatusPayload,
-  t: Translate,
 ): StatusRow[] | null {
   if (status.state === "idle" || status.state === "running") {
     return null;
@@ -740,7 +705,7 @@ export function latestAttemptRows(
   }
   rows.push({
     label: t("settings.update.transport_label"),
-    value: transportValue(status, t),
+    value: transportValue(status),
   });
   if (status.exit_code != null) {
     rows.push({
@@ -754,7 +719,6 @@ export function latestAttemptRows(
 /** Placeholder for the updater log while it has no lines yet. */
 export function logPlaceholder(
   status: UpdateStatusPayload,
-  t: Translate,
 ): { title: string; body: string } | null {
   if (status.log_tail.length > 0) {
     return null;

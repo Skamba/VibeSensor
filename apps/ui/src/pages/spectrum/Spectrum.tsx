@@ -2,6 +2,7 @@ import type { CSSProperties } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
 import { t } from "../../i18n";
+import { legendItem } from "./spectrum_model";
 import {
   bandCoverage,
   bandsVisible,
@@ -14,7 +15,6 @@ import {
   toggleBands,
   traces,
 } from "./spectrum_store";
-import { legendItem } from "./spectrum_model";
 
 const colorVar = (name: "--band-color" | "--swatch-color", color: string) =>
   ({ [name]: color }) as CSSProperties;

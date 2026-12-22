@@ -1,28 +1,24 @@
 import type {
   HistoryEntry,
-  HistoryInsightWarningPayload,
   HistoryInsightsPayload,
+  HistoryInsightWarningPayload,
 } from "../../api/types";
 import { HISTORY_HEATMAP_POSITIONS } from "../../config";
-import { formatSpeed, formatSpeedRange, type SpeedUnit } from "../../format";
+import {
+  fmt,
+  fmtShortTs,
+  fmtTs,
+  formatInt,
+  formatSpeed,
+  formatSpeedRange,
+} from "../../format";
+import { t } from "../../i18n";
 import { locationLabel } from "../../sensor_locations";
 
 /** Pure view models for the History page: run rows and the opened diagnosis.
  *
  * The diagnosis opens with the PDF's page 1, which the server words in full
  * (`owner` in the insights payload); this module only adds layout around it. */
-
-export type Translate = (key: string, vars?: Record<string, unknown>) => string;
-
-export interface Formatters {
-  t: Translate;
-  fmt: (value: number, digits?: number) => string;
-  fmtTs: (iso: string) => string;
-  /** A short date and time for a run's title ("7 Oct 17:53"). */
-  fmtShortTs: (iso: string) => string;
-  formatInt: (value: number) => string;
-  speedUnit: SpeedUnit;
-}
 
 /** Per-run state: the diagnosis (kept while a reload runs) and the PDF download. */
 export interface RunDetail {
@@ -157,7 +153,7 @@ function sourceKey(source: unknown): string {
     .replace(/[\s/]+/g, "_");
 }
 
-export function sourceLabel(source: unknown, t: Translate): string {
+export function sourceLabel(source: unknown): string {
   const raw = String(source ?? "").trim();
   const key = sourceKey(source);
   if (!key) {
@@ -185,16 +181,13 @@ function levelTone(level: ConfidenceLevel | null | undefined): Tone {
 }
 
 /** The one confidence expression: a level word, never a percentage. */
-function confidenceText(
-  level: ConfidenceLevel | null | undefined,
-  t: Translate,
-): string {
+function confidenceText(level: ConfidenceLevel | null | undefined): string {
   return level
     ? t("history.confidence", { level: t(`history.confidence_level.${level}`) })
     : "";
 }
 
-function signatureText(finding: Finding, fmt: Formatters["fmt"]): string {
+function signatureText(finding: Finding): string {
   const raw = finding.frequency_hz_or_order;
   if (typeof raw === "number" && Number.isFinite(raw)) {
     return `${fmt(raw, 1)} Hz`;
@@ -202,10 +195,7 @@ function signatureText(finding: Finding, fmt: Formatters["fmt"]): string {
   return String(raw ?? "").trim() || "--";
 }
 
-function diagnosisSignature(
-  diagnosis: Diagnosis,
-  f: Pick<Formatters, "fmt" | "t" | "speedUnit">,
-): string {
+function diagnosisSignature(diagnosis: Diagnosis): string {
   const parts: string[] = [];
   if (diagnosis.order_code) {
     // Not told apart without measured RPM: both orders sit at this frequency.
@@ -217,9 +207,9 @@ function diagnosisSignature(
   if (diagnosis.frequency_hz != null) {
     const at =
       diagnosis.reference_speed_kmh != null
-        ? ` @ ${formatSpeed(diagnosis.reference_speed_kmh, f.speedUnit, f.t, 0)}`
+        ? ` @ ${formatSpeed(diagnosis.reference_speed_kmh, 0)}`
         : "";
-    parts.push(`${f.fmt(diagnosis.frequency_hz, 1)} Hz${at}`);
+    parts.push(`${fmt(diagnosis.frequency_hz, 1)} Hz${at}`);
   }
   return parts.join(" · ") || "--";
 }
@@ -231,33 +221,28 @@ function electric(diagnosis: Diagnosis): boolean {
 function speedRangeText(
   low: number | null | undefined,
   high: number | null | undefined,
-  f: Pick<Formatters, "t" | "speedUnit">,
 ): string {
-  return formatSpeedRange(low, high, f.speedUnit, f.t) ?? f.t("report.missing");
+  return formatSpeedRange(low, high) ?? t("report.missing");
 }
 
 /** The analysis labels speed bands "80-90 km/h" (or "80 km/h"). */
 const KMH_BAND_RE = /^(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))? km\/h$/;
 
 /** A server speed-band label in the display unit; unknown shapes pass through. */
-export function speedBandLabel(
-  label: string,
-  f: Pick<Formatters, "t" | "speedUnit">,
-): string {
+export function speedBandLabel(label: string): string {
   const match = KMH_BAND_RE.exec(label.trim());
   if (!match) {
     return label;
   }
   const low = Number(match[1]);
   return match[2] === undefined
-    ? formatSpeed(low, f.speedUnit, f.t, 0)
-    : (formatSpeedRange(low, Number(match[2]), f.speedUnit, f.t) ?? label);
+    ? formatSpeed(low, 0)
+    : (formatSpeedRange(low, Number(match[2])) ?? label);
 }
 
 function locationText(
   finding: Finding,
   summary: HistoryInsightsPayload,
-  t: Translate,
 ): string {
   // A near tie stores English display text ("ambiguous location: A / B") as
   // its location; its hotspot lists the corners it names.
@@ -268,17 +253,16 @@ function locationText(
     tied.length > 1
       ? tied.join(" / ")
       : finding.strongest_location || summary.most_likely_origin?.location;
-  return location ? locationLabel(location, t) : t("report.missing");
+  return location ? locationLabel(location) : t("report.missing");
 }
 
 function speedBandText(
   finding: Finding,
   summary: HistoryInsightsPayload,
-  f: Pick<Formatters, "t" | "speedUnit">,
 ): string {
   const band =
     finding.strongest_speed_band || summary.most_likely_origin?.speed_band;
-  return band ? speedBandLabel(band, f) : f.t("report.missing");
+  return band ? speedBandLabel(band) : t("report.missing");
 }
 
 export function postAnalysisReady(run: HistoryEntry): boolean {
@@ -310,11 +294,11 @@ function durationSeconds(run: HistoryEntry, detail: RunDetail): number | null {
 }
 
 /** A run started before the Pi clock was set has wrong wall times; say so instead. */
-function runTime(run: HistoryEntry, iso: string, f: Formatters): string {
-  return run.start_time_unverified ? f.t("history.time_unknown") : f.fmtTs(iso);
+function runTime(run: HistoryEntry, iso: string): string {
+  return run.start_time_unverified ? t("history.time_unknown") : fmtTs(iso);
 }
 
-function carName(run: HistoryEntry, t: Translate): string {
+function carName(run: HistoryEntry): string {
   const name = typeof run.car_name === "string" ? run.car_name.trim() : "";
   return name || t("history.car_missing");
 }
@@ -326,50 +310,42 @@ function failed(run: HistoryEntry): boolean {
 }
 
 /** An EV's motor turns at the driveline order, so that source is its motor. */
-function carSourceLabel(
-  source: unknown,
-  diagnosis: Diagnosis,
-  t: Translate,
-): string {
+function carSourceLabel(source: unknown, diagnosis: Diagnosis): string {
   return electric(diagnosis) && sourceKey(source) === "driveline"
     ? t("history.source.motor")
-    : sourceLabel(source, t);
+    : sourceLabel(source);
 }
 
 /** The diagnosed source; with an order not told apart from another source's,
  * both (an engine order on the propshaft's rhythm without measured RPM). */
-function diagnosedSource(diagnosis: Diagnosis, t: Translate): string {
-  const source = carSourceLabel(diagnosis.source, diagnosis, t);
+function diagnosedSource(diagnosis: Diagnosis): string {
+  const source = carSourceLabel(diagnosis.source, diagnosis);
   const other = diagnosis.alternative?.source;
   if (!other) {
     return source;
   }
   return t("history.source_or", {
     source,
-    other: carSourceLabel(other, diagnosis, t).toLowerCase(),
+    other: carSourceLabel(other, diagnosis).toLowerCase(),
   });
 }
 
 function secondaryFinding(
   finding: Finding,
   summary: HistoryInsightsPayload,
-  f: Formatters,
 ): SecondaryFinding {
   return {
-    source: carSourceLabel(finding.suspected_source, summary.diagnosis, f.t),
-    confidence: confidenceText(finding.confidence_level, f.t),
+    source: carSourceLabel(finding.suspected_source, summary.diagnosis),
+    confidence: confidenceText(finding.confidence_level),
     tone: levelTone(finding.confidence_level),
-    signature: signatureText(finding, f.fmt),
-    location: locationText(finding, summary, f.t),
-    speedBand: speedBandText(finding, summary, f),
+    signature: signatureText(finding),
+    location: locationText(finding, summary),
+    speedBand: speedBandText(finding, summary),
     evidence: String(finding.evidence_summary ?? ""),
   };
 }
 
-function rawCaptureWarnings(
-  run: HistoryEntry,
-  t: Translate,
-): DetailsModel["warnings"] {
+function rawCaptureWarnings(run: HistoryEntry): DetailsModel["warnings"] {
   const state =
     run.lifecycle?.raw_capture ??
     run.artifact_availability?.raw_capture ??
@@ -440,10 +416,7 @@ function assignedLocationKeys(
   return keys;
 }
 
-export function buildHeatmap(
-  summary: HistoryInsightsPayload,
-  f: Pick<Formatters, "fmt" | "t">,
-): HeatmapModel {
+export function buildHeatmap(summary: HistoryInsightsPayload): HeatmapModel {
   const assigned = assignedLocationKeys(summary.metadata);
   const metric = new Map<string, number>();
   const labels = new Map<string, string>();
@@ -459,7 +432,7 @@ export function buildHeatmap(
     }
     const label = String(row.location ?? "").trim();
     if (key && label) {
-      labels.set(key, locationLabel(label, f.t));
+      labels.set(key, locationLabel(label));
     }
   }
   const values = [...metric.values()];
@@ -467,14 +440,14 @@ export function buildHeatmap(
   const max = values.length ? Math.max(...values) : null;
   const zones = HISTORY_HEATMAP_POSITIONS.map((point) => {
     const value = metric.get(point.key);
-    const label = locationLabel(point.key, f.t);
+    const label = locationLabel(point.key);
     if (value === undefined || min === null || max === null) {
       return {
         key: point.key,
         label,
         gridArea: point.area,
         // "missing" only when a sensor there sent nothing; most spots simply have none.
-        valueLabel: f.t(
+        valueLabel: t(
           assigned.has(point.key)
             ? "report.missing"
             : "history.heatmap_no_sensor",
@@ -488,7 +461,7 @@ export function buildHeatmap(
       key: point.key,
       label,
       gridArea: point.area,
-      valueLabel: `${f.fmt(value, 1)} dB`,
+      valueLabel: `${fmt(value, 1)} dB`,
       strongest: value === max,
       accent: { color: heatColor(norm), fillPercent: Math.round(norm * 100) },
     };
@@ -500,13 +473,13 @@ export function buildHeatmap(
     .filter(([key]) => !known.has(key))
     .map(
       ([key, value]) =>
-        `${labels.get(key) ?? locationLabel(key, f.t)} · ${f.fmt(value, 1)} dB`,
+        `${labels.get(key) ?? locationLabel(key)} · ${fmt(value, 1)} dB`,
     );
   return { zones, extras };
 }
 
 /** The row's title after the date: the result, or where the run is. */
-function rowResult(run: HistoryEntry, detail: RunDetail, t: Translate): string {
+function rowResult(run: HistoryEntry, detail: RunDetail): string {
   const owner = detail.summary?.owner;
   if (owner) {
     return owner.verdict === "fault" && owner.level_word
@@ -533,19 +506,17 @@ function durationText(seconds: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-function shortRunTime(run: HistoryEntry, f: Formatters): string {
+function shortRunTime(run: HistoryEntry): string {
   return run.start_time_unverified
-    ? f.t("history.date_unknown")
-    : f.fmtShortTs(run.start_time_utc);
+    ? t("history.date_unknown")
+    : fmtShortTs(run.start_time_utc);
 }
 
 export function buildRow(
   run: HistoryEntry,
   detail: RunDetail,
   isExpanded: boolean,
-  f: Formatters,
 ): RowModel {
-  const { t } = f;
   const chips: RowModel["chips"] = [];
   if (run.interrupted) {
     chips.push({
@@ -562,13 +533,13 @@ export function buildRow(
     });
   }
   const duration = durationSeconds(run, detail);
-  const title = `${shortRunTime(run, f)} · ${rowResult(run, detail, t)}`;
+  const title = `${shortRunTime(run)} · ${rowResult(run, detail)}`;
   return {
     runId: run.run_id,
     isExpanded,
     title,
     subtitle: [
-      carName(run, t),
+      carName(run),
       ...(duration === null ? [] : [durationText(duration)]),
     ].join(" · "),
     chips,
@@ -605,34 +576,28 @@ function harmonics(diagnosis: Diagnosis): Diagnosis["order_findings"] {
 
 function primaryFinding(
   summary: HistoryInsightsPayload,
-  f: Formatters,
 ): PrimaryFinding | null {
   const { diagnosis } = summary;
   if (diagnosis.verdict === "no_fault" || !diagnosis.source) {
     return null;
   }
-  const { t } = f;
   const also = harmonics(diagnosis).map((row) =>
     row.frequency_hz == null
       ? row.order_code
-      : `${row.order_code} (${f.fmt(row.frequency_hz, 1)} Hz)`,
+      : `${row.order_code} (${fmt(row.frequency_hz, 1)} Hz)`,
   );
   const finding = summary.findings.find(
     (item) => item.finding_id === diagnosis.finding_id,
   );
   return {
-    source: diagnosedSource(diagnosis, t),
-    signature: diagnosisSignature(diagnosis, f),
-    confidence: confidenceText(diagnosis.confidence_level, t),
+    source: diagnosedSource(diagnosis),
+    signature: diagnosisSignature(diagnosis),
+    confidence: confidenceText(diagnosis.confidence_level),
     tone: levelTone(diagnosis.confidence_level),
     location: diagnosis.location
-      ? locationLabel(diagnosis.location, t)
+      ? locationLabel(diagnosis.location)
       : t("report.missing"),
-    speedBand: speedRangeText(
-      diagnosis.speed_min_kmh,
-      diagnosis.speed_max_kmh,
-      f,
-    ),
+    speedBand: speedRangeText(diagnosis.speed_min_kmh, diagnosis.speed_max_kmh),
     alsoAt: also.length
       ? t("history.also_at", { orders: also.join(", ") })
       : null,
@@ -640,11 +605,7 @@ function primaryFinding(
   };
 }
 
-function findingsModel(
-  summary: HistoryInsightsPayload,
-  f: Formatters,
-): FindingsModel {
-  const { t } = f;
+function findingsModel(summary: HistoryInsightsPayload): FindingsModel {
   const { diagnosis } = summary;
   const skip = new Set([
     diagnosis.finding_id,
@@ -659,10 +620,10 @@ function findingsModel(
               !skip.has(finding.finding_id) &&
               !NON_FAULT_SOURCES.has(sourceKey(finding.suspected_source)),
           )
-          .map((finding) => secondaryFinding(finding, summary, f));
+          .map((finding) => secondaryFinding(finding, summary));
   const hidden = secondary.slice(2);
   return {
-    primary: primaryFinding(summary, f),
+    primary: primaryFinding(summary),
     secondaryTitle: secondary.length
       ? t("history.secondary_candidates_title")
       : null,
@@ -687,40 +648,35 @@ function insightWarnings(
 }
 
 /** The details footer: the run's identity and size, said once. */
-function runFacts(
-  run: HistoryEntry,
-  detail: RunDetail,
-  f: Formatters,
-): DetailsModel["facts"] {
-  const { t } = f;
+function runFacts(run: HistoryEntry, detail: RunDetail): DetailsModel["facts"] {
   const summary = detail.summary;
   const duration = durationSeconds(run, detail);
   const facts = [
     { label: t("report.run_id"), value: run.run_id },
-    { label: t("history.started"), value: runTime(run, run.start_time_utc, f) },
+    { label: t("history.started"), value: runTime(run, run.start_time_utc) },
   ];
   if (run.end_time_utc) {
     facts.push({
       label: t("history.ended"),
-      value: runTime(run, run.end_time_utc, f),
+      value: runTime(run, run.end_time_utc),
     });
   }
   if (duration !== null) {
     facts.push({
       label: t("history.summary_size"),
-      value: `${f.fmt(duration, 1)} s`,
+      value: `${fmt(duration, 1)} s`,
     });
   }
   if (summary) {
     facts.push({
       label: t("history.summary_sensor_count"),
-      value: f.formatInt(summary.sensor_count_used),
+      value: formatInt(summary.sensor_count_used),
     });
   }
   facts.push({
     label: t("history.raw_samples"),
     value:
-      run.raw_sample_count == null ? "--" : f.formatInt(run.raw_sample_count),
+      run.raw_sample_count == null ? "--" : formatInt(run.raw_sample_count),
   });
   return facts;
 }
@@ -728,9 +684,7 @@ function runFacts(
 export function buildDetails(
   run: HistoryEntry,
   detail: RunDetail,
-  f: Formatters,
 ): DetailsModel {
-  const { t } = f;
   const summary = detail.summary;
   return {
     owner: summary?.owner ?? null,
@@ -744,14 +698,14 @@ export function buildDetails(
               : "history.findings_pending",
         ),
     error: detail.error || null,
-    warnings: [...rawCaptureWarnings(run, t), ...insightWarnings(summary)],
+    warnings: [...rawCaptureWarnings(run), ...insightWarnings(summary)],
     more: summary
       ? {
-          findings: findingsModel(summary, f),
-          heatmap: buildHeatmap(summary, f),
+          findings: findingsModel(summary),
+          heatmap: buildHeatmap(summary),
         }
       : null,
-    facts: runFacts(run, detail, f),
+    facts: runFacts(run, detail),
     reloadLabel: t(
       detail.loading
         ? "history.loading_insights"

@@ -2,17 +2,17 @@ import { batch, computed, effect, signal } from "@preact/signals";
 
 import { ApiError } from "../../api/http";
 import { getHealthStatus } from "../../api/system";
+import type {
+  HealthStatusPayload,
+  UpdateStatusPayload,
+  UsbInternetStatusPayload,
+} from "../../api/types";
 import {
   cancelUpdate as cancelUpdateApi,
   getUpdateInternetStatus,
   getUpdateStatus,
   startUpdate as startUpdateApi,
 } from "../../api/update";
-import type {
-  HealthStatusPayload,
-  UpdateStatusPayload,
-  UsbInternetStatusPayload,
-} from "../../api/types";
 import {
   activeView,
   errorMessage,
@@ -47,7 +47,7 @@ export const ssidFocusRequest = signal(0);
 export const updateView = computed<UpdateView>(() => ({
   status: status.value,
   health: health.value,
-  internet: internet.value ?? offlineInternetStatus(t),
+  internet: internet.value ?? offlineInternetStatus(),
   transportChoice: transportChoice.value,
   ssid: ssid.value,
 }));
@@ -126,7 +126,7 @@ export async function startUpdate(): Promise<void> {
     ssidFocusRequest.value += 1;
     return;
   }
-  if (!canStart(view, t)) {
+  if (!canStart(view)) {
     return;
   }
   startInFlight = true;

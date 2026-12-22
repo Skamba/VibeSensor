@@ -7,7 +7,6 @@ import type {
   CarRecord,
 } from "../../api/types";
 import type { FuelType } from "../../capabilities";
-import { analysisSettingsBounds } from "../../constants";
 import {
   type CarReferences,
   confidenceProvenance,
@@ -17,6 +16,9 @@ import {
   type ReferenceProvenance,
   savedCarReferences,
 } from "../../car_references";
+import { analysisSettingsBounds } from "../../constants";
+import { fmt } from "../../format";
+import { t } from "../../i18n";
 import {
   formatCarLibraryTireOption,
   formatSavedCarTireSummary,
@@ -25,9 +27,6 @@ import {
 } from "./tires";
 
 /** Pure state rules and text for the add-car wizard and the car editor. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
-type FormatNumber = (value: number, digits?: number) => string;
 
 /** Front-, rear- or all-wheel drive; `null` when nobody said. */
 export type DriveLayout = NonNullable<CarRecord["drive_layout"]> | null;
@@ -294,15 +293,12 @@ function fieldOutOfRange(inputs: ManualInputs, field: ManualField): boolean {
 export function fieldRangeMessage(
   inputs: ManualInputs,
   field: ManualField,
-  formatNumber: FormatNumber,
-  t: Translate,
 ): string | null {
   if (!fieldOutOfRange(inputs, field)) {
     return null;
   }
   const { min, max } = fieldRange(field);
-  const text = (value: number) =>
-    formatNumber(value, Number.isInteger(value) ? 0 : 1);
+  const text = (value: number) => fmt(value, Number.isInteger(value) ? 0 : 1);
   return t(RANGE_MESSAGE_KEYS[field], { min: text(min), max: text(max) });
 }
 
@@ -393,10 +389,10 @@ export function ratioInputsFromGearbox(
 }
 
 /** The editor's starting point for a saved car. */
-export function editTarget(
-  car: CarRecord,
-  fmt: FormatNumber,
-): { target: EditTarget; inputs: ManualInputs } {
+export function editTarget(car: CarRecord): {
+  target: EditTarget;
+  inputs: ManualInputs;
+} {
   const aspects = car.aspects ?? {};
   const pick = (...values: unknown[]) =>
     values.find((value) => positive(value) !== null) as number | undefined;
@@ -423,9 +419,7 @@ export function editTarget(
       name: car.name,
       original: inputs,
       provenance: savedCarReferences(car),
-      staggeredTire: staggered
-        ? formatSavedCarTireSummary(aspects, fmt, "")
-        : null,
+      staggeredTire: staggered ? formatSavedCarTireSummary(aspects, "") : null,
       fuelType: car.fuel_type ?? null,
       driveLayout: car.drive_layout ?? null,
       engineProfile: car.engine_profile ?? null,
@@ -519,7 +513,6 @@ export function actionHint(
   state: WizardState,
   inputs: ManualInputs,
   gearboxCount: number,
-  t: Translate,
 ): string {
   if (state.step !== SPECS_STEP) {
     return "";
@@ -576,7 +569,7 @@ export function selectionTrail(state: WizardState): string[] {
   );
 }
 
-export function progressText(step: number, t: Translate): string {
+export function progressText(step: number): string {
   return t("settings.car.wizard_progress", {
     current: step + 1,
     step: t(STEP_LABEL_KEYS[step] ?? STEP_LABEL_KEYS[0]),
@@ -584,23 +577,18 @@ export function progressText(step: number, t: Translate): string {
   });
 }
 
-function rimText(rim: number, fmt: FormatNumber): string {
+function rimText(rim: number): string {
   return fmt(rim, Number.isInteger(rim) ? 0 : 1);
 }
 
-function tireSummary(
-  state: WizardState,
-  inputs: ManualInputs,
-  fmt: FormatNumber,
-  t: Translate,
-): string | null {
+function tireSummary(state: WizardState, inputs: ManualInputs): string | null {
   const tire = specTire(inputs);
   if (!tire) {
     return null;
   }
   const kept = state.selectedTire;
   if (tireMatchesOption(kept, inputs)) {
-    const size = formatCarLibraryTireOption(kept, fmt);
+    const size = formatCarLibraryTireOption(kept);
     if (size) {
       return kept.name ? `${kept.name} · ${size}` : size;
     }
@@ -608,15 +596,13 @@ function tireSummary(
   return t("settings.car.wizard_summary_manual_tire", {
     width: fmt(tire.width, 0),
     aspect: fmt(tire.aspect, 0),
-    rim: rimText(tire.rim, fmt),
+    rim: rimText(tire.rim),
   });
 }
 
 function gearboxSummary(
   state: WizardState,
   inputs: ManualInputs,
-  fmt: FormatNumber,
-  t: Translate,
 ): string | null {
   const ratio = (field: RatioField) => {
     const value = ratioInput(inputs[field]);
@@ -645,19 +631,17 @@ function gearboxSummary(
 export function summary(
   state: WizardState,
   inputs: ManualInputs,
-  fmt: FormatNumber,
-  t: Translate,
 ): { profileName: string; rows: Array<{ label: string; value: string }> } {
   const pending = t("settings.car.wizard_summary_pending");
   const specRows: Array<[string, string | null, number]> = [
     [
       "settings.car.wizard_summary_tire",
-      tireSummary(state, inputs, fmt, t),
+      tireSummary(state, inputs),
       SPECS_STEP,
     ],
     [
       "settings.car.wizard_summary_gearbox",
-      gearboxSummary(state, inputs, fmt, t),
+      gearboxSummary(state, inputs),
       SPECS_STEP,
     ],
   ];
@@ -711,11 +695,7 @@ export interface RatioPart {
 }
 
 /** A gearbox option's ratios, each with its confidence chip. */
-export function gearboxParts(
-  gearbox: CarLibraryGearbox,
-  fmt: FormatNumber,
-  t: Translate,
-): RatioPart[] {
+export function gearboxParts(gearbox: CarLibraryGearbox): RatioPart[] {
   const part = (
     key: string,
     value: number | null,

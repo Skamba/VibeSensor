@@ -1,9 +1,8 @@
 import { defaultLocationCodes } from "./constants";
+import { t } from "./i18n";
 import type { LiveSensor } from "./live_store";
 
 /** Pure helpers that map sensors onto install locations. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
 
 const KNOWN_CODES: ReadonlySet<string> = new Set(defaultLocationCodes);
 
@@ -13,10 +12,10 @@ const KNOWN_CODES: ReadonlySet<string> = new Set(defaultLocationCodes);
  * Alternatives the server joins with " / " (a spread-out origin) are each
  * translated.
  */
-export function locationLabel(location: string, t: Translate): string {
+export function locationLabel(location: string): string {
   const parts = location.split(" / ");
   if (parts.length > 1) {
-    return parts.map((part) => locationLabel(part, t)).join(" / ");
+    return parts.map((part) => locationLabel(part)).join(" / ");
   }
   const code = location
     .trim()
@@ -42,11 +41,7 @@ export function assignedLocation(
  * How Live names a sensor: its location once placed, else its own name with
  * an "unplaced" marker, so a name like "front-left" never reads as a location.
  */
-export function sensorLabel(
-  sensor: LiveSensor,
-  code: string,
-  t: Translate,
-): string {
+export function sensorLabel(sensor: LiveSensor, code: string): string {
   if (code) {
     return t(`location.${code}`);
   }

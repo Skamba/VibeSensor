@@ -8,7 +8,6 @@ import type {
   WsSensorInfo,
 } from "./contracts/ws_payload_types";
 import { sensorLayout } from "./sensor_layout";
-import { t } from "./i18n";
 import { assignedLocation, sensorLabel } from "./sensor_locations";
 import type { WsUiState } from "./ws";
 
@@ -69,7 +68,7 @@ export function locationOf(sensor: LiveSensor): string {
 
 /** How Live names a sensor (see `sensorLabel`). */
 export function labelOf(sensor: LiveSensor): string {
-  return sensorLabel(sensor, locationOf(sensor), t);
+  return sensorLabel(sensor, locationOf(sensor));
 }
 
 /** The layout of the connected sensors that have a location. */

@@ -1,15 +1,14 @@
 import { useEffect, useRef } from "preact/hooks";
 
 import type { SpeedSourceKind } from "../../api/types";
-import { speedUnit } from "../../app_store";
 import {
   FeedbackBlock,
   FeedbackSlot,
   LoadFailedNotice,
 } from "../../components/feedback";
 import { Note } from "../../components/maintenance";
-import { formatIntLocale, speedUnitKey } from "../../format";
-import { lang, t } from "../../i18n";
+import { formatInt, speedUnit, speedUnitText } from "../../format";
+import { t } from "../../i18n";
 import {
   obdStatus,
   obdStatusFailed,
@@ -22,9 +21,9 @@ import { gpsFixWaitS, gpsReceiverMissing } from "../../speed_source";
 import {
   choiceState,
   configuredDeviceText,
+  type DiagnosticRow,
   deviceActionLabel,
   deviceBadges,
-  type DiagnosticRow,
   gpsDiagnostics,
   hasReadableName,
   liveSourceText,
@@ -89,20 +88,16 @@ function Summary() {
     [
       "speedSourceSelected",
       "settings.speed.selected",
-      selectedSourceLabel(savedMode.value, t),
+      selectedSourceLabel(savedMode.value),
     ],
     [
       "speedSourceLive",
       "settings.speed.live",
-      liveSourceText(
-        {
-          settings: speedSourceSnapshot.value,
-          status: speedStatus.value,
-          liveSpeedKph: speedSettings.gpsEffectiveSpeedKph.value,
-          unit: speedUnit.value,
-        },
-        t,
-      ),
+      liveSourceText({
+        settings: speedSourceSnapshot.value,
+        status: speedStatus.value,
+        liveSpeedKph: speedSettings.gpsEffectiveSpeedKph.value,
+      }),
     ],
   ];
   return (
@@ -140,7 +135,6 @@ function Choices() {
           active: saved === choice.mode,
           pending: pending && selected === choice.mode,
           error: choice.mode === "obd2" && obdSelectionError.value,
-          t,
         });
         return (
           <label
@@ -230,7 +224,7 @@ function GpsReceiverHint() {
         <FeedbackBlock
           message={{
             body: t("speed.gps_waiting_fix", {
-              seconds: formatIntLocale(Math.floor(waitS), lang.value),
+              seconds: formatInt(Math.floor(waitS)),
             }),
           }}
         />
@@ -308,7 +302,6 @@ function ObdConfig(props: {
             {configuredDeviceText(
               configuredMac,
               speedSettings.obdDeviceName.value,
-              t,
             )}
           </div>
         </div>
@@ -349,7 +342,7 @@ function ObdConfig(props: {
                 ) : null}
               </div>
               <div class="speed-source-device__badges">
-                {deviceBadges(device, configuredMac, t).map((badge) => (
+                {deviceBadges(device, configuredMac).map((badge) => (
                   <span
                     key={`${device.mac_address}-${badge.label}`}
                     class="speed-source-device__badge"
@@ -368,7 +361,7 @@ function ObdConfig(props: {
                 data-obd-pair-mac={device.mac_address}
                 onClick={() => void pairDevice(device.mac_address)}
               >
-                {deviceActionLabel(device, pairingMac.value, t)}
+                {deviceActionLabel(device, pairingMac.value)}
               </button>
             </div>
           </div>
@@ -449,11 +442,11 @@ function Advanced(props: {
         </strong>
         <DiagnosticsTable
           id="gpsStatusPanel"
-          rows={gpsDiagnostics(speedStatus.value, speedUnit.value, t)}
+          rows={gpsDiagnostics(speedStatus.value)}
         />
         <DiagnosticsTable
           id="obdStatusPanel"
-          rows={obdDiagnostics(obdStatus.value, t)}
+          rows={obdDiagnostics(obdStatus.value)}
           hidden={obdStatus.value === null}
         />
       </div>
@@ -503,7 +496,7 @@ export function SpeedSource() {
           <NumberField
             id="manualSpeedInput"
             label={t("settings.speed.manual_label", {
-              unit: t(speedUnitKey(speedUnit.value)),
+              unit: speedUnitText(),
             })}
             value={manualSpeedInput.value}
             step={speedUnit.value === "mps" ? "0.01" : "0.1"}

@@ -2,8 +2,8 @@ import { apiJson } from "./http";
 import type {
   AnalysisSettingsPayload,
   AnalysisSettingsRequest,
-  CarUpsertRequest,
   CarsPayload,
+  CarUpsertRequest,
   LanguagePayload,
   SpeedUnitPayload,
 } from "./types";

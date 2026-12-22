@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import { setLanguage } from "../src/i18n";
 import {
@@ -10,8 +10,9 @@ import {
 } from "../src/pages/analysis/analysis_model";
 import { defaultAnalysisTuningSettings } from "../src/vehicle_settings";
 
-const t = (key: string, vars?: Record<string, unknown>) =>
-  vars ? `${key}:${JSON.stringify(vars)}` : key;
+vi.mock("../src/i18n", async (original) =>
+  (await import("./echo_i18n")).withEchoT(await original()),
+);
 
 const SAFE: Drafts = {
   speed_uncertainty_pct: "2",
@@ -38,7 +39,7 @@ describe("analysis drafts", () => {
   });
 
   test("saves guided values directly", () => {
-    expect(checkDrafts(SAFE, t)).toEqual({
+    expect(checkDrafts(SAFE)).toEqual({
       kind: "ok",
       request: {
         speed_uncertainty_pct: 2,
@@ -50,20 +51,17 @@ describe("analysis drafts", () => {
   });
 
   test("rejects empty and out-of-bounds values, first field first", () => {
-    expect(checkDrafts({ ...SAFE, gear_uncertainty_pct: " " }, t)).toEqual({
+    expect(checkDrafts({ ...SAFE, gear_uncertainty_pct: " " })).toEqual({
       kind: "invalid",
       field: "gear_uncertainty_pct",
       message:
         'settings.analysis.invalid_number:{"field":"settings.gear_slip_uncertainty"}',
     });
-    const outOfBounds = checkDrafts(
-      {
-        ...SAFE,
-        speed_uncertainty_pct: "101",
-        final_drive_uncertainty_pct: "-1",
-      },
-      t,
-    );
+    const outOfBounds = checkDrafts({
+      ...SAFE,
+      speed_uncertainty_pct: "101",
+      final_drive_uncertainty_pct: "-1",
+    });
     expect(outOfBounds).toMatchObject({
       kind: "invalid",
       field: "speed_uncertainty_pct",
@@ -71,10 +69,11 @@ describe("analysis drafts", () => {
   });
 
   test("asks to confirm values outside the guided range", () => {
-    const check = checkDrafts(
-      { ...SAFE, final_drive_uncertainty_pct: "3", gear_uncertainty_pct: "9" },
-      t,
-    );
+    const check = checkDrafts({
+      ...SAFE,
+      final_drive_uncertainty_pct: "3",
+      gear_uncertainty_pct: "9",
+    });
     expect(check.kind).toBe("risky");
     if (check.kind !== "risky") {
       throw new Error("expected a risky draft");
@@ -92,7 +91,7 @@ describe("analysis drafts", () => {
     if (!gear) {
       throw new Error("missing gear field");
     }
-    const [range, defaults] = guidanceLines(gear, t);
+    const [range, defaults] = guidanceLines(gear);
     expect(range.value).toBe(
       'settings.analysis.range_value:{"min":"0","max":"4","unit":"%"}',
     );
@@ -108,12 +107,12 @@ describe("analysis drafts", () => {
     await setLanguage("nl");
     try {
       // The Pi showed "Standaard 0.2%" on the Dutch Analysis page.
-      expect(guidanceLines(gear, t)[1].value).toBe("0,2%");
+      expect(guidanceLines(gear)[1].value).toBe("0,2%");
       // A number input only accepts "." whatever the page language.
       expect(
         draftsFrom(defaultAnalysisTuningSettings).gear_uncertainty_pct,
       ).toBe("0.2");
-      const risky = checkDrafts({ ...SAFE, gear_uncertainty_pct: "4.5" }, t);
+      const risky = checkDrafts({ ...SAFE, gear_uncertainty_pct: "4.5" });
       expect(risky.kind === "risky" && risky.confirmation).toContain(
         '"value":"4,5"',
       );

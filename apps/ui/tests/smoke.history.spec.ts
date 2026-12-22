@@ -1,5 +1,22 @@
 import type { Page, Route } from "@playwright/test";
-
+import type {
+  DeleteHistoryRunPayload,
+  HistoryEntry,
+  HistoryInsightsPayload,
+  HistoryListPayload,
+  SpeedUnitPayload,
+} from "../src/api/types";
+import {
+  CAR_DIAGRAM_LAYOUTS,
+  WHEEL_FAULT_CHECKS,
+} from "./generated/history_fixtures";
+import {
+  makeDiagnosis,
+  makeHistoryFinding,
+  makeHistoryInsightsPayload,
+  makeLocationIntensityRow,
+  makeOwnerPage,
+} from "./history_payload_test_support";
 import {
   bootLiveDashboard,
   expect,
@@ -9,24 +26,6 @@ import {
   selectPreference,
   test,
 } from "./smoke.helpers";
-import type {
-  DeleteHistoryRunPayload,
-  HistoryEntry,
-  HistoryInsightsPayload,
-  HistoryListPayload,
-  SpeedUnitPayload,
-} from "../src/api/types";
-import {
-  makeDiagnosis,
-  makeHistoryFinding,
-  makeHistoryInsightsPayload,
-  makeLocationIntensityRow,
-  makeOwnerPage,
-} from "./history_payload_test_support";
-import {
-  CAR_DIAGRAM_LAYOUTS,
-  WHEEL_FAULT_CHECKS,
-} from "./generated/history_fixtures";
 
 test.describe.configure({ timeout: 20_000 });
 

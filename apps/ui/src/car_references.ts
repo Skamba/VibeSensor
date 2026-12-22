@@ -1,6 +1,7 @@
 import type { CarRecord } from "./api/types";
 import { weakReferenceProvenances } from "./constants";
 import type { components } from "./generated/http_api_contracts";
+import { t } from "./i18n";
 
 /**
  * Where a car's order references came from (docs/user_journeys.md §5.1).
@@ -19,10 +20,10 @@ export type ProvenanceTier =
   | "missing";
 
 /** "Inline-6", "V8", "Flat-4": the engine as the car pages and the History references name it. */
-export function engineLabel(
-  profile: { layout: string; cylinders: number },
-  t: (key: string, vars?: Record<string, unknown>) => string,
-): string {
+export function engineLabel(profile: {
+  layout: string;
+  cylinders: number;
+}): string {
   return t(`settings.car.engine.${profile.layout}`, {
     count: profile.cylinders,
   });

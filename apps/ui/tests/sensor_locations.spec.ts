@@ -1,17 +1,17 @@
-import { expect, test } from "vitest";
-
+import { expect, test, vi } from "vitest";
+import type { LiveSensor } from "../src/live_store";
+import { layoutConsequence, sensorLayout } from "../src/sensor_layout";
 import {
   assignedLocation,
   locationLabel,
   sensorLabel,
 } from "../src/sensor_locations";
-import { layoutConsequence, sensorLayout } from "../src/sensor_layout";
-import type { LiveSensor } from "../src/live_store";
+
+vi.mock("../src/i18n", async (original) =>
+  (await import("./echo_i18n")).withEchoT(await original()),
+);
 
 const codes = ["front_left_wheel", "rear_right_wheel", "driver_seat", "trunk"];
-const t = (key: string, vars?: Record<string, unknown>) =>
-  ({ "location.trunk": "Trunk" })[key] ??
-  (vars ? `${key}:${JSON.stringify(vars)}` : key);
 const sensor = (fields: Partial<LiveSensor>) =>
   ({ id: "025a00000001", ...fields }) as LiveSensor;
 
@@ -29,18 +29,18 @@ test("only an assigned, known location places a sensor; a name never does", () =
 });
 
 test("Live names a placed sensor by location, an unplaced one by its own name", () => {
-  expect(sensorLabel(sensor({ name: "front-left" }), "trunk", t)).toBe("Trunk");
-  expect(sensorLabel(sensor({ name: " front-left " }), "", t)).toBe(
+  expect(sensorLabel(sensor({ name: "front-left" }), "trunk")).toBe(
+    "location.trunk",
+  );
+  expect(sensorLabel(sensor({ name: " front-left " }), "")).toBe(
     'sensors.unplaced_name:{"name":"front-left"}',
   );
-  expect(sensorLabel(sensor({ name: "" }), "", t)).toBe(
+  expect(sensorLabel(sensor({ name: "" }), "")).toBe(
     'sensors.unplaced_name:{"name":"025a00000001"}',
   );
 });
 
 test("the sensor layout says what it can localise", () => {
-  const t = (key: string, vars?: Record<string, unknown>) =>
-    vars ? `${key}:${JSON.stringify(vars)}` : key;
   const kind = (codes: string[]) => sensorLayout(codes)?.kind ?? null;
   expect(kind([])).toBeNull();
   expect(kind(["", ""])).toBeNull();
@@ -58,28 +58,26 @@ test("the sensor layout says what it can localise", () => {
   ]);
   expect(four).toEqual({ kind: "four_wheels", wheelCount: 4 });
   const some = sensorLayout(["front_left_wheel", "rear_right_wheel"]);
-  expect(some && layoutConsequence(some, null, t)).toBe(
+  expect(some && layoutConsequence(some, null)).toBe(
     'sensors.layout.some_wheels:{"count":2,"total":4}',
   );
   // One sensor tells the source type; an EV's are the wheels and its motor.
   const single = sensorLayout(["trunk"]);
-  expect(single && layoutConsequence(single, "ICE", t)).toMatch(
+  expect(single && layoutConsequence(single, "ICE")).toMatch(
     /^sensors\.layout\.single:/,
   );
-  expect(single && layoutConsequence(single, "EV", t)).toMatch(
+  expect(single && layoutConsequence(single, "EV")).toMatch(
     /^sensors\.layout\.single_ev:/,
   );
 });
 
 test("a stored location (code or English label) shows in the UI language", () => {
-  expect(locationLabel("trunk", t)).toBe("Trunk");
-  expect(locationLabel("Front Right Wheel", t)).toBe(
-    "location.front_right_wheel",
-  );
-  expect(locationLabel("engine-bay", t)).toBe("location.engine_bay");
-  expect(locationLabel("Roof rack", t)).toBe("Roof rack");
+  expect(locationLabel("trunk")).toBe("location.trunk");
+  expect(locationLabel("Front Right Wheel")).toBe("location.front_right_wheel");
+  expect(locationLabel("engine-bay")).toBe("location.engine_bay");
+  expect(locationLabel("Roof rack")).toBe("Roof rack");
   // A spread-out origin lists its alternatives; each is translated.
-  expect(locationLabel("Front Left Wheel / trunk", t)).toBe(
-    "location.front_left_wheel / Trunk",
+  expect(locationLabel("Front Left Wheel / trunk")).toBe(
+    "location.front_left_wheel / location.trunk",
   );
 });

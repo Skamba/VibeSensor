@@ -1,12 +1,11 @@
 import type { FuelType } from "./capabilities";
 import { defaultLocationCodes } from "./constants";
+import { t } from "./i18n";
 
 /**
  * What a set of sensor locations can localise (docs/user_journeys.md §5.2).
  * Shared by the Sensors page and the Live readiness card.
  */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
 
 export type SensorLayoutKind =
   | "single"
@@ -48,7 +47,6 @@ export function sensorLayout(
 export function layoutConsequence(
   layout: SensorLayout,
   fuelType: FuelType,
-  t: Translate,
 ): string {
   const ev = layout.kind === "single" && fuelType === "EV" ? "_ev" : "";
   return t(`sensors.layout.${layout.kind}${ev}`, {

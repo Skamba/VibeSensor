@@ -1,5 +1,4 @@
 import { navigate } from "../../app_store";
-import { fmt } from "../../format";
 import { t } from "../../i18n";
 import { carSelection, carSettings } from "../../settings_store";
 import { CapabilityList, ProvenanceChip } from "./CapabilityList";
@@ -94,8 +93,6 @@ function CarTableBody() {
     cars,
     carSettings.activeCarId.value,
     highlighted.value?.carId ?? null,
-    fmt,
-    t,
   );
   return (
     <>
@@ -232,7 +229,7 @@ function afterAddActions(): PanelAction[] {
 }
 
 export function Cars() {
-  const banner = guidance(carSelection.value, highlighted.value, t);
+  const banner = guidance(carSelection.value, highlighted.value);
   return (
     <>
       <div class="panel card">

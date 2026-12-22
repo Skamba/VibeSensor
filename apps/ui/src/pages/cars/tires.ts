@@ -1,8 +1,7 @@
 /** Tire-size formatting and library tire setup aspects. */
 
 import type { CarLibraryTireOption } from "../../api/types";
-
-type FormatNumber = (value: number, digits?: number) => string;
+import { fmt } from "../../format";
 
 interface TireDimensions {
   width_mm: number;
@@ -29,7 +28,7 @@ function isPositiveNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-function formatRim(rimIn: number, fmt: FormatNumber): string {
+function formatRim(rimIn: number): string {
   return fmt(rimIn, Number.isInteger(rimIn) ? 0 : 1);
 }
 
@@ -70,13 +69,12 @@ function tireOptionIsStaggered(option: CarLibraryTireOption): boolean {
   );
 }
 
-function formatTireSize(size: TireDimensions, fmt: FormatNumber): string {
-  return `${fmt(size.width_mm, 0)}/${fmt(size.aspect_pct, 0)}R${formatRim(size.rim_in, fmt)}`;
+function formatTireSize(size: TireDimensions): string {
+  return `${fmt(size.width_mm, 0)}/${fmt(size.aspect_pct, 0)}R${formatRim(size.rim_in)}`;
 }
 
 export function formatCarLibraryTireOption(
   option: CarLibraryTireOption,
-  fmt: FormatNumber,
 ): string | null {
   const front = tireOptionFront(option);
   const rear = tireOptionRear(option);
@@ -84,9 +82,9 @@ export function formatCarLibraryTireOption(
     return null;
   }
   if (!tireOptionIsStaggered(option)) {
-    return formatTireSize(front, fmt);
+    return formatTireSize(front);
   }
-  return `Front ${formatTireSize(front, fmt)} · Rear ${formatTireSize(rear, fmt)}`;
+  return `Front ${formatTireSize(front)} · Rear ${formatTireSize(rear)}`;
 }
 
 function tireFromAspects(
@@ -112,7 +110,6 @@ function tireFromAspects(
 
 export function formatSavedCarTireSummary(
   aspects: AspectsRecord | null | undefined,
-  fmt: FormatNumber,
   missingText: string,
 ): string {
   if (!aspects) {
@@ -129,9 +126,9 @@ export function formatSavedCarTireSummary(
     front.aspect_pct === rear.aspect_pct &&
     front.rim_in === rear.rim_in
   ) {
-    return formatTireSize(front, fmt);
+    return formatTireSize(front);
   }
-  return `Front ${formatTireSize(front, fmt)} · Rear ${formatTireSize(rear, fmt)}`;
+  return `Front ${formatTireSize(front)} · Rear ${formatTireSize(rear)}`;
 }
 
 export function tireSetupAspectsFromOption(

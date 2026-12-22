@@ -4,7 +4,6 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { activeView } from "../../app_store";
 import { carCapabilities, type FuelType } from "../../capabilities";
 import { engineLabel, provenanceTier } from "../../car_references";
-import { fmt } from "../../format";
 import { t } from "../../i18n";
 import { useModalDialog } from "../../modal_dialog";
 import { CapabilityList, ProvenanceChip } from "./CapabilityList";
@@ -45,8 +44,8 @@ import {
   continueWithManualSpecs,
   editManualInput,
   editTireSize,
-  finishWizard,
   type FocusTarget,
+  finishWizard,
   focusRequest,
   gearboxOptions,
   goBack,
@@ -223,7 +222,7 @@ function EngineField(props: { value: EngineChoice; canBeUnknown: boolean }) {
           const [layout, cylinders] = choice.split("-");
           return (
             <option key={choice} value={choice}>
-              {engineLabel({ layout, cylinders: Number(cylinders) }, t)}
+              {engineLabel({ layout, cylinders: Number(cylinders) })}
             </option>
           );
         })}
@@ -514,7 +513,7 @@ function SpecsForm() {
       </div>
       <div class="settings-subgrid wizard-tire-grid">
         {TIRE_FIELDS.map((input) => {
-          const rangeMessage = fieldRangeMessage(inputs, input.field, fmt, t);
+          const rangeMessage = fieldRangeMessage(inputs, input.field);
           const range = fieldRange(input.field);
           return (
             <div class="field" key={input.field}>
@@ -548,7 +547,7 @@ function SpecsForm() {
         })}
       </div>
       {ratioFields.map((input) => {
-        const rangeMessage = fieldRangeMessage(inputs, input.field, fmt, t);
+        const rangeMessage = fieldRangeMessage(inputs, input.field);
         const range = fieldRange(input.field);
         return (
           <div class="field wizard-spec-field" key={input.field}>
@@ -690,7 +689,7 @@ function Steps() {
               id="wizardTireList"
               items={tires.map((tire, index) => ({
                 label: tire.name,
-                detail: formatCarLibraryTireOption(tire, fmt),
+                detail: formatCarLibraryTireOption(tire),
                 selected: tire === state.selectedTire,
                 attrs: { "data-tire-idx": String(index) },
                 onSelect: () => selectTire(index),
@@ -710,7 +709,7 @@ function Steps() {
               items={gearboxes.map((gearbox, index) => ({
                 label: gearbox.name,
                 detail: null,
-                parts: gearboxParts(gearbox, fmt, t),
+                parts: gearboxParts(gearbox),
                 selected: gearbox === state.selectedGearbox,
                 attrs: { "data-idx": String(index) },
                 onSelect: () => selectGearbox(index),
@@ -760,7 +759,7 @@ export function CarWizard() {
     }
   }, [request, viewVisible]);
 
-  const view = summary(state, inputs, fmt, t);
+  const view = summary(state, inputs);
   const trail = selectionTrail(state).join(" · ");
   const capabilities =
     current === SPECS_STEP
@@ -823,7 +822,7 @@ export function CarWizard() {
           {editing ? null : (
             <div class="wizard-progress">
               <div id="wizardProgressText" class="wizard-progress-text">
-                {progressText(current, t)}
+                {progressText(current)}
               </div>
               {trail ? (
                 <div id="wizardTrail" class="wizard-trail" title={trail}>
@@ -920,7 +919,7 @@ export function CarWizard() {
             class="subtle wizard-nav__status"
             aria-live="polite"
           >
-            {actionHint(state, inputs, gearboxOptions.value.length, t)}
+            {actionHint(state, inputs, gearboxOptions.value.length)}
           </div>
           <div class="wizard-nav__actions">
             <button

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import type {
   EspFlashHistoryAttemptPayload,
@@ -23,7 +23,9 @@ import {
   statusBadge,
 } from "../src/pages/esp_flash/esp_flash_model";
 
-const t = (key: string) => key;
+vi.mock("../src/i18n", async (original) =>
+  (await import("./echo_i18n")).withEchoT(await original()),
+);
 
 function makeStatus(
   overrides: Partial<EspFlashStatusPayload> = {},
@@ -83,23 +85,25 @@ describe("esp flash model", () => {
   test("an idle board with a detected port is ready to flash", () => {
     const view = makeView({ ports: [PORT] });
     expect(canStart(view)).toBe(true);
-    expect(startLabel(view, t)).toBe("settings.esp_flash.start");
-    const readiness = startReadiness(view, t);
+    expect(startLabel(view)).toBe("settings.esp_flash.start");
+    const readiness = startReadiness(view);
     expect(readiness.summary).toBe(
       "settings.esp_flash.start_readiness.summary_ready",
     );
     expect(readiness.items[0]).toMatchObject({
-      detail: "settings.esp_flash.start_readiness.item.connection_ready",
+      detail: expect.stringContaining(
+        "settings.esp_flash.start_readiness.item.connection_ready",
+      ),
       state: "ready",
     });
-    expect(readinessSummary(view, t)).toBe(
+    expect(readinessSummary(view)).toBe(
       "settings.esp_flash.readiness.summary.ready_ports",
     );
-    expect(historyItems(view, t)).toEqual([]);
-    expect(logPlaceholder(view, "", t)?.title).toBe(
+    expect(historyItems(view)).toEqual([]);
+    expect(logPlaceholder(view, "")?.title).toBe(
       "settings.esp_flash.logs_idle_title",
     );
-    expect(statusBadge(view, t)).toEqual({
+    expect(statusBadge(view)).toEqual({
       text: "settings.esp_flash.state.idle",
       variant: "muted",
     });
@@ -108,11 +112,11 @@ describe("esp flash model", () => {
   test("without ports the start is blocked", () => {
     const view = makeView();
     expect(canStart(view)).toBe(false);
-    expect(startReadiness(view, t)).toMatchObject({
+    expect(startReadiness(view)).toMatchObject({
       stateLabel: "maintenance.readiness.blocked",
       stateVariant: "bad",
     });
-    expect(readinessSummary(view, t)).toBe(
+    expect(readinessSummary(view)).toBe(
       "settings.esp_flash.readiness.summary.ready_no_ports",
     );
   });
@@ -129,20 +133,20 @@ describe("esp flash model", () => {
       }),
     });
     expect(canStart(view)).toBe(false);
-    expect(readinessRows(view, t)).toContainEqual({
+    expect(readinessRows(view)).toContainEqual({
       label: "settings.esp_flash.readiness.current_step",
       // Untranslated phases fall back to the raw phase name.
       value: "flashing",
     });
-    const stages = journeyStages(view, t);
+    const stages = journeyStages(view);
     expect(stages.find((stage) => stage.phase === "flashing")?.state).toBe(
       "active",
     );
     expect(stages.filter((stage) => stage.state === "done")).toHaveLength(3);
-    expect(logPlaceholder(view, "", t)?.title).toBe(
+    expect(logPlaceholder(view, "")?.title).toBe(
       "settings.esp_flash.logs_running_title",
     );
-    expect(logPlaceholder(view, "build ok\n", t)).toBeNull();
+    expect(logPlaceholder(view, "build ok\n")).toBeNull();
   });
 
   test("a failed flash offers recovery at the step that failed", () => {
@@ -159,8 +163,8 @@ describe("esp flash model", () => {
         state: "failed",
       }),
     });
-    expect(startLabel(view, t)).toBe("settings.esp_flash.retry");
-    const readiness = startReadiness(view, t);
+    expect(startLabel(view)).toBe("settings.esp_flash.retry");
+    const readiness = startReadiness(view);
     expect(readiness.title).toBe("settings.esp_flash.recovery.title");
     expect(readiness.items).toContainEqual({
       detail: "flashing",
@@ -170,17 +174,17 @@ describe("esp flash model", () => {
     expect(readiness.items[2].detail).toBe(
       "settings.esp_flash.recovery.flashing.title — settings.esp_flash.recovery.flashing.detail",
     );
-    expect(journeyNote(view, t)).toBe(
+    expect(journeyNote(view)).toBe(
       "settings.esp_flash.journey_terminal.failed",
     );
     expect(
-      journeyStages(view, t).find((stage) => stage.phase === "flashing")?.state,
+      journeyStages(view).find((stage) => stage.phase === "flashing")?.state,
     ).toBe("attention");
-    expect(logPlaceholder(view, "", t)?.title).toBe(
+    expect(logPlaceholder(view, "")?.title).toBe(
       "settings.esp_flash.logs_failed_title",
     );
     // Without API history the failed status itself is the latest attempt.
-    expect(historyItems(view, t)[0]).toMatchObject({
+    expect(historyItems(view)[0]).toMatchObject({
       error: "serial port disconnected",
       port: "/dev/ttyUSB0",
       variant: "bad",
@@ -191,7 +195,7 @@ describe("esp flash model", () => {
     const view = makeView({
       status: makeStatus({ phase: "cancelled", state: "cancelled" }),
     });
-    const readiness = startReadiness(view, t);
+    const readiness = startReadiness(view);
     expect(readiness.summary).toBe(
       "settings.esp_flash.recovery.summary_blocked",
     );
@@ -212,7 +216,7 @@ describe("esp flash model", () => {
       ],
       status: makeStatus({ error: "ignored", state: "failed" }),
     });
-    expect(historyItems(view, t)).toEqual([
+    expect(historyItems(view)).toEqual([
       expect.objectContaining({ error: "upload failed", port: "/dev/ttyUSB1" }),
     ]);
   });

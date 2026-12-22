@@ -159,7 +159,7 @@ describe("app store", () => {
     answers[0].resolve(json({ speed_unit: "mps" }));
     await first;
     expect(bodies).toEqual([{ speed_unit: "mps" }, { speed_unit: "kmh" }]);
-    expect(app.speedUnit.value).toBe("kmh");
+    expect((await import("../src/format")).speedUnit.value).toBe("kmh");
     expect(app.selectedSpeedUnit.value).toBe("kmh");
   });
 
@@ -206,6 +206,6 @@ describe("app store", () => {
     await app.saveSpeedUnit("mps");
     stored.resolve(json({ speed_unit: "kmh" }));
     await loading;
-    expect(app.speedUnit.value).toBe("mps");
+    expect((await import("../src/format")).speedUnit.value).toBe("mps");
   });
 });

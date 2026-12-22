@@ -14,13 +14,12 @@ import {
   type CarSelectionState,
   getCarCompleteness,
 } from "../../car_selection";
+import { fmt } from "../../format";
+import { t } from "../../i18n";
 import { formatSavedCarTireSummary } from "./tires";
 import { estimateNoteKey } from "./wizard_model";
 
 /** Pure view models for the saved-car list and its guidance banner. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
-type FormatNumber = (value: number, digits?: number) => string;
 
 export interface InlineState {
   title: string;
@@ -59,7 +58,6 @@ export interface CarRow {
 export function guidance(
   selection: CarSelectionState,
   highlighted: { carName: string } | null,
-  t: Translate,
 ): InlineState | null {
   if (selection.kind === "loading" || selection.kind === "no_cars") {
     return null;
@@ -82,13 +80,13 @@ export function guidance(
   };
 }
 
-function ratioText(value: unknown, fmt: FormatNumber, t: Translate): string {
+function ratioText(value: unknown): string {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? fmt(value, 2)
     : t("settings.car.value_missing");
 }
 
-function rowDetail(car: CarRecord, isComplete: boolean, t: Translate) {
+function rowDetail(car: CarRecord, isComplete: boolean) {
   if (!isComplete) {
     return t(
       car.fuel_type === "EV"
@@ -109,8 +107,6 @@ export function carRows(
   cars: readonly CarRecord[],
   activeCarId: string | null,
   highlightedCarId: string | null,
-  fmt: FormatNumber,
-  t: Translate,
 ): CarRow[] {
   return cars.map((car) => {
     const isActive = car.id === activeCarId;
@@ -132,13 +128,12 @@ export function carRows(
           ? "settings.car.ready_label"
           : "settings.car.incomplete_label",
       ),
-      detail: rowDetail(car, isComplete, t),
+      detail: rowDetail(car, isComplete),
       metrics: [
         {
           label: t("settings.car.col_tires"),
           value: formatSavedCarTireSummary(
             car.aspects,
-            fmt,
             t("settings.car.tires_missing"),
           ),
           code: true,
@@ -151,7 +146,7 @@ export function carRows(
               ? "settings.car.col_reduction"
               : "settings.car.col_drive",
           ),
-          value: ratioText(car.aspects?.final_drive_ratio, fmt, t),
+          value: ratioText(car.aspects?.final_drive_ratio),
           tier: provenanceTier(refs.finalDrive),
         },
         // An EV has one fixed reduction: no top gear to show.
@@ -160,7 +155,7 @@ export function carRows(
           : [
               {
                 label: t("settings.car.col_gear"),
-                value: ratioText(car.aspects?.current_gear_ratio, fmt, t),
+                value: ratioText(car.aspects?.current_gear_ratio),
                 tier: provenanceTier(refs.topGear),
               },
             ]),
@@ -177,7 +172,7 @@ export function carRows(
               {
                 label: t("settings.car.col_engine"),
                 value: car.engine_profile
-                  ? engineLabel(car.engine_profile, t)
+                  ? engineLabel(car.engine_profile)
                   : t("settings.car.engine.unknown"),
               },
             ]),

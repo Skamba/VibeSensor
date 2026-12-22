@@ -8,7 +8,7 @@ import {
   setSettingsSpeedUnit,
 } from "./api/settings";
 import type { Feedback } from "./components/feedback";
-import { type SpeedUnit, speedUnitKey } from "./format";
+import { type SpeedUnit, speedUnit, speedUnitText } from "./format";
 import { lang, normalizeLang, setLanguage, t } from "./i18n";
 
 /** Shell-wide state: navigation, error banner, confirmation, preferences. */
@@ -53,7 +53,6 @@ export function isDemoMode(): boolean {
 export const activeView = signal<ViewId>("dashboardView");
 export const settingsTab = signal<SettingsTabId>("carTab");
 export const errorBanner = signal<string | null>(null);
-export const speedUnit = signal<SpeedUnit>("kmh");
 
 /**
  * What to show for a failed request: the server's own detail when it sent one,
@@ -293,7 +292,7 @@ export async function saveSpeedUnit(value: string): Promise<void> {
     selectedSpeedUnit.value = previous;
     speedUnitFeedback.value = saveFailedFeedback(
       t("speed.unit"),
-      t(speedUnitKey(previous)),
+      speedUnitText(),
       error,
     );
   }

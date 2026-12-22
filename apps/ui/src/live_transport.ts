@@ -5,12 +5,12 @@ import { reportClock } from "./clock_report";
 import { DEMO_CAR, demoPayload } from "./demo";
 import { type LivePayload, parseLivePayload } from "./live_payload";
 import {
-  sensors,
   hasReceivedPayload,
   type LivePayloadProblem,
   payloadError,
   rotationalSpeeds,
   selectedSensorId,
+  sensors,
   spectra,
   speedMps,
   syncSelection,

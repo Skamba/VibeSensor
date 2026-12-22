@@ -1,4 +1,4 @@
-import { effect, signal, type ReadonlySignal } from "@preact/signals";
+import { effect, type ReadonlySignal, signal } from "@preact/signals";
 
 const pageVisible = signal(globalThis.document?.visibilityState !== "hidden");
 globalThis.document?.addEventListener("visibilitychange", () => {

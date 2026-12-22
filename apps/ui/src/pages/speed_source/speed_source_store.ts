@@ -6,14 +6,9 @@ import {
   updateSettingsSpeedSource,
 } from "../../api/speed_source";
 import type { ObdDevicePayload, SpeedSourceKind } from "../../api/types";
-import {
-  errorMessage,
-  onViewEnter,
-  showError,
-  speedUnit,
-} from "../../app_store";
+import { errorMessage, onViewEnter, showError } from "../../app_store";
 import type { Feedback } from "../../components/feedback";
-import { fmt, speedUnitKey } from "../../format";
+import { fmt, speedUnit, speedUnitText } from "../../format";
 import { t } from "../../i18n";
 import {
   applySpeedSource,
@@ -44,7 +39,7 @@ export const draftPending = computed(
 export const manualSpeedInput = computed(
   () =>
     manualSpeedDraft.value ??
-    manualSpeedFieldValue(speedSettings.manualSpeedKph.value, speedUnit.value),
+    manualSpeedFieldValue(speedSettings.manualSpeedKph.value),
 );
 // A typed speed was in the old unit: a unit switch shows the saved one again.
 effect(() => {
@@ -54,10 +49,9 @@ effect(() => {
 
 /** "Enter a manual speed above 0 and up to 500 km/h." in the display unit. */
 function manualSpeedInvalidText(): string {
-  const unit = speedUnit.value;
   return t("settings.speed.manual_invalid", {
-    max: fmt(maxManualSpeed(unit), unit === "mps" ? 1 : 0),
-    unit: t(speedUnitKey(unit)),
+    max: fmt(maxManualSpeed(), speedUnit.value === "mps" ? 1 : 0),
+    unit: speedUnitText(),
   });
 }
 export const staleTimeoutInput = computed(
@@ -172,11 +166,10 @@ export async function saveSpeedSource(): Promise<void> {
     return;
   }
   clearFeedback();
-  const activeSource = selectedSourceLabel(savedMode.value, t);
+  const activeSource = selectedSourceLabel(savedMode.value);
   const check = checkSave({
     source: modeDraft.value ?? speedSettings.source.value,
     manualSpeed: manualSpeedInput.value,
-    speedUnit: speedUnit.value,
     staleTimeout: staleTimeoutInput.value,
     obdDeviceMac: speedSettings.obdDeviceMac.value,
   });
@@ -225,7 +218,7 @@ export async function saveSpeedSource(): Promise<void> {
       saveFeedback.value = {
         title: t("settings.speed.saved"),
         body: t("settings.speed.saved_body", {
-          source: selectedSourceLabel(saved.speed_source, t),
+          source: selectedSourceLabel(saved.speed_source),
         }),
         tone: "success",
       };

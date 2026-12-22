@@ -1,5 +1,9 @@
 import type { Page } from "@playwright/test";
-
+import type { RecordingStatusPayload } from "../src/api/types";
+import {
+  EXPECTED_SCHEMA_VERSION,
+  type WsSpectrumSeries,
+} from "../src/contracts/ws_payload_types";
 import {
   activeCarSettings,
   bootLiveDashboard,
@@ -14,11 +18,6 @@ import {
   recordingStatus,
   test,
 } from "./smoke.helpers";
-import type { RecordingStatusPayload } from "../src/api/types";
-import {
-  EXPECTED_SCHEMA_VERSION,
-  type WsSpectrumSeries,
-} from "../src/contracts/ws_payload_types";
 
 test.describe.configure({ timeout: 20_000 });
 

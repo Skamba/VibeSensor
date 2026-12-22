@@ -170,7 +170,7 @@ export async function saveAnalysis(): Promise<void> {
     fieldErrors.value = {};
     saveFeedback.value = null;
   });
-  const check = checkDrafts(drafts.value, t);
+  const check = checkDrafts(drafts.value);
   if (check.kind === "invalid") {
     batch(() => {
       fieldErrors.value = { [check.field]: check.message };

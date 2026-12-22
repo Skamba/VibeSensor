@@ -1,7 +1,10 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { CarRecord, RecordingStatusPayload } from "../src/api/types";
+import { speedUnit } from "../src/format";
+import type { LiveSensor, RotationalSpeeds } from "../src/live_store";
 import {
+  actionBarModel,
   classifyFreshness,
   driveAlerts,
   formatElapsed,
@@ -9,7 +12,6 @@ import {
   guidedTestModel,
   IDLE_STATUS,
   isIdle,
-  actionBarModel,
   type LiveHealth,
   liveHealth,
   ordersHeard,
@@ -17,28 +19,31 @@ import {
   recordingModel,
   runsAffected,
   type SetupInputs,
+  STRONGEST_AVERAGE_MS,
   setupModel,
   speedText,
   stopConfirmation,
-  STRONGEST_AVERAGE_MS,
   strongestSensor,
   withLevelFrame,
   withLoggingError,
 } from "../src/pages/dashboard/dashboard_model";
 import {
   capabilityModel,
-  checklist,
   checkDetail,
+  checklist,
   type Readiness,
   type ReadinessCheck,
   type ReadinessReason,
 } from "../src/pages/dashboard/readiness";
-import { setLanguage, t as activeT } from "../src/i18n";
-import type { LiveSensor, RotationalSpeeds } from "../src/live_store";
+import { useCatalog } from "./echo_i18n";
 
-const t = (key: string, vars?: Record<string, unknown>) =>
-  vars && Object.keys(vars).length ? `${key}:${JSON.stringify(vars)}` : key;
-const formatInt = (value: number) => String(value);
+vi.mock("../src/i18n", async (original) =>
+  (await import("./echo_i18n")).withEchoT(await original()),
+);
+
+afterEach(() => {
+  speedUnit.value = "kmh";
+});
 
 function sensor(overrides: Partial<LiveSensor> = {}): LiveSensor {
   return {
@@ -97,25 +102,20 @@ const NOT_READY = readiness(false, [
 const OK_HEALTH: LiveHealth = { variant: "ok", text: "ok", summary: "" };
 
 function recording(overrides: Partial<RecordingInputs> = {}) {
-  return recordingModel(
-    {
-      status: status(),
-      pending: null,
-      carBlock: null,
-      setupIncomplete: false,
-      health: OK_HEALTH,
-      speedUnit: "kmh",
-      gpsReceiverMissing: false,
-      gpsFixWaitS: null,
-      connectedText: "1",
-      assignedText: "1",
-      elapsedText: "0:30",
-      lastRunElapsedText: "1:05",
-      ...overrides,
-    },
-    t,
-    formatInt,
-  );
+  return recordingModel({
+    status: status(),
+    pending: null,
+    carBlock: null,
+    setupIncomplete: false,
+    health: OK_HEALTH,
+    gpsReceiverMissing: false,
+    gpsFixWaitS: null,
+    connectedText: "1",
+    assignedText: "1",
+    elapsedText: "0:30",
+    lastRunElapsedText: "1:05",
+    ...overrides,
+  });
 }
 
 describe("recording card", () => {
@@ -277,7 +277,7 @@ describe("recording card", () => {
     expect(model).toMatchObject({
       phaseText: "dashboard.recording_phase.recording",
       elapsedText: "0:30",
-      samplesText: "9600",
+      samplesText: "9,600",
       runIdText: 'dashboard.logging.run_id:{"runId":"run-1"}',
       showStop: true,
       stopDisabled: false,
@@ -328,7 +328,7 @@ describe("recording card", () => {
     expect(stopped.runIdText).toBe(
       'dashboard.logging.last_run_id:{"runId":"run-7"}',
     );
-    expect(stopped.samplesText).toBe("4800");
+    expect(stopped.samplesText).toBe("4,800");
     // An analysis the server resumed after a restart: no counts describe that run.
     const resumed = recording({
       status: status({ analysis_in_progress: true, raw_samples_written: 0 }),
@@ -340,8 +340,7 @@ describe("recording card", () => {
 
   test("a run that stopped by itself says why, until the next run starts", () => {
     const notice = (overrides: Partial<RecordingStatusPayload>) =>
-      driveAlerts({ status: status(overrides), keepAwake: "off" }, t, formatInt)
-        .stopNotice;
+      driveAlerts({ status: status(overrides), keepAwake: "off" }).stopNotice;
     expect(notice({ last_stop_reason: "max_duration" })).toEqual({
       body: "dashboard.logging.auto_stopped_max_duration",
       tone: "info",
@@ -368,19 +367,15 @@ describe("recording card", () => {
 
   test("a quiet sensor while recording warns with the time left before the stop", () => {
     const alerts = (noDataS: number | null) =>
-      driveAlerts(
-        {
-          status: status({
-            enabled: true,
-            run_id: "run-1",
-            no_data_s: noDataS,
-            no_data_timeout_s: 60,
-          }),
-          keepAwake: "video",
-        },
-        t,
-        formatInt,
-      );
+      driveAlerts({
+        status: status({
+          enabled: true,
+          run_id: "run-1",
+          no_data_s: noDataS,
+          no_data_timeout_s: 60,
+        }),
+        keepAwake: "video",
+      });
     expect(alerts(null).sensorSilent).toBeNull();
     expect(alerts(4.9).sensorSilent).toBeNull();
     expect(alerts(12.4).sensorSilent).toEqual({
@@ -393,11 +388,8 @@ describe("recording card", () => {
 
   test("while recording, the auto-lock hint shows unless a wake lock holds the screen", () => {
     const hint = (keepAwake: "wake-lock" | "video" | "off", enabled = true) =>
-      driveAlerts(
-        { status: status({ enabled, run_id: "run-1" }), keepAwake },
-        t,
-        formatInt,
-      ).keepAwakeHint;
+      driveAlerts({ status: status({ enabled, run_id: "run-1" }), keepAwake })
+        .keepAwakeHint;
     const shown = {
       body: "dashboard.logging.keep_awake_hint",
       detail: "dashboard.logging.keep_awake_detail",
@@ -428,7 +420,7 @@ describe("recording card", () => {
       status: status({ last_completed_run_id: "run-1" }),
     });
     expect(
-      withLoggingError(base, { kind: "error", message: "boom" }, t),
+      withLoggingError(base, { kind: "error", message: "boom" }),
     ).toMatchObject({
       pillText: "boom",
       summaryText: "boom",
@@ -436,7 +428,7 @@ describe("recording card", () => {
       phaseText: "dashboard.recording_phase.saved",
     });
     expect(
-      withLoggingError(base, { kind: "unavailable", message: "" }, t),
+      withLoggingError(base, { kind: "unavailable", message: "" }),
     ).toMatchObject({
       phaseText: "status.unavailable",
       samplesText: "--",
@@ -452,22 +444,17 @@ describe("first-run setup", () => {
     car: { name: "Test Sedan" } as CarRecord,
   } as const;
   const setup = (overrides: Partial<SetupInputs> = {}) =>
-    setupModel(
-      {
-        carSelection: ACTIVE,
-        readiness: readiness(true, [
-          ["sensors_ready", "pass", "sensors_ready"],
-          ["reference_ready", "pass", "reference_ready"],
-        ]),
-        connected: 4,
-        speedDoneText: "GPS gives a live speed.",
-        speedHint: null,
-        speedUnit: "kmh",
-        ...overrides,
-      },
-      t,
-      formatInt,
-    );
+    setupModel({
+      carSelection: ACTIVE,
+      readiness: readiness(true, [
+        ["sensors_ready", "pass", "sensors_ready"],
+        ["reference_ready", "pass", "reference_ready"],
+      ]),
+      connected: 4,
+      speedDoneText: "GPS gives a live speed.",
+      speedHint: null,
+      ...overrides,
+    });
   const states = (model: ReturnType<typeof setup>) =>
     model?.steps.map((step) => `${step.key}:${step.state}`);
 
@@ -591,16 +578,13 @@ describe("action bar", () => {
       pending,
       setupIncomplete: Boolean(input.setup),
     });
-    return actionBarModel(
-      {
-        status: st,
-        pending,
-        recording: input.error ? withLoggingError(base, input.error, t) : base,
-        setup: input.setup ?? null,
-        error: input.error ?? null,
-      },
-      t,
-    );
+    return actionBarModel({
+      status: st,
+      pending,
+      recording: input.error ? withLoggingError(base, input.error) : base,
+      setup: input.setup ?? null,
+      error: input.error ?? null,
+    });
   };
 
   test("ready offers an enabled Start", () => {
@@ -613,18 +597,13 @@ describe("action bar", () => {
   });
 
   test("an unfinished setup offers its next step", () => {
-    const setup = setupModel(
-      {
-        carSelection: { kind: "no_cars" },
-        readiness: NOT_READY,
-        connected: 0,
-        speedDoneText: "",
-        speedHint: null,
-        speedUnit: "kmh",
-      },
-      t,
-      formatInt,
-    );
+    const setup = setupModel({
+      carSelection: { kind: "no_cars" },
+      readiness: NOT_READY,
+      connected: 0,
+      speedDoneText: "",
+      speedHint: null,
+    });
     expect(
       bar({ status: { capture_readiness: NOT_READY }, setup }),
     ).toMatchObject({
@@ -709,17 +688,12 @@ describe("run health", () => {
     overrides: Partial<RecordingStatusPayload> = {},
     carActive = true,
   ) =>
-    liveHealth(
-      {
-        sensors,
-        locationOf,
-        status: status(overrides),
-        carActive,
-        speedUnit: "kmh",
-      },
-      t,
-      formatInt,
-    );
+    liveHealth({
+      sensors,
+      locationOf,
+      status: status(overrides),
+      carActive,
+    });
 
   test("reports the most important problem first", () => {
     expect(health([sensor()], { write_error: "disk" }).variant).toBe("bad");
@@ -789,15 +763,11 @@ describe("live overview helpers", () => {
           },
         ]),
         name,
-        t,
       ),
     ).toEqual({
       value: [
-        t("dashboard.order_heard_at", { code: "T1", sensors: "Front Left" }),
-        t("dashboard.order_heard_at", {
-          code: "E2",
-          sensors: "Engine Bay, Front Left",
-        }),
+        'dashboard.order_heard_at:{"code":"T1","sensors":"Front Left"}',
+        'dashboard.order_heard_at:{"code":"E2","sensors":"Engine Bay, Front Left"}',
       ].join(" · "),
       detail,
     });
@@ -807,10 +777,9 @@ describe("live overview helpers", () => {
           { key: "wheel_1x", code: "T1", center_hz: 12, tolerance: 0.1 },
         ]),
         name,
-        t,
       ),
     ).toEqual({ value: "dashboard.orders_heard_none", detail });
-    expect(ordersHeard(speeds(null), name, t)).toEqual({
+    expect(ordersHeard(speeds(null), name)).toEqual({
       value: "dashboard.orders_heard_waiting",
       detail,
     });
@@ -825,18 +794,16 @@ describe("live overview helpers", () => {
   });
 
   test("freshness says when only sensors stream without a speed reference", () => {
-    expect(freshness([], null, t, formatInt)).toEqual({
+    expect(freshness([], null)).toEqual({
       value: "dashboard.data_freshness_none",
       detail: null,
     });
-    expect(freshness([sensor()], NOT_READY, t, formatInt)).toEqual({
+    expect(freshness([sensor()], NOT_READY)).toEqual({
       value: "dashboard.data_freshness_sensors_only",
       detail: "dashboard.data_freshness_sensors_only_detail",
     });
     // The state word is the value; its age goes on the smaller line under it.
-    expect(
-      freshness([sensor({ last_seen_age_ms: 20 })], null, t, formatInt),
-    ).toEqual({
+    expect(freshness([sensor({ last_seen_age_ms: 20 })], null)).toEqual({
       value: "dashboard.data_freshness_fresh",
       detail: 'status.age_ms_ago:{"value":"20"}',
     });
@@ -931,23 +898,22 @@ describe("live overview helpers", () => {
   });
 
   test("speed shows in the chosen unit, or a placeholder without a reading", () => {
-    const fmt = (value: number, digits: number) => value.toFixed(digits);
     // The number is the value; its source goes on the smaller line under it.
-    expect(speedText(10, "kmh", "speed.gps", t, fmt)).toEqual({
-      value: 'speed.value:{"unit":"speed.unit.kmh","value":"36.0"}',
+    expect(speedText(10, "speed.gps")).toEqual({
+      value: 'speed.value:{"unit":"km/h","value":"36.0"}',
       detail: "speed.gps",
     });
-    expect(
-      speedText(10, "kmh", "speed.fallback", t, fmt, "No GPS receiver found"),
-    ).toEqual({
-      value: 'speed.value:{"unit":"speed.unit.kmh","value":"36.0"}',
+    expect(speedText(10, "speed.fallback", "No GPS receiver found")).toEqual({
+      value: 'speed.value:{"unit":"km/h","value":"36.0"}',
       detail: 'speed.fallback:{"reason":"No GPS receiver found"}',
     });
-    expect(speedText(10, "mps", "speed.gps", t, fmt).value).toBe(
-      'speed.value:{"unit":"speed.unit.mps","value":"10.0"}',
+    speedUnit.value = "mps";
+    expect(speedText(10, "speed.gps").value).toBe(
+      'speed.value:{"unit":"m/s","value":"10.0"}',
     );
-    expect(speedText(null, "kmh", "speed.gps", t, fmt)).toEqual({
-      value: 'speed.none:{"unit":"speed.unit.kmh"}',
+    speedUnit.value = "kmh";
+    expect(speedText(null, "speed.gps")).toEqual({
+      value: 'speed.none:{"unit":"km/h"}',
       detail: null,
     });
   });
@@ -974,13 +940,13 @@ describe("readiness text", () => {
       ],
       ["new_check" as ReadinessCheck["check_key"], "fail", "capture_blocked"],
     ]).checks;
-    expect(checkDetail(stabilizing, t, formatInt, "kmh")).toBe(
+    expect(checkDetail(stabilizing)).toBe(
       'dashboard.capture_readiness.speed_stable.speed_stabilizing:{"seconds":"3"}',
     );
-    expect(checkDetail(unknown, t, formatInt, "kmh")).toBe(
+    expect(checkDetail(unknown)).toBe(
       'dashboard.capture_readiness.sensors_ready.ready:{"count":3}',
     );
-    expect(checkDetail(other, t, formatInt, "kmh")).toBe(
+    expect(checkDetail(other)).toBe(
       "dashboard.capture_readiness.capture_ready.capture_blocked",
     );
   });
@@ -991,20 +957,17 @@ describe("readiness text", () => {
       ["sensors_ready", "fail", "frame_loss_high", { frame_loss_pct: 4.2 }],
       ["sensors_ready", "warn", "recent_frame_loss", { frame_loss_pct: 1 }],
     ]).checks;
-    expect(checkDetail(high, activeT, formatInt, "kmh")).toBe(
+    await useCatalog("en");
+    expect(checkDetail(high)).toBe(
       "The live sensors lost 4.2% of their frames in the last 10 s; move them or the Pi closer together, or wait until the Wi-Fi settles.",
     );
-    expect(checkDetail(low, activeT, formatInt, "kmh")).toBe(
+    expect(checkDetail(low)).toBe(
       "The live sensors lost 1.0% of their frames in the last 10 s; recording works, but the run may have a gap.",
     );
-    await setLanguage("nl");
-    try {
-      expect(checkDetail(high, activeT, formatInt, "kmh")).toBe(
-        "De live sensoren verloren 4,2% van hun frames in de afgelopen 10 s; zet ze of de Pi dichter bij elkaar, of wacht tot de Wi-Fi stabiel is.",
-      );
-    } finally {
-      await setLanguage("en");
-    }
+    await useCatalog("nl");
+    expect(checkDetail(high)).toBe(
+      "De live sensoren verloren 4,2% van hun frames in de afgelopen 10 s; zet ze of de Pi dichter bij elkaar, of wacht tot de Wi-Fi stabiel is.",
+    );
   });
 
   test("every reason the server sends reads as a message in both languages", async () => {
@@ -1042,28 +1005,24 @@ describe("readiness text", () => {
       ready_with_warnings: true,
     };
     const untranslated: string[] = [];
-    try {
-      for (const language of ["en", "nl"] as const) {
-        await setLanguage(language);
-        for (const checkKey of Object.keys(checkKeys)) {
-          for (const reason of Object.keys(reasons)) {
-            const [check] = readiness(false, [
-              [
-                checkKey as ReadinessCheck["check_key"],
-                "fail",
-                reason as ReadinessReason,
-                { live_sensor_count: 2 },
-              ],
-            ]).checks;
-            const text = checkDetail(check, activeT, formatInt, "kmh");
-            if (/^[a-z_]+(\.[a-z_]+)+$/.test(text) || text.includes("{")) {
-              untranslated.push(`${language} ${checkKey}/${reason}: ${text}`);
-            }
+    for (const language of ["en", "nl"] as const) {
+      await useCatalog(language);
+      for (const checkKey of Object.keys(checkKeys)) {
+        for (const reason of Object.keys(reasons)) {
+          const [check] = readiness(false, [
+            [
+              checkKey as ReadinessCheck["check_key"],
+              "fail",
+              reason as ReadinessReason,
+              { live_sensor_count: 2 },
+            ],
+          ]).checks;
+          const text = checkDetail(check);
+          if (/^[a-z_]+(\.[a-z_]+)+$/.test(text) || text.includes("{")) {
+            untranslated.push(`${language} ${checkKey}/${reason}: ${text}`);
           }
         }
       }
-    } finally {
-      await setLanguage("en");
     }
     expect(untranslated).toEqual([]);
   });
@@ -1072,21 +1031,21 @@ describe("readiness text", () => {
     const [tooLow] = readiness(false, [
       ["speed_stable", "fail", "speed_too_low", { minimum_speed_kmh: 30 }],
     ]).checks;
-    expect(checkDetail(tooLow, t, formatInt, "kmh")).toBe(
-      'dashboard.capture_readiness.speed_stable.speed_too_low:{"minimumSpeed":"30 speed.unit.kmh"}',
+    expect(checkDetail(tooLow)).toBe(
+      'dashboard.capture_readiness.speed_stable.speed_too_low:{"minimumSpeed":"30 km/h"}',
     );
-    expect(checkDetail(tooLow, t, formatInt, "mps")).toBe(
-      'dashboard.capture_readiness.speed_stable.speed_too_low:{"minimumSpeed":"8 speed.unit.mps"}',
+    speedUnit.value = "mps";
+    expect(checkDetail(tooLow)).toBe(
+      'dashboard.capture_readiness.speed_stable.speed_too_low:{"minimumSpeed":"8 m/s"}',
     );
   });
 
   test("the setup checklist lists only checks that are not passing", () => {
-    expect(
-      checklist(NOT_READY, true, t, formatInt, "kmh").map(
-        (item) => item.checkKey,
-      ),
-    ).toEqual(["reference_ready", "speed_stable"]);
-    expect(checklist(null, false, t, formatInt, "kmh")).toEqual([]);
+    expect(checklist(NOT_READY, true).map((item) => item.checkKey)).toEqual([
+      "reference_ready",
+      "speed_stable",
+    ]);
+    expect(checklist(null, false)).toEqual([]);
   });
 });
 
@@ -1100,7 +1059,7 @@ describe("capability line", () => {
     ]);
 
   test("is absent without an active car", () => {
-    expect(capabilityModel(null, null, "80 km/h", null, t)).toBeNull();
+    expect(capabilityModel(null, null, "80 km/h", null)).toBeNull();
   });
 
   test("marks tested, estimated and untested families with their fix", () => {
@@ -1113,7 +1072,6 @@ describe("capability line", () => {
       null,
       "80 km/h",
       null,
-      t,
     );
     expect(marks(model)).toEqual([
       ["wheel", "ok", null, null],
@@ -1133,7 +1091,6 @@ describe("capability line", () => {
           null,
           "80 km/h",
           null,
-          t,
         ),
       )?.map(([, mark]) => mark),
     ).toEqual(["ok", "ok", "ok"]);
@@ -1145,7 +1102,6 @@ describe("capability line", () => {
       "EV",
       "80 km/h",
       null,
-      t,
     );
     expect(
       model?.items.map((item) => [item.label, item.mark, item.note, item.fix]),
@@ -1166,7 +1122,6 @@ describe("capability line", () => {
         "PHEV",
         "80 km/h",
         null,
-        t,
       )?.items[2],
     ).toMatchObject({
       label: "capabilities.family.engine",
@@ -1188,7 +1143,6 @@ describe("capability line", () => {
       null,
       "80 km/h",
       null,
-      t,
     );
     expect(
       model?.items.map((item) => [item.mark, item.note, item.fix]),
@@ -1211,7 +1165,6 @@ describe("capability line", () => {
         null,
         "80 km/h",
         "No GPS receiver found",
-        t,
       )?.manualNote,
     ).toBe(
       'dashboard.capabilities.fallback_note:{"reason":"No GPS receiver found","speed":"80 km/h"}',
@@ -1229,7 +1182,7 @@ describe("guidedTestModel", () => {
     model.steps.map((step) => step.state);
 
   test("previews every step while parked, and runs only while a run records", () => {
-    const parked = guidedTestModel(IDLE_STATUS, "kmh", false, null, t);
+    const parked = guidedTestModel(IDLE_STATUS, false, null);
     expect(parked.mode).toBe("preview");
     expect(states(parked)).toEqual(["todo", "todo", "todo", "todo"]);
     expect(parked.steps.every((step) => step.instruction !== "")).toBe(true);
@@ -1238,33 +1191,24 @@ describe("guidedTestModel", () => {
     expect(parked.current).toBeNull();
     // A step left over from the last run is not shown as in progress.
     expect(
-      guidedTestModel(
-        { ...IDLE_STATUS, guided_phase: "hold" },
-        "kmh",
-        false,
-        null,
-        t,
-      ).current,
+      guidedTestModel({ ...IDLE_STATUS, guided_phase: "hold" }, false, null)
+        .current,
     ).toBeNull();
 
-    expect(guidedTestModel(recordingRun, "kmh", false, null, t).mode).toBe(
-      "active",
-    );
+    expect(guidedTestModel(recordingRun, false, null).mode).toBe("active");
   });
 
   test("with a typed-in speed, says no step can be checked instead of offering the test", () => {
     for (const status of [IDLE_STATUS, recordingRun]) {
-      const model = guidedTestModel(status, "kmh", false, null, t, true);
+      const model = guidedTestModel(status, false, null, true);
       expect(model.typedInNote).toBe("dashboard.guided.typed_in_note");
       expect(model.action).toBeNull();
     }
-    expect(
-      guidedTestModel(recordingRun, "kmh", false, null, t).typedInNote,
-    ).toBeNull();
+    expect(guidedTestModel(recordingRun, false, null).typedInNote).toBeNull();
   });
 
   test("offers to start with the sweep before any step", () => {
-    const model = guidedTestModel(recordingRun, "kmh", false, null, t);
+    const model = guidedTestModel(recordingRun, false, null);
 
     expect(states(model)).toEqual(["todo", "todo", "todo", "todo"]);
     expect(model.action).toEqual({
@@ -1276,25 +1220,24 @@ describe("guidedTestModel", () => {
   });
 
   test("asks for a tire warm-up off the recording before step 1, and drops it once the steps begin", () => {
-    const vars = '{"km":20,"minutes":15,"speed":"40","unit":"speed.unit.kmh"}';
+    const vars = '{"km":20,"minutes":15,"speed":"40","unit":"km/h"}';
     // Parked: how to warm the tires up before recording.
-    expect(guidedTestModel(IDLE_STATUS, "kmh", false, null, t).warmUp).toBe(
+    expect(guidedTestModel(IDLE_STATUS, false, null).warmUp).toBe(
       `dashboard.guided.warm_up.instruction:${vars}`,
     );
     // Recording, before Start: the check that it was done before the run.
-    expect(guidedTestModel(recordingRun, "kmh", false, null, t).warmUp).toBe(
+    expect(guidedTestModel(recordingRun, false, null).warmUp).toBe(
       `dashboard.guided.warm_up.check:${vars}`,
     );
     // The threshold speed follows the speed unit.
-    expect(
-      guidedTestModel(IDLE_STATUS, "mps", false, null, t).warmUp,
-    ).toContain('"speed":"11"');
+    speedUnit.value = "mps";
+    expect(guidedTestModel(IDLE_STATUS, false, null).warmUp).toContain(
+      '"speed":"11"',
+    );
     const started = guidedTestModel(
       { ...recordingRun, guided_phase: "sweep" },
-      "kmh",
       false,
       null,
-      t,
     );
     expect(started.warmUp).toBeNull();
     const finished = guidedTestModel(
@@ -1302,16 +1245,12 @@ describe("guidedTestModel", () => {
         ...recordingRun,
         guided_phases_completed: ["sweep", "hold", "coast_down", "brake"],
       },
-      "kmh",
       false,
       null,
-      t,
     );
     expect(finished.warmUp).toBeNull();
     // Nothing to confirm when the test can't start on a typed-in speed.
-    expect(
-      guidedTestModel(recordingRun, "kmh", false, null, t, true).warmUp,
-    ).toBeNull();
+    expect(guidedTestModel(recordingRun, false, null, true).warmUp).toBeNull();
   });
 
   test("walks sweep, hold, the neutral coast-down, then the firm stops, then finishes", () => {
@@ -1321,10 +1260,8 @@ describe("guidedTestModel", () => {
         guided_phase: "hold",
         guided_phases_completed: ["sweep"],
       },
-      "kmh",
       false,
       null,
-      t,
     );
     expect(states(hold)).toEqual(["done", "current", "todo", "todo"]);
     // Next moves to the card at the top; the recording card has no button.
@@ -1348,10 +1285,8 @@ describe("guidedTestModel", () => {
         guided_phase: "coast_down",
         guided_phases_completed: ["sweep", "hold"],
       },
-      "kmh",
       false,
       null,
-      t,
     );
     expect(states(coast)).toEqual(["done", "done", "current", "todo"]);
     expect(coast.current?.action).toEqual({
@@ -1365,10 +1300,8 @@ describe("guidedTestModel", () => {
         guided_phase: "brake",
         guided_phases_completed: ["sweep", "hold", "coast_down"],
       },
-      "kmh",
       false,
       null,
-      t,
     );
     expect(states(brake)).toEqual(["done", "done", "done", "current"]);
     expect(brake.current?.progress).toBe(
@@ -1392,10 +1325,8 @@ describe("guidedTestModel", () => {
               : ["sweep", "hold", "coast_down"],
           guided_brake_stops: stops,
         },
-        "kmh",
         false,
         null,
-        t,
       ).steps.map((step) => step.progress);
 
     expect(progress(0)).toEqual([
@@ -1423,10 +1354,8 @@ describe("guidedTestModel", () => {
         ...recordingRun,
         guided_phases_completed: ["sweep", "hold", "coast_down", "brake"],
       },
-      "kmh",
       false,
       null,
-      t,
     );
 
     expect(model.finished).toBe(true);
@@ -1436,16 +1365,15 @@ describe("guidedTestModel", () => {
   });
 
   test("an EV skips the neutral coast-down and the top-gear advice", async () => {
+    await useCatalog("en");
     const model = guidedTestModel(
       {
         ...recordingRun,
         guided_phase: "hold",
         guided_phases_completed: ["sweep"],
       },
-      "kmh",
       false,
       "EV",
-      activeT,
     );
     expect(model.steps.map((step) => step.phase)).toEqual([
       "sweep",
@@ -1467,10 +1395,8 @@ describe("guidedTestModel", () => {
     }
     const sweep = guidedTestModel(
       { ...recordingRun, guided_phase: "sweep" },
-      "kmh",
       false,
       "EV",
-      activeT,
     );
     expect(sweep.current?.short).toBe("Speed up smoothly from 50 to 120 km/h.");
     expect(
@@ -1479,19 +1405,17 @@ describe("guidedTestModel", () => {
           ...recordingRun,
           guided_phases_completed: ["sweep", "hold", "brake"],
         },
-        "kmh",
         false,
         "EV",
-        t,
       ).finished,
     ).toBe(true);
   });
 
   test("asks before Stop only while a guided step is in progress", () => {
     const model = (status: RecordingStatusPayload) =>
-      guidedTestModel(status, "kmh", false, null, t);
+      guidedTestModel(status, false, null);
 
-    expect(stopConfirmation(model(recordingRun), t)).toBeNull();
+    expect(stopConfirmation(model(recordingRun))).toBeNull();
     expect(
       stopConfirmation(
         model({
@@ -1499,7 +1423,6 @@ describe("guidedTestModel", () => {
           guided_phase: "brake",
           guided_phases_completed: ["sweep", "hold", "coast_down"],
         }),
-        t,
       ),
     ).toBe(
       'dashboard.guided.confirm_stop:{"step":"dashboard.guided.brake.title","label":"dashboard.guided.step_label:{\\"n\\":4,\\"total\\":4}"}',
@@ -1510,15 +1433,12 @@ describe("guidedTestModel", () => {
           ...recordingRun,
           guided_phases_completed: ["sweep", "hold", "coast_down", "brake"],
         }),
-        t,
       ),
     ).toBeNull();
   });
 
   test("disables the button while a request is in flight", () => {
-    expect(guidedTestModel(recordingRun, "kmh", true, null, t).disabled).toBe(
-      true,
-    );
+    expect(guidedTestModel(recordingRun, true, null).disabled).toBe(true);
   });
 
   test.each([
@@ -1557,29 +1477,24 @@ describe("guidedTestModel", () => {
   ] as const)(
     "names step speeds in the speed unit ($language, $unit)",
     async ({ language, unit, sweep, coast, brake, short }) => {
-      await setLanguage(language);
-      try {
-        const model = guidedTestModel(recordingRun, unit, false, null, activeT);
-        const [sweepStep, holdStep, coastStep, brakeStep] = model.steps;
-        expect(sweepStep.instruction).toContain(sweep);
-        expect(coastStep.instruction).toContain(coast);
-        expect(brakeStep.instruction).toContain(brake);
-        for (const step of model.steps) {
-          expect(step.instruction).not.toMatch(/\{\w+\}/);
-        }
-        expect(holdStep.instruction).not.toMatch(/km\/h|km\/u|m\/s/);
-        // The card at the top says the same in a few words.
-        const braking = guidedTestModel(
-          { ...recordingRun, guided_phase: "brake" },
-          unit,
-          false,
-          null,
-          activeT,
-        );
-        expect(braking.current?.short).toContain(short);
-      } finally {
-        await setLanguage("en");
+      speedUnit.value = unit;
+      await useCatalog(language);
+      const model = guidedTestModel(recordingRun, false, null);
+      const [sweepStep, holdStep, coastStep, brakeStep] = model.steps;
+      expect(sweepStep.instruction).toContain(sweep);
+      expect(coastStep.instruction).toContain(coast);
+      expect(brakeStep.instruction).toContain(brake);
+      for (const step of model.steps) {
+        expect(step.instruction).not.toMatch(/\{\w+\}/);
       }
+      expect(holdStep.instruction).not.toMatch(/km\/h|km\/u|m\/s/);
+      // The card at the top says the same in a few words.
+      const braking = guidedTestModel(
+        { ...recordingRun, guided_phase: "brake" },
+        false,
+        null,
+      );
+      expect(braking.current?.short).toContain(short);
     },
   );
 });

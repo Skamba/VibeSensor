@@ -15,9 +15,9 @@ import type {
   SpeedSourceStatusPayload,
 } from "./api/types";
 import { activeView, isDemoMode, settingsTab } from "./app_store";
+import { type CarSelectionState, deriveCarSelection } from "./car_selection";
 import { GPS_POLL_FAST_MS, GPS_POLL_SLOW_MS } from "./config";
 import { poll } from "./poll";
-import { type CarSelectionState, deriveCarSelection } from "./car_selection";
 import type { SpeedSourceSnapshot } from "./speed_source";
 import {
   type AnalysisTuningSettings,

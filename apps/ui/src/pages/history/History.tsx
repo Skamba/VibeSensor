@@ -1,9 +1,8 @@
 import type { CSSProperties, TargetedMouseEvent } from "preact";
 
 import { historyExportUrl } from "../../api/history";
-import { navigate, speedUnit } from "../../app_store";
-import { fmt, fmtShortTs, fmtTs, formatIntLocale } from "../../format";
-import { lang, t } from "../../i18n";
+import { navigate } from "../../app_store";
+import { t } from "../../i18n";
 import {
   buildDetails,
   buildRow,
@@ -12,7 +11,6 @@ import {
   type DetailsModel,
   EMPTY_RUN_DETAIL,
   type FindingsModel,
-  type Formatters,
   type HeatmapModel,
   type OwnerPage,
   type RowModel,
@@ -31,18 +29,6 @@ import {
   runs,
   toggleRun,
 } from "./history_store";
-
-function formatters(): Formatters {
-  const language = lang.value;
-  return {
-    t,
-    fmt,
-    fmtTs,
-    fmtShortTs: (iso) => fmtShortTs(iso, language),
-    formatInt: (value) => formatIntLocale(value, language),
-    speedUnit: speedUnit.value,
-  };
-}
 
 /** Run buttons sit inside the run card; keep their clicks to themselves. */
 function action(run: () => void) {
@@ -659,7 +645,6 @@ export function History() {
   const list = runs.value;
   const expanded = expandedRunId.value;
   const detailById = details.value;
-  const f = formatters();
   const loadError = listError.value;
   return (
     <>
@@ -695,7 +680,7 @@ export function History() {
           list.map((run) => {
             const detail = detailById[run.run_id] ?? EMPTY_RUN_DETAIL;
             const isExpanded = expanded === run.run_id;
-            const row = buildRow(run, detail, isExpanded, f);
+            const row = buildRow(run, detail, isExpanded);
             return (
               <li
                 key={run.run_id}
@@ -707,7 +692,7 @@ export function History() {
                   <RunDetails
                     runId={run.run_id}
                     name={row.title}
-                    model={buildDetails(run, detail, f)}
+                    model={buildDetails(run, detail)}
                   />
                 ) : null}
               </li>
