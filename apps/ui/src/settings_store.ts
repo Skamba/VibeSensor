@@ -17,7 +17,6 @@ import type {
 import { activeView, isDemoMode, settingsTab } from "./app_store";
 import { GPS_POLL_FAST_MS, GPS_POLL_SLOW_MS } from "./config";
 import { poll } from "./poll";
-import { uiLogger } from "./ui_logger";
 import { type CarSelectionState, deriveCarSelection } from "./car_selection";
 import type { SpeedSourceSnapshot } from "./speed_source";
 import {
@@ -148,7 +147,7 @@ const statusPoll = poll({
       throw status.reason;
     }
     if (obd.status === "rejected") {
-      uiLogger.warn("OBD status load failed", obd.reason);
+      console.warn("OBD status load failed", obd.reason);
     }
     return {
       status: status.value,
@@ -171,7 +170,7 @@ const statusPoll = poll({
     });
   },
   onError: (error) => {
-    uiLogger.warn("Speed status load failed", error);
+    console.warn("Speed status load failed", error);
     speedStatusFailed.value = true;
   },
 });

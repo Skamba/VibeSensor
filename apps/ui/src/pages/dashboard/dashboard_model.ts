@@ -18,10 +18,10 @@ import type { KeepAwakeMode } from "../../keep_awake";
 import { nearTieDominanceThreshold } from "../../constants";
 import { heardAtText } from "../../sensor_locations";
 import type {
-  AdaptedSensor,
+  LiveSensor,
   RotationalSpeeds,
-  SpectrumFrameData,
-} from "../../transport/live_models";
+  LiveSpectra,
+} from "../../live_store";
 import {
   checkDetail,
   type ChecklistItem,
@@ -151,8 +151,8 @@ export function isIdle(status: RecordingStatusPayload): boolean {
 /** The one-line run health shown on the overview and the shell status pill. */
 export function liveHealth(
   input: {
-    sensors: readonly AdaptedSensor[];
-    locationOf: (sensor: AdaptedSensor) => string;
+    sensors: readonly LiveSensor[];
+    locationOf: (sensor: LiveSensor) => string;
     status: RecordingStatusPayload;
     carActive: boolean;
     speedUnit: SpeedUnit;
@@ -231,9 +231,7 @@ const DELAYED_MULTIPLIER = 2.5;
 /** Fresh/delayed/stale relative to the slowest sensor's frame cadence. */
 export function classifyFreshness(
   ageMs: number,
-  sensors: ReadonlyArray<
-    Pick<AdaptedSensor, "frame_samples" | "sample_rate_hz">
-  >,
+  sensors: ReadonlyArray<Pick<LiveSensor, "frame_samples" | "sample_rate_hz">>,
 ): "fresh" | "delayed" | "stale" {
   const cadenceMs = Math.max(
     0,
@@ -264,7 +262,7 @@ export interface StatText {
 }
 
 export function freshness(
-  sensors: readonly AdaptedSensor[],
+  sensors: readonly LiveSensor[],
   readiness: Readiness | null,
   t: Translate,
   formatInt: FormatInt,
@@ -309,7 +307,7 @@ export interface LevelFrame {
 /** *history* plus the frame *spectra* brought at *nowMs*, less frames past the average. */
 export function withLevelFrame(
   history: readonly LevelFrame[],
-  spectra: SpectrumFrameData,
+  spectra: LiveSpectra,
   nowMs: number,
 ): LevelFrame[] {
   const levels: Record<string, { mg: number; db: number }> = {};
@@ -331,7 +329,7 @@ export function withLevelFrame(
 
 export interface StrongestSignal {
   /** The sensor that stands out; null when others are about as strong. */
-  sensor: AdaptedSensor | null;
+  sensor: LiveSensor | null;
   /** The sensors about as strong as the strongest, itself included. */
   tied: number;
   mg: number;
@@ -348,10 +346,10 @@ export interface StrongestSignal {
  * above floor as a mean.
  */
 export function strongestSensor(
-  sensors: readonly AdaptedSensor[],
+  sensors: readonly LiveSensor[],
   history: readonly LevelFrame[],
 ): StrongestSignal | null {
-  const rows: Array<{ sensor: AdaptedSensor; mg: number; db: number }> = [];
+  const rows: Array<{ sensor: LiveSensor; mg: number; db: number }> = [];
   for (const sensor of sensors) {
     if (!sensor.connected) {
       continue;

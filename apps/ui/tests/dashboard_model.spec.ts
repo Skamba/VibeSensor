@@ -34,16 +34,13 @@ import {
   type ReadinessReason,
 } from "../src/pages/dashboard/readiness";
 import { setLanguage, t as activeT } from "../src/i18n";
-import type {
-  AdaptedSensor,
-  RotationalSpeeds,
-} from "../src/transport/live_models";
+import type { LiveSensor, RotationalSpeeds } from "../src/live_store";
 
 const t = (key: string, vars?: Record<string, unknown>) =>
   vars && Object.keys(vars).length ? `${key}:${JSON.stringify(vars)}` : key;
 const formatInt = (value: number) => String(value);
 
-function sensor(overrides: Partial<AdaptedSensor> = {}): AdaptedSensor {
+function sensor(overrides: Partial<LiveSensor> = {}): LiveSensor {
   return {
     id: "a",
     name: "Front Left",
@@ -59,7 +56,7 @@ function sensor(overrides: Partial<AdaptedSensor> = {}): AdaptedSensor {
     firmware_version: null,
     firmware_status: "unknown",
     ...overrides,
-  } as AdaptedSensor;
+  } as LiveSensor;
 }
 
 function status(
@@ -706,9 +703,9 @@ describe("action bar", () => {
 });
 
 describe("run health", () => {
-  const locationOf = (c: AdaptedSensor) => c.location_code ?? "";
+  const locationOf = (c: LiveSensor) => c.location_code ?? "";
   const health = (
-    sensors: AdaptedSensor[],
+    sensors: LiveSensor[],
     overrides: Partial<RecordingStatusPayload> = {},
     carActive = true,
   ) =>

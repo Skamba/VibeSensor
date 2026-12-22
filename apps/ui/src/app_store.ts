@@ -10,7 +10,6 @@ import {
 import type { Feedback } from "./components/feedback";
 import { type SpeedUnit, speedUnitKey } from "./format";
 import { lang, normalizeLang, setLanguage, t } from "./i18n";
-import { uiLogger } from "./ui_logger";
 
 /** Shell-wide state: navigation, error banner, confirmation, preferences. */
 
@@ -237,7 +236,7 @@ export async function loadPreferences(): Promise<void> {
     getSettingsSpeedUnit(),
   ]);
   if (language.status === "rejected") {
-    uiLogger.warn("Failed to load persisted language", language.reason);
+    console.warn("Failed to load persisted language", language.reason);
   } else if (
     language.value?.language &&
     languageSaves === languageSavesBefore
@@ -245,7 +244,7 @@ export async function loadPreferences(): Promise<void> {
     await applyLanguage(language.value.language);
   }
   if (unit.status === "rejected") {
-    uiLogger.warn("Failed to load persisted speed unit", unit.reason);
+    console.warn("Failed to load persisted speed unit", unit.reason);
   } else if (
     unit.value?.speed_unit &&
     speedUnitSaves === speedUnitSavesBefore

@@ -1,11 +1,13 @@
-import { batch, effect } from "@preact/signals";
+import { batch, computed, effect } from "@preact/signals";
 
 import { isDemoMode } from "./app_store";
-import { createClockReporter } from "./clock_report";
+import { reportClock } from "./clock_report";
 import { DEMO_CAR, demoPayload } from "./demo";
+import { type LivePayload, parseLivePayload } from "./live_payload";
 import {
   sensors,
   hasReceivedPayload,
+  type LivePayloadProblem,
   payloadError,
   rotationalSpeeds,
   selectedSensorId,
@@ -14,11 +16,8 @@ import {
   syncSelection,
   wsState,
 } from "./live_store";
-import { createSelectionSender, mergeSpectra } from "./live_sync";
-import { adaptServerPayload, ServerPayloadBuildError } from "./server_payload";
 import { analysisTuning, applyCars } from "./settings_store";
-import { uiLogger } from "./ui_logger";
-import { createWsClient } from "./ws";
+import { openLiveSocket } from "./ws";
 
 /** Applies at most one payload per frame and every 100 ms. */
 const MIN_APPLY_INTERVAL_MS = 100;
@@ -28,30 +27,47 @@ let pending: unknown = null;
 let frameQueued = false;
 let lastAppliedAtMs = 0;
 
+function reject(problem: LivePayloadProblem): void {
+  // Once per distinct problem: a broken feed repeats it every frame.
+  const previous = payloadError.peek();
+  if (previous?.kind !== problem.kind || previous.detail !== problem.detail) {
+    console.warn("Rejected a live payload", problem.detail);
+    payloadError.value = problem;
+  }
+}
+
 function apply(payload: unknown): void {
-  let adapted: ReturnType<typeof adaptServerPayload>;
+  // The server sends this in place of a payload it failed to build.
+  if ((payload as { error?: unknown }).error === "payload_build_failed") {
+    reject({
+      kind: "server_build_failed",
+      detail: "The server could not build the live payload.",
+    });
+    return;
+  }
+  let live: LivePayload;
   try {
-    adapted = adaptServerPayload(payload);
+    live = parseLivePayload(payload);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    const kind =
-      error instanceof ServerPayloadBuildError
-        ? "server_build_failed"
-        : "invalid_payload";
-    // Once per distinct problem: a broken feed repeats it every frame.
-    const previous = payloadError.peek();
-    if (previous?.kind !== kind || previous.detail !== detail) {
-      uiLogger.warn("Rejected a live payload", error);
-      payloadError.value = { kind, detail };
-    }
+    reject({
+      kind: "invalid_payload",
+      detail: error instanceof Error ? error.message : String(error),
+    });
     return;
   }
   batch(() => {
     payloadError.value = null;
-    sensors.value = adapted.sensors;
-    spectra.value = mergeSpectra(spectra.value, adapted.spectra);
-    speedMps.value = adapted.speed_mps;
-    rotationalSpeeds.value = adapted.rotational_speeds;
+    sensors.value = live.sensors;
+    // The same spectra again: keep the object, so the chart does not redraw.
+    if (
+      live.spectra &&
+      (live.spectra.fingerprint === null ||
+        live.spectra.fingerprint !== spectra.value.fingerprint)
+    ) {
+      spectra.value = live.spectra;
+    }
+    speedMps.value = live.speed_mps;
+    rotationalSpeeds.value = live.rotational_speeds;
     syncSelection();
   });
 }
@@ -124,25 +140,24 @@ export function startLive(): void {
     return;
   }
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = createWsClient({ url: `${protocol}//${window.location.host}/ws` });
-  effect(() => {
-    wsState.value = ws.uiState.value;
+  const socket = openLiveSocket(`${protocol}//${window.location.host}/ws`, {
+    state: (state) => {
+      wsState.value = state;
+    },
+    payload: receive,
   });
+  // Both run again on every reconnect.
+  const linkUp = computed(
+    () => wsState.value === "connected" || wsState.value === "no_data",
+  );
   effect(() => {
-    const payload = ws.latestPayload.value;
-    if (payload !== null) {
-      receive(payload);
+    if (linkUp.value) {
+      void reportClock();
     }
   });
-  const sendSelection = createSelectionSender((sensorId) =>
-    ws.send({ sensor_id: sensorId }),
-  );
-  const reportClock = createClockReporter();
   effect(() => {
-    const state = wsState.value;
-    const ready = state === "connected" || state === "no_data";
-    reportClock(ready);
-    sendSelection(ready, selectedSensorId.value);
+    if (linkUp.value) {
+      socket.send({ sensor_id: selectedSensorId.value });
+    }
   });
-  ws.connect();
 }

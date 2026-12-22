@@ -9,12 +9,9 @@ import {
   shortSensorId,
   spotLabel,
 } from "../src/pages/sensors/placement_model";
-import type { AdaptedSensor } from "../src/transport/live_models";
+import type { LiveSensor } from "../src/live_store";
 
-function sensor(
-  id: string,
-  fields: Partial<AdaptedSensor> = {},
-): AdaptedSensor {
+function sensor(id: string, fields: Partial<LiveSensor> = {}): LiveSensor {
   return {
     id,
     name: id,
@@ -33,7 +30,7 @@ function sensor(
   };
 }
 
-const codeOf = (sensor: AdaptedSensor) => sensor.location_code ?? "";
+const codeOf = (sensor: LiveSensor) => sensor.location_code ?? "";
 
 test("the diagram has one spot per server location and no two share a cell", () => {
   expect(SPOTS.map((spot) => spot.code).sort()).toEqual(

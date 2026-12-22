@@ -44,7 +44,7 @@ import {
   gpsFixWaitS,
   gpsReceiverMissing,
 } from "../../speed_source";
-import type { AdaptedSensor } from "../../transport/live_models";
+import type { LiveSensor } from "../../live_store";
 import {
   actionBarModel,
   activeCarText,
@@ -473,7 +473,7 @@ effect(() => {
 /** The strongest signal: one sensor that stands out, else how many are about equal. */
 function strongestText(
   strongest: StrongestSignal | null,
-  label: (sensor: AdaptedSensor) => string,
+  label: (sensor: LiveSensor) => string,
 ): string {
   if (!strongest) {
     return t("dashboard.strongest_signal_none");

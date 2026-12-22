@@ -1,5 +1,5 @@
 import { defaultLocationCodes } from "./constants";
-import type { AdaptedSensor } from "./transport/live_models";
+import type { LiveSensor } from "./live_store";
 
 /** Pure helpers that map sensors onto install locations. */
 
@@ -31,7 +31,7 @@ export function locationLabel(location: string, t: Translate): string {
  * owner places it there, which is also how the server's readiness counts it.
  */
 export function assignedLocation(
-  sensor: AdaptedSensor,
+  sensor: LiveSensor,
   codes: readonly string[],
 ): string {
   const code = String(sensor.location_code || "").trim();
@@ -43,7 +43,7 @@ export function assignedLocation(
  * an "unplaced" marker, so a name like "front-left" never reads as a location.
  */
 export function sensorLabel(
-  sensor: AdaptedSensor,
+  sensor: LiveSensor,
   code: string,
   t: Translate,
 ): string {

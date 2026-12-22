@@ -6,14 +6,14 @@ import {
   sensorLabel,
 } from "../src/sensor_locations";
 import { layoutConsequence, sensorLayout } from "../src/sensor_layout";
-import type { AdaptedSensor } from "../src/transport/live_models";
+import type { LiveSensor } from "../src/live_store";
 
 const codes = ["front_left_wheel", "rear_right_wheel", "driver_seat", "trunk"];
 const t = (key: string, vars?: Record<string, unknown>) =>
   ({ "location.trunk": "Trunk" })[key] ??
   (vars ? `${key}:${JSON.stringify(vars)}` : key);
-const sensor = (fields: Partial<AdaptedSensor>) =>
-  ({ id: "025a00000001", ...fields }) as AdaptedSensor;
+const sensor = (fields: Partial<LiveSensor>) =>
+  ({ id: "025a00000001", ...fields }) as LiveSensor;
 
 test("only an assigned, known location places a sensor; a name never does", () => {
   expect(

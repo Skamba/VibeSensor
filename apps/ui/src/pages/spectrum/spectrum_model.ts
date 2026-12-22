@@ -1,8 +1,7 @@
 import type { FuelType } from "../../capabilities";
-import type { WsRotationalSpeeds } from "../../contracts/ws_payload_types";
 import { fmt, formatMg } from "../../format";
 import { t } from "../../i18n";
-import type { LivePayloadProblem } from "../../live_store";
+import type { LivePayloadProblem, RotationalSpeeds } from "../../live_store";
 import { heardAtText } from "../../sensor_locations";
 import type { WsUiState } from "../../ws";
 import { closestIndex, dbToMg } from "./scale";
@@ -61,7 +60,7 @@ function bandName(key: string, electric: boolean): string {
 }
 
 /** "measured" with fresh OBD-II RPM, else "est., top gear" (estimated from speed). */
-function engineBasis(speeds: WsRotationalSpeeds): string {
+function engineBasis(speeds: RotationalSpeeds): string {
   return t(
     speeds.engine.mode === "measured"
       ? "bands.basis.measured"
@@ -74,7 +73,7 @@ function engineBasis(speeds: WsRotationalSpeeds): string {
  * with the sensors that hear its order (`sensorName` names a sensor id).
  */
 export function orderBands(
-  speeds: WsRotationalSpeeds | null,
+  speeds: RotationalSpeeds | null,
   fuelType: FuelType,
   sensorName: (sensorId: string) => string | null,
 ): ChartBand[] {
@@ -138,7 +137,7 @@ export function bandStatus(input: {
   /** `false` once the cars have loaded and none is active. */
   carActive: boolean;
   fuelType: FuelType;
-  speeds: WsRotationalSpeeds | null;
+  speeds: RotationalSpeeds | null;
   speedMps: number | null;
   gpsReceiverMissing: boolean;
 }): BandStatus {
@@ -149,7 +148,7 @@ export function bandStatus(input: {
   const electric = input.fuelType === "EV";
   const family = (
     key: BandFamilyKey,
-    value: WsRotationalSpeeds["wheel"] | undefined,
+    value: RotationalSpeeds["wheel"] | undefined,
   ): BandFamily => {
     const label = t(
       electric && key === "driveline"

@@ -1,7 +1,4 @@
-import type {
-  AdaptedSensor,
-  SpectrumFrameData,
-} from "../../transport/live_models";
+import type { LiveSensor, LiveSpectra } from "../../live_store";
 import { amplitudeToDb } from "./scale";
 
 /** Live spectra as chart frames on one frequency axis, and the tween between two frames. */
@@ -74,9 +71,9 @@ function resample(
 
 /** The connected sensors' spectra as traces on the first one's frequency axis. */
 export function prepareFrame(
-  sensors: readonly AdaptedSensor[],
-  spectra: SpectrumFrameData["sensors"],
-  label: (sensor: AdaptedSensor) => string,
+  sensors: readonly LiveSensor[],
+  spectra: LiveSpectra["sensors"],
+  label: (sensor: LiveSensor) => string,
 ): SpectrumFrame {
   const entries: SeriesEntry[] = [];
   let freqAxis: readonly number[] = [];

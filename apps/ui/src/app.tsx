@@ -39,7 +39,6 @@ import { SpeedSource } from "./pages/speed_source/SpeedSource";
 import { Preferences } from "./pages/preferences/Preferences";
 import { SystemUpdate } from "./pages/update/Update";
 import { loadCars, loadSpeedSource } from "./settings_store";
-import { uiLogger } from "./ui_logger";
 
 const NAV: Record<ViewId, { tabId: string; labelKey: string }> = {
   dashboardView: { tabId: "tab-dashboard", labelKey: "nav.live" },
@@ -475,7 +474,7 @@ export function App() {
 
 function runStartupTask(name: string, task: () => Promise<unknown>): void {
   void task().catch((error: unknown) => {
-    uiLogger.warn(`UI startup task failed: ${name}`, error);
+    console.warn(`UI startup task failed: ${name}`, error);
   });
 }
 

@@ -1,4 +1,4 @@
-import type { AdaptedSensor } from "../../transport/live_models";
+import type { LiveSensor } from "../../live_store";
 
 /**
  * Settings > Sensors places sensors on a top-down car diagram: the owner
@@ -73,7 +73,7 @@ export interface PlacementSensor {
   /** The assigned location code, or "" while unplaced. */
   code: string;
   firmwareVersion: string;
-  firmwareStatus: AdaptedSensor["firmware_status"];
+  firmwareStatus: LiveSensor["firmware_status"];
 }
 
 /**
@@ -99,7 +99,7 @@ export function shortSensorId(mac: string): string {
   return `${hex.slice(-4, -2)}:${hex.slice(-2)}`;
 }
 
-function toSensor(sensor: AdaptedSensor, code: string): PlacementSensor {
+function toSensor(sensor: LiveSensor, code: string): PlacementSensor {
   const mac = String(sensor.mac_address || sensor.id);
   return {
     id: sensor.id,
@@ -125,8 +125,8 @@ export function placesOnTap(
 }
 
 export function placementModel(
-  liveSensors: readonly AdaptedSensor[],
-  locationOf: (sensor: AdaptedSensor) => string,
+  liveSensors: readonly LiveSensor[],
+  locationOf: (sensor: LiveSensor) => string,
   choice: Choice,
 ): Placement {
   const sensors = liveSensors.map((sensor) =>
