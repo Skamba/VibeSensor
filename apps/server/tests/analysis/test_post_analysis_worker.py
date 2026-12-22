@@ -24,9 +24,9 @@ from test_support.history_db_sql import fetch_all
 from test_support.persisted_analysis import make_persisted_analysis
 from test_support.raw_capture_fixtures import post_analysis_metadata
 
-from vibesensor.analysis._validation import MissingStrengthMetricsError
 from vibesensor.analysis.post_analysis import PostAnalysisWorker
 from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput
+from vibesensor.analysis.run_analysis import MissingStrengthMetricsError
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.sample_store import SampleSelectionColumns
 from vibesensor.recording.raw_capture import RawCaptureChunk
@@ -88,7 +88,7 @@ class _HistoryStore:
 
 def _runner(on_run: Callable[[str], None] = lambda _run_id: None):
     def run(analysis_input: PostAnalysisRunInput):
-        on_run(analysis_input.run_id)
+        on_run(analysis_input.run.metadata.run_id)
         return make_persisted_analysis({"run_suitability": []})
 
     return run
@@ -166,19 +166,19 @@ def test_the_runner_gets_the_stored_run_and_its_result_is_stored() -> None:
 
     def runner(analysis_input: PostAnalysisRunInput):
         received.append(analysis_input)
-        return make_persisted_analysis({"lang": analysis_input.language, "run_suitability": []})
+        return make_persisted_analysis({"lang": analysis_input.run.language, "run_suitability": []})
 
     worker = PostAnalysisWorker(history_db=store, analysis_runner=runner)
     worker.schedule("run-ok")
     assert worker.wait(timeout_s=3.0)
 
     (analysis_input,) = received
-    assert analysis_input.run_id == "run-ok"
-    assert analysis_input.language == "nl"
-    assert analysis_input.total_summary_row_count == 2
-    assert analysis_input.stride == 1
-    assert len(analysis_input.samples) == 2
-    assert analysis_input.context.run_id == "run-ok"
+    run = analysis_input.run
+    assert run.metadata.run_id == "run-ok"
+    assert run.language == "nl"
+    assert run.total_summary_row_count == 2
+    assert run.sampling.stride == 1
+    assert len(run.samples) == 2
     assert store.stored["run-ok"].payload["lang"] == "nl"
     assert store.errors == []
 
@@ -463,7 +463,9 @@ def test_a_run_whose_raw_data_file_was_cut_short_is_analysed_without_it(
     raw_available: dict[str, bool] = {}
 
     def runner(analysis_input: PostAnalysisRunInput):
-        raw_available[analysis_input.run_id] = analysis_input.raw_replay.raw_capture_available
+        raw_available[analysis_input.run.metadata.run_id] = analysis_input.raw_replay_metadata[
+            "raw_capture_available"
+        ]
         return make_persisted_analysis({"run_suitability": []})
 
     worker = PostAnalysisWorker(history_db=db, analysis_runner=runner)

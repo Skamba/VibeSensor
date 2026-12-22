@@ -18,6 +18,7 @@ from vibesensor.domain.engine_profile import EngineProfilePayload
 from vibesensor.domain.locations import location_code_for_label
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.report.i18n import (
+    PHASE_I18N_KEYS,
     format_speed,
     normalize_lang,
     resolve_i18n,
@@ -42,7 +43,6 @@ from vibesensor.summary.diagnosis_contracts import (
     TestConditions,
     UnexplainedVibration,
 )
-from vibesensor.summary.phases import PHASE_I18N_KEYS
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_SENSOR_LOOSE_MOUNT,
     WARNING_CODE_SPEED_MISSING,

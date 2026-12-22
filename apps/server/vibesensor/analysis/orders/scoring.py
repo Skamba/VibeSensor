@@ -1,4 +1,4 @@
-"""Order-finding scoring and confidence assembly over matched observations."""
+"""Score a matched order and state it as a finding."""
 
 from __future__ import annotations
 
@@ -8,79 +8,37 @@ from math import log1p
 import numpy as np
 
 from vibesensor.analysis.constants import MEMS_NOISE_FLOOR_G, SNR_LOG_DIVISOR
-from vibesensor.analysis.location_analysis import summarize_order_match_locations
-from vibesensor.analysis.location_scoring import LocationAnalysisResult
+from vibesensor.analysis.location_analysis import locate_order
 from vibesensor.analysis.orders.heuristics import (
     apply_localization_override,
     detect_diffuse_excitation,
 )
 from vibesensor.analysis.orders.matching import MatchedWindows, OrderMatchAccumulator
-from vibesensor.analysis.orders.physics import OrderHypothesis
+from vibesensor.analysis.orders.physics import OrderHypothesis, order_label
 from vibesensor.analysis.orders.statistics import (
     compute_amplitude_and_error_stats,
+    compute_matched_speed_phase_evidence,
     compute_order_confidence,
     compute_phase_stats,
 )
+from vibesensor.domain.finding import Finding
+from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import VibrationSource
-from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.dsp.vibration_strength import vibration_strength_db_scalar
 
 
 @dataclass(frozen=True)
-class OrderFindingBuildContext:
-    """Stable context for scoring and assembling a matched order finding."""
+class OrderScoringContext:
+    """What scoring a matched order reads besides the match itself."""
 
     effective_match_rate: float
     focused_speed_band: str | None
     per_location_dominant: bool
-    match_rate: float
     min_match_rate: float
     constancy: float
     steadiness: float
     connected_locations: set[str]
-    lang: str
     wheel_shared_fraction: float = 0.0
-
-
-@dataclass(frozen=True)
-class OrderFindingScore:
-    """Typed scoring result consumed by final finding construction."""
-
-    confidence: float
-    ranking_score: float
-    absolute_strength_db: float
-    mean_floor: float
-    mean_relative_error: float
-    frequency_correlation: float
-    phases_with_evidence: int
-    per_phase_confidence: dict[str, float] | None
-    diffuse_excitation: bool
-    weak_spatial_separation: bool
-    dominance_ratio: float | None
-    location_line: object
-    domain_hotspot: LocationHotspot | None
-    strongest_location: str
-    hotspot_speed_band: str
-
-
-def _normalized_domain_hotspot(
-    loc_result: LocationAnalysisResult | None,
-) -> LocationHotspot | None:
-    if loc_result is None:
-        return None
-
-    domain_hotspot = loc_result.hotspot
-    supporting_locations = list(domain_hotspot.alternative_locations)
-    if loc_result.second_location and loc_result.second_location not in supporting_locations:
-        supporting_locations.append(loc_result.second_location)
-    return replace(
-        domain_hotspot,
-        alternative_locations=tuple(supporting_locations),
-        location_count=max(
-            1,
-            len({domain_hotspot.strongest_location, *supporting_locations} - {""}),
-        ),
-    )
 
 
 def _at_tracked_levels(match: OrderMatchAccumulator) -> tuple[MatchedWindows, frozenset[str]]:
@@ -118,9 +76,9 @@ def score_order_finding(
     hypothesis: OrderHypothesis,
     match: OrderMatchAccumulator,
     *,
-    context: OrderFindingBuildContext,
-) -> OrderFindingScore:
-    """Compute confidence, localization, and ranking inputs for one matched hypothesis."""
+    context: OrderScoringContext,
+) -> Finding:
+    """The finding of one matched hypothesis: its confidence, location and ranking."""
     per_phase_confidence, phases_with_evidence, phase_evidence = compute_phase_stats(
         match.has_phases,
         match.possible_by_phase,
@@ -132,44 +90,36 @@ def score_order_finding(
         evidence, constant_speed=context.constancy >= 1.0
     )
 
-    relevant_speed_bins = [context.focused_speed_band] if context.focused_speed_band else None
     windows, quiet_locations = _at_tracked_levels(match)
-    location_line, loc_result = summarize_order_match_locations(
+    location = locate_order(
         windows,
-        lang=context.lang,
-        relevant_speed_bins=relevant_speed_bins,
+        speed_bin=context.focused_speed_band,
         connected_locations=context.connected_locations,
         suspected_source=hypothesis.suspected_source,
         quiet_locations=quiet_locations,
     )
-    domain_hotspot = _normalized_domain_hotspot(loc_result)
-    weak_separation_edge = loc_result.weak_spatial_threshold if loc_result is not None else None
-    weak_spatial_separation = (
-        domain_hotspot.weak_spatial_separation if domain_hotspot is not None else True
-    )
-    dominance_ratio = domain_hotspot.dominance_ratio if domain_hotspot is not None else None
-    localization_confidence = (
-        domain_hotspot.localization_confidence or 0.05 if domain_hotspot is not None else 0.05
-    )
-
-    unique_match_locations = match.unique_match_locations
-    no_wheel_override = loc_result.no_wheel_sensors if loc_result is not None else False
+    hotspot = location.hotspot if location is not None else None
+    dominance_ratio = hotspot.dominance_ratio if hotspot is not None else None
+    no_wheel_sensors = location is not None and location.no_wheel_sensors
     localization_confidence, weak_spatial_separation, declared = apply_localization_override(
         suspected_source=hypothesis.suspected_source,
         per_location_dominant=context.per_location_dominant,
-        unique_match_locations=unique_match_locations,
+        unique_match_locations=match.unique_match_locations,
         connected_locations=context.connected_locations,
         matched=match.matched,
-        no_wheel_override=no_wheel_override,
-        localization_confidence=localization_confidence,
-        weak_spatial_separation=weak_spatial_separation,
+        no_wheel_override=no_wheel_sensors,
+        localization_confidence=(
+            hotspot.localization_confidence or 0.05 if hotspot is not None else 0.05
+        ),
+        weak_spatial_separation=hotspot.weak_spatial_separation if hotspot is not None else True,
     )
-    if declared:
-        # Separation judged from the per-location evidence: no dominance edge to ease past.
-        weak_separation_edge = None
-    if domain_hotspot is not None:
-        domain_hotspot = replace(
-            domain_hotspot,
+    # A declared verdict stands at any dominance.
+    weak_separation_edge = (
+        location.weak_spatial_threshold if location is not None and not declared else None
+    )
+    if hotspot is not None:
+        hotspot = replace(
+            hotspot,
             localization_confidence=localization_confidence,
             weak_spatial_separation=weak_spatial_separation,
         )
@@ -211,7 +161,7 @@ def score_order_finding(
         phase_evidence=phase_evidence,
         diffuse_penalty=effective_diffuse_penalty,
         n_connected_locations=len(context.connected_locations),
-        no_wheel_sensors=no_wheel_override,
+        no_wheel_sensors=no_wheel_sensors,
         path_compliance=match.compliance,
         zone_source=zone_source and not context.per_location_dominant,
         zone_match_rate=context.effective_match_rate * match.heard_share,
@@ -219,26 +169,49 @@ def score_order_finding(
         run_match_rate=match.heard_match_rate,
     )
 
-    ranking_score = (
-        context.effective_match_rate
-        * log1p(mean_amp / max(MEMS_NOISE_FLOOR_G, mean_floor))
-        * max(0.0, (1.0 - min(1.0, mean_rel_err / (0.25 * match.compliance))))
+    phases = compute_matched_speed_phase_evidence(
+        match.matches,
+        evidence,
+        focused_speed_band=context.focused_speed_band,
+        hotspot_speed_band=location.speed_range if location is not None else "",
     )
-
-    return OrderFindingScore(
+    return Finding(
+        finding_id="F_ORDER",
+        finding_key=hypothesis.key,
+        suspected_source=hypothesis.suspected_source,
         confidence=confidence,
-        ranking_score=ranking_score,
-        absolute_strength_db=absolute_strength_db,
-        mean_floor=mean_floor,
-        mean_relative_error=mean_rel_err,
-        frequency_correlation=corr or 0.0,
-        phases_with_evidence=phases_with_evidence,
-        per_phase_confidence=per_phase_confidence,
+        order=order_label(hypothesis.order, hypothesis.order_label_base),
+        strongest_location=location.display_location if location is not None else None,
+        strongest_speed_band=phases.strongest_speed_band,
+        dominant_phase=phases.dominant_phase,
+        ranking_score=(
+            context.effective_match_rate
+            * log1p(mean_amp / max(MEMS_NOISE_FLOOR_G, mean_floor))
+            * error_score
+        ),
+        dominance_ratio=dominance_ratio,
         diffuse_excitation=diffuse_excitation,
         weak_spatial_separation=weak_spatial_separation,
-        dominance_ratio=dominance_ratio,
-        location_line=location_line,
-        domain_hotspot=domain_hotspot,
-        strongest_location=loc_result.display_location if loc_result is not None else "",
-        hotspot_speed_band=loc_result.speed_range if loc_result is not None else "",
+        vibration_strength_db=absolute_strength_db,
+        cruise_fraction=phases.cruise_fraction,
+        phases_detected=phases.phases_detected,
+        matched_points=match.matches.observations(),
+        sensor_levels=match.sensor_levels,
+        evidence=FindingEvidence(
+            match_rate=context.effective_match_rate,
+            global_match_rate=match.match_rate,
+            focused_speed_band=context.focused_speed_band,
+            mean_relative_error=mean_rel_err,
+            mean_noise_floor_db=vibration_strength_db_scalar(
+                peak_band_rms_amp_g=max(MEMS_NOISE_FLOOR_G, mean_floor),
+                floor_amp_g=MEMS_NOISE_FLOOR_G,
+            ),
+            possible_samples=match.possible,
+            matched_samples=match.matched,
+            frequency_correlation=corr or 0.0,
+            phases_with_evidence=phases_with_evidence,
+            phase_confidences=tuple(sorted((per_phase_confidence or {}).items())),
+            vibration_strength_db=absolute_strength_db,
+        ),
+        location=hotspot,
     )

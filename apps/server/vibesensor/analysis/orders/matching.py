@@ -9,7 +9,6 @@ from typing import NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.analysis._types import PhaseLabels
 from vibesensor.analysis.constants import (
     MIN_ANALYSIS_FREQ_HZ,
     ORDER_LINE_MIN_POINTS,
@@ -35,7 +34,6 @@ from vibesensor.analysis.orders.tracking import (
     speed_rates_kmh_per_s,
     window_duration_s,
 )
-from vibesensor.analysis.speed_profile_helpers import phase_to_str
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import OrderMatchObservation, SensorOrderLevel
 from vibesensor.dsp.constants import FFT_N, SAMPLE_RATE_HZ
@@ -565,12 +563,12 @@ class DriveFacts:
 def drive_facts(
     table: DriveTable,
     context: RunMetadata,
-    per_sample_phases: PhaseLabels | None,
+    per_sample_phases: Sequence[DrivingPhase] | None,
 ) -> DriveFacts:
     """The drive's ``DriveFacts``."""
     has_phases = per_sample_phases is not None and len(per_sample_phases) == table.size
     phase_of, phases = coded(
-        [phase_to_str(phase) for phase in per_sample_phases]
+        [phase.value for phase in per_sample_phases]
         if has_phases and per_sample_phases is not None
         else [None] * table.size
     )

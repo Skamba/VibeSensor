@@ -10,6 +10,7 @@ from vibesensor.analysis.drive_table import DriveTable, build_drive_table
 from vibesensor.analysis.peaks.classification import classify_peak_type
 from vibesensor.analysis.peaks.findings import build_persistent_peak_findings
 from vibesensor.analysis.peaks.scoring import _compute_peak_confidence
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.dsp.vibration_strength import percentile
 
 
@@ -22,7 +23,7 @@ def _findings_at(samples: list[dict], frequency: str) -> list:
     findings = build_persistent_peak_findings(
         table=_table(samples),
         order_finding_freqs=set(),
-        per_sample_phases=None,
+        per_sample_phases=[DrivingPhase.CRUISE] * len(samples),
     )
     return [
         finding
@@ -87,7 +88,7 @@ def test_a_peak_seen_evenly_everywhere_is_baseline_noise() -> None:
                     sample(float(len(samples)) * 0.5, speed, peaks, sensor_name=location)
                 )
 
-    assert _findings_at(samples, "25")[0].peaks.classification == "baseline_noise"
+    assert _findings_at(samples, "25")[0].peak_classification == "baseline_noise"
 
 
 def test_strongest_speed_band_follows_the_amplitude() -> None:

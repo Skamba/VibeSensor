@@ -25,8 +25,8 @@ from vibesensor.history.run_lifecycle import (
 from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.run_schema import RunMetadata, RunRawCaptureFinalize
-from vibesensor.summary.persisted_analysis import PersistedAnalysis
-from vibesensor.summary.persisted_codec import (
+from vibesensor.summary.persisted_analysis import (
+    PersistedAnalysis,
     persisted_analysis_from_storage_json_object,
 )
 

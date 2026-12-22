@@ -10,7 +10,6 @@ from test_support.findings import make_finding
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.order_match import OrderMatchObservation
-from vibesensor.domain.run_capture import RunCapture
 from vibesensor.domain.test_run import TestRun
 
 _SOURCE_KEYS = {
@@ -55,7 +54,7 @@ def _order(
 
 
 def _run(*findings: Finding) -> TestRun:
-    return TestRun(capture=RunCapture(run_id="r"), findings=findings, top_causes=findings)
+    return TestRun(findings=findings, top_causes=findings)
 
 
 def test_level_over_db_compares_peaks_in_the_same_windows() -> None:

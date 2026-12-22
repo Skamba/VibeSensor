@@ -1,42 +1,156 @@
-"""Peak-bin scoring model for diagnostics."""
+"""Score a frequency bin's peaks and state them as a finding."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from math import log1p
+from collections.abc import Mapping
+from dataclasses import dataclass
+from math import log1p, sqrt
+
+import numpy as np
 
 from vibesensor.analysis._sample_metrics import effective_baseline_floor
 from vibesensor.analysis.constants import NEGLIGIBLE_STRENGTH_MAX_DB, SNR_LOG_DIVISOR
+from vibesensor.analysis.drive_table import DriveTable
 from vibesensor.analysis.math_utils import ramp
+from vibesensor.analysis.peaks.accumulation import PeakBin
 from vibesensor.analysis.peaks.classification import classify_peak_type
 from vibesensor.analysis.peaks.settings import PEAK_CONFIDENCE_SETTINGS
-from vibesensor.analysis.peaks.statistics import (
-    compute_peak_distribution_stats,
-    compute_peak_persistence_score,
-    compute_peak_spatial_uniformity,
-    compute_peak_speed_uniformity,
-)
-from vibesensor.dsp.vibration_strength import vibration_strength_db_scalar
+from vibesensor.domain.driving_segment import DrivingPhase
+from vibesensor.domain.finding import Finding
+from vibesensor.domain.finding_evidence import FindingEvidence
+from vibesensor.domain.finding_types import FindingKind, VibrationSource
+from vibesensor.dsp.vibration_strength import percentile, vibration_strength_db_scalar
+
+_SOURCE_OF_PEAK_TYPE = {
+    "baseline_noise": VibrationSource.BASELINE_NOISE,
+    "transient": VibrationSource.TRANSIENT_IMPACT,
+}
 
 
-def _presence_ratio_with_location_rescue(
-    *,
-    count: int,
-    n_samples: int,
-    total_locations: set[str],
-    total_location_sample_counts: Mapping[str, int],
-    loc_counts_for_bin: Mapping[str, int],
-) -> float:
-    """Rescue sparse global presence when one well-sampled location stays consistent."""
-    presence = count / max(1, n_samples)
-    settings = PEAK_CONFIDENCE_SETTINGS
-    if total_location_sample_counts and loc_counts_for_bin:
-        for loc in total_locations:
-            loc_hits = loc_counts_for_bin.get(loc, 0)
-            loc_total = total_location_sample_counts.get(loc, 0)
-            if loc_total >= settings.location_rescue_min_samples:
-                presence = max(presence, loc_hits / loc_total)
+@dataclass(frozen=True, slots=True)
+class DriveTotals:
+    """What a bin's peaks are weighed against: how much of the drive there was to hear them in."""
+
+    n_samples: int
+    # Samples per sensor location and per speed bin.
+    samples_by_location: Mapping[str, int]
+    samples_by_speed_bin: Mapping[str, int]
+    noise_baseline_g: float | None
+
+    @classmethod
+    def of(cls, table: DriveTable, noise_baseline_g: float | None) -> DriveTotals:
+        counts = np.bincount(table.location_of, minlength=len(table.locations)).tolist()
+        return cls(
+            n_samples=table.size,
+            samples_by_location={
+                location: count
+                for location, count, located in zip(
+                    table.locations, counts, table.located.tolist(), strict=True
+                )
+                if located and count
+            },
+            samples_by_speed_bin=table.speed_bin_counts(),
+            noise_baseline_g=noise_baseline_g,
+        )
+
+
+def peak_finding(peaks: PeakBin, drive: DriveTotals) -> Finding:
+    """The finding of one frequency bin's peaks, all but the speed band they are strongest in."""
+    amps = sorted(peaks.amps)
+    median_amp = _percentile(amps, 0.50)
+    p95_amp = _percentile(amps, 0.95)
+    burstiness = amps[-1] / median_amp if median_amp > 1e-9 else 0.0
+    noise_floor_g = effective_baseline_floor(
+        drive.noise_baseline_g, extra_fallback=sum(sorted(peaks.floors)) / len(peaks.floors)
+    )
+    snr = p95_amp / noise_floor_g
+    strength_db = vibration_strength_db_scalar(
+        peak_band_rms_amp_g=p95_amp, floor_amp_g=noise_floor_g
+    )
+
+    presence_ratio = _presence_ratio(peaks, drive)
+    spatial_uniformity = (
+        len(peaks.location_counts) / len(drive.samples_by_location)
+        if len(drive.samples_by_location) >= 2
+        else None
+    )
+    speed_uniformity = _speed_uniformity(peaks, drive)
+    spatial_concentration = (
+        max(peaks.location_counts.values()) / len(amps) if peaks.location_counts else 1.0
+    )
+    peak_type = classify_peak_type(
+        presence_ratio,
+        burstiness,
+        snr=snr,
+        spatial_uniformity=spatial_uniformity,
+        speed_uniformity=speed_uniformity,
+    )
+    transient = peak_type == "transient"
+    phase_hits = sum(peaks.phase_counts.values())
+    cruise_hits = peaks.phase_counts.get(DrivingPhase.CRUISE.value, 0)
+    return Finding(
+        finding_id="F_PEAK",
+        finding_key=f"peak_{peaks.center_hz:.0f}hz",
+        suspected_source=_SOURCE_OF_PEAK_TYPE.get(peak_type, VibrationSource.UNKNOWN_RESONANCE),
+        confidence=_compute_peak_confidence(
+            peak_type=peak_type,
+            presence_ratio=presence_ratio,
+            raw_snr=snr,
+            burstiness=burstiness,
+            spatial_concentration=spatial_concentration,
+            has_location_counts=bool(peaks.location_counts),
+            peak_strength_db=strength_db,
+        ),
+        order=f"{peaks.center_hz:.1f} Hz",
+        severity="info" if transient else "diagnostic",
+        peak_classification=peak_type,
+        kind=FindingKind.INFORMATIONAL if transient else FindingKind.DIAGNOSTIC,
+        ranking_score=presence_ratio**2 * p95_amp,
+        vibration_strength_db=strength_db,
+        cruise_fraction=cruise_hits / phase_hits if phase_hits else 0.0,
+        evidence=FindingEvidence(
+            match_rate=presence_ratio,
+            possible_samples=drive.n_samples,
+            matched_samples=len(amps),
+            presence_ratio=presence_ratio,
+            burstiness=burstiness,
+            spatial_concentration=spatial_concentration,
+            spatial_uniformity=spatial_uniformity or 0.0,
+            speed_uniformity=speed_uniformity or 0.0,
+            vibration_strength_db=strength_db,
+        ),
+    )
+
+
+def _percentile(ordered: list[float], q: float) -> float:
+    return float(percentile(ordered, q)) if len(ordered) >= 2 else ordered[-1]
+
+
+def _presence_ratio(peaks: PeakBin, drive: DriveTotals) -> float:
+    """The share of the drive's windows with a peak here, or a well-sampled sensor's if higher."""
+    presence = len(peaks.amps) / max(1, drive.n_samples)
+    for location, total in drive.samples_by_location.items():
+        if total >= PEAK_CONFIDENCE_SETTINGS.location_rescue_min_samples:
+            presence = max(presence, peaks.location_counts.get(location, 0) / total)
     return presence
+
+
+def _speed_uniformity(peaks: PeakBin, drive: DriveTotals) -> float | None:
+    """The standard deviation of the hit rate over the drive's speed bins; None for one bin."""
+    if len(drive.samples_by_speed_bin) < 2:
+        return None
+    rate_sum = square_sum = 0.0
+    populated = 0
+    for speed_bin, total in drive.samples_by_speed_bin.items():
+        if total:
+            rate = peaks.speed_bin_counts.get(speed_bin, 0) / total
+            rate_sum += rate
+            square_sum += rate * rate
+            populated += 1
+    if not populated:
+        return None
+    mean = rate_sum / populated
+    return sqrt(max(0.0, square_sum / populated - mean * mean))
 
 
 def _compute_peak_confidence(
@@ -110,170 +224,3 @@ def _compute_peak_confidence(
 def _lifting_cap(cap: float, lifted: float) -> float:
     """*cap* at *lifted* 0, rising to the peak confidence maximum at 1."""
     return cap + lifted * (PEAK_CONFIDENCE_SETTINGS.confidence_max - cap)
-
-
-class PeakBin:
-    """Scored representation of a single accumulated frequency bin."""
-
-    __slots__ = (
-        "_bin_center",
-        "_burstiness",
-        "_confidence",
-        "_peak_strength_db",
-        "_peak_type",
-        "_phases_for_bin",
-        "_presence_ratio",
-        "_ranking_score",
-        "_raw_snr",
-        "_sample_count",
-        "_spatial_concentration",
-        "_spatial_uniformity",
-        "_speed_amp_pairs",
-        "_speed_uniformity",
-        "_total_sample_count",
-    )
-
-    def __init__(
-        self,
-        *,
-        bin_center: float,
-        amps: Sequence[float],
-        floor_vals: Sequence[float],
-        speed_amp_pairs: Sequence[tuple[float, float]],
-        loc_counts_for_bin: Mapping[str, int],
-        speed_bin_counts_for_bin: Mapping[str, int],
-        phases_for_bin: Mapping[str, int],
-        n_samples: int,
-        total_locations: set[str],
-        total_location_sample_counts: Mapping[str, int],
-        total_speed_bin_counts: Mapping[str, int],
-        run_noise_baseline_g: float | None,
-    ) -> None:
-        stats = compute_peak_distribution_stats(amps, floor_vals)
-        count = stats.sample_count
-        presence_ratio = _presence_ratio_with_location_rescue(
-            count=count,
-            n_samples=n_samples,
-            total_locations=total_locations,
-            total_location_sample_counts=total_location_sample_counts,
-            loc_counts_for_bin=loc_counts_for_bin,
-        )
-        effective_floor = effective_baseline_floor(
-            run_noise_baseline_g,
-            extra_fallback=stats.mean_floor_amp,
-        )
-        raw_snr = stats.p95_amp / effective_floor
-        total_location_count = len(total_locations)
-        spatial_uniformity = compute_peak_spatial_uniformity(
-            matching_locations=len(loc_counts_for_bin),
-            total_locations=total_location_count,
-        )
-        speed_uniformity = compute_peak_speed_uniformity(
-            speed_bin_counts_for_bin=speed_bin_counts_for_bin,
-            total_speed_bin_counts=total_speed_bin_counts,
-        )
-        spatial_concentration = (
-            max(loc_counts_for_bin.values()) / count if loc_counts_for_bin and count > 0 else 1.0
-        )
-        peak_type = classify_peak_type(
-            presence_ratio,
-            stats.burstiness,
-            snr=raw_snr,
-            spatial_uniformity=spatial_uniformity,
-            speed_uniformity=speed_uniformity,
-        )
-        peak_strength_db = vibration_strength_db_scalar(
-            peak_band_rms_amp_g=stats.p95_amp,
-            floor_amp_g=effective_floor,
-        )
-
-        self._bin_center = bin_center
-        self._burstiness = stats.burstiness
-        self._peak_strength_db = peak_strength_db
-        self._peak_type = peak_type
-        self._phases_for_bin = dict(phases_for_bin)
-        self._presence_ratio = presence_ratio
-        self._ranking_score = compute_peak_persistence_score(
-            presence_ratio=presence_ratio,
-            p95_amp=stats.p95_amp,
-        )
-        self._raw_snr = raw_snr
-        self._sample_count = count
-        self._spatial_concentration = spatial_concentration
-        self._spatial_uniformity = spatial_uniformity
-        self._speed_amp_pairs = list(speed_amp_pairs)
-        self._speed_uniformity = speed_uniformity
-        self._total_sample_count = n_samples
-        self._confidence = _compute_peak_confidence(
-            peak_type=peak_type,
-            presence_ratio=presence_ratio,
-            raw_snr=raw_snr,
-            burstiness=stats.burstiness,
-            spatial_concentration=spatial_concentration,
-            has_location_counts=bool(loc_counts_for_bin),
-            peak_strength_db=peak_strength_db,
-        )
-
-    @property
-    def bin_center(self) -> float:
-        return self._bin_center
-
-    @property
-    def presence_ratio(self) -> float:
-        return self._presence_ratio
-
-    @property
-    def sample_count(self) -> int:
-        return self._sample_count
-
-    @property
-    def total_sample_count(self) -> int:
-        return self._total_sample_count
-
-    @property
-    def burstiness(self) -> float:
-        return self._burstiness
-
-    @property
-    def snr(self) -> float:
-        return self._raw_snr
-
-    @property
-    def spatial_uniformity(self) -> float | None:
-        return self._spatial_uniformity
-
-    @property
-    def speed_uniformity(self) -> float | None:
-        return self._speed_uniformity
-
-    @property
-    def spatial_concentration(self) -> float:
-        return self._spatial_concentration
-
-    @property
-    def peak_type(self) -> str:
-        return self._peak_type
-
-    @property
-    def is_transient(self) -> bool:
-        return self._peak_type == "transient"
-
-    @property
-    def confidence(self) -> float:
-        return self._confidence
-
-    @property
-    def ranking_score(self) -> float:
-        return self._ranking_score
-
-    @property
-    def peak_strength_db(self) -> float:
-        return self._peak_strength_db
-
-    @property
-    def speed_amp_pairs(self) -> list[tuple[float, float]]:
-        return self._speed_amp_pairs
-
-    @property
-    def phases_for_bin(self) -> dict[str, int]:
-        return self._phases_for_bin

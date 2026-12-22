@@ -1,127 +1,79 @@
-"""Run-level data preparation helpers for diagnostics summary building."""
+"""The timing, speed and phase context of one run that every later analysis step reads."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
+
 from vibesensor.analysis._sample_metrics import run_noise_baseline_g_from_table
+from vibesensor.analysis.constants import SPEED_COVERAGE_MIN_PCT, SPEED_MIN_POINTS
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
-from vibesensor.analysis.phase_segmentation import PhaseSegment, phase_summary
-from vibesensor.analysis.signal_aggregation import (
-    phase_speed_breakdown,
-    speed_breakdown,
-)
+from vibesensor.analysis.phase_segmentation import segment_run_phases
 from vibesensor.analysis.speed_profile_helpers import (
     speed_constancy,
-    speed_stats_by_phase,
+    speed_stats,
     speed_steadiness,
 )
-from vibesensor.analysis.statistics import (
-    compute_run_timing,
-    prepare_speed_and_phases,
-)
-from vibesensor.common.json_types import JsonObject
-from vibesensor.common.json_utils import i18n_ref
-from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
-from vibesensor.domain.driving_segment import DrivingPhase
-from vibesensor.domain.speed_profile import SpeedProfile
-from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
+from vibesensor.common.time_utils import parse_iso8601
+from vibesensor.domain.driving_segment import DrivingPhase, DrivingSegment
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SampleColumns
 from vibesensor.recording.sample_peaks import SamplePeaks
-from vibesensor.summary.analysis_views import PhaseSpeedBreakdownRow, SpeedBreakdownRow
+from vibesensor.summary.contracts import SpeedStatsResponse
 
 
 @dataclass(frozen=True)
 class PreparedRunData:
     """Timing, speed and phase context of one run, computed once by :func:`prepare_run_data`."""
 
-    run_id: str
     duration_s: float
-    raw_sample_rate_hz: float | None
-    speed_values: list[float]
-    speed_stats: SpeedProfileSummary
-    speed_non_null_pct: float
+    # Of the samples with a speed over 0.
+    speed_stats: SpeedStatsResponse
+    # Enough of them to analyse the run's road-speed orders.
     speed_sufficient: bool
     per_sample_phases: list[DrivingPhase]
-    phase_segments: list[PhaseSegment]
-    phase_info: DrivingPhaseSummary
+    phase_segments: list[DrivingSegment]
     # The samples as columns, with their analysed peaks.
     drive_table: DriveTable
     run_noise_baseline_g: float | None
-    speed_profile: SpeedProfile
-    speed_stats_by_phase: dict[str, SpeedProfileSummary]
-    speed_breakdown: list[SpeedBreakdownRow]
-    speed_breakdown_skipped_reason: JsonObject | None
-    phase_speed_breakdown: list[PhaseSpeedBreakdownRow]
-
-    @property
-    def is_steady_speed(self) -> bool:
-        """Whether the run had steady speed (relevant to confidence scoring)."""
-        steady: bool = self.speed_profile.steady_speed
-        return steady
 
     @property
     def speed_steadiness(self) -> float:
         """How steady the speed was, 0 to 1 (``speed_steadiness``)."""
-        if not self.speed_values:
-            return 0.0
-        profile = self.speed_profile
-        return speed_steadiness(profile.stddev_kmh, profile.speed_range_kmh)
+        return speed_steadiness(self.speed_stats["stddev_kmh"], self.speed_stats["range_kmh"])
 
     @property
     def speed_constancy(self) -> float:
         """How constant the speed was, 0 to 1 (``speed_constancy``)."""
-        return speed_constancy(self.speed_profile.stddev_kmh) if self.speed_values else 0.0
+        return speed_constancy(self.speed_stats["stddev_kmh"])
 
 
 def prepare_run_data(
-    context: RunMetadata,
-    samples: SampleColumns,
-    peaks: SamplePeaks,
+    metadata: RunMetadata, samples: SampleColumns, peaks: SamplePeaks
 ) -> PreparedRunData:
-    """Prepare shared timing, speed, and phase context for summary generation.
-
-    *peaks* are the samples' peaks.
-    """
-    run_id, duration_s = compute_run_timing(context, samples)
-    (
-        speed_values,
-        speed_stats,
-        speed_non_null_pct,
-        speed_sufficient,
-        per_sample_phases,
-        phase_segments,
-    ) = prepare_speed_and_phases(samples)
+    """Compute the run's shared timing, speed and phase context; *peaks* are the samples' peaks."""
+    speeds: list[float] = samples.speed_kmh[samples.speed_kmh > 0].tolist()
+    speed_share_pct = len(speeds) / len(samples) * 100.0 if len(samples) else 0.0
+    per_sample_phases, phase_segments = segment_run_phases(samples)
     drive_table = build_drive_table(samples, peaks)
-    run_noise_baseline_g = run_noise_baseline_g_from_table(drive_table)
-    breakdown = speed_breakdown(samples, drive_table) if speed_sufficient else []
-    speed_breakdown_skipped_reason: JsonObject | None = None
-    if not speed_sufficient:
-        speed_breakdown_skipped_reason = i18n_ref(
-            "SPEED_DATA_MISSING_OR_INSUFFICIENT_SPEED_BINNED_AND",
-        )
-    phase_info = phase_summary(phase_segments)
-
     return PreparedRunData(
-        run_id=run_id,
-        duration_s=duration_s,
-        raw_sample_rate_hz=context.raw_sample_rate_hz,
-        speed_values=speed_values,
-        speed_stats=speed_stats,
-        speed_non_null_pct=speed_non_null_pct,
-        speed_sufficient=speed_sufficient,
+        duration_s=_run_duration_s(metadata, samples),
+        speed_stats=speed_stats(speeds),
+        speed_sufficient=(
+            speed_share_pct >= SPEED_COVERAGE_MIN_PCT and len(speeds) >= SPEED_MIN_POINTS
+        ),
         per_sample_phases=per_sample_phases,
         phase_segments=phase_segments,
-        phase_info=phase_info,
         drive_table=drive_table,
-        run_noise_baseline_g=run_noise_baseline_g,
-        speed_profile=SpeedProfile.from_stats(
-            speed_stats,
-            phase_info,
-        ),
-        speed_stats_by_phase=speed_stats_by_phase(samples, per_sample_phases),
-        speed_breakdown=breakdown,
-        speed_breakdown_skipped_reason=speed_breakdown_skipped_reason,
-        phase_speed_breakdown=phase_speed_breakdown(samples, per_sample_phases),
+        run_noise_baseline_g=run_noise_baseline_g_from_table(drive_table),
     )
+
+
+def _run_duration_s(metadata: RunMetadata, samples: SampleColumns) -> float:
+    """The run's duration: from its start and end times, else to its last sample."""
+    start = parse_iso8601(metadata.start_time_utc)
+    end = parse_iso8601(metadata.end_time_utc)
+    if start is not None and end is not None:
+        return max(0.0, (end - start).total_seconds())
+    return float(np.nanmax(samples.t_s, initial=0.0))

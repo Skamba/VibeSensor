@@ -19,7 +19,7 @@ from test_support.raw_capture_fixtures import (
 from test_support.report_rendering import report_view_for
 
 from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput, build_post_analysis_input
-from vibesensor.analysis.post_analysis_loader import LoadedPostAnalysisRun
+from vibesensor.analysis.post_analysis_loader import LoadedPostAnalysisRun, SampleSelection
 from vibesensor.analysis.post_analysis_summary import build_post_analysis_summary
 from vibesensor.dsp.strength_bands import bucket_for_strength
 from vibesensor.dsp.vibration_strength import vibration_strength_db_scalar
@@ -37,10 +37,6 @@ from vibesensor.summary.run_context_warning import (
     WARNING_CODE_SPEED_MISSING,
     WARNING_CODE_VEHICLE_CONTEXT_ALIGNMENT_INCOMPLETE,
 )
-from vibesensor.summary.run_suitability_codec import (
-    run_suitability_from_payload,
-    run_suitability_payload,
-)
 
 _ROW = {"t_s": 1.0, "vibration_strength_db": 10.0}
 
@@ -54,11 +50,10 @@ def _run(
     **loaded: object,
 ) -> PostAnalysisRunInput:
     loaded.setdefault("total_summary_row_count", 1)
-    loaded.setdefault("stride", 1)
+    loaded.setdefault("sampling", SampleSelection(indices=[0]))
     samples = sensor_frames_from_mappings(rows or [_ROW])
     return build_post_analysis_input(
         LoadedPostAnalysisRun(
-            run_id=run_id,
             metadata=post_analysis_metadata(run_id, **(metadata or {})),
             language="en",
             samples=sample_columns_of(samples),
@@ -124,10 +119,13 @@ def test_thinned_long_run_records_the_sampling_and_warns() -> None:
         _run(
             "run-stride",
             total_summary_row_count=5,
-            stride=3,
-            sampling_method="event_preserving",
-            evenly_spaced_sample_count=2,
-            event_sample_count=1,
+            sampling=SampleSelection(
+                indices=[0],
+                stride=3,
+                method="event_preserving",
+                evenly_spaced_count=2,
+                event_count=1,
+            ),
         )
     )
 
@@ -258,7 +256,7 @@ def test_incomplete_raw_replay_fails_frame_integrity_instead_of_claiming_nothing
     summary = build_post_analysis_summary(run)
 
     assert _frame_integrity_line(without_raw) == (True, "No sensor data was lost.")
-    assert run.raw_replay.missing_window_count == 1
+    assert run.raw_replay_metadata["raw_replay_missing_window_count"] == 1
     # The failing check states it; the replay-coverage warning is not repeated below it.
     assert not any(
         "raw sensor data was missing" in warning
@@ -271,8 +269,6 @@ def test_incomplete_raw_replay_fails_frame_integrity_instead_of_claiming_nothing
         " analyzed from the stored summaries.",
     )
     assert "1 ontbrekende vensters" in _frame_integrity_line(summary, "nl")[1]
-    persisted = [_check(summary, "SUITABILITY_CHECK_FRAME_INTEGRITY")]
-    assert run_suitability_payload(run_suitability_from_payload(persisted)) == persisted
 
 
 def test_without_a_known_duration_too_few_summary_rows_fail_the_duration_check() -> None:

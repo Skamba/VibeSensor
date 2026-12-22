@@ -2,24 +2,21 @@
 
 from __future__ import annotations
 
-import logging
 import math
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from statistics import median
 from typing import TYPE_CHECKING, ClassVar
 
-from vibesensor.domain.finding_evidence import FindingEvidence, Signature
+from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import ConfidenceLevel, FindingKind, VibrationSource
 
 if TYPE_CHECKING:
     from vibesensor.domain.location_hotspot import LocationHotspot
     from vibesensor.domain.order_match import OrderMatchObservation, SensorOrderLevel
-    from vibesensor.domain.vibration_origin import VibrationOrigin
 
 __all__ = ["Finding", "speed_band_sort_key", "speed_bin_label", "workshop_order_code"]
 
-_LOGGER = logging.getLogger(__name__)
 # An engine order's finding key (``EngineOrder.key``): ``engine_3x``, ``engine_1_5x``.
 _ENGINE_ORDER_KEY = re.compile(r"engine_(?P<whole>\d+)(?:_(?P<fraction>\d))?x")
 _ROAD_ORDER_CODES: dict[str, str] = {
@@ -44,13 +41,6 @@ def workshop_order_code(key: str) -> str | None:
         return None
     fraction = engine["fraction"]
     return f"E{engine['whole']}" + (f".{fraction}" if fraction else "")
-
-
-@dataclass(frozen=True, slots=True)
-class PeakClassificationView:
-    """Minimal view of a finding's peak-specific classification fields."""
-
-    classification: str = ""
 
 
 def speed_bin_label(kmh: float, bin_width: int = 10) -> str:
@@ -85,7 +75,7 @@ class Finding:
     strongest_location: str | None = None
     strongest_speed_band: str | None = None
     peak_classification: str = ""
-    kind: FindingKind | None = None
+    kind: FindingKind = FindingKind.DIAGNOSTIC
     dominant_phase: str | None = None
 
     ranking_score: float = 0.0
@@ -101,17 +91,10 @@ class Finding:
 
     evidence: FindingEvidence | None = None
     location: LocationHotspot | None = None
-    origin: VibrationOrigin | None = None
-    signatures: tuple[Signature, ...] = ()
+    # Every order label heard of this source, on the finding chosen to stand for it.
+    signatures: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        """Auto-derive ``kind`` and validate invariants."""
-        if self.kind is None:
-            object.__setattr__(
-                self,
-                "kind",
-                self.derive_kind_from_fields(self.finding_id, self.severity),
-            )
         if self.confidence is not None and not (0.0 <= self.confidence <= 1.0):
             raise ValueError(f"Finding.confidence must be in [0, 1], got {self.confidence}")
         if not (0.0 <= self.cruise_fraction <= 1.0):
@@ -121,41 +104,6 @@ class Finding:
         if not math.isfinite(self.ranking_score):
             raise ValueError(f"Finding.ranking_score must be finite, got {self.ranking_score}")
 
-    @staticmethod
-    def derive_kind_from_fields(
-        finding_id: str,
-        severity: str,
-        *,
-        explicit_kind: str | None = None,
-    ) -> FindingKind:
-        """Derive ``FindingKind`` from explicit payload metadata or core fields."""
-        if explicit_kind is not None:
-            normed = explicit_kind.strip().lower()
-            derived: FindingKind | None = None
-            if normed == "reference":
-                derived = FindingKind.REFERENCE
-            elif normed in ("informational", "info"):
-                derived = FindingKind.INFORMATIONAL
-            elif normed == "diagnostic":
-                derived = FindingKind.DIAGNOSTIC
-            if derived is not None:
-                if (
-                    finding_id.strip().upper().startswith("REF_")
-                    and derived is not FindingKind.REFERENCE
-                ):
-                    _LOGGER.warning(
-                        "Finding %r has REF_ prefix but explicit kind %r overrides to %s",
-                        finding_id,
-                        explicit_kind,
-                        derived,
-                    )
-                return derived
-        if finding_id.strip().upper().startswith("REF_"):
-            return FindingKind.REFERENCE
-        if severity.strip().lower() == "info":
-            return FindingKind.INFORMATIONAL
-        return FindingKind.DIAGNOSTIC
-
     _MIN_SURFACING_CONFIDENCE: ClassVar[float] = 0.25
     _QUANTISE_STEP: ClassVar[float] = 0.02
     _PLACEHOLDER_SOURCES: ClassVar[frozenset[VibrationSource]] = frozenset(
@@ -164,10 +112,6 @@ class Finding:
     _UNKNOWN_LOCATIONS: ClassVar[frozenset[str]] = frozenset(
         {"", "unknown", "not available", "n/a"},
     )
-
-    def with_id(self, finding_id: str) -> Finding:
-        """Return a copy of this finding with a new ``finding_id``."""
-        return replace(self, finding_id=finding_id)
 
     @property
     def is_reference(self) -> bool:
@@ -183,34 +127,22 @@ class Finding:
         return self.kind is FindingKind.DIAGNOSTIC
 
     @property
-    def signature_labels(self) -> tuple[str, ...]:
-        return tuple(signature.label for signature in self.signatures)
-
-    @property
     def effective_confidence(self) -> float:
         """Confidence normalised for computation (``None`` → ``0.0``)."""
         return float(self.confidence) if self.confidence is not None else 0.0
-
-    @classmethod
-    def is_unknown_location(cls, location: object) -> bool:
-        """Whether a location value carries no actionable spatial information."""
-        return str(location or "").strip().lower() in cls._UNKNOWN_LOCATIONS
 
     @property
     def is_actionable(self) -> bool:
         """Whether this finding identifies a meaningful mechanical component."""
         if self.suspected_source not in self._PLACEHOLDER_SOURCES:
             return True
-        return not self.is_unknown_location(self.strongest_location)
+        location = (self.strongest_location or "").strip().lower()
+        return location not in self._UNKNOWN_LOCATIONS
 
     @property
     def should_surface(self) -> bool:
         """Whether this finding should appear in user-facing report output."""
-        if self.is_reference:
-            return False
-        if self.is_informational:
-            return False
-        return self.effective_confidence >= self._MIN_SURFACING_CONFIDENCE
+        return self.is_diagnostic and self.effective_confidence >= self._MIN_SURFACING_CONFIDENCE
 
     @property
     def rank_key(self) -> tuple[float, float]:
@@ -276,8 +208,3 @@ class Finding:
             and (mine.heard or point.heard)
         ]
         return median(levels) if len(levels) >= self._MIN_SHARED_WINDOWS else None
-
-    @property
-    def peaks(self) -> PeakClassificationView:
-        """Return the current peak-classification view used by report serializers."""
-        return PeakClassificationView(classification=self.peak_classification)

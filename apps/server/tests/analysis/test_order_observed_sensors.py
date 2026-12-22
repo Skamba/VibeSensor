@@ -35,10 +35,10 @@ from vibesensor.analysis.orders.matching import (
 )
 from vibesensor.analysis.orders.physics import order_hypotheses
 from vibesensor.analysis.orders.scoring import (
-    OrderFindingBuildContext,
-    OrderFindingScore,
+    OrderScoringContext,
     score_order_finding,
 )
+from vibesensor.domain.finding import Finding
 from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.dsp.constants import FFT_N, SAMPLE_RATE_HZ
 from vibesensor.dsp.order_bands import WHEEL_ORDER_PATH_COMPLIANCE
@@ -516,17 +516,15 @@ def test_an_order_heard_in_its_braking_cells_alone_is_rated_there_where_more_oft
     assert match.heard_match_rate == pytest.approx(heard_rate)
 
 
-def _wheel_score(match: OrderMatchAccumulator, *, match_rate: float = 1.0) -> OrderFindingScore:
-    context = OrderFindingBuildContext(
+def _wheel_score(match: OrderMatchAccumulator, *, match_rate: float = 1.0) -> Finding:
+    context = OrderScoringContext(
         effective_match_rate=match_rate,
         focused_speed_band=None,
         per_location_dominant=False,
-        match_rate=match_rate,
         min_match_rate=0.25,
         constancy=0.0,
         steadiness=0.0,
-        connected_locations=set(_LOCATIONS),
-        lang="en",
+        connected_locations=frozenset(_LOCATIONS),
     )
     wheel_1x = next(h for h in order_hypotheses() if h.key == "wheel_1x")
     return score_order_finding(wheel_1x, match, context=context)
@@ -594,9 +592,9 @@ def test_floor_level_matches_add_nothing_to_an_orders_score() -> None:
         result = _wheel_score(_heard_half_the_drive(floor_matches=floor_matches), match_rate=0.5)
         return (
             result.confidence,
-            result.absolute_strength_db,
-            result.mean_relative_error,
-            result.frequency_correlation,
+            result.vibration_strength_db,
+            result.evidence.mean_relative_error,
+            result.evidence.frequency_correlation,
             result.ranking_score,
         )
 

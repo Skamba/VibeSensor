@@ -10,8 +10,8 @@ from dataclasses import replace
 
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
+from vibesensor.summary.contracts import FindingPayload
 from vibesensor.summary.diagnosis_contracts import DiagnosisPayload
-from vibesensor.summary.finding_payload_parts import FindingPayload
 
 
 def make_finding(

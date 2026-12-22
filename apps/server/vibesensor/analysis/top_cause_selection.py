@@ -1,25 +1,13 @@
-"""Top-cause selection, ranking helpers, and confidence presentation.
-
-Ranking helper ``group_findings_by_source`` was previously in a separate
-``ranking`` module but merged here because this module is its primary
-consumer and no other production module needs it independently.
-
-Core selection and ranking logic operates on domain ``Finding`` objects.
-"""
+"""Select a run's top causes: the best finding of each source, ranked."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import replace as _dc_replace
+from dataclasses import replace
 
 from vibesensor.domain.finding import Finding
-from vibesensor.domain.finding_evidence import Signature
 from vibesensor.domain.finding_types import VibrationSource
-
-# ---------------------------------------------------------------------------
-# Source grouping (domain-first)
-# ---------------------------------------------------------------------------
 
 
 def group_findings_by_source(
@@ -55,24 +43,12 @@ def group_findings_by_source(
         )
         best = members_sorted[0]
         # Collect unique order labels from all group members as signatures
-        seen: set[str] = set()
-        sigs: list[Signature] = []
-        for m in members_sorted:
-            label = m.order.strip() if m.order else ""
-            if label and label not in seen:
-                seen.add(label)
-                sigs.append(Signature.from_label(label, source=best.suspected_source))
-        if sigs:
-            best = _dc_replace(best, signatures=tuple(sigs))
+        labels = dict.fromkeys(member.order.strip() for member in members_sorted if member.order)
+        best = replace(best, signatures=tuple(label for label in labels if label))
         grouped.append((best.phase_adjusted_score, best))
 
     grouped.sort(key=lambda item: item[0], reverse=True)
     return grouped
-
-
-# ---------------------------------------------------------------------------
-# Top-cause selection
-# ---------------------------------------------------------------------------
 
 
 def select_top_causes(

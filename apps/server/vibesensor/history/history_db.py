@@ -73,8 +73,6 @@ from vibesensor.summary.persisted_analysis import (
     PERSISTED_ANALYSIS_SCHEMA_VERSION,
     STORAGE_SCHEMA_VERSION_KEY,
     PersistedAnalysis,
-)
-from vibesensor.summary.persisted_codec import (
     persisted_analysis_to_storage_json_object,
 )
 

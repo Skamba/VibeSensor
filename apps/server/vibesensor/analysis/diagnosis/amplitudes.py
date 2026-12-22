@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.analysis.location_scoring import NEAR_TIE_DOMINANCE_THRESHOLD
+from vibesensor.analysis.location_analysis import NEAR_TIE_DOMINANCE_THRESHOLD
 from vibesensor.analysis.phase_segmentation import TimeSpanLookup
 from vibesensor.common.units import G_TO_MG
 from vibesensor.domain.finding import Finding

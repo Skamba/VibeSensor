@@ -12,14 +12,6 @@ if TYPE_CHECKING:
     from vibesensor.analysis.drive_table import DriveTable
 
 
-def sensor_limit_g(sensor_model: object) -> float | None:
-    if not isinstance(sensor_model, str):
-        return None
-    if "adxl345" in sensor_model.lower():
-        return 16.0
-    return None
-
-
 def floor_from_peaks(peak_amps: Sequence[float]) -> float | None:
     """A sample's floor from its analysed peaks' amplitudes: the quiet end of three or more."""
     ordered = sorted(amp for amp in peak_amps if amp > 0)

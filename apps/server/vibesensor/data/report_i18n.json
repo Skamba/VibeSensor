@@ -471,10 +471,6 @@
     "en": "W{count}",
     "nl": "W{count}-motor"
   },
-  "EVIDENCE_ORDER_TRACKED": {
-    "en": "{order_label} tracked over {matched}/{possible} samples (match rate {match_rate:.0%}, mean relative error {mean_rel_err:.3f}, reference {ref_text}).",
-    "nl": "{order_label} gevolgd over {matched}/{possible} samples (matchpercentage {match_rate:.0%}, gemiddelde relatieve fout {mean_rel_err:.3f}, referentie {ref_text})."
-  },
   "FALLBACK_PREFIX": {
     "en": "If that doesn't fix it: {step}",
     "nl": "Helpt dat niet: {step}"
@@ -1823,10 +1819,6 @@
     "en": "Without more sensors: ask the tire shop to balance and road-force all four wheels.",
     "nl": "Zonder extra sensoren: laat de bandenspecialist alle vier de wielen balanceren en road-force meten."
   },
-  "STRONGEST_AT_LOCATION_IN_SPEED_RANGE": {
-    "en": "Strongest at {location} in {speed_range} (~{dominance}x vs next location in that speed bin{weak_note}).",
-    "nl": "Sterkst bij {location} in {speed_range} (~{dominance}x t.o.v. volgende locatie in die snelheidsband{weak_note})."
-  },
   "SUITABILITY_ANALYSIS_SAMPLING_STRIDE_WARNING": {
     "en": "Long run analyzed with event-preserving reduction using base stride {stride}. High-energy brief events were retained where possible.",
     "nl": "Lange meting geanalyseerd met gebeurtenisbehoudende reductie met basisstap {stride}. Korte gebeurtenissen met hoge energie zijn waar mogelijk behouden."
@@ -2066,10 +2058,6 @@
   "WEAK_SPATIAL_SEPARATION_INSPECT_NEARBY": {
     "en": "Weak spatial separation; inspect both top nearby components before replacing parts.",
     "nl": "Zwakke ruimtelijke scheiding; controleer eerst beide dichtstbijzijnde componenten voordat onderdelen worden vervangen."
-  },
-  "WEAK_SPATIAL_SEPARATION_NOTE": {
-    "en": ", weak spatial separation",
-    "nl": ", zwakke ruimtelijke scheiding"
   },
   "WEAK_SPREAD": {
     "en": "The vibration was about as strong at several sensors, so no single spot stood out.",

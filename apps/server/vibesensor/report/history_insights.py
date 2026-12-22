@@ -21,11 +21,8 @@ from vibesensor.report.run_quality import (
     warning_codes_stated_by_checks,
 )
 from vibesensor.report.view_model import build_history_checks, build_owner_page
-from vibesensor.summary.contracts import AnalysisSummary
-from vibesensor.summary.run_context_warning import (
-    RunContextWarningsInput,
-    add_current_context_warnings,
-)
+from vibesensor.summary.contracts import AnalysisSummary, SummaryWarningResponse
+from vibesensor.summary.run_context_warning import car_settings_changed_warning
 
 if TYPE_CHECKING:
     from vibesensor.settings.car_settings import CarSettingsService
@@ -63,17 +60,13 @@ def build_history_insights(
             build_history_checks(summary, lang=resolved_lang, speed_unit=speed_unit)
         ),
     )
-    raw_warnings = insights.get("warnings")
-    warnings: RunContextWarningsInput = raw_warnings if is_json_array(raw_warnings) else None
-    if current_car_reader is not None:
-        raw_metadata = insights.get("metadata")
-        warnings = add_current_context_warnings(
-            warnings,
-            metadata=(
-                run_metadata_from_mapping(raw_metadata) if is_json_object(raw_metadata) else None
-            ),
-            current_active_car_snapshot=current_car_reader.active_car_snapshot(),
+    warnings: list[SummaryWarningResponse] = list(summary.get("warnings", ()))
+    if current_car_reader is not None and (stored_metadata := summary.get("metadata")):
+        changed = car_settings_changed_warning(
+            run_metadata_from_mapping(stored_metadata), current_car_reader.active_car_snapshot()
         )
+        if changed is not None:
+            warnings.append(changed)
     insights["warnings"] = cast(
         JsonValue,
         _with_suitability_warnings(

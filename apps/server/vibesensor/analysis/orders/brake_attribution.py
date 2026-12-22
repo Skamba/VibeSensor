@@ -21,8 +21,8 @@ from dataclasses import replace
 from statistics import median
 from typing import NamedTuple
 
-from vibesensor.analysis._types import PhaseLabels
 from vibesensor.analysis.orders.matching import BRAKING_PHASE, OrderMatchAccumulator
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.order_match import SensorOrderLevel
@@ -62,10 +62,6 @@ class _Heard(NamedTuple):
     location: str
 
 
-def _phase_value(phase: object) -> str:
-    return str(getattr(phase, "value", phase))
-
-
 def _half_window_s(start_us: float, end_us: float) -> float:
     # A NaN (no) window start or end is not before the other.
     if not start_us < end_us:
@@ -98,16 +94,14 @@ def _braking_spells(times: Sequence[float | None], braking: Sequence[bool]) -> d
 def only_while_braking(
     match: OrderMatchAccumulator,
     samples: SampleColumns,
-    per_sample_phases: PhaseLabels | None,
+    per_sample_phases: Sequence[DrivingPhase],
 ) -> bool:
     """Whether the matched order is there while braking and not otherwise.
 
     Only the stops that show the order at its braking level count as braking
     (``_MIN_STOP_HEARD_SHARE``).
     """
-    if per_sample_phases is None or len(per_sample_phases) != len(samples):
-        return False
-    braking = [_phase_value(phase) == BRAKING_PHASE for phase in per_sample_phases]
+    braking = [phase is DrivingPhase.BRAKING for phase in per_sample_phases]
     times = optional_floats(samples.t_s)
     braking_times = sorted(
         t_s
@@ -227,11 +221,6 @@ def as_brake_finding(finding: Finding, braking_levels: tuple[SensorOrderLevel, .
     *braking_levels* are the order's levels at each sensor read over the
     braking windows only (``OrderMatchAccumulator.braking_sensor_levels``).
     """
-    origin = finding.origin
-    if origin is not None:
-        origin = replace(
-            origin, suspected_source=VibrationSource.BRAKES, dominant_phase=BRAKING_PHASE
-        )
     return replace(
         finding,
         suspected_source=VibrationSource.BRAKES,
@@ -243,5 +232,4 @@ def as_brake_finding(finding: Finding, braking_levels: tuple[SensorOrderLevel, .
             point for point in finding.matched_points if point.phase == BRAKING_PHASE
         ),
         sensor_levels=braking_levels,
-        origin=origin,
     )

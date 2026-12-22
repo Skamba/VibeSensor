@@ -18,7 +18,6 @@ from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.order_match import OrderMatchObservation, SensorOrderLevel
-from vibesensor.domain.run_capture import RunCapture
 from vibesensor.domain.test_run import TestRun
 from vibesensor.dsp.vibration_strength import vibration_strength_db_scalar
 from vibesensor.dsp.window_spectrum import tone_line_level_g
@@ -73,7 +72,6 @@ def _order_finding(
 
 def _diagnosis(*findings: Finding, metadata: dict[str, Any] | None = None) -> Any:
     test_run = TestRun(
-        capture=RunCapture(run_id="run-1"),
         findings=findings,
         top_causes=findings,
     )
@@ -184,7 +182,7 @@ def test_an_order_rows_db_is_over_its_locations_floor_as_every_other_db() -> Non
     ]
     diagnosis = build_diagnosis(
         test_run=TestRun(
-            capture=RunCapture(run_id="run-1"), findings=(finding,), top_causes=(finding,)
+            findings=(finding,), top_causes=(finding,)
         ),
         samples=sample_columns_of(samples),
         drive_table=build_drive_table(sample_columns_of(samples), sample_peaks_of(samples)),
@@ -253,7 +251,7 @@ def test_one_sensor_is_always_said_and_caps_a_corner_fault_at_moderate(
         weak_spatial=weak_spatial,
     )
     test_run = TestRun(
-        capture=RunCapture(run_id="run-1"), findings=(finding,), top_causes=(finding,)
+        findings=(finding,), top_causes=(finding,)
     )
     diagnosis = build_diagnosis(
         test_run=test_run,

@@ -1,102 +1,10 @@
-"""Sensor identity and mounting-position domain objects.
-
-``SensorPlacement`` is a sensor's mounting position on the vehicle.
-
-``Sensor`` is a physical accelerometer node, owning identity, user-assigned
-name, and its optional placement.
-"""
+"""Sensor identity."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Final
 
-from vibesensor.domain.locations import LOCATION_CODES
-
-__all__ = [
-    "Sensor",
-    "SensorPlacement",
-    "normalize_sensor_id",
-]
-
-
-@dataclass(frozen=True, slots=True)
-class SensorPlacement:
-    """A sensor's mounting position on the vehicle.
-
-    ``code`` is the canonical location code (e.g. ``"front_left_wheel"``).
-    ``label`` is the human-readable display name (e.g. ``"Front Left Wheel"``).
-    """
-
-    code: str
-    label: str = ""
-
-    def __post_init__(self) -> None:
-        if not self.code or not self.code.strip():
-            raise ValueError("SensorPlacement.code must be a non-empty string")
-
-    @property
-    def display_name(self) -> str:
-        """Human-readable name, falling back to the code if no label is set."""
-        return self.label or self.code.replace("_", " ").title()
-
-    # -- factory methods ---------------------------------------------------
-
-    @classmethod
-    def from_code(cls, code: str) -> SensorPlacement:
-        """Create a placement from a canonical location code.
-
-        Resolves the human-readable label from the domain-internal location
-        code registry.  Falls back to a title-cased version of the code if
-        the code is not found.
-        """
-        label = LOCATION_CODES.get(code, code.replace("_", " ").title())
-        return cls(code=code, label=label)
-
-
-@dataclass(frozen=True, slots=True)
-class Sensor:
-    """A physical accelerometer node attached to the vehicle.
-
-    Owns identity (MAC-based ``sensor_id``), user-assigned name, and
-    the placement where the sensor is mounted.  Configuration and
-    persistence details remain in ``SensorConfig``.
-    """
-
-    sensor_id: str
-    name: str = ""
-    placement: SensorPlacement | None = None
-
-    # -- queries -----------------------------------------------------------
-
-    @property
-    def display_name(self) -> str:
-        """Human-readable sensor name, falling back to sensor_id."""
-        return self.name or self.sensor_id
-
-    @property
-    def location_code(self) -> str:
-        """Shortcut to the placement code, or empty string if unplaced."""
-        return self.placement.code if self.placement else ""
-
-    # -- factory methods ---------------------------------------------------
-
-    @classmethod
-    def from_location_codes(cls, location_codes: Sequence[str]) -> tuple[Sensor, ...]:
-        """Build sensors from location codes available during analysis."""
-        return tuple(
-            cls(
-                sensor_id=code,
-                placement=SensorPlacement.from_code(code),
-            )
-            for code in location_codes
-        )
-
-
-# ---------------------------------------------------------------------------
-# Sensor ID normalisation
-# ---------------------------------------------------------------------------
+__all__ = ["normalize_sensor_id"]
 
 _SENSOR_ID_HEX_LEN: Final[int] = 12
 _HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdef")

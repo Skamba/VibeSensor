@@ -9,7 +9,6 @@ from vibesensor.common.units import SECONDS_PER_MINUTE
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.engine_profile import UNKNOWN_ENGINE_ORDERS, EngineOrder
 from vibesensor.domain.order_reference import order_reference_spec_from_snapshot
-from vibesensor.domain.speed_source import SpeedSource
 from vibesensor.dsp.order_bands import build_order_bands, vehicle_orders_hz
 from vibesensor.live.payload_types import (
     RotationalSpeedMode,
@@ -27,11 +26,12 @@ def rotational_basis_speed_source(
     resolution_source: ResolvedSpeedSource,
 ) -> str:
     """Determine the basis speed source label for rotational RPM display."""
-    return SpeedSource.resolve_basis_label(
-        str(selected_source or "gps"),
-        gps_enabled=gps_enabled,
-        resolution_source=resolution_source,
-    )
+    if resolution_source == "fallback_manual":
+        return "fallback_manual"
+    source = str(selected_source or "gps").strip().lower()
+    if source in ("manual", "obd2"):
+        return source
+    return "gps" if gps_enabled else "unknown"
 
 
 def build_rotational_speeds_payload(
