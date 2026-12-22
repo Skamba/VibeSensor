@@ -291,9 +291,6 @@ class HistoryRawCaptureStore:
             for sensor_id, losses in sorted((sensor_losses or {}).items())
             if losses.total_loss_event_count > 0
         ]
-        total_losses = RawCaptureLossStats()
-        for row in sensor_loss_rows:
-            total_losses = total_losses.merged(row.losses)
         manifest = RawCaptureManifest(
             run_id=run_id,
             relative_dir=str(Path(RAW_CAPTURE_DIR_NAME) / run_id),
@@ -303,7 +300,7 @@ class HistoryRawCaptureStore:
             created_at=utc_now_iso(),
             run_start_monotonic_us=run_start_monotonic_us,
             sensor_losses=tuple(sensor_loss_rows),
-            losses=total_losses,
+            losses=sum((row.losses for row in sensor_loss_rows), RawCaptureLossStats()),
         )
         run_dir = self.run_dir(run_id)
         run_dir.mkdir(parents=True, exist_ok=True)

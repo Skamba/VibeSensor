@@ -73,7 +73,7 @@ class _RunCapture:
     clock_proofs: dict[str, RawCaptureSensorClockSync] = field(default_factory=dict)
 
     def count_loss(self, sensor_id: str, loss: RawCaptureLossStats) -> None:
-        self.losses[sensor_id] = self.losses.get(sensor_id, RawCaptureLossStats()).merged(loss)
+        self.losses[sensor_id] = self.losses.get(sensor_id, RawCaptureLossStats()) + loss
 
 
 @dataclass(slots=True, eq=False)
