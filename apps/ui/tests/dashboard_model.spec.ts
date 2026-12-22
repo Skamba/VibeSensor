@@ -4,29 +4,20 @@ import type { CarRecord, RecordingStatusPayload } from "../src/api/types";
 import { speedUnit } from "../src/format";
 import type { LiveSensor, RotationalSpeeds } from "../src/live_store";
 import {
-  actionBarModel,
   classifyFreshness,
-  driveAlerts,
-  formatElapsed,
   freshness,
-  guidedTestModel,
-  IDLE_STATUS,
-  isIdle,
   liveHealth,
   liveSpeedHint,
   ordersHeard,
-  type RecordingInputs,
-  recordingModel,
-  runsAffected,
-  type SetupInputs,
   STRONGEST_AVERAGE_MS,
-  setupModel,
   speedText,
-  stopConfirmation,
   strongestSensor,
   withLevelFrame,
-  withLoggingError,
 } from "../src/pages/dashboard/dashboard_model";
+import {
+  guidedTestModel,
+  stopConfirmation,
+} from "../src/pages/dashboard/guided_model";
 import {
   capabilityModel,
   checkDetail,
@@ -35,6 +26,19 @@ import {
   type ReadinessCheck,
   type ReadinessReason,
 } from "../src/pages/dashboard/readiness";
+import {
+  actionBarModel,
+  driveAlerts,
+  formatElapsed,
+  IDLE_STATUS,
+  isIdle,
+  type RecordingInputs,
+  recordingModel,
+  runsAffected,
+  type SetupInputs,
+  setupModel,
+  withLoggingError,
+} from "../src/pages/dashboard/recording_model";
 import { useCatalog } from "./echo_i18n";
 
 vi.mock("../src/i18n", async (original) =>
@@ -266,8 +270,7 @@ describe("recording card", () => {
       elapsedText: "0:30",
       samplesText: "9,600",
       runIdText: 'dashboard.logging.run_id:{"runId":"run-1"}',
-      showStop: true,
-      stopDisabled: false,
+      phase: "recording",
       showPill: false,
     });
   });
@@ -391,14 +394,12 @@ describe("recording card", () => {
     expect(recording({ pending: "starting" })).toMatchObject({
       phaseText: "dashboard.recording_phase.starting",
       startDisabled: true,
-      showStop: false,
     });
     expect(
       recording({ pending: "stopping", status: status({ enabled: true }) }),
     ).toMatchObject({
       phaseText: "dashboard.recording_phase.stopping",
-      showStop: true,
-      stopDisabled: true,
+      startDisabled: true,
     });
   });
 
@@ -420,7 +421,6 @@ describe("recording card", () => {
       phaseText: "status.unavailable",
       samplesText: "--",
       startDisabled: true,
-      showStop: false,
     });
   });
 });
@@ -500,6 +500,9 @@ describe("first-run setup", () => {
       status: "Test Sedan",
       action: null,
     });
+    expect(model?.steps[2]?.status).toBe(
+      'dashboard.setup.sensors.done:{"count":4}',
+    );
     expect(model?.next).toMatchObject({
       key: "speed",
       status:
@@ -537,10 +540,7 @@ describe("first-run setup", () => {
         ["speed_stable", "warn", "speed_variation_high"],
       ]),
     });
-    expect(model?.next).toBeNull();
-    expect(model?.steps[2]?.status).toBe(
-      'dashboard.setup.sensors.done:{"count":4}',
-    );
+    expect(model).toBeNull();
   });
 });
 
@@ -559,18 +559,15 @@ describe("action bar", () => {
     } = {},
   ) => {
     const st = status(input.status ?? { capture_readiness: READY });
-    const pending = input.pending ?? null;
     const base = recording({
       status: st,
-      pending,
+      pending: input.pending ?? null,
       setupIncomplete: Boolean(input.setup),
     });
     return actionBarModel({
-      status: st,
-      pending,
       recording: input.error ? withLoggingError(base, input.error) : base,
       setup: input.setup ?? null,
-      error: input.error ?? null,
+      readinessKnown: st.capture_readiness != null,
     });
   };
 
@@ -1038,7 +1035,7 @@ describe("capability line", () => {
       item.family,
       item.mark,
       item.note,
-      item.fix?.target ?? null,
+      item.fix?.action ?? null,
     ]);
 
   test("is absent without an active car", () => {
@@ -1058,12 +1055,17 @@ describe("capability line", () => {
     );
     expect(marks(model)).toEqual([
       ["wheel", "ok", null, null],
-      ["driveline", "no", "capabilities.driveline.missing_final_drive", "cars"],
+      [
+        "driveline",
+        "no",
+        "capabilities.driveline.missing_final_drive",
+        "open-cars",
+      ],
       [
         "engine",
         "caveat",
         "capabilities.engine.estimated_top_gear",
-        "speed_source",
+        "open-speed-source",
       ],
     ]);
     expect(model?.manualNote).toBeNull();
@@ -1110,7 +1112,7 @@ describe("capability line", () => {
       label: "capabilities.family.engine",
       mark: "caveat",
       fix: {
-        target: "speed_source",
+        action: "open-speed-source",
         label: "dashboard.capabilities.fix.engine.hybrid_estimated",
       },
     });

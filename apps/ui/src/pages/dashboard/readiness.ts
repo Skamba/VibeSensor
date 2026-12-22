@@ -22,6 +22,19 @@ export type ReadinessCheck = Readiness["checks"][number];
 export type ReadinessReason = NonNullable<ReadinessCheck["reason_key"]>;
 type ReadinessCheckKey = ReadinessCheck["check_key"];
 
+/** The page a button on Live opens; `open-add-car` also opens the car wizard. */
+export type LiveAction =
+  | "open-history"
+  | "open-cars"
+  | "open-add-car"
+  | "open-sensors"
+  | "open-speed-source";
+
+export interface ActionButton {
+  action: LiveAction;
+  label: string;
+}
+
 export interface ChecklistItem {
   checkKey: ReadinessCheckKey;
   state: ReadinessCheck["state"];
@@ -180,13 +193,13 @@ export function checklist(
 
 // --- "This run can test" -------------------------------------------------------
 
-export interface CapabilityItem {
+interface CapabilityItem {
   family: CapabilityFamily;
   label: string;
   mark: CapabilityMark;
   note: string | null;
-  /** Where the user can fix it, with the button text. */
-  fix: { target: "cars" | "speed_source"; label: string } | null;
+  /** Where the driver can fix it. */
+  fix: ActionButton | null;
 }
 
 export interface CapabilityModel {
@@ -195,15 +208,15 @@ export interface CapabilityModel {
   manualNote: string | null;
 }
 
-const CAPABILITY_FIX: Record<string, "cars" | "speed_source"> = {
-  missing_tire: "cars",
-  missing_final_drive: "cars",
-  estimated_final_drive: "cars",
-  estimated_ratios: "cars",
-  missing_top_gear: "cars",
-  missing_ratios: "cars",
-  estimated_top_gear: "speed_source",
-  hybrid_estimated: "speed_source",
+const CAPABILITY_FIX: Record<string, LiveAction> = {
+  missing_tire: "open-cars",
+  missing_final_drive: "open-cars",
+  estimated_final_drive: "open-cars",
+  estimated_ratios: "open-cars",
+  missing_top_gear: "open-cars",
+  missing_ratios: "open-cars",
+  estimated_top_gear: "open-speed-source",
+  hybrid_estimated: "open-speed-source",
 };
 
 /**
@@ -231,7 +244,7 @@ export function capabilityModel(
       note: noteKey ? t(noteKey) : null,
       fix: fix
         ? {
-            target: fix,
+            action: fix,
             label: t(`dashboard.capabilities.fix.${family}.${value}`),
           }
         : null,

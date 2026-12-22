@@ -14,10 +14,9 @@ import {
   requestConfirmation,
 } from "../../app_store";
 import { reportClock } from "../../clock_report";
-import { formatInt, formatMg, formatSpeed } from "../../format";
+import { formatInt, formatSpeed } from "../../format";
 import { t } from "../../i18n";
 import { keepAwakeMode, startKeepAwake, stopKeepAwake } from "../../keep_awake";
-import type { LiveSensor } from "../../live_store";
 import {
   liveSensorLayout,
   locationOf,
@@ -44,32 +43,32 @@ import {
   gpsReceiverMissing,
 } from "../../speed_source";
 import {
-  actionBarModel,
   activeCarText,
-  driveAlerts,
-  formatElapsed,
   freshness,
-  guidedTestModel,
-  IDLE_STATUS,
-  isIdle,
   type LevelFrame,
-  type LoggingError,
   liveHealth,
   liveSpeedHint,
   ordersHeard,
+  speedText,
+  strongestSensor,
+  strongestText,
+  withLevelFrame,
+} from "./dashboard_model";
+import { guidedTestModel, stopConfirmation } from "./guided_model";
+import { capabilityModel, type LiveAction } from "./readiness";
+import {
+  actionBarModel,
+  driveAlerts,
+  formatElapsed,
+  IDLE_STATUS,
+  isIdle,
+  type LoggingError,
   type PendingAction,
   recordingModel,
   runsAffected,
-  type StrongestSignal,
-  type SummaryAction,
   setupModel,
-  speedText,
-  stopConfirmation,
-  strongestSensor,
-  withLevelFrame,
   withLoggingError,
-} from "./dashboard_model";
-import { capabilityModel } from "./readiness";
+} from "./recording_model";
 
 const STATUS_POLL_MS = 2_000;
 
@@ -276,18 +275,18 @@ export async function advanceGuidedTest(
   }
 }
 
-/** Summary-panel actions except adding a car, which the shell handles. */
-export function openSummaryTarget(
-  action: Exclude<SummaryAction, "open-add-car">,
-): void {
+const ACTION_TABS = {
+  "open-cars": "carTab",
+  "open-sensors": "sensorsTab",
+  "open-speed-source": "speedSourceTab",
+} as const;
+
+/** Opens the page of a button on Live; the shell handles adding a car. */
+export function openPage(action: Exclude<LiveAction, "open-add-car">): void {
   if (action === "open-history") {
     navigate("historyView");
-  } else if (action === "open-cars") {
-    navigate("settingsView", "carTab");
-  } else if (action === "open-sensors") {
-    navigate("settingsView", "sensorsTab");
   } else {
-    navigate("settingsView", "speedSourceTab");
+    navigate("settingsView", ACTION_TABS[action]);
   }
 }
 
@@ -330,14 +329,13 @@ export const setup = computed(() => {
   if (current.enabled || pending.value !== null) {
     return null;
   }
-  const model = setupModel({
+  return setupModel({
     carSelection: carSelection.value,
     readiness: current.capture_readiness ?? null,
     connected: connectedCount.value,
     speedDoneText: speedDoneText.value,
     speedHint: speedHint.value,
   });
-  return model?.next ? model : null;
 });
 
 const baseRecording = computed(() =>
@@ -361,11 +359,9 @@ export const recording = computed(() =>
 /** The one next action on Live: a setup step, Start, Stop, or the run just recorded. */
 export const actionBar = computed(() =>
   actionBarModel({
-    status: status.value,
-    pending: pending.value,
     recording: recording.value,
     setup: setup.value,
-    error: loggingError.value,
+    readinessKnown: status.value.capture_readiness != null,
   }),
 );
 
@@ -418,29 +414,6 @@ effect(() => {
   const frame = spectra.value;
   levelHistory.value = withLevelFrame(levelHistory.peek(), frame, Date.now());
 });
-
-/** The strongest signal: one sensor that stands out, else how many are about equal. */
-function strongestText(
-  strongest: StrongestSignal | null,
-  label: (sensor: LiveSensor) => string,
-): string {
-  if (!strongest) {
-    return t("dashboard.strongest_signal_none");
-  }
-  const level = {
-    mg: formatMg(strongest.mg),
-    value: formatInt(strongest.db),
-  };
-  return strongest.sensor
-    ? t("dashboard.strongest_signal_value", {
-        sensor: label(strongest.sensor),
-        ...level,
-      })
-    : t("dashboard.strongest_signal_tie", {
-        count: formatInt(strongest.tied),
-        ...level,
-      });
-}
 
 export const overview = computed(() => {
   const list = sensors.value;
