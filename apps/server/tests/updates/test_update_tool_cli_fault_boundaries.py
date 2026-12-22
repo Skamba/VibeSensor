@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from vibesensor.updates.firmware.firmware_cache import refresh_cache_cli
+from vibesensor.updates.firmware.firmware_release_fetcher import FirmwareReleaseFetcher
 
 
 def test_refresh_cache_cli_prints_refreshed_cache_metadata(
@@ -33,13 +33,12 @@ def test_refresh_cache_cli_prints_refreshed_cache_metadata(
     )
 
     class _Cache:
-        def __init__(self, config) -> None:
-            assert config.cache_dir == str(cache_dir)
-            assert config.firmware_repo == "Skamba/VibeSensor"
-            assert config.channel == "stable"
-            assert config.pinned_tag == "server-v2026.4.4"
+        def __init__(self, configured_dir: Path) -> None:
+            assert configured_dir == cache_dir
 
-        def refresh(self) -> object:
+        def refresh(self, fetcher: FirmwareReleaseFetcher) -> object:
+            assert (fetcher.repo, fetcher.channel) == ("Skamba/VibeSensor", "stable")
+            assert fetcher.pinned_tag == "server-v2026.4.4"
             return SimpleNamespace(
                 tag="server-v2026.4.4",
                 asset="server-v2026.4.4.zip",
@@ -61,51 +60,27 @@ def test_refresh_cache_cli_prints_refreshed_cache_metadata(
     assert f"Source: downloaded, SHA256: {'b' * 64}" in captured.out
 
 
-_REFRESH_CLI = (
-    refresh_cache_cli,
-    "vibesensor.updates.firmware.firmware_cache.FirmwareCache",
-    "refresh",
-)
-
-
-@pytest.mark.parametrize(
-    ("cli", "error", "expected_stderr"),
-    [
-        pytest.param(
-            _REFRESH_CLI,
-            OSError("network down"),
-            "ERROR: Firmware cache refresh failed: network down",
-            id="refresh-operational-os-error-exits",
-        ),
-        pytest.param(
-            _REFRESH_CLI,
-            AssertionError("programmer bug"),
-            None,
-            id="refresh-programmer-error-surfaces",
-        ),
-    ],
-)
-def test_update_tool_cli_fault_boundaries(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    cli: tuple[Callable[[], None], str, str],
-    error: Exception,
-    expected_stderr: str | None,
-) -> None:
-    """Operational errors exit 1 with a message; programmer errors propagate unchanged."""
-    entrypoint, collaborator_path, failing_method = cli
-    monkeypatch.setattr(sys, "argv", ["vibesensor-cli"])
-
-    def _raise(self: object) -> object:
+def _failing_refresh_cli(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def refresh(_self: object, _fetcher: object) -> object:
         raise error
 
-    broken = type("_Broken", (), {"__init__": lambda self, _config: None, failing_method: _raise})
-    monkeypatch.setattr(collaborator_path, broken)
+    monkeypatch.setattr(sys, "argv", ["vibesensor-fw-refresh"])
+    monkeypatch.setattr("vibesensor.updates.firmware.firmware_cache.FirmwareCache.refresh", refresh)
 
-    if expected_stderr is None:
-        with pytest.raises(type(error), match=str(error)):
-            entrypoint()
-        return
+
+def test_a_refresh_that_fails_exits_1_with_its_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _failing_refresh_cli(monkeypatch, OSError("network down"))
+
     with pytest.raises(SystemExit, match="1"):
-        entrypoint()
-    assert expected_stderr in capsys.readouterr().err
+        refresh_cache_cli()
+
+    assert "ERROR: Firmware cache refresh failed: network down" in capsys.readouterr().err
+
+
+def test_a_programming_error_in_the_refresh_surfaces(monkeypatch: pytest.MonkeyPatch) -> None:
+    _failing_refresh_cli(monkeypatch, AssertionError("programmer bug"))
+
+    with pytest.raises(AssertionError, match="programmer bug"):
+        refresh_cache_cli()

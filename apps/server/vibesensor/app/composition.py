@@ -19,6 +19,7 @@ from vibesensor.app.config_schema import AppConfig
 from vibesensor.app.lifecycle import LifecycleRuntime
 from vibesensor.clock.browser_clock import BrowserClockCorrector
 from vibesensor.clock.run_times import RunTimeCorrector
+from vibesensor.common.process_settings import load_update_env_settings
 from vibesensor.dsp.constants import (
     FFT_N,
     FFT_UPDATE_HZ,
@@ -52,6 +53,7 @@ from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.speed.obd.service import ObdService
 from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
+from vibesensor.updates.firmware.firmware_cache import FirmwareCache
 from vibesensor.updates.runtime import build_update_manager
 from vibesensor.web.history_services import (
     ProjectedHistoryExportService,
@@ -201,6 +203,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     esp_flash_manager = EspFlashManager(
         wifi_ssid=config.ap.ssid,
         wifi_psk=config.ap.psk,
+        firmware_cache=FirmwareCache(load_update_env_settings().firmware_cache_dir),
         update_running=lambda: update_manager.holds_off_flash,
     )
     ws_broadcaster = LiveBroadcaster(

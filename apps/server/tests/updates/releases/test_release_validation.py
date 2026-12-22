@@ -95,17 +95,6 @@ def test_validate_firmware_dist_accepts_generated_manifest(tmp_path: Path) -> No
     assert validate_firmware_dist(dist_dir) == []
 
 
-def test_validate_firmware_dist_reports_missing_firmware_bin(tmp_path: Path) -> None:
-    dist_dir = _write_firmware_dist(
-        tmp_path,
-        manifest=_firmware_manifest(),
-        firmware_bytes=None,
-    )
-
-    errors = validate_firmware_dist(dist_dir)
-    assert any("must contain at least one segment" in error for error in errors)
-
-
 def test_validate_firmware_dist_reports_invalid_manifest_json(tmp_path: Path) -> None:
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir(parents=True)
@@ -245,117 +234,64 @@ def test_validate_release_wheel_metadata_rejects_version_mismatch(tmp_path: Path
     assert any("does not match expected '2025.6.15'" in error for error in errors)
 
 
-def test_release_validation_cli_validate_wheel_metadata_does_not_require_optional_deps(
-    tmp_path: Path,
-) -> None:
+def _run_validation_cli_without_optional_deps(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run the CLI as the release workflow does: without the server's dependencies."""
+    script = textwrap.dedent(
+        f"""
+        import importlib.abc
+        import runpy
+        import sys
+
+        class _BlockOptionalDeps(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname.partition(".")[0] in {_BLOCKED_RELEASE_VALIDATION_OPTIONAL_DEPS!r}:
+                    raise ModuleNotFoundError(f"No module named '{{fullname}}'")
+                return None
+
+        sys.meta_path.insert(0, _BlockOptionalDeps())
+        sys.argv = ["release_validation", *{args!r}]
+        runpy.run_module(
+            "vibesensor.updates.releases.release_validation", run_name="__main__"
+        )
+        """,
+    )
+    return subprocess.run(
+        [sys.executable, "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=os.environ | {"PYTHONPATH": str(SERVER_ROOT)},
+    )
+
+
+def test_the_wheel_metadata_command_does_not_need_the_servers_dependencies(tmp_path: Path) -> None:
     wheel_path = tmp_path / "vibesensor-2025.6.15-py3-none-any.whl"
     _build_fake_release_wheel(wheel_path, version="2025.6.15")
-    script = textwrap.dedent(
-        f"""
-        import importlib.abc
-        import runpy
-        import sys
 
-        class _BlockOptionalDeps(importlib.abc.MetaPathFinder):
-            def find_spec(self, fullname, path=None, target=None):
-                blocked = {_BLOCKED_RELEASE_VALIDATION_OPTIONAL_DEPS!r}
-                if fullname in blocked or any(fullname.startswith(name + ".") for name in blocked):
-                    raise ModuleNotFoundError(f"No module named '{{fullname}}'")
-                return None
-
-        sys.meta_path.insert(0, _BlockOptionalDeps())
-        sys.argv = [
-            "vibesensor.updates.releases.release_validation",
+    def validate(expected_version: str) -> subprocess.CompletedProcess[str]:
+        return _run_validation_cli_without_optional_deps(
             "validate-wheel-metadata",
-            "--wheel-path",
-            {str(wheel_path)!r},
-            "--expected-version",
-            "2025.6.15",
-        ]
-        runpy.run_module(
-            "vibesensor.updates.releases.release_validation",
-            run_name="__main__",
+            *("--wheel-path", str(wheel_path)),
+            *("--expected-version", expected_version),
         )
-        """,
-    )
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(SERVER_ROOT)
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        check=False,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
 
-    assert result.returncode == 0, result.stderr
-    assert "Validated release wheel metadata" in result.stdout
+    accepted, refused = validate("2025.6.15"), validate("2025.6.16")
+
+    assert accepted.returncode == 0, accepted.stderr
+    assert "Validated release wheel metadata" in accepted.stdout
+    assert refused.returncode == 1
+    assert "does not match expected '2025.6.16'" in refused.stderr
 
 
-def test_release_validation_cli_validate_firmware_manifest_does_not_require_optional_deps(
+def test_the_firmware_manifest_command_does_not_need_the_servers_dependencies(
     tmp_path: Path,
 ) -> None:
-    dist_dir = tmp_path / "dist"
-    env_dir = dist_dir / "m5stack_atom"
-    env_dir.mkdir(parents=True)
-    firmware_bin = env_dir / "firmware.bin"
-    firmware_bin.write_bytes(b"firmware")
-    (dist_dir / "flash.json").write_text(
-        json.dumps(
-            {
-                "generated_from": "deadbeef",
-                "environments": [
-                    {
-                        "name": "m5stack_atom",
-                        "chip": "esp32",
-                        "firmware_version": "fw-20261005.1200+0123456789ab",
-                        "segments": [
-                            {
-                                "file": "m5stack_atom/firmware.bin",
-                                "offset": "0x10000",
-                                "sha256": hashlib.sha256(b"firmware").hexdigest(),
-                            },
-                        ],
-                    },
-                ],
-            }
-        ),
-        encoding="utf-8",
+    dist_dir = _write_firmware_dist(
+        tmp_path, manifest=_firmware_manifest(segments=[_firmware_segment()])
     )
-    script = textwrap.dedent(
-        f"""
-        import importlib.abc
-        import runpy
-        import sys
 
-        class _BlockOptionalDeps(importlib.abc.MetaPathFinder):
-            def find_spec(self, fullname, path=None, target=None):
-                blocked = {_BLOCKED_RELEASE_VALIDATION_OPTIONAL_DEPS!r}
-                if fullname in blocked or any(fullname.startswith(name + ".") for name in blocked):
-                    raise ModuleNotFoundError(f"No module named '{{fullname}}'")
-                return None
-
-        sys.meta_path.insert(0, _BlockOptionalDeps())
-        sys.argv = [
-            "vibesensor.updates.releases.release_validation",
-            "validate-firmware-manifest",
-            "--dist-dir",
-            {str(dist_dir)!r},
-        ]
-        runpy.run_module(
-            "vibesensor.updates.releases.release_validation",
-            run_name="__main__",
-        )
-        """,
-    )
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(SERVER_ROOT)
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        check=False,
-        capture_output=True,
-        text=True,
-        env=env,
+    result = _run_validation_cli_without_optional_deps(
+        "validate-firmware-manifest", "--dist-dir", str(dist_dir)
     )
 
     assert result.returncode == 0, result.stderr

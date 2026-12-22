@@ -14,7 +14,7 @@ from vibesensor.updates.job import UpdateJob, UpdateTransportSession
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import UpdateTransport
 from vibesensor.updates.release_staging import ServerReleaseStager
-from vibesensor.updates.releases.models import resolve_release_fetcher_config
+from vibesensor.updates.releases.github_api import GitHubApiClient
 from vibesensor.updates.releases.release_fetcher import ServerReleaseFetcher
 from vibesensor.updates.runner import (
     CommandRunner,
@@ -85,7 +85,8 @@ def build_update_manager(
     }
 
     release_fetcher = server_release_fetcher or ServerReleaseFetcher(
-        resolve_release_fetcher_config(),
+        env_settings.server_repo,
+        GitHubApiClient(token=env_settings.github_token, context="release"),
     )
     job = UpdateJob(
         status=status,

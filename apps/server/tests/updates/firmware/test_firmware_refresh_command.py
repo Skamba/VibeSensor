@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from test_support.update_status import build_update_status_harness
 
+from vibesensor.common.exceptions import UpdateReleaseError
 from vibesensor.updates.firmware.firmware_refresh import FirmwareRefresher
 from vibesensor.updates.runner import CommandRunner, UpdateCommandExecutor
 
@@ -34,11 +35,12 @@ async def test_a_refresh_that_cannot_reach_its_release_fails(
     monkeypatch.setenv("VIBESENSOR_FIRMWARE_REPO", "no-owner")
     monkeypatch.setenv("VIBESENSOR_FIRMWARE_CACHE_DIR", str(tmp_path / "firmware"))
 
-    result = await _refresher(tmp_path).refresh_esp_firmware("server-v2026.12.5")
+    with pytest.raises(UpdateReleaseError) as failed:
+        await _refresher(tmp_path).refresh_esp_firmware("server-v2026.12.5")
 
-    assert result.succeeded is False
-    assert result.message == "ESP firmware cache refresh failed (exit 1)"
-    assert "ERROR: Firmware cache refresh failed" in result.detail
+    assert str(failed.value) == "ESP firmware cache refresh failed (exit 1)"
+    assert failed.value.phase == "downloading"
+    assert "ERROR: Firmware cache refresh failed" in failed.value.detail
     assert not (tmp_path / "firmware" / "current").exists()
 
 

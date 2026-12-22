@@ -36,9 +36,11 @@ from vibesensor.updates.models import (
     UpdateTransport,
 )
 from vibesensor.updates.release_staging import ServerReleaseStager
-from vibesensor.updates.releases.models import ReleaseInfo
-from vibesensor.updates.releases.release_fetcher import ServerReleaseFetcher
-from vibesensor.updates.releases.version_policy import select_update_release
+from vibesensor.updates.releases.release_fetcher import (
+    ReleaseInfo,
+    ServerReleaseFetcher,
+    select_update_release,
+)
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.runtime_details import collect_runtime_details
 from vibesensor.updates.status.tracker import UpdateStatusTracker
@@ -179,16 +181,11 @@ class UpdateJob:
         prepared_transport: UpdateTransportSession,
         latest_tag: str,
     ) -> None:
-        refresh_result = await self._firmware_refresher.refresh_esp_firmware(
-            pinned_tag=latest_tag,
-        )
-        if not refresh_result.succeeded:
-            raise UpdateReleaseError(
-                refresh_result.message,
-                phase=refresh_result.phase,
-                detail=refresh_result.detail,
-                log_message="ESP firmware refresh failed; refresh-only update did not complete",
-            )
+        try:
+            await self._firmware_refresher.refresh_esp_firmware(pinned_tag=latest_tag)
+        except UpdateReleaseError as exc:
+            exc.log_message = "ESP firmware refresh failed; refresh-only update did not complete"
+            raise
         await prepared_transport.complete_success()
         await self._finish_success("No server update needed; ESP firmware checked")
 
@@ -198,24 +195,17 @@ class UpdateJob:
         release: ReleaseInfo,
     ) -> None:
         async with self._stager.stage(release) as staged_release:
-            refresh_result = await self._firmware_refresher.refresh_esp_firmware(
-                pinned_tag=staged_release.release.tag,
-            )
-            if not refresh_result.succeeded:
-                self._status.add_issue(
-                    refresh_result.phase,
-                    refresh_result.message,
-                    refresh_result.detail,
-                )
-                self._status.log(
-                    "ESP firmware refresh failed; continuing with existing cache",
-                )
+            try:
+                await self._firmware_refresher.refresh_esp_firmware(pinned_tag=release.tag)
+            except UpdateReleaseError as exc:
+                self._status.add_issue(UpdatePhase.downloading, str(exc), exc.detail)
+                self._status.log("ESP firmware refresh failed; continuing with existing cache")
             self._status.transition(UpdatePhase.installing)
             self._status.log("Installing update...")
             slot = await self._installer.install(
                 staged_release.wheel_path,
                 staged_release.wheelhouse_dir,
-                str(staged_release.release.version),
+                release.version,
             )
         await prepared_transport.complete_success()
         self._installer.activate(slot)

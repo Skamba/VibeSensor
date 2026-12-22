@@ -12,27 +12,26 @@ import pytest
 from test_support.firmware_bundles import write_firmware_bundle
 
 from vibesensor.updates.firmware import firmware_cache as firmware_cache_module
-from vibesensor.updates.firmware.firmware_bundle import read_meta, validate_bundle, write_meta
+from vibesensor.updates.firmware.firmware_bundle import (
+    BundleMeta,
+    read_meta,
+    validate_bundle,
+    write_meta,
+)
 from vibesensor.updates.firmware.firmware_cache import FirmwareCache
-from vibesensor.updates.firmware.firmware_types import BundleMeta, FirmwareCacheConfig
-from vibesensor.updates.releases.github_api import GitHubApiAssetRecord, GitHubApiReleaseRecord
+from vibesensor.updates.releases.github_api import GitHubAsset, GitHubRelease
 
 
 def _make_cache(tmp_path: Path) -> FirmwareCache:
-    return FirmwareCache(
-        FirmwareCacheConfig(
-            cache_dir=str(tmp_path / "firmware-cache"),
-            firmware_repo="Skamba/VibeSensor",
-        )
-    )
+    return FirmwareCache(tmp_path / "firmware-cache")
 
 
-def _release(tag_name: str) -> GitHubApiReleaseRecord:
-    return GitHubApiReleaseRecord(
+def _release(tag_name: str) -> GitHubRelease:
+    return GitHubRelease(
         tag_name=tag_name,
         draft=False,
         prerelease=False,
-        assets=[GitHubApiAssetRecord(name=f"{tag_name}.zip", url="https://example.com/fw.zip")],
+        assets=[GitHubAsset(name=f"{tag_name}.zip", url="https://example.com/fw.zip")],
     )
 
 
@@ -156,13 +155,13 @@ class _ReleaseServer:
         self.bundle_zip = bundle_zip
         self.downloads = 0
 
-    def find_release(self) -> GitHubApiReleaseRecord:
+    def find_release(self) -> GitHubRelease:
         return self.release
 
-    def find_firmware_asset(self, release: GitHubApiReleaseRecord) -> GitHubApiAssetRecord:
+    def find_firmware_asset(self, release: GitHubRelease) -> GitHubAsset:
         return release.assets[0]
 
-    def download_asset(self, asset: GitHubApiAssetRecord, dest: Path) -> Path:
+    def download_asset(self, asset: GitHubAsset, dest: Path) -> Path:
         self.downloads += 1
         dest.write_bytes(self.bundle_zip)
         return dest

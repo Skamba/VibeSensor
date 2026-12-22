@@ -30,7 +30,7 @@ def _speed_source_url(host: str, port: int) -> str:
 def check_server_running(host: str, port: int, timeout_s: float = 1.0) -> bool:
     url = server_health_url(host, port)
     try:
-        status, _content_type, _body = read_text_response(
+        status, _body = read_text_response(
             url,
             timeout_s=timeout_s,
             context="simulator health check",
@@ -67,7 +67,7 @@ def fetch_active_car(host: str, port: int, timeout_s: float) -> SimCar | None:
     simulator's own wheel kinematics. ``None`` unless the car has a tire size,
     final drive and gear.
     """
-    parsed = read_json_response(
+    parsed: object = read_json_response(
         _analysis_settings_url(host, port),
         timeout_s=timeout_s,
         context="simulator active-car settings",
@@ -97,7 +97,7 @@ def set_server_speed_override_kmh(
     payload = json.dumps({"speed_source": "manual", "manual_speed_kph": float(speed_kmh)}).encode(
         "utf-8"
     )
-    parsed = read_json_response(
+    parsed: object = read_json_response(
         _speed_source_url(host, port),
         method="PUT",
         headers={"Content-Type": "application/json"},
@@ -126,7 +126,9 @@ def wait_for_server_gps_speed(host: str, port: int, timeout_s: float) -> None:
     url = f"{_speed_source_url(host, port)}/status"
     deadline = time.monotonic() + timeout_s
     while True:
-        status = read_json_response(url, timeout_s=2.0, context="simulator GPS speed status")
+        status: object = read_json_response(
+            url, timeout_s=2.0, context="simulator GPS speed status"
+        )
         age_s = status.get("last_update_age_s") if isinstance(status, dict) else None
         if (
             isinstance(status, dict)

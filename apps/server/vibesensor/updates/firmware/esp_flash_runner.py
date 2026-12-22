@@ -23,15 +23,10 @@ __all__ = [
 ]
 
 
-async def _terminate_process(
-    proc: asyncio.subprocess.Process,
-    *,
-    wait_timeout_s: float | None = None,
-) -> None:
+async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
     proc.terminate()
-    shutdown_wait_s = FLASH_SHUTDOWN_WAIT_S if wait_timeout_s is None else wait_timeout_s
     try:
-        await asyncio.wait_for(proc.wait(), timeout=shutdown_wait_s)
+        await asyncio.wait_for(proc.wait(), timeout=FLASH_SHUTDOWN_WAIT_S)
     except TimeoutError:
         LOGGER.warning("Process did not exit after SIGTERM; sending SIGKILL.")
         with contextlib.suppress(ProcessLookupError):

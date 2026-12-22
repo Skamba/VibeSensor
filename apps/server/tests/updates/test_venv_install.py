@@ -22,7 +22,6 @@ from vibesensor.updates.artifact_validation import wheel_artifact_problem
 from vibesensor.updates.boot_check import HEALTH_DEADLINE_S, SERVER_APP
 from vibesensor.updates.firmware.firmware_refresh import (
     FirmwareRefresher,
-    FirmwareRefreshResult,
 )
 from vibesensor.updates.runner import CommandExecutionResult
 from vibesensor.updates.status.tracker import UpdateStatusTracker
@@ -434,7 +433,7 @@ async def test_firmware_refresher_runs_the_cache_module_in_the_running_interpret
         timeout_s=30,
     )
 
-    result = await refresher.refresh_esp_firmware("server-v2025.6.15")
+    await refresher.refresh_esp_firmware("server-v2025.6.15")
 
     assert commands.calls == [
         [
@@ -448,4 +447,3 @@ async def test_firmware_refresher_runs_the_cache_module_in_the_running_interpret
             "server-v2025.6.15",
         ],
     ]
-    assert result == FirmwareRefreshResult.success()

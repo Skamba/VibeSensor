@@ -18,7 +18,6 @@ from vibesensor.common.exceptions import (
     UpdateReleaseError,
     UpdateTransportError,
 )
-from vibesensor.updates.firmware.firmware_refresh import FirmwareRefreshResult
 from vibesensor.updates.job import UpdateJob
 from vibesensor.updates.models import (
     UpdateJobStatus,
@@ -121,13 +120,14 @@ class _Stager:
 
 
 class _FirmwareRefresher:
-    def __init__(self, result: FirmwareRefreshResult | None = None) -> None:
-        self.result = result or FirmwareRefreshResult.success()
+    def __init__(self, error: UpdateReleaseError | None = None) -> None:
+        self.error = error
         self.pinned_tags: list[str] = []
 
-    async def refresh_esp_firmware(self, pinned_tag: str = "") -> FirmwareRefreshResult:
+    async def refresh_esp_firmware(self, pinned_tag: str = "") -> None:
         self.pinned_tags.append(pinned_tag)
-        return self.result
+        if self.error is not None:
+            raise self.error
 
 
 class _Installer:
@@ -185,7 +185,7 @@ def _harness(
     status: UpdateStatusTracker | None = None,
     latest_release: object | None = None,
     fetch_error: Exception | None = None,
-    firmware_result: FirmwareRefreshResult | None = None,
+    firmware_error: UpdateReleaseError | None = None,
     install_error: UpdateReleaseError | None = None,
     reverted: RevertedBoot | None = None,
     commands: MagicMock | None = None,
@@ -200,7 +200,7 @@ def _harness(
         error=fetch_error,
     )
     stager = _Stager(tracker, tmp_path / "release.whl")
-    firmware = _FirmwareRefresher(firmware_result)
+    firmware = _FirmwareRefresher(firmware_error)
     installer = _Installer(transport, install_error)
     active_commands = commands or _ok_commands()
     repo = tmp_path / "repo"
@@ -338,8 +338,9 @@ async def test_run_fails_refresh_only_update_and_still_cleans_up_when_firmware_f
 ) -> None:
     harness = _harness(
         tmp_path,
-        firmware_result=FirmwareRefreshResult.failure(
-            message="ESP firmware cache refresh failed (exit 1)",
+        firmware_error=UpdateReleaseError(
+            "ESP firmware cache refresh failed (exit 1)",
+            phase="downloading",
             detail="cache unavailable",
         ),
     )
@@ -406,8 +407,9 @@ async def test_run_records_firmware_refresh_failure_and_still_installs(tmp_path:
     harness = _harness(
         tmp_path,
         latest_release=release,
-        firmware_result=FirmwareRefreshResult.failure(
-            message="ESP firmware cache refresh failed (exit 4)",
+        firmware_error=UpdateReleaseError(
+            "ESP firmware cache refresh failed (exit 4)",
+            phase="downloading",
             detail="download timed out",
         ),
     )

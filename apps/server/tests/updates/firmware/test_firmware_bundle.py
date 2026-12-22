@@ -3,49 +3,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import msgspec
 import pytest
 from test_support.firmware_bundles import write_firmware_bundle
 
 from vibesensor.updates.firmware.firmware_bundle import (
-    flash_manifest_record_from_json,
-    parse_manifest,
+    BundleMeta,
     read_meta,
     validate_bundle,
     write_meta,
 )
-from vibesensor.updates.firmware.firmware_types import (
-    BundleMeta,
-    FlashManifestRecord,
-    ManifestEnvironmentRecord,
-    ManifestSegmentRecord,
-)
-
-
-def test_flash_manifest_record_round_trips_and_parses_domain() -> None:
-    record = FlashManifestRecord(
-        generated_from="deadbeef",
-        environments=[
-            ManifestEnvironmentRecord(
-                name="esp32dev",
-                segments=[
-                    ManifestSegmentRecord(
-                        file="esp32dev/firmware.bin",
-                        offset="0x10000",
-                        sha256="a" * 64,
-                    )
-                ],
-            )
-        ],
-    )
-
-    decoded = flash_manifest_record_from_json(msgspec.json.encode(record))
-    manifest = parse_manifest(decoded)
-
-    assert decoded == record
-    assert manifest.generated_from == "deadbeef"
-    assert manifest.environments[0].name == "esp32dev"
-    assert manifest.environments[0].segments[0].file == "esp32dev/firmware.bin"
 
 
 def test_write_meta_round_trips_with_read_meta(tmp_path: Path) -> None:

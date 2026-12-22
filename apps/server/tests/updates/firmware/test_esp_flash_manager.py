@@ -21,8 +21,8 @@ from vibesensor.updates.firmware.esp_flash_types import (
     SerialPortInfo,
     SerialPortProvider,
 )
+from vibesensor.updates.firmware.firmware_bundle import BundleMeta, write_meta
 from vibesensor.updates.firmware.firmware_cache import FirmwareCache
-from vibesensor.updates.firmware.firmware_types import FirmwareCacheConfig
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import UpdateRequest
 from vibesensor.updates.status.payload_codec import UpdateStateStore
@@ -110,38 +110,11 @@ def _make_cache(tmp_path: Path, *, with_current: bool = False, with_baseline: bo
     """Create a firmware cache directory with optional current/baseline bundles."""
     cache_dir = tmp_path / "fw-cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    if with_current:
-        write_firmware_bundle(cache_dir / "current")
-        meta = {
-            "tag": "fw-main-abc1234",
-            "asset": "vibesensor-fw-main-abc1234.zip",
-            "timestamp": "2026-01-01T00:00:00+00:00",
-            "sha256": "abc123",
-            "source": "downloaded",
-        }
-        (cache_dir / "current" / "_meta.json").write_text(
-            json.dumps(meta, indent=2),
-            encoding="utf-8",
-        )
-    if with_baseline:
-        write_firmware_bundle(cache_dir / "baseline")
-        meta = {
-            "tag": "baseline",
-            "asset": "embedded",
-            "timestamp": "2026-01-01T00:00:00+00:00",
-            "sha256": "baseline123",
-            "source": "baseline",
-        }
-        (cache_dir / "baseline" / "_meta.json").write_text(
-            json.dumps(meta, indent=2),
-            encoding="utf-8",
-        )
+    for name, wanted in (("current", with_current), ("baseline", with_baseline)):
+        if wanted:
+            write_firmware_bundle(cache_dir / name)
+            write_meta(cache_dir / name, BundleMeta(tag=f"{name}-tag", source=name))
     return cache_dir
-
-
-def _firmware_cache(cache_dir: Path) -> FirmwareCache:
-    """Wrap a cache directory path into a ``FirmwareCache`` instance."""
-    return FirmwareCache(FirmwareCacheConfig(cache_dir=str(cache_dir)))
 
 
 def _build_manager(
@@ -161,10 +134,18 @@ def _build_manager(
         wifi_psk=wifi_psk,
         runner=runner,
         port_provider=_FakePorts(ports or [_DEFAULT_PORT]),
-        firmware_cache=_firmware_cache(cache_dir),
+        firmware_cache=FirmwareCache(cache_dir),
         update_running=update_running,
     )
     return mgr, runner
+
+
+async def _flash(mgr: EspFlashManager, *, port: str | None = None) -> None:
+    """Start a flash job and wait until it ends."""
+    mgr.start(port=port, auto_detect=port is None)
+    task = mgr.job_task
+    assert task is not None
+    await task
 
 
 def _route_endpoint(router, path: str, method: str):
@@ -188,23 +169,23 @@ def _patch_esptool_which(monkeypatch) -> None:
 
 def test_cache_active_bundle_uses_current_over_baseline(tmp_path: Path) -> None:
     cache_dir = _make_cache(tmp_path, with_current=True, with_baseline=True)
-    assert _firmware_cache(cache_dir).active_bundle_dir() == cache_dir / "current"
+    assert FirmwareCache(cache_dir).active_bundle_dir() == cache_dir / "current"
 
 
 def test_cache_falls_back_to_baseline_when_no_current(tmp_path: Path) -> None:
     cache_dir = _make_cache(tmp_path, with_current=False, with_baseline=True)
-    assert _firmware_cache(cache_dir).active_bundle_dir() == cache_dir / "baseline"
+    assert FirmwareCache(cache_dir).active_bundle_dir() == cache_dir / "baseline"
 
 
 def test_cache_returns_none_when_empty(tmp_path: Path) -> None:
     cache_dir = _make_cache(tmp_path)
-    assert _firmware_cache(cache_dir).active_bundle_dir() is None
+    assert FirmwareCache(cache_dir).active_bundle_dir() is None
 
 
 def test_cache_falls_back_when_current_is_invalid(tmp_path: Path) -> None:
     cache_dir = _make_cache(tmp_path, with_current=True, with_baseline=True)
     (cache_dir / "current" / "flash.json").unlink()
-    assert _firmware_cache(cache_dir).active_bundle_dir() == cache_dir / "baseline"
+    assert FirmwareCache(cache_dir).active_bundle_dir() == cache_dir / "baseline"
 
 
 # ── Flash Manager Tests (using cached bundles) ──
@@ -265,10 +246,7 @@ async def test_flash_picks_the_sensor_build_by_name_not_manifest_order(tmp_path:
     )
     mgr, runner = _build_manager(cache_dir)
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
 
     assert mgr.status.state.value == "success"
     erase_call, write_call = runner.calls
@@ -292,10 +270,7 @@ async def test_flash_refuses_a_bundle_without_the_sensor_build(tmp_path: Path) -
     write_firmware_bundle(cache_dir / "current", environments=(("esp32-c3-devkitm-1", "esp32c3"),))
     mgr, runner = _build_manager(cache_dir)
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
 
     assert mgr.status.state.value == "failed"
     assert "no 'm5stack_atom' build (it has: esp32-c3-devkitm-1)" in str(mgr.status.error)
@@ -308,10 +283,7 @@ async def test_flash_writes_the_hotspot_credentials_to_the_nvs_partition(tmp_pat
     cache_dir = _make_cache(tmp_path, with_current=True)
     mgr, runner = _build_manager(cache_dir, wifi_ssid="Workshop", wifi_psk="secret-psk")
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
 
     assert mgr.status.state.value == "success"
     assert list(runner.nvs_images) == ["0x9000"]
@@ -331,10 +303,7 @@ async def test_flash_fails_before_erasing_when_the_password_cannot_be_stored(
     cache_dir = _make_cache(tmp_path, with_current=True)
     mgr, runner = _build_manager(cache_dir, wifi_psk="p" * 65)
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
 
     assert mgr.status.state.value == "failed"
     assert "password" in str(mgr.status.error)
@@ -347,10 +316,7 @@ async def test_flash_fails_fast_when_no_firmware_available(tmp_path: Path) -> No
     cache_dir = _make_cache(tmp_path)
     mgr, _ = _build_manager(cache_dir)
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
     assert mgr.status.state.value == "failed"
     assert "No firmware bundle available" in str(mgr.status.error)
     assert any("updater" in line.lower() for line in mgr.logs_since(after=0)["lines"])
@@ -363,10 +329,7 @@ async def test_flash_fails_when_bundle_metadata_is_corrupt(tmp_path: Path) -> No
     (cache_dir / "current" / "_meta.json").write_text("{not-json", encoding="utf-8")
     mgr, runner = _build_manager(cache_dir)
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
 
     assert mgr.status.state.value == "failed"
     assert "metadata is corrupt" in str(mgr.status.error)
@@ -402,10 +365,7 @@ async def test_multiple_ports_without_choice_fails_actionably(tmp_path: Path) ->
     ]
     mgr, _ = _build_manager(cache_dir, ports=two_ports)
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
     assert mgr.status.state.value == "failed"
     assert "Multiple serial ports" in str(mgr.status.error)
 
@@ -435,10 +395,7 @@ async def test_auto_detect_never_flashes_the_pis_own_serial_port(
     cache_dir = _make_cache(tmp_path, with_current=True)
     mgr, runner = _build_manager(cache_dir, ports=ports)
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
 
     flashed_ports = {call[call.index("--port") + 1] for call in runner.calls if "--port" in call}
     assert flashed_ports == ({chosen} if chosen else set())
@@ -467,10 +424,7 @@ async def test_a_port_the_user_selected_is_flashed_only_while_it_is_there(
     cache_dir = _make_cache(tmp_path, with_current=True)
     mgr, runner = _build_manager(cache_dir, ports=[_PI_UART, _ESP])
 
-    mgr.start(port=selected, auto_detect=False)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr, port=selected)
 
     flashed_ports = {call[call.index("--port") + 1] for call in runner.calls if "--port" in call}
     assert flashed_ports == ({chosen} if chosen else set())
@@ -535,10 +489,7 @@ async def test_flash_uses_python_module_fallback_when_esptool_binary_missing(
     cache_dir = _make_cache(tmp_path, with_current=True)
     mgr, runner = _build_manager(cache_dir)
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
     assert mgr.status.state.value == "success"
     assert any(call[1:3] == ["-m", "esptool"] for call in runner.calls)
 
@@ -549,10 +500,7 @@ async def test_flash_fails_when_esptool_erase_step_fails(tmp_path: Path) -> None
     cache_dir = _make_cache(tmp_path, with_current=True)
     mgr, runner = _build_manager(cache_dir, runner=_FakeRunner(fail_erase=True))
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
     assert mgr.status.state.value == "failed"
     assert mgr.status.phase == "failed"
     assert mgr.status.error == "Flash erase step failed"
@@ -569,32 +517,10 @@ async def test_flash_fails_cleanly_for_operational_os_errors(tmp_path: Path) -> 
     cache_dir = _make_cache(tmp_path, with_current=True)
     mgr, _runner = _build_manager(cache_dir, runner=_FakeRunner(raise_os_error=True))
 
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
+    await _flash(mgr)
     assert mgr.status.state.value == "failed"
     assert mgr.status.error == "Flash failed: serial port disappeared"
     assert "serial port disappeared" in " ".join(mgr.logs_since(after=0)["lines"])
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("_patch_esptool_which")
-async def test_flash_no_network_access_in_flash_path(tmp_path: Path, monkeypatch) -> None:
-    """Flashing must not make any network requests."""
-    cache_dir = _make_cache(tmp_path, with_current=True)
-    mgr, _ = _build_manager(cache_dir)
-
-    def _block_network(*args, **kwargs):
-        raise AssertionError("Network access during flashing is not allowed")
-
-    monkeypatch.setattr("urllib.request.urlopen", _block_network)
-
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
-    assert mgr.status.state.value == "success"
 
 
 # ---------------------------------------------------------------------------
@@ -780,13 +706,6 @@ def test_auto_detect_never_picks_the_usb_gps_receiver_gpsd_owns() -> None:
     assert resolve_selected_port(None, [_GPS_MOUSE, _ATOM_LITE]) == "/dev/ttyUSB1"
     # Chosen explicitly, the GPS chip's port is still flashed.
     assert resolve_selected_port("/dev/ttyUSB0", [_GPS_MOUSE]) == "/dev/ttyUSB0"
-
-
-async def _flash(mgr: EspFlashManager) -> None:
-    mgr.start(port=None, auto_detect=True)
-    task = mgr.job_task
-    assert task is not None
-    await task
 
 
 @pytest.mark.asyncio

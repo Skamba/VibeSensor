@@ -8,11 +8,10 @@ from test_support.firmware_bundles import write_firmware_bundle
 
 from vibesensor.updates.firmware.esp_flash_types import SENSOR_FIRMWARE_ENV
 from vibesensor.updates.firmware.firmware_cache import FirmwareCache
-from vibesensor.updates.firmware.firmware_types import FirmwareCacheConfig
 
 
 def _cache(tmp_path: Path) -> FirmwareCache:
-    return FirmwareCache(FirmwareCacheConfig(cache_dir=str(tmp_path / "firmware")))
+    return FirmwareCache(tmp_path / "firmware")
 
 
 def test_bundled_version_follows_the_bundle_the_flasher_uses(tmp_path: Path) -> None:
