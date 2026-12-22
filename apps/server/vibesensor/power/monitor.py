@@ -31,10 +31,8 @@ thermal zone, the temperature ``unknown``.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
-import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -42,7 +40,7 @@ from typing import Final, Literal, TypedDict
 
 import anyio
 
-from vibesensor.clock.boot import current_boot_id
+from vibesensor.clock.boot import BootStateFile, current_boot_id
 from vibesensor.common.structured_logging import log_extra
 
 __all__ = [
@@ -136,12 +134,11 @@ class PowerMonitor:
 
     __slots__ = (
         "_alarm_path",
-        "_boot_id",
         "_hottest_seen",
         "_last_seen",
         "_monotonic",
         "_save_pending",
-        "_state_path",
+        "_state_file",
         "_temperature_c",
         "_temperature_state",
         "_thermal_path",
@@ -164,19 +161,19 @@ class PowerMonitor:
         self._monotonic = monotonic
         self._undervoltage_now: bool | None = None
         self._undervoltage_since = 0.0
-        self._undervoltage_seen = False
         self._temperature_c: float | None = None
         self._temperature_state: TemperatureState = "unknown"
-        self._hottest_seen: TemperatureState = "unknown"
         # Monotonic time of the last poll that saw each issue.
         self._last_seen: dict[PowerIssue, float] = {}
         # A save that failed (full or read-only data directory) is retried each poll.
         self._save_pending = False
-        current_boot = boot_id()
-        self._boot_id = current_boot
-        # No boot id (non-Linux) means no way to tell a restart from a reboot.
-        self._state_path = state_path if current_boot is not None else None
-        self._load_state()
+        self._state_file = BootStateFile(state_path, boot_id=boot_id)
+        state = self._state_file.load()
+        self._undervoltage_seen = state.get("undervoltage_seen") is True
+        hottest = state.get("hottest_state_seen")
+        self._hottest_seen: TemperatureState = (
+            hottest if isinstance(hottest, str) and hottest in _RANK else "unknown"
+        )
 
     async def run(self) -> None:
         """Poll forever; the reads are a few microseconds of sysfs, so no thread."""
@@ -191,7 +188,12 @@ class PowerMonitor:
         self._poll_voltage(now)
         self._poll_temperature(now)
         if (self._undervoltage_seen, self._hottest_seen) != seen_before or self._save_pending:
-            self._save_pending = not self._save_state()
+            self._save_pending = not self._state_file.save(
+                {
+                    "undervoltage_seen": self._undervoltage_seen,
+                    "hottest_state_seen": self._hottest_seen,
+                }
+            )
 
     def snapshot(self) -> PowerSnapshot:
         return {
@@ -262,39 +264,3 @@ class PowerMonitor:
                 temperature_c=round(temperature_c, 1),
             ),
         )
-
-    def _load_state(self) -> None:
-        if self._state_path is None:
-            return
-        try:
-            state = json.loads(self._state_path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return
-        except (OSError, ValueError) as exc:
-            LOGGER.warning("Ignoring unreadable power state %s: %s", self._state_path, exc)
-            return
-        if not isinstance(state, dict) or state.get("boot_id") != self._boot_id:
-            return
-        self._undervoltage_seen = state.get("undervoltage_seen") is True
-        hottest = state.get("hottest_state_seen")
-        if isinstance(hottest, str) and hottest in _RANK:
-            self._hottest_seen = hottest
-
-    def _save_state(self) -> bool:
-        """Save what this boot has seen; ``False`` when it could not (retried next poll)."""
-        if self._state_path is None:
-            return True
-        state = {
-            "boot_id": self._boot_id,
-            "undervoltage_seen": self._undervoltage_seen,
-            "hottest_state_seen": self._hottest_seen,
-        }
-        tmp_path = self._state_path.with_name(f".{self._state_path.name}.tmp")
-        try:
-            tmp_path.write_text(json.dumps(state), encoding="utf-8")
-            os.replace(tmp_path, self._state_path)
-        except OSError as exc:
-            if not self._save_pending:
-                LOGGER.warning("Could not save power state to %s: %s", self._state_path, exc)
-            return False
-        return True
