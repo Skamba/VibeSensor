@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from vibesensor.common.json_types import JsonSchemaObject, JsonSchemaValue
+from vibesensor.common.json_types import JsonSchemaObject
 
 type ApiPayloadObject = JsonSchemaObject
-type ApiPayloadValue = JsonSchemaValue
 
 
 class FrozenBase(BaseModel):

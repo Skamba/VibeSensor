@@ -6,12 +6,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from vibesensor.web.middleware import install_captive_portal_middleware
+from vibesensor.web.middleware import CaptivePortalMiddleware
 
 
 def _client() -> TestClient:
     app = FastAPI()
-    install_captive_portal_middleware(app)
+    app.add_middleware(CaptivePortalMiddleware)
 
     @app.get("/{path:path}")
     async def ui(path: str) -> dict[str, str]:

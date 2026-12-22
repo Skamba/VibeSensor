@@ -9,9 +9,6 @@ from fastapi import APIRouter
 
 from vibesensor.web.models.recording import (
     GuidedPhaseRequest,
-    RecordingCaptureCapabilitiesResponse,
-    RecordingCaptureReadinessCheckResponse,
-    RecordingCaptureReadinessResponse,
     RecordingStatusResponse,
 )
 
@@ -22,57 +19,8 @@ if TYPE_CHECKING:
 __all__ = ["create_recording_routes"]
 
 
-def _capture_readiness_response(
-    snapshot: RunRecorderStatusSnapshot,
-) -> RecordingCaptureReadinessResponse | None:
-    readiness = snapshot.capture_readiness
-    if readiness is None:
-        return None
-    return RecordingCaptureReadinessResponse(
-        is_ready=readiness.is_ready,
-        checks=[
-            RecordingCaptureReadinessCheckResponse(
-                check_key=check.check_key,
-                state=check.state,
-                reason_key=check.reason_key,
-                details=check.details_dict,
-            )
-            for check in readiness.checks
-        ],
-        capabilities=(
-            RecordingCaptureCapabilitiesResponse(
-                wheel=capabilities.wheel,
-                driveline=capabilities.driveline,
-                engine=capabilities.engine,
-            )
-            if (capabilities := readiness.capabilities) is not None
-            else None
-        ),
-    )
-
-
 def _recording_status_response(snapshot: RunRecorderStatusSnapshot) -> RecordingStatusResponse:
-    return RecordingStatusResponse(
-        enabled=snapshot.enabled,
-        run_id=snapshot.run_id,
-        write_error=snapshot.write_error,
-        analysis_in_progress=snapshot.analysis_in_progress,
-        start_time_utc=snapshot.start_time_utc,
-        elapsed_s=snapshot.elapsed_s,
-        samples_written=snapshot.samples_written,
-        samples_dropped=snapshot.samples_dropped,
-        raw_samples_written=snapshot.raw_samples_written,
-        last_completed_run_id=snapshot.last_completed_run_id,
-        last_completed_run_error=snapshot.last_completed_run_error,
-        capture_readiness=_capture_readiness_response(snapshot),
-        last_stop_reason=snapshot.last_stop_reason,
-        last_run_id=snapshot.last_run_id,
-        guided_phase=snapshot.guided_phase,
-        guided_phases_completed=list(snapshot.guided_phases_completed),
-        guided_brake_stops=snapshot.guided_brake_stops,
-        no_data_s=snapshot.no_data_s,
-        no_data_timeout_s=snapshot.no_data_timeout_s,
-    )
+    return RecordingStatusResponse.model_validate(snapshot, from_attributes=True)
 
 
 def create_recording_routes(

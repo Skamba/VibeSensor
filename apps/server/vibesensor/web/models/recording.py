@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from vibesensor.domain.capture_readiness import (
     DrivelineCapability,
@@ -23,7 +23,9 @@ class RecordingCaptureReadinessCheckResponse(BaseModel):
     check_key: ReadinessCheckKey
     state: Literal["pass", "warn", "fail"]
     reason_key: ReadinessReason | None = None
-    details: dict[str, int | float | str] = Field(default_factory=dict)
+    details: Annotated[dict[str, int | float | str], BeforeValidator(dict)] = Field(
+        default_factory=dict
+    )
 
 
 class RecordingCaptureCapabilitiesResponse(BaseModel):

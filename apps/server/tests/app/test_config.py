@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from vibesensor.app.config_loader import load_config
-from vibesensor.app.config_paths import SERVER_DIR
+from vibesensor.app.config_loader import SERVER_DIR, load_config
 from vibesensor.app.config_schema import AppConfig, RecordingConfig
 
 

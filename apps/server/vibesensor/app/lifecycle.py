@@ -242,47 +242,23 @@ class LifecycleManager:
         return [
             ("udp_receiver", self._start_udp_transport),
             ("control_plane", r.control_plane.start),
-            (
-                "processing-loop",
-                lambda: self._start_supervised(
-                    lambda: r.processing_loop.run(),
-                    "processing-loop",
-                    critical=True,
-                ),
-            ),
-            (
-                "ws-broadcast",
-                lambda: self._start_supervised(lambda: r.ws_broadcaster.run(), "ws-broadcast"),
-            ),
-            (
-                "metrics-log",
-                lambda: self._start_supervised(
-                    lambda: r.run_recorder.run(),
-                    "metrics-log",
-                    critical=True,
-                ),
-            ),
-            (
-                "gps-speed",
-                lambda: self._start_supervised(
-                    lambda: r.gps_monitor.run(port=r.gpsd_port),
-                    "gps-speed",
-                ),
-            ),
-            (
-                "obd-speed",
-                lambda: self._start_supervised(lambda: r.obd_runner.run(), "obd-speed"),
-            ),
-            (
-                "clock-watch",
-                lambda: self._start_supervised(lambda: r.run_times.watch(), "clock-watch"),
-            ),
-            (
-                "power-watch",
-                lambda: self._start_supervised(lambda: r.power_monitor.run(), "power-watch"),
-            ),
+            self._service_phase("processing-loop", lambda: r.processing_loop.run(), critical=True),
+            self._service_phase("ws-broadcast", lambda: r.ws_broadcaster.run()),
+            self._service_phase("metrics-log", lambda: r.run_recorder.run(), critical=True),
+            self._service_phase("gps-speed", lambda: r.gps_monitor.run(port=r.gpsd_port)),
+            self._service_phase("obd-speed", lambda: r.obd_runner.run()),
+            self._service_phase("clock-watch", lambda: r.run_times.watch()),
+            self._service_phase("power-watch", lambda: r.power_monitor.run()),
             ("update-startup-recover", self._start_update_recovery),
         ]
+
+    def _service_phase(
+        self, name: str, coro_factory: Callable[[], Awaitable[object]], *, critical: bool = False
+    ) -> StartupPhase:
+        async def start() -> None:
+            self._start_supervised(coro_factory, name, critical=critical)
+
+        return name, start
 
     async def _start_udp_transport(self) -> None:
         r = self._runtime
@@ -296,13 +272,13 @@ class LifecycleManager:
             sync_clock_now=r.control_plane.send_sync_clock,
         )
         if consumer is not None:
-            await self._start_supervised(
+            self._start_supervised(
                 consumer.process_queue,
                 "udp-data-consumer",
                 critical=True,
             )
 
-    async def _start_supervised(
+    def _start_supervised(
         self,
         coro_factory: Callable[[], Awaitable[object]],
         name: str,

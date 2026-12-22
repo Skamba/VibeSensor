@@ -14,7 +14,7 @@ from vibesensor.web.history_services import (
     ProjectedHistoryExportService,
     ProjectedHistoryRunService,
 )
-from vibesensor.web.middleware import install_request_logging_middleware
+from vibesensor.web.middleware import RequestLoggingMiddleware
 
 
 @dataclass
@@ -43,7 +43,7 @@ def _history_test_client() -> tuple[TestClient, MagicMock, MagicMock, MagicMock]
 
     app = FastAPI()
     install_http_exception_handlers(app)
-    install_request_logging_middleware(app)
+    app.add_middleware(RequestLoggingMiddleware)
     app.include_router(
         create_history_routes(
             run_service=run_service,

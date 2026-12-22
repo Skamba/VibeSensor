@@ -18,7 +18,6 @@ Hierarchy
 - ``UpdateError`` — OTA update system failures.
 - ``RunNotFoundError`` — requested run does not exist.
 - ``AnalysisNotReadyError`` — analysis is in progress or failed.
-- ``DataCorruptError`` — persisted data is in an unexpected format.
 """
 
 from __future__ import annotations
@@ -26,7 +25,6 @@ from __future__ import annotations
 __all__ = [
     "AnalysisNotReadyError",
     "ConfigurationError",
-    "DataCorruptError",
     "PersistenceError",
     "ProcessingError",
     "ProtocolError",
@@ -105,7 +103,3 @@ class AnalysisNotReadyError(VibeSensorError):
     def __init__(self, message: str, *, status: str = "unavailable") -> None:
         super().__init__(message)
         self.status = status
-
-
-class DataCorruptError(VibeSensorError):
-    """Persisted data is in an unexpected or corrupt format."""

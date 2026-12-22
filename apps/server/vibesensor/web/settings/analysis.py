@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.settings.analysis_settings_codec import (
@@ -13,7 +13,6 @@ from vibesensor.settings.analysis_settings_codec import (
 )
 from vibesensor.settings.settings_types import analysis_settings_payload_from_mapping
 from vibesensor.web._helpers import OpenAPIResponses
-from vibesensor.web.error_boundary import http_exception_for_value_error
 from vibesensor.web.models.settings import (
     AnalysisSettingsRequest,
     AnalysisSettingsResponse,
@@ -58,7 +57,7 @@ def create_analysis_settings_routes(
                     changes,
                 )
             except ValueError as exc:
-                raise http_exception_for_value_error(exc, status_code=400) from exc
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _analysis_settings_response(analysis_settings.analysis_settings_snapshot())
 
     return router

@@ -12,7 +12,6 @@ from vibesensor.web._helpers import (
     OpenAPIResponses,
     normalize_car_id_or_400,
 )
-from vibesensor.web.error_boundary import http_exception_for_value_error
 from vibesensor.web.models.settings import ActiveCarRequest
 
 if TYPE_CHECKING:
@@ -63,7 +62,7 @@ def create_car_settings_routes(car_settings: CarSettingsService) -> APIRouter:
         try:
             return await asyncio.to_thread(car_settings.set_active_car, car_id)
         except ValueError as exc:
-            raise http_exception_for_value_error(exc, status_code=404) from exc
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @router.put(
         "/api/settings/cars/{car_id}",
@@ -81,7 +80,7 @@ def create_car_settings_routes(car_settings: CarSettingsService) -> APIRouter:
                 _provided_fields(req),
             )
         except ValueError as exc:
-            raise http_exception_for_value_error(exc, status_code=404) from exc
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @router.delete(
         "/api/settings/cars/{car_id}",
@@ -104,7 +103,7 @@ def create_car_settings_routes(car_settings: CarSettingsService) -> APIRouter:
                 normalized_car_id,
             )
         except ValueError as exc:
-            raise http_exception_for_value_error(exc, status_code=400) from exc
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return router
 

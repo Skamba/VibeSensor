@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from vibesensor.app.config_defaults import documented_default_config
+from vibesensor.app.config_defaults import DEFAULT_CONFIG
 from vibesensor.app.config_loader import load_config
 from vibesensor.app.config_schema import AppConfig
 from vibesensor.common.process_settings import load_update_env_settings, summarize_process_settings
@@ -135,7 +135,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     if args.dump_defaults:
-        print(json.dumps(documented_default_config(), indent=2, sort_keys=True))
+        print(json.dumps(DEFAULT_CONFIG, indent=2, sort_keys=True))
         return 0
     try:
         cfg = load_config(args.config)
