@@ -119,7 +119,6 @@ void publish_sample(SamplingState& state, const timing::ResampledSample& resampl
     state.status.sampling_handoff_overflow_drops++;
     record_sampling_error_locked(state, kErrorHandoffOverflow, now_ms);
   }
-  state.status.sample_handoff_size = static_cast<uint16_t>(state.handoff.size);
   portEXIT_CRITICAL(&g_sampling_lock);
   // A dropped sample leaves a hole the next published sample has to mark.
   state.pending_gap = !ok;
@@ -375,7 +374,8 @@ void service_sample_handoff(SamplingState& state,
 
 SamplingStatusSnapshot snapshot_sampling_status(SamplingState& state) {
   portENTER_CRITICAL(&g_sampling_lock);
-  const SamplingStatusSnapshot snapshot = state.status;
+  SamplingStatusSnapshot snapshot = state.status;
+  snapshot.sample_handoff_size = static_cast<uint16_t>(state.handoff.size);
   portEXIT_CRITICAL(&g_sampling_lock);
   return snapshot;
 }
