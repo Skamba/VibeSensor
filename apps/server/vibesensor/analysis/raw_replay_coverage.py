@@ -10,8 +10,6 @@ from vibesensor.recording.raw_capture import RawCaptureLossStats, RawRunCapture
 from vibesensor.recording.raw_capture_quality import assess_raw_capture_loss_policy
 from vibesensor.recording.raw_capture_timeline import (
     RawSensorTimeline,
-    raw_timeline_has_unverified_sync,
-    raw_timeline_is_legacy,
 )
 from vibesensor.summary.analysis_metadata import AnalysisMetadataPayload
 from vibesensor.summary.contracts import SummaryWarningResponse
@@ -94,9 +92,9 @@ def raw_replay_metadata(
             else 0
         ),
         "raw_replay_unanchored_sensor_count": sum(not timeline.anchored for timeline in timelines),
-        "raw_replay_legacy_sensor_count": sum(map(raw_timeline_is_legacy, timelines)),
+        "raw_replay_legacy_sensor_count": sum(timeline.legacy for timeline in timelines),
         "raw_replay_sync_unverified_sensor_count": sum(
-            map(raw_timeline_has_unverified_sync, timelines)
+            timeline.sync_unverified for timeline in timelines
         ),
         "raw_replay_stale_sync_sensor_count": sync_states["stale_sync"],
         "raw_replay_high_rtt_sensor_count": sync_states["high_rtt"],

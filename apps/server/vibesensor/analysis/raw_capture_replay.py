@@ -221,7 +221,7 @@ class _Replay:
     ) -> None:
         self.timelines = {
             sensor.manifest.sensor_id: build_raw_sensor_timeline(
-                raw_capture, sensor_id=sensor.manifest.sensor_id
+                sensor, run_start_monotonic_us=raw_capture.manifest.run_start_monotonic_us
             )
             for sensor in raw_capture.sensors
         }
