@@ -4,7 +4,7 @@ import { useRef } from "preact/hooks";
 import { Note, Pill, type Variant } from "../../components/maintenance";
 import { t } from "../../i18n";
 import { liveSensorLayout } from "../../live_store";
-import { layoutConsequence } from "../../sensor_layout";
+import { layoutConsequence } from "../../sensor_locations";
 import { activeCar } from "../../settings_store";
 import {
   type Placement,

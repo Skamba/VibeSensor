@@ -19,7 +19,6 @@ import {
   settingsTab,
   showError,
 } from "../../app_store";
-import { ESP_FLASH_POLL_ACTIVE_MS, ESP_FLASH_POLL_IDLE_MS } from "../../config";
 import { t } from "../../i18n";
 import { poll } from "../../poll";
 import {
@@ -87,10 +86,7 @@ const tabVisible = computed(
 
 const snapshots = poll({
   active: tabVisible,
-  intervalMs: (last) =>
-    last?.status.state === "running"
-      ? ESP_FLASH_POLL_ACTIVE_MS
-      : ESP_FLASH_POLL_IDLE_MS,
+  intervalMs: (last) => (last?.status.state === "running" ? 1_000 : 4_000),
   load: loadSnapshot,
   onData: (snapshot) => {
     log = snapshot.log;

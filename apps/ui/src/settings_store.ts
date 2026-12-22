@@ -16,8 +16,6 @@ import type {
   SpeedSourceStatusPayload,
 } from "./api/types";
 import { activeView, isDemoMode, settingsTab } from "./app_store";
-import { type CarSelectionState, deriveCarSelection } from "./car_selection";
-import { GPS_POLL_FAST_MS, GPS_POLL_SLOW_MS } from "./config";
 import { defaultAnalysisSettings } from "./constants";
 import { poll } from "./poll";
 import type { SpeedSourceSnapshot } from "./speed_source";
@@ -33,13 +31,23 @@ export const carSettings = {
   carsLoaded: signal(false),
 };
 
-export const carSelection = computed<CarSelectionState>(() =>
-  deriveCarSelection(
-    carSettings.cars.value,
-    carSettings.activeCarId.value,
-    carSettings.carsLoaded.value,
-  ),
-);
+export type CarSelectionState =
+  | { kind: "loading" }
+  | { kind: "no_cars" }
+  | { kind: "no_active_car" }
+  | { kind: "active"; car: CarRecord };
+
+export const carSelection = computed<CarSelectionState>(() => {
+  const cars = carSettings.cars.value;
+  if (!carSettings.carsLoaded.value) {
+    return { kind: "loading" };
+  }
+  if (cars.length === 0) {
+    return { kind: "no_cars" };
+  }
+  const car = cars.find(({ id }) => id === carSettings.activeCarId.value);
+  return car ? { kind: "active", car } : { kind: "no_active_car" };
+});
 
 export const activeCar = computed(() =>
   carSelection.value.kind === "active" ? carSelection.value.car : null,
@@ -144,9 +152,7 @@ const statusPoll = poll({
       (activeView.value === "dashboardView" || speedTabVisible.value),
   ),
   intervalMs: (last) =>
-    last?.status.connection_state === "connected"
-      ? GPS_POLL_FAST_MS
-      : GPS_POLL_SLOW_MS,
+    last?.status.connection_state === "connected" ? 2_000 : 10_000,
   load: async () => {
     const wantObd =
       speedTabVisible.peek() &&

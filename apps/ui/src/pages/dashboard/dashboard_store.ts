@@ -28,8 +28,7 @@ import {
   speedMps,
 } from "../../live_store";
 import { poll } from "../../poll";
-import { layoutConsequence } from "../../sensor_layout";
-import { sensorLabel } from "../../sensor_locations";
+import { layoutConsequence, sensorLabel } from "../../sensor_locations";
 import {
   activeCar,
   carSelection,

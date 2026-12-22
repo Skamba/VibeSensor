@@ -7,8 +7,11 @@ import type {
   WsRotationalSpeeds,
   WsSensorInfo,
 } from "./contracts/ws_payload_types";
-import { sensorLayout } from "./sensor_layout";
-import { assignedLocation, sensorLabel } from "./sensor_locations";
+import {
+  assignedLocation,
+  sensorLabel,
+  sensorLayout,
+} from "./sensor_locations";
 import type { WsUiState } from "./ws";
 
 /** Live data shared by the dashboard, sensors, and spectrum pages. */

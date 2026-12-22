@@ -2,13 +2,14 @@ import type { CarRecord } from "../../api/types";
 import { type Capabilities, carCapabilities } from "../../capabilities";
 import {
   engineLabel,
+  hasTireSize,
   type ProvenanceTier,
   provenanceTier,
   savedCarReferences,
 } from "../../car_references";
-import { type CarSelectionState, hasTireSize } from "../../car_selection";
 import { fmt } from "../../format";
 import { t } from "../../i18n";
+import type { CarSelectionState } from "../../settings_store";
 import { formatSavedCarTireSummary } from "./tires";
 import { estimateNoteKey } from "./wizard_model";
 

@@ -1,5 +1,4 @@
 import type { HistoryEntry, HistoryInsightsPayload } from "../../api/types";
-import { HISTORY_HEATMAP_POSITIONS } from "../../config";
 import {
   fmt,
   fmtShortTs,
@@ -269,6 +268,17 @@ function rawCaptureWarnings(run: HistoryEntry): RunWarning[] {
   ];
 }
 
+const HEATMAP_POSITIONS = [
+  { key: "front_left_wheel", area: "front-left" },
+  { key: "front_right_wheel", area: "front-right" },
+  { key: "rear_left_wheel", area: "rear-left" },
+  { key: "rear_right_wheel", area: "rear-right" },
+  { key: "engine_bay", area: "engine" },
+  { key: "driveshaft_tunnel", area: "driveshaft" },
+  { key: "driver_seat", area: "driver" },
+  { key: "trunk", area: "trunk" },
+] as const;
+
 /** Heatmap keys of the locations a sensor was assigned to when the run started. */
 function assignedLocationKeys(
   metadata: HistoryInsightsPayload["metadata"],
@@ -312,7 +322,7 @@ export function buildHeatmap(summary: HistoryInsightsPayload): HeatmapModel {
   }
   const min = Math.min(...metric.values());
   const max = Math.max(...metric.values());
-  const zones = HISTORY_HEATMAP_POSITIONS.map((point) => {
+  const zones = HEATMAP_POSITIONS.map((point) => {
     const value = metric.get(point.key);
     const label = locationLabel(point.key);
     if (value === undefined) {
@@ -345,9 +355,7 @@ export function buildHeatmap(summary: HistoryInsightsPayload): HeatmapModel {
       },
     };
   });
-  const known = new Set<string>(
-    HISTORY_HEATMAP_POSITIONS.map((point) => point.key),
-  );
+  const known = new Set<string>(HEATMAP_POSITIONS.map((point) => point.key));
   const extras = [...metric.entries()]
     .filter(([key]) => !known.has(key))
     .map(

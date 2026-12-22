@@ -11,8 +11,7 @@ import {
   capabilityNoteKey,
   carCapabilities,
 } from "../src/capabilities";
-import type { ReferenceProvenance } from "../src/car_references";
-import { hasTireSize } from "../src/car_selection";
+import { hasTireSize, type ReferenceProvenance } from "../src/car_references";
 import { carRows, guidance } from "../src/pages/cars/car_list_model";
 import {
   formatCarLibraryTireOption,

@@ -1,5 +1,4 @@
 import type { CarRecord } from "./api/types";
-import { hasTireSize } from "./car_selection";
 import { weakReferenceProvenances } from "./constants";
 import type { components } from "./generated/http_api_contracts";
 import { t } from "./i18n";
@@ -106,6 +105,14 @@ function referenceProvenance(
     return "missing";
   }
   return confidenceProvenance(confidence, "user_confirmed");
+}
+
+/** Whether the car can record: tire size is the minimum, its ratios are optional. */
+export function hasTireSize(car: CarRecord): boolean {
+  const { tire_width_mm, tire_aspect_pct, rim_in } = car.aspects ?? {};
+  return [tire_width_mm, tire_aspect_pct, rim_in].every(
+    (value) => typeof value === "number" && value > 0,
+  );
 }
 
 export function savedCarReferences(car: CarRecord): CarReferences {

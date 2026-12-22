@@ -117,7 +117,7 @@ The build is one JS bundle plus the lazily loaded Dutch catalog.
   and `live_store.ts` (sensors, selection, speed, spectra, location codes, link
   state, and `runsChanged`, which the dashboard bumps when a run starts, stops,
   or finishes so History reloads). Pure helpers sit beside them
-  (`vehicle_settings.ts`, `car_selection.ts`, `speed_source.ts`,
+  (`car_references.ts`, `capabilities.ts`, `speed_source.ts`,
   `sensor_locations.ts`).
 - **Modals** — the confirmation and the add-car wizard are native `<dialog>`s
   shown through `useModalDialog()` (`src/modal_dialog.ts`): `showModal()`

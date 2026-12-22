@@ -1,10 +1,11 @@
 import { expect, test, vi } from "vitest";
 import type { LiveSensor } from "../src/live_store";
-import { layoutConsequence, sensorLayout } from "../src/sensor_layout";
 import {
   assignedLocation,
+  layoutConsequence,
   locationLabel,
   sensorLabel,
+  sensorLayout,
 } from "../src/sensor_locations";
 
 vi.mock("../src/i18n", async (original) =>

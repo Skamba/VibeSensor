@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
+import { defaultAnalysisSettings } from "../src/constants";
 import { setLanguage } from "../src/i18n";
 import {
   checkDrafts,
@@ -8,7 +9,6 @@ import {
   FIELDS,
   guidanceLines,
 } from "../src/pages/analysis/analysis_model";
-import { defaultAnalysisTuning } from "../src/settings_store";
 
 vi.mock("../src/i18n", async (original) =>
   (await import("./echo_i18n")).withEchoT(await original()),
@@ -109,7 +109,7 @@ describe("analysis drafts", () => {
       // The Pi showed "Standaard 0.2%" on the Dutch Analysis page.
       expect(guidanceLines(gear)[1].value).toBe("0,2%");
       // A number input only accepts "." whatever the page language.
-      expect(draftsFrom(defaultAnalysisTuning).gear_uncertainty_pct).toBe(
+      expect(draftsFrom(defaultAnalysisSettings).gear_uncertainty_pct).toBe(
         "0.2",
       );
       const risky = checkDrafts({ ...SAFE, gear_uncertainty_pct: "4.5" });

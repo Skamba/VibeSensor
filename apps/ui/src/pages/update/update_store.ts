@@ -19,10 +19,6 @@ import {
   settingsTab,
   showError,
 } from "../../app_store";
-import {
-  UPDATE_POLL_INTERVAL_IDLE_MS,
-  UPDATE_POLL_INTERVAL_RUNNING_MS,
-} from "../../config";
 import { t } from "../../i18n";
 import { poll } from "../../poll";
 import { RuntimeBoundaryError } from "../../runtime_boundary_validation";
@@ -61,10 +57,7 @@ let ssidHydrated = false;
 
 const snapshots = poll({
   active: tabVisible,
-  intervalMs: (last) =>
-    last?.status.state === "running"
-      ? UPDATE_POLL_INTERVAL_RUNNING_MS
-      : UPDATE_POLL_INTERVAL_IDLE_MS,
+  intervalMs: (last) => (last?.status.state === "running" ? 2_000 : 10_000),
   load: async () => {
     const [nextStatus, nextHealth, nextInternet] = await Promise.all([
       getUpdateStatus(),

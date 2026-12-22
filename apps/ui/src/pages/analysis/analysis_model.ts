@@ -1,10 +1,8 @@
 import type { AnalysisSettingsRequest } from "../../api/types";
+import { defaultAnalysisSettings } from "../../constants";
 import { fmt } from "../../format";
 import { t } from "../../i18n";
-import {
-  type AnalysisTuning,
-  defaultAnalysisTuning,
-} from "../../settings_store";
+import type { AnalysisTuning } from "../../settings_store";
 
 /** Field specs, formatting, and validation for the analysis settings page. */
 
@@ -85,7 +83,7 @@ export function guidanceLines(
     },
     {
       label: t("settings.analysis.default_label"),
-      value: `${displayValue(defaultAnalysisTuning[field.key])}%`,
+      value: `${displayValue(defaultAnalysisSettings[field.key])}%`,
     },
   ];
 }
@@ -146,7 +144,7 @@ export function checkDrafts(drafts: Drafts): DraftCheck {
         value: displayValue(value),
         min: displayValue(0),
         max: displayValue(field.guidedMax),
-        defaultValue: displayValue(defaultAnalysisTuning[field.key]),
+        defaultValue: displayValue(defaultAnalysisSettings[field.key]),
         unit: "%",
       }),
     ),

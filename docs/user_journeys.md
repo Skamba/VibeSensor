@@ -196,7 +196,7 @@ report strings by their key in `apps/server/vibesensor/data/report_i18n.json`.
   - The readiness line repeats this. **Today:** the Sensors tab has a "Where to
     mount the sensors" panel (`MountingGuide` in
     `apps/ui/src/pages/sensors/Sensors.tsx`) with the layouts, the mounting
-    rules and the current layout's consequence (`apps/ui/src/sensor_layout.ts`),
+    rules and the current layout's consequence (`apps/ui/src/sensor_locations.ts`),
     open until a sensor is placed; the Live capability line repeats the
     consequence.
 - **Branches:**
@@ -556,7 +556,7 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
      to stop and record again if the tires were not warmed up before the run
      began. Free recordings do not ask for it.
   1. Sweep from 50 to 120 km/h (`GUIDED_SWEEP_FROM_KMH` /
-     `GUIDED_SWEEP_TO_KMH` in `apps/ui/src/config.ts`).
+     `GUIDED_SWEEP_TO_KMH` in the dashboard's `dashboard_model.ts`).
   2. Hold at the worst speed for about 20 s.
   3. Coast down in neutral by about 30 km/h.
   4. Firm stops: only where it is safe and there is no traffic behind, brake

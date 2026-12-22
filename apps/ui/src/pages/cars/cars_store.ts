@@ -13,7 +13,7 @@ import {
   settingsTab,
   showError,
 } from "../../app_store";
-import { hasTireSize } from "../../car_selection";
+import { hasTireSize } from "../../car_references";
 import { t } from "../../i18n";
 import { analysisTuning, applyCars, carSettings } from "../../settings_store";
 

@@ -39,6 +39,7 @@ import { Spectrum } from "./pages/spectrum/Spectrum";
 import { SpeedSource } from "./pages/speed_source/SpeedSource";
 import { SystemUpdate } from "./pages/update/Update";
 import { loadCars, loadSpeedSource } from "./settings_store";
+import type { WsUiState } from "./ws";
 
 const NAV: Record<ViewId, { tabId: string; labelKey: string }> = {
   dashboardView: { tabId: "tab-dashboard", labelKey: "nav.live" },
@@ -71,7 +72,7 @@ const SETTINGS_TAB_LABEL_KEYS: Record<SettingsTabId | SettingsStripId, string> =
 /** The Advanced tab reopens on the advanced page that was open last. */
 let lastAdvancedTab: AdvancedSettingsTabId = ADVANCED_SETTINGS_TAB_IDS[0];
 
-const WS_STATUS: Record<string, { key: string; variant: string }> = {
+const WS_STATUS: Record<WsUiState, { key: string; variant: string }> = {
   connecting: { key: "ws.connecting", variant: "muted" },
   connected: { key: "ws.connected", variant: "ok" },
   no_data: { key: "ws.connected", variant: "ok" },
@@ -79,39 +80,68 @@ const WS_STATUS: Record<string, { key: string; variant: string }> = {
   stale: { key: "ws.stale", variant: "bad" },
 };
 
-/** Arrow/Home/End move between tabs; Enter/Space activate (WAI-ARIA tabs). */
-function onTabKeyDown<T extends string>(
-  event: TargetedKeyboardEvent<HTMLButtonElement>,
-  ids: readonly T[],
-  index: number,
-  activate: (id: T) => void,
-): void {
-  if (event.key === "Enter" || event.key === " ") {
+/**
+ * A row of tabs (WAI-ARIA tabs): arrows, Home and End move between them and
+ * open the one they land on. `data` is the attribute that names each tab.
+ */
+function TabRow<T extends string>(props: {
+  class: string;
+  tabClass: string;
+  data: `data-${string}`;
+  ids: readonly T[];
+  selected: string;
+  onSelect: (id: T) => void;
+  labelKey: (id: T) => string;
+  label?: string;
+  tabId?: (id: T) => string;
+}) {
+  const { ids, selected, onSelect } = props;
+  const onKeyDown = (
+    event: TargetedKeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    const targets: Record<string, number> = {
+      ArrowRight: index + 1,
+      ArrowLeft: index - 1,
+      Home: 0,
+      End: ids.length - 1,
+    };
+    const target = targets[event.key];
+    if (target === undefined) {
+      return;
+    }
     event.preventDefault();
-    activate(ids[index]);
-    return;
-  }
-  const targets: Record<string, number> = {
-    ArrowRight: index + 1,
-    ArrowLeft: index - 1,
-    Home: 0,
-    End: ids.length - 1,
+    const next = (target + ids.length) % ids.length;
+    onSelect(ids[next]);
+    const sibling = event.currentTarget.parentElement?.children[next];
+    if (sibling instanceof HTMLElement) {
+      sibling.focus();
+    }
   };
-  const target = targets[event.key];
-  if (target === undefined) {
-    return;
-  }
-  event.preventDefault();
-  const next = (target + ids.length) % ids.length;
-  activate(ids[next]);
-  const sibling = event.currentTarget.parentElement?.children[next];
-  if (sibling instanceof HTMLElement) {
-    sibling.focus();
-  }
+  return (
+    <div class={props.class} aria-label={props.label} role="tablist">
+      {ids.map((id, index) => (
+        <button
+          key={id}
+          type="button"
+          class={props.tabClass}
+          {...{ [props.data]: id }}
+          id={props.tabId?.(id)}
+          role="tab"
+          aria-controls={id}
+          aria-selected={selected === id ? "true" : "false"}
+          tabIndex={selected === id ? 0 : -1}
+          onClick={() => onSelect(id)}
+          onKeyDown={(event) => onKeyDown(event, index)}
+        >
+          <span>{t(props.labelKey(id))}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function Header() {
-  const view = activeView.value;
   return (
     <div class="site-header__main">
       <h1 class="title" aria-label="VibeSensor">
@@ -128,27 +158,17 @@ function Header() {
           />
         </picture>
       </h1>
-      <div class="menu" aria-label={t("nav.label")} role="tablist">
-        {VIEW_IDS.map((id, index) => (
-          <button
-            key={id}
-            type="button"
-            class="menu-btn"
-            data-view={id}
-            id={NAV[id].tabId}
-            role="tab"
-            aria-controls={id}
-            aria-selected={view === id ? "true" : "false"}
-            tabIndex={view === id ? 0 : -1}
-            onClick={() => navigate(id)}
-            onKeyDown={(event) =>
-              onTabKeyDown(event, VIEW_IDS, index, navigate)
-            }
-          >
-            <span>{t(NAV[id].labelKey)}</span>
-          </button>
-        ))}
-      </div>
+      <TabRow
+        class="menu"
+        tabClass="menu-btn"
+        data="data-view"
+        label={t("nav.label")}
+        ids={VIEW_IDS}
+        selected={activeView.value}
+        onSelect={navigate}
+        labelKey={(id) => NAV[id].labelKey}
+        tabId={(id) => NAV[id].tabId}
+      />
       <StatusPills />
     </div>
   );
@@ -170,8 +190,8 @@ function StatusPills() {
         variant: "bad",
       }
     : {
-        text: t(WS_STATUS[wsState.value]?.key ?? "ws.connecting"),
-        variant: WS_STATUS[wsState.value]?.variant ?? "muted",
+        text: t(WS_STATUS[wsState.value].key),
+        variant: WS_STATUS[wsState.value].variant,
       };
   const live = health.value;
   const bar = actionBar.value;
@@ -333,35 +353,21 @@ function SettingsTabs() {
     settingsTab.value = id === ADVANCED_TAB ? lastAdvancedTab : id;
   };
   return (
-    <div class="settings-tabs" role="tablist">
-      {SETTINGS_STRIP_IDS.map((id, index) => (
-        <button
-          key={id}
-          type="button"
-          class="settings-tab"
-          data-settings-tab={id}
-          role="tab"
-          aria-controls={id}
-          aria-selected={selected === id ? "true" : "false"}
-          tabIndex={selected === id ? 0 : -1}
-          onClick={() => activate(id)}
-          onKeyDown={(event) =>
-            onTabKeyDown(event, SETTINGS_STRIP_IDS, index, activate)
-          }
-        >
-          <span>{t(SETTINGS_TAB_LABEL_KEYS[id])}</span>
-        </button>
-      ))}
-    </div>
+    <TabRow
+      class="settings-tabs"
+      tabClass="settings-tab"
+      data="data-settings-tab"
+      ids={SETTINGS_STRIP_IDS}
+      selected={selected}
+      onSelect={activate}
+      labelKey={(id) => SETTINGS_TAB_LABEL_KEYS[id]}
+    />
   );
 }
 
 /** Maintenance and tuning pages, one at a time under a second tab row. */
 function AdvancedSettings() {
   const current = settingsTab.value;
-  const activate = (id: AdvancedSettingsTabId) => {
-    settingsTab.value = id;
-  };
   return (
     <div
       id={ADVANCED_TAB}
@@ -372,30 +378,18 @@ function AdvancedSettings() {
       <p class="subtle settings-advanced__intro">
         {t("settings.advanced.intro")}
       </p>
-      <div
+      <TabRow
         class="settings-subtabs"
-        role="tablist"
-        aria-label={t("settings.tab.advanced")}
-      >
-        {ADVANCED_SETTINGS_TAB_IDS.map((id, index) => (
-          <button
-            key={id}
-            type="button"
-            class="settings-subtab"
-            data-settings-subtab={id}
-            role="tab"
-            aria-controls={id}
-            aria-selected={current === id ? "true" : "false"}
-            tabIndex={current === id ? 0 : -1}
-            onClick={() => activate(id)}
-            onKeyDown={(event) =>
-              onTabKeyDown(event, ADVANCED_SETTINGS_TAB_IDS, index, activate)
-            }
-          >
-            {t(SETTINGS_TAB_LABEL_KEYS[id])}
-          </button>
-        ))}
-      </div>
+        tabClass="settings-subtab"
+        data="data-settings-subtab"
+        label={t("settings.tab.advanced")}
+        ids={ADVANCED_SETTINGS_TAB_IDS}
+        selected={current}
+        onSelect={(id) => {
+          settingsTab.value = id;
+        }}
+        labelKey={(id) => SETTINGS_TAB_LABEL_KEYS[id]}
+      />
       <SettingsTab id="updateTab">
         <SystemUpdate />
       </SettingsTab>
