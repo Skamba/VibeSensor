@@ -2,13 +2,13 @@ import type { AnalysisSettingsRequest } from "../../api/types";
 import { fmt } from "../../format";
 import { t } from "../../i18n";
 import {
-  type AnalysisTuningSettings,
-  defaultAnalysisTuningSettings,
-} from "../../vehicle_settings";
+  type AnalysisTuning,
+  defaultAnalysisTuning,
+} from "../../settings_store";
 
 /** Field specs, formatting, and validation for the analysis settings page. */
 
-export type FieldKey = keyof AnalysisTuningSettings;
+export type FieldKey = keyof AnalysisTuning;
 export type Drafts = Record<FieldKey, string>;
 
 export interface FieldSpec {
@@ -16,15 +16,12 @@ export interface FieldSpec {
   inputId: string;
   guidanceId: string;
   labelKey: string;
-  /** Values outside this range are rejected. */
-  hardMin: number;
-  hardMax: number;
-  /** Values outside this range need a confirmation. */
-  guidedMin: number;
+  /** A higher value needs a confirmation. */
   guidedMax: number;
 }
 
-const UNIT = "%";
+/** A percentage: values outside 0-100 are rejected. */
+const MAX = 100;
 
 export const FIELDS: readonly FieldSpec[] = [
   {
@@ -32,9 +29,6 @@ export const FIELDS: readonly FieldSpec[] = [
     inputId: "speedUncertaintyInput",
     guidanceId: "speedUncertaintyGuidance",
     labelKey: "settings.speed_uncertainty",
-    hardMin: 0,
-    hardMax: 100,
-    guidedMin: 0,
     guidedMax: 5,
   },
   {
@@ -42,9 +36,6 @@ export const FIELDS: readonly FieldSpec[] = [
     inputId: "tireDiameterUncertaintyInput",
     guidanceId: "tireDiameterUncertaintyGuidance",
     labelKey: "settings.tire_diameter_uncertainty",
-    hardMin: 0,
-    hardMax: 100,
-    guidedMin: 0,
     guidedMax: 5,
   },
   {
@@ -52,9 +43,6 @@ export const FIELDS: readonly FieldSpec[] = [
     inputId: "finalDriveUncertaintyInput",
     guidanceId: "finalDriveUncertaintyGuidance",
     labelKey: "settings.final_drive_uncertainty",
-    hardMin: 0,
-    hardMax: 100,
-    guidedMin: 0,
     guidedMax: 2,
   },
   {
@@ -62,9 +50,6 @@ export const FIELDS: readonly FieldSpec[] = [
     inputId: "gearUncertaintyInput",
     guidanceId: "gearUncertaintyGuidance",
     labelKey: "settings.gear_slip_uncertainty",
-    hardMin: 0,
-    hardMax: 100,
-    guidedMin: 0,
     guidedMax: 4,
   },
 ];
@@ -73,28 +58,17 @@ function roundSetting(value: number): number {
   return Number(value.toFixed(1));
 }
 
-/** A setting as its number input holds it: at most one decimal, "." separator. */
-function draftValue(value: number): string {
-  return String(roundSetting(value));
-}
-
 /** A setting shown in text, in the UI language ("0.1", nl "0,1"). */
 function displayValue(value: number): string {
   const rounded = roundSetting(value);
   return fmt(rounded, Number.isInteger(rounded) ? 0 : 1);
 }
 
-export function draftsFrom(settings: AnalysisTuningSettings): Drafts {
-  return {
-    speed_uncertainty_pct: draftValue(settings.speed_uncertainty_pct),
-    tire_diameter_uncertainty_pct: draftValue(
-      settings.tire_diameter_uncertainty_pct,
-    ),
-    final_drive_uncertainty_pct: draftValue(
-      settings.final_drive_uncertainty_pct,
-    ),
-    gear_uncertainty_pct: draftValue(settings.gear_uncertainty_pct),
-  };
+/** Each setting as its number input holds it: at most one decimal, "." separator. */
+export function draftsFrom(settings: AnalysisTuning): Drafts {
+  return Object.fromEntries(
+    FIELDS.map(({ key }) => [key, String(roundSetting(settings[key]))]),
+  ) as Drafts;
 }
 
 export function guidanceLines(
@@ -104,14 +78,14 @@ export function guidanceLines(
     {
       label: t("settings.analysis.recommended_range_label"),
       value: t("settings.analysis.range_value", {
-        min: displayValue(field.guidedMin),
+        min: displayValue(0),
         max: displayValue(field.guidedMax),
-        unit: UNIT,
+        unit: "%",
       }),
     },
     {
       label: t("settings.analysis.default_label"),
-      value: `${displayValue(defaultAnalysisTuningSettings[field.key])}${UNIT}`,
+      value: `${displayValue(defaultAnalysisTuning[field.key])}%`,
     },
   ];
 }
@@ -142,9 +116,7 @@ export function checkDrafts(drafts: Drafts): DraftCheck {
       }),
     };
   }
-  const outOfBounds = values.find(
-    ({ field, value }) => value < field.hardMin || value > field.hardMax,
-  );
+  const outOfBounds = values.find(({ value }) => value < 0 || value > MAX);
   if (outOfBounds) {
     const { field, value } = outOfBounds;
     return {
@@ -152,19 +124,17 @@ export function checkDrafts(drafts: Drafts): DraftCheck {
       field: field.key,
       message: t("settings.analysis.invalid_value", {
         field: t(field.labelKey),
-        min: displayValue(field.hardMin),
-        max: displayValue(field.hardMax),
+        min: displayValue(0),
+        max: displayValue(MAX),
         value: displayValue(value),
-        unit: UNIT,
+        unit: "%",
       }),
     };
   }
   const request: AnalysisSettingsRequest = Object.fromEntries(
     values.map(({ field, value }) => [field.key, value]),
   );
-  const risky = values.filter(
-    ({ field, value }) => value < field.guidedMin || value > field.guidedMax,
-  );
+  const risky = values.filter(({ field, value }) => value > field.guidedMax);
   if (risky.length === 0) {
     return { kind: "ok", request };
   }
@@ -174,10 +144,10 @@ export function checkDrafts(drafts: Drafts): DraftCheck {
       t("settings.analysis.risky_confirm_line", {
         field: t(field.labelKey),
         value: displayValue(value),
-        min: displayValue(field.guidedMin),
+        min: displayValue(0),
         max: displayValue(field.guidedMax),
-        defaultValue: displayValue(defaultAnalysisTuningSettings[field.key]),
-        unit: UNIT,
+        defaultValue: displayValue(defaultAnalysisTuning[field.key]),
+        unit: "%",
       }),
     ),
     "",

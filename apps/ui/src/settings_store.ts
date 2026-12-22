@@ -7,6 +7,7 @@ import {
   getSpeedSourceStatus,
 } from "./api/speed_source";
 import type {
+  AnalysisSettingsPayload,
   CarRecord,
   CarsPayload,
   ObdStatusPayload,
@@ -17,12 +18,9 @@ import type {
 import { activeView, isDemoMode, settingsTab } from "./app_store";
 import { type CarSelectionState, deriveCarSelection } from "./car_selection";
 import { GPS_POLL_FAST_MS, GPS_POLL_SLOW_MS } from "./config";
+import { defaultAnalysisSettings } from "./constants";
 import { poll } from "./poll";
 import type { SpeedSourceSnapshot } from "./speed_source";
-import {
-  type AnalysisTuningSettings,
-  defaultAnalysisTuningSettings,
-} from "./vehicle_settings";
 
 /**
  * Saved settings shared across pages: cars and the active car, the analysis
@@ -63,9 +61,27 @@ export async function loadCars(): Promise<void> {
   applyCars(await getSettingsCars());
 }
 
-export const analysisTuning = signal<AnalysisTuningSettings>({
-  ...defaultAnalysisTuningSettings,
-});
+/** The user's say in how certain the analysis may be; car references have no defaults. */
+export type AnalysisTuning = Pick<
+  AnalysisSettingsPayload,
+  | "speed_uncertainty_pct"
+  | "tire_diameter_uncertainty_pct"
+  | "final_drive_uncertainty_pct"
+  | "gear_uncertainty_pct"
+>;
+
+export function tuningOf(settings: AnalysisTuning): AnalysisTuning {
+  return {
+    speed_uncertainty_pct: settings.speed_uncertainty_pct,
+    tire_diameter_uncertainty_pct: settings.tire_diameter_uncertainty_pct,
+    final_drive_uncertainty_pct: settings.final_drive_uncertainty_pct,
+    gear_uncertainty_pct: settings.gear_uncertainty_pct,
+  };
+}
+
+export const defaultAnalysisTuning = tuningOf(defaultAnalysisSettings);
+
+export const analysisTuning = signal(defaultAnalysisTuning);
 
 export const speedSettings = {
   source: signal<SpeedSourceKind>("gps"),
@@ -75,7 +91,6 @@ export const speedSettings = {
   obdDeviceName: signal<string | null>(null),
   /** What the server reports is in use (for example a manual fallback). */
   resolvedSource: signal<SpeedSourceStatusPayload["speed_source"] | null>(null),
-  gpsFallbackActive: signal(false),
   gpsEffectiveSpeedKph: signal<number | null>(null),
 };
 
@@ -164,7 +179,6 @@ const statusPoll = poll({
         obdStatus.value = obd;
       }
       obdStatusFailed.value = obdFailed;
-      speedSettings.gpsFallbackActive.value = status.fallback_active;
       speedSettings.gpsEffectiveSpeedKph.value = status.effective_speed_kmh;
       speedSettings.resolvedSource.value = status.speed_source;
     });

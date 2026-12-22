@@ -28,12 +28,13 @@ import {
   hasReadableName,
   liveSourceText,
   obdDiagnostics,
+  type SaveProblem,
+  SOURCE_TITLE_KEYS,
   selectedSourceLabel,
 } from "./speed_source_model";
 import {
   advancedOpen,
   chooseMode,
-  draftPending,
   editManualSpeed,
   editStaleTimeout,
   focusRequest,
@@ -44,7 +45,6 @@ import {
   pairDevice,
   pairingMac,
   retryLoad,
-  savedMode,
   saveFeedback,
   saveSpeedSource,
   scanDevices,
@@ -56,30 +56,10 @@ import {
   staleTimeoutInput,
 } from "./speed_source_store";
 
-const CHOICES: ReadonlyArray<{
-  mode: SpeedSourceKind;
-  id: string;
-  titleKey: string;
-  captionKey: string;
-}> = [
-  {
-    mode: "gps",
-    id: "speedSourceChoiceGps",
-    titleKey: "settings.speed.gps",
-    captionKey: "settings.speed.gps_caption",
-  },
-  {
-    mode: "obd2",
-    id: "speedSourceChoiceObd",
-    titleKey: "settings.speed.obd",
-    captionKey: "settings.speed.obd_caption",
-  },
-  {
-    mode: "manual",
-    id: "speedSourceChoiceManual",
-    titleKey: "settings.speed.manual",
-    captionKey: "settings.speed.manual_caption",
-  },
+const CHOICES: ReadonlyArray<{ mode: SpeedSourceKind; id: string }> = [
+  { mode: "gps", id: "speedSourceChoiceGps" },
+  { mode: "obd2", id: "speedSourceChoiceObd" },
+  { mode: "manual", id: "speedSourceChoiceManual" },
 ];
 
 /** The saved choice next to what gives the app its speed right now. */
@@ -88,7 +68,7 @@ function Summary() {
     [
       "speedSourceSelected",
       "settings.speed.selected",
-      selectedSourceLabel(savedMode.value),
+      selectedSourceLabel(speedSettings.source.value),
     ],
     [
       "speedSourceLive",
@@ -126,14 +106,13 @@ function Summary() {
 
 function Choices() {
   const selected = selectedMode.value;
-  const saved = savedMode.value;
-  const pending = draftPending.value;
+  const saved = speedSettings.source.value;
   return (
     <div class="speed-source-choice-grid">
       {CHOICES.map((choice) => {
         const state = choiceState({
           active: saved === choice.mode,
-          pending: pending && selected === choice.mode,
+          pending: selected !== saved && selected === choice.mode,
           error: choice.mode === "obd2" && obdSelectionError.value,
         });
         return (
@@ -159,9 +138,11 @@ function Choices() {
                   : undefined
               }
             />
-            <span class="speed-source-choice__title">{t(choice.titleKey)}</span>
+            <span class="speed-source-choice__title">
+              {selectedSourceLabel(choice.mode)}
+            </span>
             <span class="speed-source-choice__caption">
-              {t(choice.captionKey)}
+              {t(`${SOURCE_TITLE_KEYS[choice.mode]}_caption`)}
             </span>
           </label>
         );
@@ -193,7 +174,7 @@ function Consequences() {
             data-speed-source-consequence={choice.mode}
           >
             <dt class="speed-source-consequence__source">
-              {t(choice.titleKey)}
+              {selectedSourceLabel(choice.mode)}
             </dt>
             {(["hardware", "enables", "limits"] as const).map((aspect) => (
               <dd key={aspect} class="speed-source-consequence__row">
@@ -381,7 +362,7 @@ function DiagnosticsTable(props: {
       <tbody>
         {props.rows.map((row) => (
           <tr key={row.id}>
-            <td>{t(row.labelKey)}</td>
+            <td>{row.label}</td>
             <td id={row.id}>{row.value}</td>
           </tr>
         ))}
@@ -455,11 +436,7 @@ function Advanced(props: {
 }
 
 export function SpeedSource() {
-  const refs = useRef<{
-    manual: HTMLInputElement | null;
-    stale: HTMLInputElement | null;
-    scan: HTMLButtonElement | null;
-  }>({ manual: null, stale: null, scan: null });
+  const refs = useRef<Partial<Record<SaveProblem, HTMLElement | null>>>({});
   const focus = focusRequest.value;
   useEffect(() => {
     if (focus) {
@@ -504,19 +481,19 @@ export function SpeedSource() {
             feedbackId="manualSpeedFeedback"
             feedback={manualSpeedFeedback.value}
             inputRef={(element) => {
-              refs.current.manual = element;
+              refs.current.manual_speed = element;
             }}
             onInput={editManualSpeed}
           />
         </div>
         <ObdConfig
           scanRef={(element) => {
-            refs.current.scan = element;
+            refs.current.obd_device = element;
           }}
         />
         <Advanced
           staleRef={(element) => {
-            refs.current.stale = element;
+            refs.current.stale_timeout = element;
           }}
         />
         <FeedbackSlot
