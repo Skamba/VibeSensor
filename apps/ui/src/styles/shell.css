@@ -1,6 +1,4 @@
 .wrap {
-  max-width: none;
-  margin: 0;
   padding: var(--space-4) var(--space-5);
 }
 
@@ -9,10 +7,7 @@
   top: 0;
   z-index: 100;
   background: rgba(255, 255, 255, 0.95);
-  border: none;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: 0;
-  box-shadow: none;
   backdrop-filter: blur(6px);
   padding: var(--space-2) var(--space-5);
   display: grid;
@@ -32,10 +27,6 @@
   gap: var(--space-2) var(--space-3);
   flex-wrap: wrap;
   min-width: 0;
-}
-
-.settings-feedback-slot[hidden] {
-  display: none !important;
 }
 
 .settings-feedback {
@@ -164,10 +155,6 @@
   border-bottom: 1px solid transparent;
 }
 
-.connection-banner[hidden] {
-  display: none;
-}
-
 .connection-banner[data-variant] {
   background: var(--variant-banner-surface);
   color: var(--variant-text);
@@ -197,17 +184,9 @@
 /* Dim dashboard content when connection is degraded */
 .wrap[data-connection-state="degraded"] .view {
   opacity: 0.55;
-  pointer-events: auto;
-  transition: opacity 0.3s ease;
-}
-.wrap .view {
-  transition: opacity 0.3s ease;
 }
 
 .view {
-  display: block;
   margin-top: var(--space-4);
-}
-.view[hidden] {
-  display: none !important;
+  transition: opacity 0.3s ease;
 }

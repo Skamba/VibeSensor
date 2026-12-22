@@ -45,24 +45,11 @@
     white-space: nowrap;
     line-height: 1.2;
   }
-  .speed {
-    min-width: 0;
-    width: 100%;
-  }
   .stat-grid--compact {
     grid-template-columns: 1fr;
   }
   .capture-readiness__row {
     align-items: flex-start;
     flex-direction: column;
-  }
-}
-
-@media (max-width: 720px) {
-  .car-row__setup {
-    grid-template-columns: 1fr;
-  }
-  .car-list-actions {
-    justify-content: flex-start;
   }
 }

@@ -245,10 +245,6 @@
   cursor: default;
   opacity: 0.6;
 }
-.car-spot:focus-visible {
-  outline: 2px solid var(--md-sys-color-focus);
-  outline-offset: 2px;
-}
 @media (hover: hover) {
   .car-spot:not(:disabled):hover {
     border-color: var(--md-sys-color-primary);

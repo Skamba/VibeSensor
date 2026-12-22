@@ -53,7 +53,6 @@ input {
 .menu-btn[aria-selected="true"] {
   background: var(--md-sys-color-primary);
   color: var(--on-fill);
-  box-shadow: none;
 }
 
 button,
@@ -67,7 +66,6 @@ button,
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface);
   border-color: var(--md-sys-color-outline);
-  box-shadow: none;
   transition:
     background 120ms ease,
     border-color 120ms ease,
@@ -80,41 +78,33 @@ button,
   button:hover,
   .btn:hover {
     border-color: var(--md-sys-color-outline);
-    box-shadow: none;
     background: var(--md-sys-color-surface-container-high);
-    transform: none;
   }
 }
 button:active,
 .btn:active {
-  transform: none;
-  box-shadow: none;
   filter: brightness(0.96);
 }
 
-.btn--primary,
-button.primary {
+.btn--primary {
   background: var(--md-sys-color-primary);
   border-color: var(--brand-600);
   color: var(--on-fill);
 }
 @media (hover: hover) {
-  .btn--primary:hover,
-  button.primary:hover {
+  .btn--primary:hover {
     background: var(--brand-600);
     filter: none;
   }
 }
 
-.btn--success,
-button.success {
+.btn--success {
   background: var(--md-sys-color-tertiary);
   border-color: var(--success-700);
   color: var(--on-fill);
 }
 
-.btn--danger,
-button.warn {
+.btn--danger {
   background: var(--md-sys-color-error);
   border-color: var(--danger-700);
   color: var(--on-fill);
@@ -122,15 +112,13 @@ button.warn {
 /* Filled buttons keep their fill on hover; the generic .btn:hover surface would
    leave their on-fill text unreadable. */
 @media (hover: hover) {
-  .btn--success:hover,
-  button.success:hover {
+  .btn--success:hover {
     background: var(--success-700);
     border-color: var(--success-700);
     color: var(--on-fill);
     filter: none;
   }
-  .btn--danger:hover,
-  button.warn:hover {
+  .btn--danger:hover {
     background: var(--danger-700);
     border-color: var(--danger-700);
     color: var(--on-fill);
@@ -155,21 +143,18 @@ button:disabled,
 .btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
 }
 
 button:focus-visible,
 .btn:focus-visible,
 select:focus-visible,
 input:focus-visible,
-.menu-btn:focus-visible {
+summary:focus-visible {
   outline: 2px solid var(--md-sys-color-focus);
   outline-offset: 2px;
 }
 
 .pill,
-.badge,
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -181,25 +166,15 @@ input:focus-visible,
   border: 1px solid transparent;
 }
 
-button[hidden],
-.btn[hidden],
-.pill[hidden],
-.badge[hidden],
-.status-pill[hidden] {
-  display: none !important;
-}
-
 .pill[data-variant] {
   background: var(--variant-surface);
   color: var(--variant-text);
 }
-.status-pill[data-status="online"],
-.badge.on {
+.status-pill[data-status="online"] {
   background: var(--pill-ok-bg);
   color: var(--pill-ok-text);
 }
-.status-pill[data-status="offline"],
-.badge.off {
+.status-pill[data-status="offline"] {
   background: var(--pill-bad-bg);
   color: var(--pill-bad-text);
 }
@@ -209,7 +184,6 @@ button[hidden],
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--radius-md);
   background: var(--md-sys-color-surface-container);
-  box-shadow: none;
   padding: var(--space-4);
 }
 
@@ -299,9 +273,6 @@ button[hidden],
   width: auto;
   min-width: 0;
 }
-.empty-state[hidden] {
-  display: none !important;
-}
 
 .stat-grid {
   display: grid;
@@ -325,36 +296,36 @@ button[hidden],
   font-weight: 700;
   overflow-wrap: anywhere;
 }
-.stat__value[data-variant] {
-  color: var(--variant-text);
-}
 
 /* A native <dialog> opened with showModal(): it fills the viewport and paints
    its own backdrop, so the browser's frame and ::backdrop are cleared. */
-.app-modal-layer {
+.app-modal-layer,
+.wizard-modal-layer {
   position: fixed;
   inset: 0;
-  z-index: 120;
-  display: grid;
-  align-items: start;
-  justify-items: center;
   width: 100%;
   height: 100%;
   max-width: none;
   max-height: none;
   margin: 0;
   border: 0;
-  padding: clamp(1rem, 8vh, 4rem) 1rem 1rem;
   background: transparent;
   color: inherit;
+}
+.app-modal-layer::backdrop,
+.wizard-modal-layer::backdrop {
+  background: transparent;
+}
+.app-modal-layer {
+  z-index: 120;
+  display: grid;
+  align-items: start;
+  justify-items: center;
+  padding: clamp(1rem, 8vh, 4rem) 1rem 1rem;
 }
 .app-modal-layer:not([open]) {
   display: none;
 }
-.app-modal-layer::backdrop {
-  background: transparent;
-}
-
 .app-modal-backdrop {
   position: absolute;
   inset: 0;

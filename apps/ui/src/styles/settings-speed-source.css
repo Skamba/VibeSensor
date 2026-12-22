@@ -41,9 +41,6 @@
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
-.speed-source-config[hidden] {
-  display: none !important;
-}
 .speed-source-diagnostics {
   margin-top: var(--space-3);
 }

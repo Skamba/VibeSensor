@@ -765,7 +765,7 @@ export function CarWizard() {
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: see above. */}
       <div
         id="wizardBackdrop"
-        class="wizard-backdrop"
+        class="app-modal-backdrop"
         hidden={!open}
         onClick={closeWizard}
       />
