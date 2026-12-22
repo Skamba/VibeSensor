@@ -1,7 +1,6 @@
 import { signal } from "@preact/signals";
 
 import en from "./i18n/catalogs/en.json" with { type: "json" };
-import { getDefaultNumberFormat } from "./number_format";
 
 type Catalog = Record<string, string>;
 export type Lang = "en" | "nl";
@@ -46,17 +45,31 @@ export async function setLanguage(value: string): Promise<void> {
   globalThis.document?.documentElement.setAttribute("lang", next);
 }
 
+const numberFormats = new Map<string, Intl.NumberFormat>();
+
+/** The number format of a language and options, made once. */
+export function numberFormat(
+  language: Lang,
+  options?: Intl.NumberFormatOptions,
+): Intl.NumberFormat {
+  const key = language + JSON.stringify(options);
+  let format = numberFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(language, options);
+    numberFormats.set(key, format);
+  }
+  return format;
+}
+
 function formatVar(language: Lang, value: unknown): string {
   if (typeof value === "object" && value !== null && "number" in value) {
     const { number, options } = value as NumberVar;
     return Number.isFinite(number)
-      ? new Intl.NumberFormat(language, options).format(number)
+      ? numberFormat(language, options).format(number)
       : "--";
   }
   if (typeof value === "number") {
-    return Number.isFinite(value)
-      ? getDefaultNumberFormat(language).format(value)
-      : "--";
+    return Number.isFinite(value) ? numberFormat(language).format(value) : "--";
   }
   return String(value);
 }

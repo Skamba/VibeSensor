@@ -12,8 +12,8 @@ import {
   onViewEnter,
   requestConfirmation,
   showError,
-  speedUnit,
 } from "../../app_store";
+import { speedUnit } from "../../format";
 import { lang, t } from "../../i18n";
 import { runsChanged } from "../../live_store";
 import { downloadFile } from "./download";

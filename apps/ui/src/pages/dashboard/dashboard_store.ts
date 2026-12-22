@@ -12,24 +12,23 @@ import {
   isDemoMode,
   navigate,
   requestConfirmation,
-  speedUnit,
 } from "../../app_store";
 import { reportClock } from "../../clock_report";
-import { fmt, formatIntLocale, formatMg, formatSpeed } from "../../format";
-import { lang, t } from "../../i18n";
+import { formatInt, formatMg, formatSpeed } from "../../format";
+import { t } from "../../i18n";
 import { keepAwakeMode, startKeepAwake, stopKeepAwake } from "../../keep_awake";
+import type { LiveSensor } from "../../live_store";
 import {
-  sensors,
   liveSensorLayout,
   locationOf,
   rotationalSpeeds,
   runsChanged,
+  sensors,
   spectra,
   speedMps,
 } from "../../live_store";
 import { poll } from "../../poll";
-import { layoutConsequence } from "../../sensor_layout";
-import { sensorLabel } from "../../sensor_locations";
+import { layoutConsequence, sensorLabel } from "../../sensor_locations";
 import {
   activeCar,
   carSelection,
@@ -44,7 +43,6 @@ import {
   gpsFixWaitS,
   gpsReceiverMissing,
 } from "../../speed_source";
-import type { AdaptedSensor } from "../../transport/live_models";
 import {
   actionBarModel,
   activeCarText,
@@ -54,20 +52,20 @@ import {
   guidedTestModel,
   IDLE_STATUS,
   isIdle,
-  liveHealth,
-  ordersHeard,
-  liveSpeedHint,
+  type LevelFrame,
   type LoggingError,
+  liveHealth,
+  liveSpeedHint,
+  ordersHeard,
   type PendingAction,
   recordingModel,
   runsAffected,
+  type StrongestSignal,
+  type SummaryAction,
   setupModel,
   speedText,
   stopConfirmation,
-  type LevelFrame,
-  type StrongestSignal,
   strongestSensor,
-  type SummaryAction,
   withLevelFrame,
   withLoggingError,
 } from "./dashboard_model";
@@ -82,10 +80,8 @@ const nowMs = signal(Date.now());
 /** When `status` arrived, by the browser clock: its `elapsed_s` was true then. */
 const statusReceivedAtMs = signal(Date.now());
 /** Elapsed time of the current run, kept once it stops until the next idle. */
-const lastRunElapsed = signal("--");
+const runElapsed = signal("--");
 const guidedBusy = signal(false);
-
-const formatInt = (value: number) => formatIntLocale(value, lang.value);
 
 function applyStatus(next: RecordingStatusPayload): void {
   const previous = status.peek();
@@ -162,13 +158,13 @@ effect(() => {
 effect(() => {
   const current = status.value;
   if (current.enabled) {
-    lastRunElapsed.value = formatElapsed(
+    runElapsed.value = formatElapsed(
       current.elapsed_s,
       statusReceivedAtMs.value,
       nowMs.value,
     );
   } else if (isIdle(current)) {
-    lastRunElapsed.value = "--";
+    runElapsed.value = "--";
   }
 });
 
@@ -234,7 +230,7 @@ function stopRecording(): Promise<void> {
  * meant for Next does not end the run.
  */
 export async function confirmAndStopRecording(): Promise<void> {
-  const message = stopConfirmation(guidedTest.peek(), t);
+  const message = stopConfirmation(guidedTest.peek());
   if (message !== null && !(await requestConfirmation(message))) {
     return;
   }
@@ -299,26 +295,22 @@ export function openSummaryTarget(
 
 /** Run health, also shown in the header outside the dashboard. */
 export const health = computed(() =>
-  liveHealth(
-    {
-      sensors: sensors.value,
-      locationOf,
-      status: status.value,
-      carActive: carSelection.value.kind === "active",
-      speedUnit: speedUnit.value,
-    },
-    t,
-    formatInt,
-  ),
+  liveHealth({
+    sensors: sensors.value,
+    locationOf,
+    status: status.value,
+    carActive: carSelection.value.kind === "active",
+  }),
 );
 
-const gpsHints = computed(() => ({
-  gpsReceiverMissing: gpsReceiverMissing(
-    speedSettings.source.value,
-    speedStatus.value,
-  ),
-  gpsFixWaitS: gpsFixWaitS(speedSettings.source.value, speedStatus.value),
-}));
+/** Why the live speed is missing, when the GPS receiver can tell. */
+const speedHint = computed(() => {
+  const source = speedSettings.source.value;
+  return liveSpeedHint(
+    gpsReceiverMissing(source, speedStatus.value),
+    gpsFixWaitS(source, speedStatus.value),
+  );
+});
 
 const connectedCount = computed(
   () => sensors.value.filter((sensor) => sensor.connected).length,
@@ -328,12 +320,7 @@ const connectedCount = computed(
 const speedDoneText = computed(() => {
   const source = speedSettings.source.value;
   return t(`dashboard.setup.speed.${source}`, {
-    speed: formatSpeed(
-      speedSettings.manualSpeedKph.value,
-      speedUnit.value,
-      t,
-      0,
-    ),
+    speed: formatSpeed(speedSettings.manualSpeedKph.value, 0),
   });
 });
 
@@ -343,74 +330,43 @@ export const setup = computed(() => {
   if (current.enabled || pending.value !== null) {
     return null;
   }
-  const model = setupModel(
-    {
-      carSelection: carSelection.value,
-      readiness: current.capture_readiness ?? null,
-      connected: connectedCount.value,
-      speedDoneText: speedDoneText.value,
-      speedHint: liveSpeedHint(gpsHints.value, t, formatInt),
-      speedUnit: speedUnit.value,
-    },
-    t,
-    formatInt,
-  );
+  const model = setupModel({
+    carSelection: carSelection.value,
+    readiness: current.capture_readiness ?? null,
+    connected: connectedCount.value,
+    speedDoneText: speedDoneText.value,
+    speedHint: speedHint.value,
+  });
   return model?.next ? model : null;
 });
 
-const baseRecording = computed(() => {
-  const current = status.value;
-  const selection = carSelection.value.kind;
-  return recordingModel(
-    {
-      status: current,
-      pending: pending.value,
-      carBlock:
-        selection === "active"
-          ? null
-          : selection === "no_cars"
-            ? "no_cars"
-            : "no_active",
-      setupIncomplete: setup.value !== null,
-      health: health.value,
-      speedUnit: speedUnit.value,
-      ...gpsHints.value,
-      connectedText: formatInt(connectedCount.value),
-      assignedText: formatInt(
-        sensors.value.filter((sensor) => locationOf(sensor)).length,
-      ),
-      elapsedText: current.enabled
-        ? formatElapsed(
-            current.elapsed_s,
-            statusReceivedAtMs.value,
-            nowMs.value,
-          )
-        : lastRunElapsed.value,
-      lastRunElapsedText: lastRunElapsed.value,
-    },
-    t,
-    formatInt,
-  );
-});
+const baseRecording = computed(() =>
+  recordingModel({
+    status: status.value,
+    pending: pending.value,
+    carActive: carSelection.value.kind === "active",
+    setupIncomplete: setup.value !== null,
+    healthText: health.value.summary,
+    speedHint: speedHint.value,
+    elapsedText: runElapsed.value,
+  }),
+);
 
 export const recording = computed(() =>
   loggingError.value
-    ? withLoggingError(baseRecording.value, loggingError.value, t)
+    ? withLoggingError(baseRecording.value, loggingError.value)
     : baseRecording.value,
 );
 
 /** The one next action on Live: a setup step, Start, Stop, or the run just recorded. */
 export const actionBar = computed(() =>
-  actionBarModel(
-    {
-      status: status.value,
-      pending: pending.value,
-      recording: recording.value,
-      setup: setup.value,
-      error: loggingError.value,
-    },
-    t,
-  ),
+  actionBarModel({
+    status: status.value,
+    pending: pending.value,
+    recording: recording.value,
+    setup: setup.value,
+    error: loggingError.value,
+  }),
 );
 
 /** Live data to show: a sensor is connected, or a run records. */
@@ -427,9 +383,8 @@ export const capabilities = computed(() => {
   const model = capabilityModel(
     current.capture_readiness?.capabilities ?? null,
     activeCar.value?.fuel_type ?? null,
-    formatSpeed(speedSettings.manualSpeedKph.value, speedUnit.value, t, 0),
+    formatSpeed(speedSettings.manualSpeedKph.value, 0),
     fallbackReason.value,
-    t,
   );
   if (!model) {
     return null;
@@ -438,27 +393,21 @@ export const capabilities = computed(() => {
   return {
     ...model,
     layoutNote: layout
-      ? layoutConsequence(layout, activeCar.value?.fuel_type ?? null, t)
+      ? layoutConsequence(layout, activeCar.value?.fuel_type ?? null)
       : null,
   };
 });
 
 /** Sensor-silent warning, why the last run stopped, and the auto-lock hint. */
 export const alerts = computed(() =>
-  driveAlerts(
-    { status: status.value, keepAwake: keepAwakeMode.value },
-    t,
-    formatInt,
-  ),
+  driveAlerts({ status: status.value, keepAwake: keepAwakeMode.value }),
 );
 
 export const guidedTest = computed(() =>
   guidedTestModel(
     status.value,
-    speedUnit.value,
     guidedBusy.value || pending.value !== null,
     activeCar.value?.fuel_type ?? null,
-    t,
     speedSourceSnapshot.value.speedSource === "manual",
   ),
 );
@@ -473,7 +422,7 @@ effect(() => {
 /** The strongest signal: one sensor that stands out, else how many are about equal. */
 function strongestText(
   strongest: StrongestSignal | null,
-  label: (sensor: AdaptedSensor) => string,
+  label: (sensor: LiveSensor) => string,
 ): string {
   if (!strongest) {
     return t("dashboard.strongest_signal_none");
@@ -497,7 +446,7 @@ export const overview = computed(() => {
   const list = sensors.value;
   const strongest = strongestSensor(list, levelHistory.value);
   const label = (sensor: (typeof list)[number]) =>
-    sensorLabel(sensor, locationOf(sensor), t);
+    sensorLabel(sensor, locationOf(sensor));
   const byId = new Map(list.map((sensor) => [sensor.id, sensor]));
   const sensorName = (sensorId: string) => {
     const sensor = byId.get(sensorId);
@@ -505,16 +454,11 @@ export const overview = computed(() => {
   };
   return {
     connectedText: `${formatInt(list.filter((sensor) => sensor.connected).length)} / ${formatInt(list.length)}`,
-    activeCarText: activeCarText(carSelection.value, t),
+    activeCarText: activeCarText(carSelection.value),
     recordingStateText: baseRecording.value.phaseText,
-    freshness: freshness(
-      list,
-      status.value.capture_readiness ?? null,
-      t,
-      formatInt,
-    ),
+    freshness: freshness(list, status.value.capture_readiness ?? null),
     strongestText: strongestText(strongest, label),
-    ordersHeard: ordersHeard(rotationalSpeeds.value, sensorName, t),
+    ordersHeard: ordersHeard(rotationalSpeeds.value, sensorName),
     sensors: list.map((sensor) => ({
       id: sensor.id,
       label: label(sensor),
@@ -537,13 +481,10 @@ const fallbackReason = computed(() => {
 export const speedReadout = computed(() =>
   speedText(
     speedMps.value,
-    speedUnit.value,
     deriveSpeedReadoutLabelKey(
       speedSourceSnapshot.value,
       rotationalSpeeds.value?.basis_speed_source,
     ),
-    t,
-    fmt,
     fallbackReason.value,
   ),
 );

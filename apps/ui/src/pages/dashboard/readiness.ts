@@ -9,12 +9,10 @@ import {
   capabilityNoteKey,
   type FuelType,
 } from "../../capabilities";
-import { fmt, formatSpeed, type SpeedUnit } from "../../format";
+import { fmt, formatInt, formatSpeed } from "../../format";
+import { t } from "../../i18n";
 
 /** Text for the server's capture-readiness checks. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
-type FormatInt = (value: number) => string;
 
 export type Readiness = NonNullable<
   RecordingStatusPayload["capture_readiness"]
@@ -76,31 +74,24 @@ export function findCheck(
   );
 }
 
-export function detailCount(
+function detailNumber(
   check: ReadinessCheck,
   key: string,
   fallback = 0,
 ): number {
   const value = check.details?.[key];
-  return Math.max(
-    0,
-    Math.ceil(
-      typeof value === "number" && Number.isFinite(value) ? value : fallback,
-    ),
-  );
+  return typeof value === "number" ? value : fallback;
 }
 
-function detailNumber(check: ReadinessCheck, key: string): number {
-  const value = check.details?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-export function checkDetail(
+export function detailCount(
   check: ReadinessCheck,
-  t: Translate,
-  formatInt: FormatInt,
-  unit: SpeedUnit,
-): string {
+  key: string,
+  fallback = 0,
+): number {
+  return Math.max(0, Math.ceil(detailNumber(check, key, fallback)));
+}
+
+export function checkDetail(check: ReadinessCheck): string {
   const key = check.check_key;
   const group = key in KNOWN_REASONS ? key : "capture_ready";
   const reasonKey = check.reason_key ?? null;
@@ -128,8 +119,6 @@ export function checkDetail(
       vars = {
         minimumSpeed: formatSpeed(
           detailCount(check, "minimum_speed_kmh", 20),
-          unit,
-          t,
           0,
         ),
       };
@@ -140,37 +129,34 @@ export function checkDetail(
   return t(`dashboard.capture_readiness.${group}.${reason}`, vars);
 }
 
+/** The first check in *state*; `capture_ready` only repeats the others. */
+export function leadingCheck(
+  readiness: Readiness,
+  state: ReadinessCheck["state"],
+): ReadinessCheck | null {
+  return (
+    readiness.checks.find(
+      (check) => check.state === state && check.check_key !== "capture_ready",
+    ) ?? null
+  );
+}
+
 /** The most relevant problem (or warning, when ready) as one sentence. */
-export function readinessSummary(
-  readiness: Readiness | null,
-  t: Translate,
-  formatInt: FormatInt,
-  unit: SpeedUnit,
-): string {
+export function readinessSummary(readiness: Readiness | null): string {
   if (!readiness) {
     return "";
   }
-  const wanted = readiness.is_ready ? "warn" : "fail";
-  const primary = readiness.checks.find(
-    (check) => check.state === wanted && check.check_key !== "capture_ready",
-  );
-  if (primary) {
-    return checkDetail(primary, t, formatInt, unit);
-  }
-  if (readiness.is_ready) {
-    return "";
-  }
-  const overall = findCheck(readiness, "capture_ready");
-  return overall ? checkDetail(overall, t, formatInt, unit) : "";
+  const check = readiness.is_ready
+    ? leadingCheck(readiness, "warn")
+    : (leadingCheck(readiness, "fail") ??
+      findCheck(readiness, "capture_ready"));
+  return check ? checkDetail(check) : "";
 }
 
 /** Checks to list; while setting up only the ones still failing. */
 export function checklist(
   readiness: Readiness | null,
   setupMode: boolean,
-  t: Translate,
-  formatInt: FormatInt,
-  unit: SpeedUnit,
 ): ChecklistItem[] {
   return CHECK_ORDER.map((key) => findCheck(readiness, key))
     .filter(
@@ -189,7 +175,7 @@ export function checklist(
             : check.state
         }`,
       ),
-      detail: checkDetail(check, t, formatInt, unit),
+      detail: checkDetail(check),
     }));
 }
 
@@ -231,7 +217,6 @@ export function capabilityModel(
   fuelType: FuelType,
   manualSpeedText: string,
   fallbackReason: string | null,
-  t: Translate,
 ): CapabilityModel | null {
   if (!capabilities) {
     return null;

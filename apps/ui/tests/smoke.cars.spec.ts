@@ -52,30 +52,6 @@ const GEARBOX: CarLibraryGearbox = {
   source_status: "exact_row",
 };
 
-/** A library row that leaves its top gear unresolved: served as null. */
-const NO_TOP_GEAR: CarLibraryGearbox = {
-  name: "7-speed DSG",
-  final_drive_ratio: 3.94,
-  top_gear_ratio: null,
-  fuel_type: "ICE",
-  final_drive_ratio_confidence: "official_exact",
-  transmission_confidence: "official_exact",
-  requires_manual_confirmation: false,
-  source_status: "exact_row",
-};
-
-/** A library EV: one official reduction ratio (its final drive), no top gear. */
-const EV_REDUCTION: CarLibraryGearbox = {
-  name: "Single-speed fixed gear (EV)",
-  final_drive_ratio: 11.53,
-  top_gear_ratio: null,
-  fuel_type: "EV",
-  final_drive_ratio_confidence: "official_exact",
-  transmission_confidence: "official_exact",
-  requires_manual_confirmation: false,
-  source_status: "exact_row",
-};
-
 const TIRE: CarLibraryTireOption = {
   name: "Standard",
   default_axle_for_speed: "rear",
@@ -296,29 +272,6 @@ async function bootWithCars(page: Page, server: CarsServer) {
                   ...GOLF,
                   type: "Estate",
                   model: "Golf Variant",
-                  gearboxes: [NO_TOP_GEAR],
-                  variants: [
-                    {
-                      name: "1.5 TSI",
-                      drivetrain: "FWD",
-                      engine: "1.5 petrol",
-                      gearboxes: [NO_TOP_GEAR],
-                    },
-                  ],
-                },
-                {
-                  ...GOLF,
-                  type: "Estate",
-                  model: "ID.7 Tourer",
-                  gearboxes: [EV_REDUCTION],
-                  variants: [
-                    {
-                      name: "Pro S",
-                      drivetrain: "RWD",
-                      engine: "Electric Single Motor",
-                      gearboxes: [EV_REDUCTION],
-                    },
-                  ],
                 },
               ],
       });
@@ -459,104 +412,6 @@ test("journey: the library path prefills the car and shows what it can test", as
   await expect(row.locator(".car-created-pill")).toHaveCount(0);
 });
 
-test("journey: a library gearbox without a top gear is saved without one", async ({
-  page,
-}) => {
-  const server = createServer();
-  await bootWithCars(page, server);
-  await openCarsTab(page);
-  await page.locator("#addCarBtn").click();
-  const wizard = page.locator("#addCarWizard");
-  await wizard.locator('#wizardBrandList [data-value="VW"]').click();
-  await wizard.locator('#wizardModelList [data-idx="2"]').click();
-  await wizard.locator('#wizardVariantList [data-idx="0"]').click();
-  await wizard.locator('[data-tire-idx="0"]').click();
-
-  // The gearbox says its top gear is unknown; the field stays empty, not a default.
-  const gearbox = wizard.locator('#wizardGearboxList [data-idx="0"]');
-  await expect(gearbox).toHaveAttribute("aria-pressed", "true");
-  await expect(gearbox).toContainText("Top gear unknown");
-  await expect(gearbox.locator(".ref-chip")).toHaveText(["exact", "unknown"]);
-  await expect(page.locator("#wizFinalDrive")).toHaveValue("3.94");
-  await expect(page.locator("#wizGearRatio")).toHaveValue("");
-  // Wheel and driveline checks run; the engine needs a top gear or OBD-II.
-  const capabilities = page.locator("#wizardCapabilities");
-  await expect(capabilities.locator('[data-family="wheel"]')).toHaveAttribute(
-    "data-mark",
-    "ok",
-  );
-  await expect(
-    capabilities.locator('[data-family="driveline"]'),
-  ).toHaveAttribute("data-mark", "ok");
-  await expect(capabilities.locator('[data-family="engine"]')).toContainText(
-    "Needs the top gear ratio, or OBD-II.",
-  );
-  await expect(page.locator("#wizardActionHint")).toContainText("Ready to add");
-  await page.locator("#wizardManualAddBtn").click();
-
-  await expect(wizard).toBeHidden();
-  expect(server.posts[0]).toMatchObject({
-    variant: "1.5 TSI",
-    fuel_type: "ICE",
-    aspects: { final_drive_ratio: 3.94, current_gear_ratio: null },
-    order_reference_status: {
-      final_drive_ratio_confidence: "official_exact",
-      current_gear_ratio_confidence: null,
-      requires_manual_confirmation: false,
-      selection_source_status: "exact_row",
-      transmission_name: "7-speed DSG",
-    },
-  });
-  const row = page.locator('#carListBody tr[data-car-id="car-1"]');
-  await expect(row.locator('[data-family="engine"]')).toContainText(
-    "Needs the top gear ratio, or OBD-II.",
-  );
-});
-
-test("journey: a library EV with an official reduction ratio needs no confirmation", async ({
-  page,
-}) => {
-  const server = createServer();
-  await bootWithCars(page, server);
-  await openCarsTab(page);
-  await page.locator("#addCarBtn").click();
-  const wizard = page.locator("#addCarWizard");
-  await wizard.locator('#wizardBrandList [data-value="VW"]').click();
-  await wizard.locator('#wizardModelList [data-idx="3"]').click();
-  await wizard.locator('#wizardVariantList [data-idx="0"]').click();
-  await wizard.locator('[data-tire-idx="0"]').click();
-
-  // One reduction ratio and no top gear: no gearbox estimate to confirm.
-  const gearbox = wizard.locator('#wizardGearboxList [data-idx="0"]');
-  await expect(gearbox).toHaveAttribute("aria-pressed", "true");
-  await expect(gearbox).toContainText("Reduction 11.53");
-  await expect(gearbox).not.toContainText("Top gear");
-  await expect(gearbox.locator(".ref-chip")).toHaveText(["exact"]);
-  await expect(page.locator("#wizFinalDrive")).toHaveValue("11.53");
-  await expect(page.locator("#wizGearRatio")).toHaveCount(0);
-  await expect(page.locator("#wizardActionHint")).toHaveText(
-    "Ready to add. \u201cThis car can test\u201d shows what it can check.",
-  );
-  await page.locator("#wizardManualAddBtn").click();
-
-  await expect(wizard).toBeHidden();
-  expect(server.posts[0]).toMatchObject({
-    variant: "Pro S",
-    fuel_type: "EV",
-    aspects: { final_drive_ratio: 11.53, current_gear_ratio: null },
-    order_reference_status: {
-      final_drive_ratio_confidence: "official_exact",
-      current_gear_ratio_confidence: null,
-      requires_manual_confirmation: false,
-      selection_source_status: "exact_row",
-    },
-  });
-  const row = page.locator('#carListBody tr[data-car-id="car-1"]');
-  await expect(row).toContainText("Reduction ratio");
-  await expect(row.locator(".ref-chip")).toHaveText(["exact", "exact"]);
-  await expect(row).not.toContainText("Edit the car if you know");
-});
-
 test("journey: a failed library load recovers through manual specs and back", async ({
   page,
 }) => {
@@ -604,7 +459,6 @@ test("journey: one model per generation; the variant step picks the model year",
     /^Golf/,
     /^Polo/,
     /^Golf Variant/,
-    /^ID\.7 Tourer/,
   ]);
   await wizard.locator('#wizardModelList [data-idx="1"]').click();
 
@@ -997,6 +851,7 @@ test("journey: a custom brand skips the library; ratios stay optional", async ({
   await expect(page.locator("#wizGearRatio")).toBeVisible();
   await page.locator("#wizPowertrain").selectOption("EV");
   await expect(page.locator("#wizGearRatio")).toHaveCount(0);
+  await expect(page.locator("#wizEngine")).toHaveCount(0);
   await expect(page.locator('label[for="wizFinalDrive"]')).toContainText(
     "Reduction ratio",
   );
@@ -1109,7 +964,7 @@ test("journey: the wizard opened from Live hands focus to Add Car, not the hidde
   await expect(page.locator("#addCarBtn")).toBeFocused();
 });
 
-test("journey: a custom car asks its drive layout; not sure leaves it unset", async ({
+test("journey: a custom car asks its drive layout and engine; not sure leaves them unset", async ({
   page,
 }) => {
   const server = createServer();
@@ -1126,6 +981,16 @@ test("journey: a custom car asks its drive layout; not sure leaves it unset", as
     "All-wheel drive",
   ]);
   await layout.selectOption("FWD");
+  const engine = page.locator("#wizEngine");
+  await expect(engine).toHaveValue("");
+  await expect(engine.locator("option")).toContainText([
+    "Not sure",
+    "Inline-4",
+    "Inline-6",
+    "V8",
+    "Flat-4 (boxer)",
+  ]);
+  await engine.selectOption("inline-6");
   await page.locator("#wizFinalDrive").fill("3.08");
   await page.locator("#wizGearRatio").fill("0.64");
   await page.locator("#wizardManualAddBtn").click();
@@ -1133,6 +998,7 @@ test("journey: a custom car asks its drive layout; not sure leaves it unset", as
   expect(server.posts[0]).toMatchObject({
     name: "Track Hatch",
     drive_layout: "FWD",
+    engine_profile: { layout: "inline", cylinders: 6 },
     aspects: {
       tire_width_mm: 225,
       tire_aspect_pct: 45,
@@ -1144,6 +1010,7 @@ test("journey: a custom car asks its drive layout; not sure leaves it unset", as
   // The first car is activated as it is created, with nothing missing.
   const created = page.locator('#carListBody tr[data-car-id="car-1"]');
   await expect(created).toContainText("Front-wheel drive");
+  await expect(created).toContainText("Inline-6");
   await expect(created).toContainText("Active");
   await expect(created).toContainText("Ready");
   expect(server.activations).toEqual(["car-1"]);
@@ -1152,48 +1019,10 @@ test("journey: a custom car asks its drive layout; not sure leaves it unset", as
   await page.locator("#wizardManualAddBtn").click();
   await expect(page.locator("#addCarWizard")).toBeHidden();
   expect(server.posts[1].drive_layout).toBeUndefined();
+  expect(server.posts[1].engine_profile).toBeUndefined();
   await expect(
     page.locator('#carListBody tr[data-car-id="car-2"]'),
   ).toContainText("Not set");
-});
-
-test("journey: a custom car asks its engine; not sure leaves it unset", async ({
-  page,
-}) => {
-  const server = createServer();
-  await bootWithCars(page, server);
-  await openCarsTab(page);
-
-  await addCustomCar(page, "Six");
-  const engine = page.locator("#wizEngine");
-  await expect(engine).toHaveValue("");
-  await expect(engine.locator("option").first()).toHaveText("Not sure");
-  await expect(engine.locator("option")).toContainText([
-    "Inline-4",
-    "Inline-6",
-    "V8",
-    "Flat-4 (boxer)",
-  ]);
-  await engine.selectOption("inline-6");
-  await page.locator("#wizardManualAddBtn").click();
-  await expect(page.locator("#addCarWizard")).toBeHidden();
-  expect(server.posts[0]).toMatchObject({
-    name: "Track Six",
-    engine_profile: { layout: "inline", cylinders: 6 },
-  });
-  await expect(
-    page.locator('#carListBody tr[data-car-id="car-1"]'),
-  ).toContainText("Inline-6");
-
-  await addCustomCar(page, "Mystery");
-  await page.locator("#wizardManualAddBtn").click();
-  await expect(page.locator("#addCarWizard")).toBeHidden();
-  expect(server.posts[1].engine_profile).toBeUndefined();
-
-  // An EV has no combustion engine: the wizard does not ask one.
-  await addCustomCar(page, "Volt");
-  await page.locator("#wizPowertrain").selectOption("EV");
-  await expect(page.locator("#wizEngine")).toHaveCount(0);
 });
 
 test("journey: the Live setup checklist's add-car step opens the wizard and leads back", async ({

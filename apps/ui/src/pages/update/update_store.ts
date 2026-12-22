@@ -2,31 +2,26 @@ import { batch, computed, effect, signal } from "@preact/signals";
 
 import { ApiError } from "../../api/http";
 import { getHealthStatus } from "../../api/system";
-import {
-  cancelUpdate as cancelUpdateApi,
-  getUpdateInternetStatus,
-  getUpdateStatus,
-  startUpdate as startUpdateApi,
-} from "../../api/update";
 import type {
   HealthStatusPayload,
   UpdateStatusPayload,
   UsbInternetStatusPayload,
 } from "../../api/types";
 import {
+  cancelUpdate as cancelUpdateApi,
+  getUpdateInternetStatus,
+  getUpdateStatus,
+  startUpdate as startUpdateApi,
+} from "../../api/update";
+import {
   activeView,
   errorMessage,
   settingsTab,
   showError,
 } from "../../app_store";
-import {
-  UPDATE_POLL_INTERVAL_IDLE_MS,
-  UPDATE_POLL_INTERVAL_RUNNING_MS,
-} from "../../config";
 import { t } from "../../i18n";
 import { poll } from "../../poll";
 import { RuntimeBoundaryError } from "../../runtime_boundary_validation";
-import { uiLogger } from "../../ui_logger";
 import {
   activeTransport,
   canStart,
@@ -48,7 +43,7 @@ export const ssidFocusRequest = signal(0);
 export const updateView = computed<UpdateView>(() => ({
   status: status.value,
   health: health.value,
-  internet: internet.value ?? offlineInternetStatus(t),
+  internet: internet.value ?? offlineInternetStatus(),
   transportChoice: transportChoice.value,
   ssid: ssid.value,
 }));
@@ -62,10 +57,7 @@ let ssidHydrated = false;
 
 const snapshots = poll({
   active: tabVisible,
-  intervalMs: (last) =>
-    last?.status.state === "running"
-      ? UPDATE_POLL_INTERVAL_RUNNING_MS
-      : UPDATE_POLL_INTERVAL_IDLE_MS,
+  intervalMs: (last) => (last?.status.state === "running" ? 2_000 : 10_000),
   load: async () => {
     const [nextStatus, nextHealth, nextInternet] = await Promise.all([
       getUpdateStatus(),
@@ -95,7 +87,7 @@ const snapshots = poll({
   onError: (error) => {
     if (error instanceof RuntimeBoundaryError) {
       // The validator's detail is for developers; the driver gets catalog text.
-      uiLogger.warn("Rejected a maintenance status response", error);
+      console.warn("Rejected a maintenance status response", error);
       showError(t("settings.update.invalid_response"));
       return;
     }
@@ -107,8 +99,7 @@ const snapshots = poll({
 effect(() => {
   const current = status.value;
   if (current?.state === "running") {
-    transportChoice.value =
-      current.transport === "usb_internet" ? "usb_internet" : "wifi";
+    transportChoice.value = current.transport;
   }
 });
 
@@ -127,7 +118,7 @@ export async function startUpdate(): Promise<void> {
     ssidFocusRequest.value += 1;
     return;
   }
-  if (!canStart(view, t)) {
+  if (!canStart(view)) {
     return;
   }
   startInFlight = true;

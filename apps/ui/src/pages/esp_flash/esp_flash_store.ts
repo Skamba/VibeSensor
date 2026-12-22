@@ -19,7 +19,6 @@ import {
   settingsTab,
   showError,
 } from "../../app_store";
-import { ESP_FLASH_POLL_ACTIVE_MS, ESP_FLASH_POLL_IDLE_MS } from "../../config";
 import { t } from "../../i18n";
 import { poll } from "../../poll";
 import {
@@ -48,7 +47,7 @@ const IDLE_STATUS: EspFlashStatusPayload = {
 const status = signal<EspFlashStatusPayload>(IDLE_STATUS);
 const ports = signal<readonly EspSerialPortPayload[]>([]);
 const attempts = signal<readonly EspFlashHistoryAttemptPayload[]>([]);
-const lastJourneyPhase = signal<string | null>(null);
+const journeyPhase = signal<string | null>(null);
 export const selectedPort = signal(AUTO_PORT);
 export const logText = signal("");
 
@@ -57,7 +56,7 @@ export const flashView = computed<FlashView>(() => ({
   ports: ports.value,
   selectedPort: selectedPort.value,
   attempts: attempts.value,
-  lastJourneyPhase: lastJourneyPhase.value,
+  journeyPhase: journeyPhase.value,
 }));
 
 interface Snapshot {
@@ -77,7 +76,7 @@ async function loadSnapshot(): Promise<Snapshot> {
     nextLog = continueFlashLog(nextLog, nextStatus, page);
   }
   const history = await getEspFlashHistory();
-  return { status: nextStatus, attempts: history.attempts ?? [], log: nextLog };
+  return { status: nextStatus, attempts: history.attempts, log: nextLog };
 }
 
 const tabVisible = computed(
@@ -87,16 +86,13 @@ const tabVisible = computed(
 
 const snapshots = poll({
   active: tabVisible,
-  intervalMs: (last) =>
-    last?.status.state === "running"
-      ? ESP_FLASH_POLL_ACTIVE_MS
-      : ESP_FLASH_POLL_IDLE_MS,
+  intervalMs: (last) => (last?.status.state === "running" ? 1_000 : 4_000),
   load: loadSnapshot,
   onData: (snapshot) => {
     log = snapshot.log;
     batch(() => {
-      lastJourneyPhase.value = nextJourneyPhase(
-        lastJourneyPhase.value,
+      journeyPhase.value = nextJourneyPhase(
+        journeyPhase.value,
         snapshot.status,
       );
       status.value = snapshot.status;
@@ -126,7 +122,7 @@ export async function refreshPorts(): Promise<void> {
   if (request !== portsRequest) {
     return;
   }
-  const nextPorts = payload.ports ?? [];
+  const nextPorts = payload.ports;
   batch(() => {
     ports.value = nextPorts;
     if (!nextPorts.some((port) => port.port === selectedPort.value)) {

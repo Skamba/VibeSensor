@@ -1,42 +1,32 @@
 import type { GuidedPhase, RecordingStatusPayload } from "../../api/types";
 import type { FuelType } from "../../capabilities";
-import type { CarSelectionState } from "../../car_selection";
 import type { Feedback } from "../../components/feedback";
-import {
-  GUIDED_BRAKE_FROM_KMH,
-  GUIDED_BRAKE_STOPS,
-  GUIDED_BRAKE_TO_KMH,
-  GUIDED_COAST_DROP_KMH,
-  GUIDED_SWEEP_FROM_KMH,
-  GUIDED_SWEEP_TO_KMH,
-  GUIDED_WARM_UP_ABOVE_KMH,
-  GUIDED_WARM_UP_KM,
-  GUIDED_WARM_UP_MINUTES,
-} from "../../config";
-import { fmt, kmhInUnit, type SpeedUnit, speedUnitKey } from "../../format";
-import type { KeepAwakeMode } from "../../keep_awake";
 import { nearTieDominanceThreshold } from "../../constants";
-import { heardAtText } from "../../sensor_locations";
+import { fmt, formatInt, kmhInUnit, speedUnitText } from "../../format";
+import { t } from "../../i18n";
+import type { KeepAwakeMode } from "../../keep_awake";
 import type {
-  AdaptedSensor,
+  LiveSensor,
+  LiveSpectra,
   RotationalSpeeds,
-  SpectrumFrameData,
-} from "../../transport/live_models";
+} from "../../live_store";
+import { heardAtText } from "../../sensor_locations";
+import type { CarSelectionState } from "../../settings_store";
 import {
-  checkDetail,
   type ChecklistItem,
+  checkDetail,
   checklist,
   detailCount,
   findCheck,
+  leadingCheck,
   type Readiness,
+  type ReadinessCheck,
   type ReadinessReason,
   readinessSummary,
 } from "./readiness";
 
 /** Pure view models for the Live dashboard: overview, run health, recording. */
 
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
-type FormatInt = (value: number) => string;
 export type Variant = "muted" | "ok" | "warn" | "bad";
 
 export type PendingAction = "starting" | "stopping" | null;
@@ -54,21 +44,24 @@ export interface LiveHealth {
   summary: string;
 }
 
+/** A button that opens the page where the driver goes on. */
+export interface ActionButton {
+  action: SummaryAction;
+  label: string;
+}
+
 export interface SummaryPanel {
   title: string;
   body: string;
   detail: string | null;
-  action: {
-    action: SummaryAction;
-    label: string;
-    variant: "primary" | "success";
-  } | null;
+  action: ActionButton | null;
 }
 
 export interface RecordingModel {
   pillVariant: Variant;
   pillText: string;
   showPill: boolean;
+  /** The run's state in a word, for the overview. */
   phaseText: string;
   summaryText: string;
   summaryPanel: SummaryPanel | null;
@@ -149,17 +142,12 @@ export function isIdle(status: RecordingStatusPayload): boolean {
 }
 
 /** The one-line run health shown on the overview and the shell status pill. */
-export function liveHealth(
-  input: {
-    sensors: readonly AdaptedSensor[];
-    locationOf: (sensor: AdaptedSensor) => string;
-    status: RecordingStatusPayload;
-    carActive: boolean;
-    speedUnit: SpeedUnit;
-  },
-  t: Translate,
-  formatInt: FormatInt,
-): LiveHealth {
+export function liveHealth(input: {
+  sensors: readonly LiveSensor[];
+  locationOf: (sensor: LiveSensor) => string;
+  status: RecordingStatusPayload;
+  carActive: boolean;
+}): LiveHealth {
   const { sensors, locationOf, status } = input;
   const attention = (summary: string): LiveHealth => ({
     variant: "warn",
@@ -214,9 +202,7 @@ export function liveHealth(
   }
   const readiness = status.capture_readiness ?? null;
   if (readiness && !readiness.is_ready) {
-    return attention(
-      readinessSummary(readiness, t, formatInt, input.speedUnit),
-    );
+    return attention(readinessSummary(readiness));
   }
   return {
     variant: "ok",
@@ -231,9 +217,7 @@ const DELAYED_MULTIPLIER = 2.5;
 /** Fresh/delayed/stale relative to the slowest sensor's frame cadence. */
 export function classifyFreshness(
   ageMs: number,
-  sensors: ReadonlyArray<
-    Pick<AdaptedSensor, "frame_samples" | "sample_rate_hz">
-  >,
+  sensors: ReadonlyArray<Pick<LiveSensor, "frame_samples" | "sample_rate_hz">>,
 ): "fresh" | "delayed" | "stale" {
   const cadenceMs = Math.max(
     0,
@@ -264,10 +248,8 @@ export interface StatText {
 }
 
 export function freshness(
-  sensors: readonly AdaptedSensor[],
+  sensors: readonly LiveSensor[],
   readiness: Readiness | null,
-  t: Translate,
-  formatInt: FormatInt,
 ): StatText {
   const connected = sensors.filter((sensor) => sensor.connected);
   const ages = connected
@@ -309,7 +291,7 @@ export interface LevelFrame {
 /** *history* plus the frame *spectra* brought at *nowMs*, less frames past the average. */
 export function withLevelFrame(
   history: readonly LevelFrame[],
-  spectra: SpectrumFrameData,
+  spectra: LiveSpectra,
   nowMs: number,
 ): LevelFrame[] {
   const levels: Record<string, { mg: number; db: number }> = {};
@@ -331,7 +313,7 @@ export function withLevelFrame(
 
 export interface StrongestSignal {
   /** The sensor that stands out; null when others are about as strong. */
-  sensor: AdaptedSensor | null;
+  sensor: LiveSensor | null;
   /** The sensors about as strong as the strongest, itself included. */
   tied: number;
   mg: number;
@@ -348,10 +330,10 @@ export interface StrongestSignal {
  * above floor as a mean.
  */
 export function strongestSensor(
-  sensors: readonly AdaptedSensor[],
+  sensors: readonly LiveSensor[],
   history: readonly LevelFrame[],
 ): StrongestSignal | null {
-  const rows: Array<{ sensor: AdaptedSensor; mg: number; db: number }> = [];
+  const rows: Array<{ sensor: LiveSensor; mg: number; db: number }> = [];
   for (const sensor of sensors) {
     if (!sensor.connected) {
       continue;
@@ -391,12 +373,10 @@ export function strongestSensor(
 export function ordersHeard(
   speeds: RotationalSpeeds | null,
   sensorName: (sensorId: string) => string | null,
-  t: Translate,
-): { value: string; detail: string } {
-  const detail = t("dashboard.orders_heard_detail");
+): string {
   const bands = speeds?.order_bands ?? [];
   if (bands.length === 0) {
-    return { value: t("dashboard.orders_heard_waiting"), detail };
+    return t("dashboard.orders_heard_waiting");
   }
   const heard = bands.flatMap((band) => {
     const sensors = heardAtText(band.heard_at, sensorName);
@@ -404,16 +384,10 @@ export function ordersHeard(
       ? [t("dashboard.order_heard_at", { code: band.code, sensors })]
       : [];
   });
-  return {
-    value: heard.length ? heard.join(" · ") : t("dashboard.orders_heard_none"),
-    detail,
-  };
+  return heard.join(" · ") || t("dashboard.orders_heard_none");
 }
 
-export function activeCarText(
-  selection: CarSelectionState,
-  t: Translate,
-): string {
+export function activeCarText(selection: CarSelectionState): string {
   switch (selection.kind) {
     case "loading":
       return t("dashboard.active_car_loading");
@@ -429,20 +403,17 @@ export function activeCarText(
 /** The speed in the chosen unit, with its source (GPS, OBD2, typed-in) as the detail. */
 export function speedText(
   speedMps: number | null,
-  unit: SpeedUnit,
   labelKey: string,
-  t: Translate,
-  fmt: (value: number, digits: number) => string,
   fallbackReason: string | null = null,
 ): StatText {
-  const unitText = t(speedUnitKey(unit));
+  const unitText = speedUnitText();
   if (typeof speedMps !== "number" || !Number.isFinite(speedMps)) {
     return { value: t("speed.none", { unit: unitText }), detail: null };
   }
   return {
     value: t("speed.value", {
       unit: unitText,
-      value: fmt(kmhInUnit(speedMps * 3.6, unit), 1),
+      value: fmt(kmhInUnit(speedMps * 3.6), 1),
     }),
     detail: t(
       labelKey,
@@ -451,7 +422,7 @@ export function speedText(
   };
 }
 
-function runIdText(status: RecordingStatusPayload, t: Translate): string {
+function runIdText(status: RecordingStatusPayload): string {
   if (status.enabled && status.run_id) {
     return t("dashboard.logging.run_id", { runId: status.run_id });
   }
@@ -461,30 +432,22 @@ function runIdText(status: RecordingStatusPayload, t: Translate): string {
     : "";
 }
 
-function setupAction(
-  check: { check_key: string; reason_key?: string | null },
-  t: Translate,
-) {
+/** The button to the settings that fix a failing check. */
+function setupAction(check: ReadinessCheck): ActionButton | null {
   const action = (target: SummaryAction, key: string) => ({
     action: target,
     label: t(`dashboard.logging.blocked.setup.action.${key}`),
-    variant: "primary" as const,
   });
   if (check.check_key === "sensors_ready") {
     return action("open-sensors", "sensors");
   }
-  if (check.check_key === "reference_ready") {
-    return check.reason_key === "active_car_missing"
-      ? action("open-cars", "cars")
-      : action("open-speed-source", "speed_source");
+  if (check.reason_key === "active_car_missing") {
+    return action("open-cars", "cars");
   }
-  if (
-    check.check_key === "speed_stable" &&
+  return check.check_key === "reference_ready" ||
     check.reason_key === "speed_sample_missing"
-  ) {
-    return action("open-speed-source", "speed_source");
-  }
-  return null;
+    ? action("open-speed-source", "speed_source")
+    : null;
 }
 
 /**
@@ -492,121 +455,70 @@ function setupAction(
  * its receiver is still waiting for a fix.
  */
 export function liveSpeedHint(
-  input: Pick<RecordingInputs, "gpsReceiverMissing" | "gpsFixWaitS">,
-  t: Translate,
-  formatInt: FormatInt,
+  receiverMissing: boolean,
+  fixWaitS: number | null,
 ): string | null {
-  if (input.gpsReceiverMissing) {
+  if (receiverMissing) {
     return `${t("speed.gps_no_receiver.title")}: ${t("speed.gps_no_receiver.body")}`;
   }
-  return input.gpsFixWaitS === null
+  return fixWaitS === null
     ? null
-    : t("speed.gps_waiting_fix", {
-        seconds: formatInt(Math.floor(input.gpsFixWaitS)),
-      });
-}
-
-function speedSourceHint(
-  check: { check_key: string; reason_key?: string | null },
-  input: Pick<RecordingInputs, "gpsReceiverMissing" | "gpsFixWaitS">,
-  t: Translate,
-  formatInt: FormatInt,
-): string | null {
-  if (
-    check.check_key !== "reference_ready" ||
-    check.reason_key === "active_car_missing"
-  ) {
-    return null;
-  }
-  return liveSpeedHint(input, t, formatInt);
+    : t("speed.gps_waiting_fix", { seconds: formatInt(Math.floor(fixWaitS)) });
 }
 
 /** The failing check that keeps Start greyed out, if any. */
-function blockingCheck(readiness: Readiness | null) {
-  if (!readiness || readiness.is_ready) {
-    return null;
-  }
-  return (
-    readiness.checks.find(
-      (check) => check.state === "fail" && check.check_key !== "capture_ready",
-    ) ?? findCheck(readiness, "capture_ready")
-  );
-}
-
-function panel(
-  prefix: string,
-  t: Translate,
-  action: SummaryPanel["action"],
-): SummaryPanel {
-  return {
-    title: t(`${prefix}.title`),
-    body: t(`${prefix}.body`),
-    detail: t(`${prefix}.detail`),
-    action,
-  };
+function blockingCheck(readiness: Readiness | null): ReadinessCheck | null {
+  return readiness?.is_ready === false
+    ? (leadingCheck(readiness, "fail") ?? findCheck(readiness, "capture_ready"))
+    : null;
 }
 
 export interface RecordingInputs {
   status: RecordingStatusPayload;
   pending: PendingAction;
-  /** Set while no car is active (including while cars are loading). */
-  carBlock: "no_cars" | "no_active" | null;
+  carActive: boolean;
   /** The setup card on Live lists the missing car, speed source or sensors. */
   setupIncomplete: boolean;
-  health: LiveHealth;
-  speedUnit: SpeedUnit;
-  /** GPS is the speed source but no USB receiver is plugged in. */
-  gpsReceiverMissing: boolean;
-  /** Seconds the GPS receiver has been waiting for a fix, if it is. */
-  gpsFixWaitS: number | null;
-  connectedText: string;
-  assignedText: string;
+  /** What the overview says about the run (`liveHealth`). */
+  healthText: string;
+  /** Why the live speed is missing, if known (`liveSpeedHint`). */
+  speedHint: string | null;
+  /** Elapsed time of the run being recorded, or of the one that just finished. */
   elapsedText: string;
-  /** Elapsed time of the run that just finished (kept after it stops). */
-  lastRunElapsedText: string;
 }
 
+const EMPTY_RECORDING = {
+  showPill: false,
+  summaryText: "",
+  summaryPanel: null,
+  runIdText: "",
+  elapsedText: "--",
+  samplesText: "--",
+  checklist: null,
+  blockedReason: null,
+  showStop: false,
+  startDisabled: true,
+  stopDisabled: true,
+  setupMode: false,
+};
+
 /** The recording card for the current server status and pending action. */
-export function recordingModel(
-  input: RecordingInputs,
-  t: Translate,
-  formatInt: FormatInt,
-): RecordingModel {
-  const { status, pending } = input;
+export function recordingModel(input: RecordingInputs): RecordingModel {
+  const { status, pending, elapsedText } = input;
   const readiness = status.capture_readiness ?? null;
-  const notReady = !readiness?.is_ready;
-  const phase = (key: string) => t(`dashboard.recording_phase.${key}`);
-  const blocked = blockingCheck(readiness);
-  const blockedReason = () => {
-    if (!blocked) {
-      return null;
-    }
-    const hint = speedSourceHint(blocked, input, t, formatInt);
-    const reason = checkDetail(blocked, t, formatInt, input.speedUnit);
-    return t("dashboard.logging.start_blocked", {
-      reason: hint ? `${reason} ${hint}` : reason,
-    });
-  };
   const base = {
-    showPill: false,
-    summaryText: "",
-    summaryPanel: null,
-    runIdText: runIdText(status, t),
-    elapsedText: "--",
+    ...EMPTY_RECORDING,
+    runIdText: runIdText(status),
     samplesText: formatInt(status.raw_samples_written ?? 0),
-    checklist: null,
-    blockedReason: null,
-    showStop: false,
-    startDisabled: true,
-    stopDisabled: true,
-    setupMode: false,
+  };
+  const state = (pillVariant: Variant, key: string) => {
+    const text = t(`dashboard.recording_phase.${key}`);
+    return { pillVariant, pillText: text, phaseText: text };
   };
   if (pending === "starting") {
     return {
       ...base,
-      pillVariant: "muted",
-      pillText: phase("starting"),
-      phaseText: phase("starting"),
+      ...state("muted", "starting"),
       showPill: true,
       summaryText: t("dashboard.logging.starting"),
     };
@@ -614,93 +526,82 @@ export function recordingModel(
   if (pending === "stopping") {
     return {
       ...base,
-      pillVariant: "warn",
-      pillText: phase("stopping"),
-      phaseText: phase("stopping"),
+      ...state("warn", "stopping"),
       showPill: true,
       summaryText: t("dashboard.logging.stopping"),
-      elapsedText: input.elapsedText,
+      elapsedText,
       showStop: true,
     };
   }
   if (status.enabled) {
     return {
       ...base,
-      pillVariant: status.write_error ? "bad" : "ok",
-      pillText: status.write_error || phase("recording"),
-      phaseText: status.write_error
-        ? t("dashboard.health.attention")
-        : phase("recording"),
-      showPill: Boolean(status.write_error),
-      summaryText:
-        input.health.variant === "ok"
-          ? t("dashboard.logging.running", {
-              connected: input.connectedText,
-              assigned: input.assignedText,
-            })
-          : input.health.summary,
-      elapsedText: input.elapsedText,
+      ...state("ok", "recording"),
+      ...(status.write_error && {
+        pillVariant: "bad" as const,
+        pillText: status.write_error,
+        phaseText: t("dashboard.health.attention"),
+        showPill: true,
+      }),
+      summaryText: input.healthText,
+      elapsedText,
       showStop: true,
       stopDisabled: false,
     };
   }
+  const blocked = blockingCheck(readiness);
+  // The checks see only that the speed is missing; the hint says why.
+  const speedHint =
+    blocked?.check_key === "reference_ready" &&
+    blocked.reason_key !== "active_car_missing"
+      ? input.speedHint
+      : null;
   if (status.analysis_in_progress || status.last_completed_run_id) {
     const key = status.analysis_in_progress ? "processing" : "saved";
-    const summary = panel(`dashboard.logging.${key}`, t, {
-      action: "open-history",
-      label: t(`dashboard.logging.${key}.action`),
-      variant: "primary",
-    });
+    const text = `dashboard.logging.${key}`;
     return {
       ...base,
+      ...state(status.analysis_in_progress ? "warn" : "ok", key),
       // The counters describe the run stopped since the server started, if any.
-      samplesText: status.last_run_id
-        ? formatInt(status.raw_samples_written ?? 0)
-        : "--",
-      pillVariant: status.analysis_in_progress ? "warn" : "ok",
-      pillText: phase(key),
-      phaseText: phase(key),
-      summaryPanel: summary,
-      elapsedText: input.lastRunElapsedText,
-      blockedReason: blockedReason(),
-      startDisabled: notReady,
+      samplesText: status.last_run_id ? base.samplesText : "--",
+      summaryPanel: {
+        title: t(`${text}.title`),
+        body: t(`${text}.body`),
+        detail: t(`${text}.detail`),
+        action: { action: "open-history", label: t(`${text}.action`) },
+      },
+      elapsedText,
+      blockedReason:
+        blocked &&
+        t("dashboard.logging.start_blocked", {
+          reason: [checkDetail(blocked), speedHint].filter(Boolean).join(" "),
+        }),
+      startDisabled: !readiness?.is_ready,
     };
   }
   // The setup card names the missing car, speed source or sensors, with its fix.
-  if (input.carBlock) {
-    return {
-      ...base,
-      pillVariant: "warn",
-      pillText: phase("blocked"),
-      phaseText: phase("blocked"),
-      setupMode: true,
-    };
+  if (!input.carActive) {
+    return { ...base, ...state("warn", "blocked"), setupMode: true };
   }
-  const waiting = readiness !== null && !readiness.is_ready;
-  const primary = input.setupIncomplete ? null : blocked;
   const items = input.setupIncomplete
     ? []
-    : checklist(readiness, waiting, t, formatInt, input.speedUnit);
+    : checklist(readiness, blocked !== null);
   return {
     ...base,
-    pillVariant: waiting ? "muted" : "ok",
-    pillText: phase(waiting ? "preparing" : "ready"),
-    phaseText: phase(waiting ? "preparing" : "ready"),
-    summaryText: waiting
-      ? ""
-      : readinessSummary(readiness, t, formatInt, input.speedUnit) ||
-        input.health.summary,
-    summaryPanel: primary
-      ? {
-          title: t("dashboard.logging.blocked.setup.title"),
-          body: checkDetail(primary, t, formatInt, input.speedUnit),
-          detail: speedSourceHint(primary, input, t, formatInt),
-          action: setupAction(primary, t),
-        }
-      : null,
+    ...(blocked ? state("muted", "preparing") : state("ok", "ready")),
+    summaryText: blocked ? "" : readinessSummary(readiness) || input.healthText,
+    summaryPanel:
+      blocked && !input.setupIncomplete
+        ? {
+            title: t("dashboard.logging.blocked.setup.title"),
+            body: checkDetail(blocked),
+            detail: speedHint,
+            action: setupAction(blocked),
+          }
+        : null,
     checklist: items.length ? items : null,
-    startDisabled: notReady,
-    setupMode: waiting,
+    startDisabled: !readiness?.is_ready,
+    setupMode: blocked !== null,
   };
 }
 
@@ -717,11 +618,10 @@ export interface DriveAlerts {
 /** A few seconds without data is normal Wi-Fi jitter; longer is worth a look. */
 const SENSOR_SILENT_NOTICE_S = 5;
 
-export function driveAlerts(
-  input: { status: RecordingStatusPayload; keepAwake: KeepAwakeMode },
-  t: Translate,
-  formatInt: FormatInt,
-): DriveAlerts {
+export function driveAlerts(input: {
+  status: RecordingStatusPayload;
+  keepAwake: KeepAwakeMode;
+}): DriveAlerts {
   const { status } = input;
   const timeoutS = status.no_data_timeout_s;
   const silentS = status.enabled ? (status.no_data_s ?? null) : null;
@@ -768,26 +668,16 @@ export function driveAlerts(
 export function withLoggingError(
   model: RecordingModel,
   error: LoggingError,
-  t: Translate,
 ): RecordingModel {
   const unavailable = t("status.unavailable");
   if (error.kind === "unavailable") {
     return {
+      ...EMPTY_RECORDING,
       pillVariant: "bad",
       pillText: unavailable,
       showPill: true,
       phaseText: unavailable,
       summaryText: unavailable,
-      summaryPanel: null,
-      runIdText: "",
-      elapsedText: "--",
-      samplesText: "--",
-      checklist: null,
-      blockedReason: null,
-      showStop: false,
-      startDisabled: true,
-      stopDisabled: true,
-      setupMode: false,
     };
   }
   const message = error.message || unavailable;
@@ -811,7 +701,7 @@ export interface SetupStep {
   state: "done" | "current" | "todo";
   title: string;
   status: string;
-  action: { action: SummaryAction; label: string } | null;
+  action: ActionButton | null;
 }
 
 export interface SetupModel {
@@ -829,19 +719,7 @@ export interface SetupInputs {
   speedDoneText: string;
   /** Why the speed is missing (no GPS receiver, waiting for a fix), if known. */
   speedHint: string | null;
-  speedUnit: SpeedUnit;
 }
-
-/** Reasons the speed-source tab fixes (everything but a missing car). */
-const SPEED_SETUP_REASONS: ReadonlySet<ReadinessReason> = new Set([
-  "speed_source_missing",
-  "speed_source_not_live",
-  "speed_source_fallback_active",
-  "speed_sample_stale",
-  "speed_sample_missing",
-  "obd_rpm_missing",
-  "obd_rpm_stale",
-]);
 
 /**
  * The three things a first recording needs, in the order to set them up:
@@ -850,11 +728,7 @@ const SPEED_SETUP_REASONS: ReadonlySet<ReadinessReason> = new Set([
  * readiness list explains those. `null` until the cars and the readiness are
  * known.
  */
-export function setupModel(
-  input: SetupInputs,
-  t: Translate,
-  formatInt: FormatInt,
-): SetupModel | null {
+export function setupModel(input: SetupInputs): SetupModel | null {
   const { carSelection, readiness } = input;
   if (carSelection.kind === "loading" || readiness === null) {
     return null;
@@ -879,15 +753,11 @@ export function setupModel(
   };
   const reference = findCheck(readiness, "reference_ready");
   const speedProblem =
-    reference !== null &&
-    reference.state === "fail" &&
-    reference.reason_key != null &&
-    SPEED_SETUP_REASONS.has(reference.reason_key);
+    reference?.state === "fail" &&
+    reference.reason_key !== "active_car_missing";
   const speedUnknown = reference?.reason_key === "active_car_missing";
   const speedDetail = speedProblem
-    ? [checkDetail(reference, t, formatInt, input.speedUnit), input.speedHint]
-        .filter(Boolean)
-        .join(" ")
+    ? [checkDetail(reference), input.speedHint].filter(Boolean).join(" ")
     : "";
   const speed = {
     key: "speed" as const,
@@ -917,7 +787,7 @@ export function setupModel(
         ? t("dashboard.setup.sensors.done", {
             count: input.connected,
           })
-        : checkDetail(sensorsCheck, t, formatInt, input.speedUnit),
+        : checkDetail(sensorsCheck),
     action: unplaced
       ? action("open-sensors", "place_sensors", { count: unplaced })
       : action("open-sensors", "sensors"),
@@ -938,8 +808,7 @@ export function setupModel(
 export type ActionBarButton =
   | { kind: "start"; label: string; disabled: boolean }
   | { kind: "stop"; label: string; disabled: boolean }
-  | { kind: "history"; label: string }
-  | { kind: "setup"; label: string; action: SummaryAction };
+  | ({ kind: "open" } & ActionButton);
 
 export interface ActionBarModel {
   state:
@@ -967,16 +836,13 @@ export interface ActionBarModel {
  * screen (inside the recording card on a wide screen): finish a setup step,
  * start, stop with the elapsed time, or open the run just recorded.
  */
-export function actionBarModel(
-  input: {
-    status: RecordingStatusPayload;
-    pending: PendingAction;
-    recording: RecordingModel;
-    setup: SetupModel | null;
-    error: LoggingError | null;
-  },
-  t: Translate,
-): ActionBarModel {
+export function actionBarModel(input: {
+  status: RecordingStatusPayload;
+  pending: PendingAction;
+  recording: RecordingModel;
+  setup: SetupModel | null;
+  error: LoggingError | null;
+}): ActionBarModel {
   const { status, pending, recording, setup, error } = input;
   const start = (disabled: boolean): ActionBarButton => ({
     kind: "start",
@@ -1027,7 +893,11 @@ export function actionBarModel(
           ? "dashboard.bar.analyzing"
           : "dashboard.bar.saved",
       ),
-      { kind: "history", label: t("dashboard.logging.saved.action") },
+      {
+        kind: "open",
+        action: "open-history",
+        label: t("dashboard.logging.saved.action"),
+      },
       { secondary: start(recording.startDisabled) },
     );
   }
@@ -1040,7 +910,7 @@ export function actionBarModel(
         total: setup.steps.length,
         step: next.title,
       }),
-      { kind: "setup", label: next.action.label, action: next.action.action },
+      { kind: "open", ...next.action },
     );
   }
   if (status.capture_readiness == null) {
@@ -1064,6 +934,32 @@ export function actionBarModel(
  * Sweep, hold, a neutral coast-down, then firm stops for the brake check: the
  * order the driver does them in.
  */
+/** Speeds the guided test drive names (km/h); shown in the driver's speed unit. */
+const GUIDED_SWEEP_FROM_KMH = 50;
+const GUIDED_SWEEP_TO_KMH = 120;
+const GUIDED_COAST_DROP_KMH = 30;
+/**
+ * The brake step's firm stops, at speeds an ordinary road allows. The braking
+ * rule smears a stop's ends over its +-2.5 s slope window, so a stop counts only
+ * when it sheds about 50 km/h at 0.2 g (45 from 0.22 g); from 80 to 20 km/h
+ * sheds 60, so a driver who starts at 75 or stops at 25 still counts. It lasts
+ * 5-8.5 s at 0.2-0.35 g, and three stops give the brake check ample braking
+ * spectra (docs/analysis_pipeline.md).
+ */
+const GUIDED_BRAKE_FROM_KMH = 80;
+const GUIDED_BRAKE_TO_KMH = 20;
+const GUIDED_BRAKE_STOPS = 3;
+/**
+ * The warm-up the guided test asks for before step 1, off the recording.
+ * Tires flat-spotted by parking shake at the wheel orders and fade over the
+ * first ~20 km (docs/simulator_realism.md "Parking flat spots"); below about
+ * 38 km/h that comb can pass for an engine or driveline order
+ * (docs/metrics.md).
+ */
+const GUIDED_WARM_UP_KM = 20;
+const GUIDED_WARM_UP_MINUTES = 15;
+const GUIDED_WARM_UP_ABOVE_KMH = 40;
+
 const GUIDED_STEPS: readonly GuidedPhase[] = [
   "sweep",
   "hold",
@@ -1084,13 +980,9 @@ export interface GuidedStep {
 }
 
 /** The step in progress, for the large card at the top of Live. */
-export interface GuidedCurrentStep {
-  phase: GuidedPhase;
-  label: string;
-  title: string;
+export interface GuidedCurrentStep extends GuidedStep {
   /** A glanceable version of the instruction. */
   short: string;
-  progress: string | null;
   /** The next step to start, or `null` to finish the guided test. */
   action: { label: string; phase: GuidedPhase | null };
 }
@@ -1125,27 +1017,21 @@ export interface GuidedTestModel {
   typedInNote: string | null;
 }
 
-function warmUpText(
-  kind: "instruction" | "check",
-  unit: SpeedUnit,
-  t: Translate,
-): string {
+function warmUpText(kind: "instruction" | "check"): string {
   return t(`dashboard.guided.warm_up.${kind}`, {
     km: GUIDED_WARM_UP_KM,
     minutes: GUIDED_WARM_UP_MINUTES,
-    speed: fmt(kmhInUnit(GUIDED_WARM_UP_ABOVE_KMH, unit), 0),
-    unit: t(speedUnitKey(unit)),
+    speed: fmt(kmhInUnit(GUIDED_WARM_UP_ABOVE_KMH), 0),
+    unit: speedUnitText(),
   });
 }
 
 function guidedText(
   phase: GuidedPhase,
   kind: "instruction" | "short",
-  unit: SpeedUnit,
   electric: boolean,
-  t: Translate,
 ): string {
-  const speed = (kmh: number) => fmt(kmhInUnit(kmh, unit), 0);
+  const speed = (kmh: number) => fmt(kmhInUnit(kmh), 0);
   // Only the sweep (top gear) and the brake step (regen) read differently in an EV.
   const ev = electric && (kind === "instruction" || phase === "sweep");
   return t(`dashboard.guided.${phase}.${kind}${ev ? "_ev" : ""}`, {
@@ -1155,7 +1041,7 @@ function guidedText(
     brakeFrom: speed(GUIDED_BRAKE_FROM_KMH),
     brakeTo: speed(GUIDED_BRAKE_TO_KMH),
     stops: GUIDED_BRAKE_STOPS,
-    unit: t(speedUnitKey(unit)),
+    unit: speedUnitText(),
   });
 }
 
@@ -1163,7 +1049,7 @@ function guidedText(
  * How many firm stops the server counted in the brake step, by the analysis's
  * own braking rule (`guided_brake_stops`).
  */
-function brakeProgress(stops: number, t: Translate): string {
+function brakeProgress(stops: number): string {
   const vars = { n: stops, total: GUIDED_BRAKE_STOPS };
   return stops >= GUIDED_BRAKE_STOPS
     ? t("dashboard.guided.brake.progress_done", vars)
@@ -1183,10 +1069,8 @@ function brakeProgress(stops: number, t: Translate): string {
  */
 export function guidedTestModel(
   status: RecordingStatusPayload,
-  unit: SpeedUnit,
   busy: boolean,
   fuelType: FuelType,
-  t: Translate,
   typedInSpeed = false,
 ): GuidedTestModel {
   const electric = fuelType === "EV";
@@ -1197,39 +1081,37 @@ export function guidedTestModel(
   const finished =
     current === null && order.every((step) => completed.includes(step));
   const index = current ? order.indexOf(current) : finished ? order.length : -1;
-  const label = (i: number) =>
-    t("dashboard.guided.step_label", { n: i + 1, total: order.length });
   const title = (phase: GuidedPhase) => t(`dashboard.guided.${phase}.title`);
   const steps = order.map((phase, i) => {
     const state: GuidedStep["state"] =
       i < index ? "done" : i === index ? "current" : "todo";
     return {
       phase,
-      label: label(i),
+      label: t("dashboard.guided.step_label", {
+        n: i + 1,
+        total: order.length,
+      }),
       title: title(phase),
-      instruction: guidedText(phase, "instruction", unit, electric, t),
+      instruction: guidedText(phase, "instruction", electric),
       progress:
         phase === "brake" && state !== "todo"
-          ? brakeProgress(status.guided_brake_stops, t)
+          ? brakeProgress(status.guided_brake_stops)
           : null,
       state,
     };
   });
   let currentStep: GuidedCurrentStep | null = null;
   if (current !== null && index >= 0) {
-    const next = order[index + 1];
+    const next = order[index + 1] ?? null;
     currentStep = {
-      phase: current,
-      label: label(index),
-      title: title(current),
-      short: guidedText(current, "short", unit, electric, t),
-      progress: steps[index].progress,
-      action: next
-        ? {
-            label: t("dashboard.guided.next", { step: title(next) }),
-            phase: next,
-          }
-        : { label: t("dashboard.guided.finish"), phase: null },
+      ...steps[index],
+      short: guidedText(current, "short", electric),
+      action: {
+        label: next
+          ? t("dashboard.guided.next", { step: title(next) })
+          : t("dashboard.guided.finish"),
+        phase: next,
+      },
     };
   }
   const action =
@@ -1242,9 +1124,9 @@ export function guidedTestModel(
     finished,
     steps,
     warmUp: !recording
-      ? warmUpText("instruction", unit, t)
+      ? warmUpText("instruction")
       : action
-        ? warmUpText("check", unit, t)
+        ? warmUpText("check")
         : null,
     action,
     current: currentStep,
@@ -1257,10 +1139,7 @@ export function guidedTestModel(
  * Stopping mid-step ends the guided test with the run, so a tap meant for Next
  * asks first. Without a step in progress, Stop stops straight away.
  */
-export function stopConfirmation(
-  model: GuidedTestModel,
-  t: Translate,
-): string | null {
+export function stopConfirmation(model: GuidedTestModel): string | null {
   const step = model.current;
   return step
     ? t("dashboard.guided.confirm_stop", {

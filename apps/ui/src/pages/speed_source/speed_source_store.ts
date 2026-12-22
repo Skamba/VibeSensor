@@ -6,14 +6,9 @@ import {
   updateSettingsSpeedSource,
 } from "../../api/speed_source";
 import type { ObdDevicePayload, SpeedSourceKind } from "../../api/types";
-import {
-  errorMessage,
-  onViewEnter,
-  showError,
-  speedUnit,
-} from "../../app_store";
+import { errorMessage, onViewEnter, showError } from "../../app_store";
 import type { Feedback } from "../../components/feedback";
-import { fmt, speedUnitKey } from "../../format";
+import { fmt, speedUnit, speedUnitText } from "../../format";
 import { t } from "../../i18n";
 import {
   applySpeedSource,
@@ -26,6 +21,7 @@ import {
   compareDevices,
   manualSpeedFieldValue,
   maxManualSpeed,
+  type SaveProblem,
   selectedSourceLabel,
 } from "./speed_source_model";
 
@@ -34,17 +30,14 @@ const modeDraft = signal<SpeedSourceKind | null>(null);
 const manualSpeedDraft = signal<string | null>(null);
 const staleTimeoutDraft = signal<string | null>(null);
 
-/** The saved choice, even while a manual fallback stands in for a lost live source. */
-export const savedMode = computed(() => speedSettings.source.value);
-export const selectedMode = computed(() => modeDraft.value ?? savedMode.value);
-export const draftPending = computed(
-  () => modeDraft.value !== null && modeDraft.value !== savedMode.value,
+export const selectedMode = computed(
+  () => modeDraft.value ?? speedSettings.source.value,
 );
 /** The manual speed field, in the display unit. */
 export const manualSpeedInput = computed(
   () =>
     manualSpeedDraft.value ??
-    manualSpeedFieldValue(speedSettings.manualSpeedKph.value, speedUnit.value),
+    manualSpeedFieldValue(speedSettings.manualSpeedKph.value),
 );
 // A typed speed was in the old unit: a unit switch shows the saved one again.
 effect(() => {
@@ -52,14 +45,20 @@ effect(() => {
   manualSpeedDraft.value = null;
 });
 
+function clearDrafts(): void {
+  modeDraft.value = null;
+  manualSpeedDraft.value = null;
+  staleTimeoutDraft.value = null;
+}
+
 /** "Enter a manual speed above 0 and up to 500 km/h." in the display unit. */
 function manualSpeedInvalidText(): string {
-  const unit = speedUnit.value;
   return t("settings.speed.manual_invalid", {
-    max: fmt(maxManualSpeed(unit), unit === "mps" ? 1 : 0),
-    unit: t(speedUnitKey(unit)),
+    max: fmt(maxManualSpeed(), speedUnit.value === "mps" ? 1 : 0),
+    unit: speedUnitText(),
   });
 }
+
 export const staleTimeoutInput = computed(
   () =>
     staleTimeoutDraft.value ??
@@ -79,20 +78,13 @@ export const loadFailure = signal<string | null>(null);
 export const obdSelectionError = signal(false);
 /** The Advanced disclosure (fallback timeout and live diagnostics) is open. */
 export const advancedOpen = signal(false);
-/** Bumped to move focus: which field and a counter so repeats re-focus. */
-export const focusRequest = signal<{
-  field: "manual" | "stale" | "scan";
-  seq: number;
-} | null>(null);
+/** The control to focus; each request is a new object, so a repeat focuses again. */
+export const focusRequest = signal<{ field: SaveProblem } | null>(null);
 
 export const scannedDevices = signal<readonly ObdDevicePayload[]>([]);
 export const scanInFlight = signal(false);
 export const pairingMac = signal<string | null>(null);
 export const scanStatus = signal<string | null>(null);
-
-function requestFocus(field: "manual" | "stale" | "scan"): void {
-  focusRequest.value = { field, seq: (focusRequest.peek()?.seq ?? 0) + 1 };
-}
 
 function clearFeedback(): void {
   batch(() => {
@@ -104,14 +96,12 @@ function clearFeedback(): void {
 }
 
 function showSaveProblem(body: string, detail: string): void {
-  batch(() => {
-    saveFeedback.value = {
-      title: t("settings.speed.save_failed_title"),
-      body,
-      detail,
-      tone: "error",
-    };
-  });
+  saveFeedback.value = {
+    title: t("settings.speed.save_failed_title"),
+    body,
+    detail,
+    tone: "error",
+  };
 }
 
 let loaded = false;
@@ -129,9 +119,7 @@ export async function retryLoad(): Promise<void> {
     loaded = true;
     batch(() => {
       loadFailure.value = null;
-      modeDraft.value = null;
-      manualSpeedDraft.value = null;
-      staleTimeoutDraft.value = null;
+      clearDrafts();
     });
   } catch (error) {
     loadFailure.value = errorMessage(error, t("status.view_load_failed"));
@@ -172,45 +160,32 @@ export async function saveSpeedSource(): Promise<void> {
     return;
   }
   clearFeedback();
-  const activeSource = selectedSourceLabel(savedMode.value, t);
+  const activeSource = selectedSourceLabel(speedSettings.source.value);
   const check = checkSave({
-    source: modeDraft.value ?? speedSettings.source.value,
+    source: selectedMode.value,
     manualSpeed: manualSpeedInput.value,
-    speedUnit: speedUnit.value,
     staleTimeout: staleTimeoutInput.value,
     obdDeviceMac: speedSettings.obdDeviceMac.value,
   });
   if (!check.ok) {
-    const detail = t("settings.speed.validation_active_detail", {
-      source: activeSource,
-    });
+    const { problem } = check;
     batch(() => {
-      if (check.problem === "manual_speed") {
-        manualSpeedFeedback.value = {
-          body: manualSpeedInvalidText(),
-          compact: true,
-          tone: "error",
-        };
-        showSaveProblem(manualSpeedInvalidText(), detail);
-      } else if (check.problem === "stale_timeout") {
-        staleTimeoutFeedback.value = {
-          body: t("settings.speed.stale_timeout_invalid"),
-          compact: true,
-          tone: "error",
-        };
-        showSaveProblem(t("settings.speed.stale_timeout_invalid"), detail);
+      let body = t("settings.speed.obd_missing_device_error");
+      if (problem === "manual_speed") {
+        body = manualSpeedInvalidText();
+        manualSpeedFeedback.value = { body, compact: true, tone: "error" };
+      } else if (problem === "stale_timeout") {
+        body = t("settings.speed.stale_timeout_invalid");
+        staleTimeoutFeedback.value = { body, compact: true, tone: "error" };
       } else {
         obdSelectionError.value = true;
-        showSaveProblem(t("settings.speed.obd_missing_device_error"), detail);
       }
+      showSaveProblem(
+        body,
+        t("settings.speed.validation_active_detail", { source: activeSource }),
+      );
+      focusRequest.value = { field: problem };
     });
-    requestFocus(
-      check.problem === "manual_speed"
-        ? "manual"
-        : check.problem === "stale_timeout"
-          ? "stale"
-          : "scan",
-    );
     return;
   }
   saveInFlight = true;
@@ -218,14 +193,12 @@ export async function saveSpeedSource(): Promise<void> {
     const saved = await updateSettingsSpeedSource(check.request);
     batch(() => {
       applySpeedSource(saved);
-      modeDraft.value = null;
-      manualSpeedDraft.value = null;
-      staleTimeoutDraft.value = null;
+      clearDrafts();
       clearFeedback();
       saveFeedback.value = {
         title: t("settings.speed.saved"),
         body: t("settings.speed.saved_body", {
-          source: selectedSourceLabel(saved.speed_source, t),
+          source: selectedSourceLabel(saved.speed_source),
         }),
         tone: "success",
       };

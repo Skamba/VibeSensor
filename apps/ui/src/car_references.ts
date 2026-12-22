@@ -1,6 +1,7 @@
 import type { CarRecord } from "./api/types";
 import { weakReferenceProvenances } from "./constants";
 import type { components } from "./generated/http_api_contracts";
+import { t } from "./i18n";
 
 /**
  * Where a car's order references came from (docs/user_journeys.md §5.1).
@@ -19,10 +20,10 @@ export type ProvenanceTier =
   | "missing";
 
 /** "Inline-6", "V8", "Flat-4": the engine as the car pages and the History references name it. */
-export function engineLabel(
-  profile: { layout: string; cylinders: number },
-  t: (key: string, vars?: Record<string, unknown>) => string,
-): string {
+export function engineLabel(profile: {
+  layout: string;
+  cylinders: number;
+}): string {
   return t(`settings.car.engine.${profile.layout}`, {
     count: profile.cylinders,
   });
@@ -106,17 +107,20 @@ function referenceProvenance(
   return confidenceProvenance(confidence, "user_confirmed");
 }
 
+/** Whether the car can record: tire size is the minimum, its ratios are optional. */
+export function hasTireSize(car: CarRecord): boolean {
+  const { tire_width_mm, tire_aspect_pct, rim_in } = car.aspects ?? {};
+  return [tire_width_mm, tire_aspect_pct, rim_in].every(
+    (value) => typeof value === "number" && value > 0,
+  );
+}
+
 export function savedCarReferences(car: CarRecord): CarReferences {
   const aspects = car.aspects ?? {};
   const status = car.order_reference_status;
-  const tireComplete = [
-    aspects.tire_width_mm,
-    aspects.tire_aspect_pct,
-    aspects.rim_in,
-  ].every((value) => typeof value === "number" && value > 0);
   return {
     tire: referenceProvenance(
-      tireComplete ? aspects.tire_width_mm : null,
+      hasTireSize(car) ? aspects.tire_width_mm : null,
       status?.tire_dimensions_confidence,
     ),
     finalDrive: referenceProvenance(

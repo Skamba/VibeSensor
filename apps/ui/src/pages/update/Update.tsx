@@ -144,7 +144,7 @@ function UpdateConnection() {
             <TransportChoice
               transport="usb_internet"
               title={t("settings.update.transport.usb_title")}
-              summary={usbSummary(view.internet, t)}
+              summary={usbSummary(view.internet)}
               selected={usingUsb}
               unavailable={!usable && !locked}
               inputDisabled={locked || !usable}
@@ -205,7 +205,7 @@ function UpdateConnection() {
           class="maintenance-stack maintenance-stack--tight"
           aria-live="polite"
         >
-          <ReadinessPanel model={startReadiness(view, t)} />
+          <ReadinessPanel model={startReadiness(view)} />
         </div>
         <div class="maintenance-action-row">
           <button
@@ -213,10 +213,10 @@ function UpdateConnection() {
             id="updateStartBtn"
             class="btn btn--success"
             hidden={locked}
-            disabled={!canStart(view, t)}
+            disabled={!canStart(view)}
             onClick={() => void startUpdate()}
           >
-            {startLabel(view, t)}
+            {startLabel(view)}
           </button>
           <button
             type="button"
@@ -268,15 +268,15 @@ function InternetStatus() {
   if (!view.status || !view.health) {
     return null;
   }
-  const badge = internetBadge(view.internet, t);
+  const badge = internetBadge(view.internet);
   return (
     <Card
       title={t("settings.internet.card_title")}
-      subtitle={internetSummary(view.internet, t)}
+      subtitle={internetSummary(view.internet)}
       badge={<Pill variant={badge.variant}>{badge.text}</Pill>}
     >
       <div class="maintenance-card__body">
-        <StatusGrid rows={internetRows(view.internet, t)} />
+        <StatusGrid rows={internetRows(view.internet)} />
       </div>
     </Card>
   );
@@ -292,11 +292,11 @@ function UpdateStatusCards() {
   if (!status || !view.health) {
     return null;
   }
-  const failure = failureSummary(status, t);
-  const attemptRows = latestAttemptRows(status, t);
-  const placeholder = logPlaceholder(status, t);
+  const failure = failureSummary(status);
+  const attemptRows = latestAttemptRows(status);
+  const placeholder = logPlaceholder(status);
   const running = status.state === "running";
-  const badge = stateBadge(status, t);
+  const badge = stateBadge(status);
   return (
     <>
       <div class="maintenance-pair-grid maintenance-pair-grid--focus">
@@ -324,10 +324,7 @@ function UpdateStatusCards() {
                   </Note>
                 </div>
               ) : null}
-              <StageList
-                stages={journeyStages(status, view, t)}
-                idleSummary={t("maintenance.stages_idle_summary")}
-              />
+              <StageList stages={journeyStages(status, view)} />
             </div>
           </div>
         </Card>
@@ -381,7 +378,7 @@ function UpdateStatusCards() {
             <ul class="issue-list">
               {status.issues.map((issue, index) => (
                 <li class="issue-item" key={`${issue.phase}:${index}`}>
-                  <div class="issue-phase">{formatPhase(issue.phase, t)}</div>
+                  <div class="issue-phase">{formatPhase(issue.phase)}</div>
                   <div>
                     <strong>{issue.message}</strong>
                     {issue.detail ? <IssueDetail text={issue.detail} /> : null}
@@ -398,7 +395,7 @@ function UpdateStatusCards() {
 
 /** Root-side helpers that do not match this app: what fails and how to fix it. */
 function RootSideNote() {
-  const fix = rootSideFix(updateView.value, t);
+  const fix = rootSideFix(updateView.value);
   if (!fix) {
     return null;
   }
@@ -432,14 +429,14 @@ function UpdateOverview() {
   if (!status || !health) {
     return null;
   }
-  const rows = currentStatusRows(status, t);
-  const badge = stateBadge(status, t);
-  const healthState = healthBadge(health, t);
+  const rows = currentStatusRows(status);
+  const badge = stateBadge(status);
+  const healthState = healthBadge(health);
   return (
     <div class="maintenance-pair-grid maintenance-pair-grid--summary">
       <Card
         title={t("settings.update.current_status_title")}
-        subtitle={currentStatusSummary(status, health, t)}
+        subtitle={currentStatusSummary(status, health)}
         badge={<Pill variant={badge.variant}>{badge.text}</Pill>}
       >
         <div class="maintenance-card__body">
@@ -452,12 +449,12 @@ function UpdateOverview() {
       </Card>
       <Card
         title={t("settings.update.health_card_title")}
-        subtitle={healthSummary(health, t)}
+        subtitle={healthSummary(health)}
         badge={<Pill variant={healthState.variant}>{healthState.text}</Pill>}
       >
         <div class="maintenance-card__body">
           <RootSideNote />
-          <StatusGrid rows={healthRows(health, t)} />
+          <StatusGrid rows={healthRows(health)} />
         </div>
       </Card>
     </div>

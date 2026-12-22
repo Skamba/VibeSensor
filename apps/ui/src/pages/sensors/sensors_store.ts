@@ -12,7 +12,7 @@ import {
   showError,
 } from "../../app_store";
 import { t } from "../../i18n";
-import { sensors, locationOf, syncSelection } from "../../live_store";
+import { locationOf, sensors, syncSelection } from "../../live_store";
 import { type Choice, placementModel, placesOnTap } from "./placement_model";
 
 /** Sensors whose firmware is older than the build this Pi flashes. */

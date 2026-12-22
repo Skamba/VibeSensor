@@ -150,8 +150,8 @@ describe("app store", () => {
   test("the last speed unit picked stays when an earlier save answers last", async () => {
     const { answers, bodies } = heldPuts("/api/settings/speed-unit");
     const app = await loadStore();
-    const first = app.saveSpeedUnit("mps");
-    const second = app.saveSpeedUnit("kmh");
+    const first = app.speedUnitPreference.save("mps");
+    const second = app.speedUnitPreference.save("kmh");
     await vi.waitFor(() => expect(bodies).toHaveLength(2));
 
     answers[1].resolve(json({ speed_unit: "kmh" }));
@@ -159,31 +159,31 @@ describe("app store", () => {
     answers[0].resolve(json({ speed_unit: "mps" }));
     await first;
     expect(bodies).toEqual([{ speed_unit: "mps" }, { speed_unit: "kmh" }]);
-    expect(app.speedUnit.value).toBe("kmh");
-    expect(app.selectedSpeedUnit.value).toBe("kmh");
+    expect((await import("../src/format")).speedUnit.value).toBe("kmh");
+    expect(app.speedUnitPreference.selected.value).toBe("kmh");
   });
 
   test("an earlier speed-unit save failing late does not undo the later one", async () => {
     const { answers, bodies } = heldPuts("/api/settings/speed-unit");
     const app = await loadStore();
-    const first = app.saveSpeedUnit("mps");
-    const second = app.saveSpeedUnit("kmh");
+    const first = app.speedUnitPreference.save("mps");
+    const second = app.speedUnitPreference.save("kmh");
     await vi.waitFor(() => expect(bodies).toHaveLength(2));
 
     answers[1].resolve(json({ speed_unit: "kmh" }));
     await second;
     answers[0].resolve(json({ detail: "settings locked" }, { status: 500 }));
     await first;
-    expect(app.selectedSpeedUnit.value).toBe("kmh");
-    expect(app.speedUnitFeedback.value).toBeNull();
+    expect(app.speedUnitPreference.selected.value).toBe("kmh");
+    expect(app.speedUnitPreference.feedback.value).toBeNull();
   });
 
   test("the last language picked stays when an earlier save answers last", async () => {
     const { answers, bodies } = heldPuts("/api/settings/language");
     const app = await loadStore();
     const { lang } = await import("../src/i18n");
-    const first = app.saveLanguage("nl");
-    const second = app.saveLanguage("en");
+    const first = app.languagePreference.save("nl");
+    const second = app.languagePreference.save("en");
     await vi.waitFor(() => expect(bodies).toHaveLength(2));
 
     answers[1].resolve(json({ language: "en" }));
@@ -191,7 +191,7 @@ describe("app store", () => {
     answers[0].resolve(json({ language: "nl" }));
     await first;
     expect(lang.value).toBe("en");
-    expect(app.selectedLanguage.value).toBe("en");
+    expect(app.languagePreference.selected.value).toBe("en");
   });
 
   test("the stored preferences loading after a save do not undo it", async () => {
@@ -203,9 +203,9 @@ describe("app store", () => {
     );
     const app = await loadStore();
     const loading = app.loadPreferences();
-    await app.saveSpeedUnit("mps");
+    await app.speedUnitPreference.save("mps");
     stored.resolve(json({ speed_unit: "kmh" }));
     await loading;
-    expect(app.speedUnit.value).toBe("mps");
+    expect((await import("../src/format")).speedUnit.value).toBe("mps");
   });
 });

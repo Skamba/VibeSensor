@@ -31,7 +31,6 @@
 }
 @media (hover: hover) {
   .update-transport-choice:hover {
-    border-color: var(--brand-300);
     background: var(--md-sys-color-surface-container-high);
   }
 }

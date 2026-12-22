@@ -599,9 +599,10 @@ but over the last few seconds instead of the whole drive:
   1000`, `build_spectrum_payload` in `apps/server/vibesensor/live/payload.py`):
   a steady tone reads its vector peak live as in the report (checked in
   `tests/live/test_processing_extended.py`). The chart draws each bin's
-  amplitude times `sqrt(3)` (`AXES_AS_VECTOR` in `apps/ui/src/spectrum.ts`), so
-  a tone's peak on the chart and its hover read the same mg; a broad hump
-  reads lower on the chart than in `peak_mg`, whose band RMS spans it.
+  amplitude times `sqrt(3)` (`AXES_AS_VECTOR` in
+  `apps/ui/src/pages/spectrum/scale.ts`), so a tone's peak on the
+  chart and its hover read the same mg; a broad hump reads lower on the chart
+  than in `peak_mg`, whose band RMS spans it.
 - **Strongest signal.** The overview ranks connected sensors by mg, the
   report's ranking, not by dB above each sensor's own floor (a quiet cabin
   sensor has a low floor and once read strongest on a healthy car while the

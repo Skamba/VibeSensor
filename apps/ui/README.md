@@ -117,8 +117,8 @@ The build is one JS bundle plus the lazily loaded Dutch catalog.
   and `live_store.ts` (sensors, selection, speed, spectra, location codes, link
   state, and `runsChanged`, which the dashboard bumps when a run starts, stops,
   or finishes so History reloads). Pure helpers sit beside them
-  (`vehicle_settings.ts`, `car_selection.ts`, `speed_source.ts`,
-  `sensor_locations.ts`, `live_sync.ts`).
+  (`car_references.ts`, `capabilities.ts`, `speed_source.ts`,
+  `sensor_locations.ts`).
 - **Modals** — the confirmation and the add-car wizard are native `<dialog>`s
   shown through `useModalDialog()` (`src/modal_dialog.ts`): `showModal()`
   makes the page behind inert, Escape arrives as the dialog's `cancel` event,
@@ -126,7 +126,9 @@ The build is one JS bundle plus the lazily loaded Dutch catalog.
   element is gone or hidden (the wizard opened from Live returns to Add Car).
 - **Text** — `src/i18n.ts` owns the single `t()` and the `lang` signal; the
   English catalog ships in the bundle and the Dutch one loads on demand.
-  Components call `t()` while rendering, so a language switch re-renders them.
+  Components and models call `t()`, `fmt()` and `formatSpeed()` directly, so a
+  language or unit switch re-renders what they show. A spec that only cares
+  which text is picked mocks i18n with `tests/echo_i18n.ts`.
 
 ### Server state and polling
 
@@ -158,9 +160,9 @@ build an `/api` URL by hand.
 - `src/live_transport.ts` (`startLive()`) mirrors the link state into
   `live_store`, validates and applies payloads at most once per animation frame
   and every 100 ms, keeps an unchanged spectrum frame by reference so the chart
-  does not redraw (`live_sync.mergeSpectra`), keeps the spectra of a push a
+  does not redraw, keeps the spectra of a push a
   lighter one (without `spectra`) supersedes before the apply, and sends the selected sensor
-  once per connection and on every change (`live_sync.createSelectionSender`).
+  once per connection and on every change.
 - `?demo` skips the server: `startLive()` installs a demo car and applies the
   canned payload from `src/demo.ts`; recording-status polling stays off.
 
@@ -169,11 +171,11 @@ build an `/api` URL by hand.
 Frames are prepared synchronously on the main thread (a handful of sensors at
 a few frames per second is cheap).
 
-- `pages/spectrum/frame_preparer.ts` turns the live spectra into aligned dB
-  series with a per-sensor cache; it is the only owner of frame preparation.
-- `pages/spectrum/spectrum_renderer.ts` owns the canvas chart lifecycle
-  (`src/spectrum_chart.ts`, the custom renderer), tweening between frames
-  (`spectrum_animation.ts`), order bands, and the focus marker.
+- `pages/spectrum/spectrum_frame.ts` turns the live spectra into dB traces on
+  one frequency axis and tweens between two frames; `scale.ts` holds the dB/mg
+  conversion, the axis ranges and the ticks.
+- `pages/spectrum/spectrum_chart.ts` draws the canvas: axes, traces, order
+  bands, the focus marker and the cursor.
 - `pages/spectrum/spectrum_store.ts` re-renders on every new spectra object and
   owns trace focus, reference bands, the inspector line, and the overlay; the
   text for those lives in the pure `spectrum_model.ts`.
@@ -190,8 +192,7 @@ a few frames per second is cheap).
   facades for a single implementation. Test HTTP by faking the `api/*` module
   (or `tests/fetch_stub.ts` when the real request matters).
 - Generated HTTP/WS contracts stay behind `api/*.ts` + `api/types.ts`,
-  `transport/live_models.ts`, `server_payload.ts`, `ws.ts`, and
-  `ws_payload_validator.ts`; other code imports those, not `src/generated/` or
+  `live_payload.ts`; other code imports those, not `src/generated/` or
   `src/contracts/` directly.
 - Shared visual state uses stable data/ARIA selectors such as `data-variant`,
   `data-choice-state`, `data-selected`, and `data-step-state` instead of
@@ -215,28 +216,19 @@ aborted signal rejects the call like a real `fetch`. Tests above the network
 seam fake the `api/*` module instead, and Playwright journeys mock HTTP with
 `page.route` and WebSocket traffic with the fake socket in `tests/smoke.helpers.ts`.
 
-## WebSocket contract boundary
+## Checking server payloads
 
-- `src/contracts/ws_payload_types.ts` is generated from the backend
-  `LiveWsPayload` JSON Schema by the [contract sync flow](#contract-sync).
-- `src/ws_payload_validator.ts` validates raw live payloads with Valibot schemas, while the large spectrum-number arrays stay on a custom finite-number-array guard so the live chart path avoids per-element schema object churn.
-- `src/server_payload.ts` then adapts the validated `LiveWsPayload` with schema-version warnings, shared-`freq` fallback, and malformed/misaligned spectrum rejection.
+The server builds its answers from the models the generated contracts come
+from, and the Pi serves the UI and API of one release together. So most
+responses are only typed (`src/api/types.ts`), not checked again. Two places
+check, once, where the payload arrives, and only the fields the UI reads:
 
-Valibot-backed runtime validation now sits at the WebSocket boundary. Live payloads must satisfy the generated contract shape directly before the app-state adapter accepts them. The remaining UI-side handling is limited to current, explicit adapter behavior: schema-version warning logging, shared-`freq` fallback when the canonical shared axis is used, and dropping spectrum series that still cannot produce aligned bins for rendering.
-
-## HTTP runtime boundary validation
-
-- Generated HTTP TypeScript aliases in `src/api/types.ts` are compile-time shapes,
-  not runtime proof. Owned server-controlled responses must validate `unknown`
-  payloads at the API boundary before feature/runtime code reads them.
-- `src/runtime_boundary_validation.ts` owns the shared Valibot error-path/message
-  helper for frontend runtime boundaries.
-- `src/api/update_validators.ts` is the canonical HTTP pattern: parse once,
-  validate once, then return typed data from the API module.
-- Page stores may surface validated boundary failures to the UI, but they
-  must not rebuild ad hoc `typeof` normalizers for the same payload shape.
-- Keep custom fast-path validators only where large numeric arrays or similar hot
-  paths would make generic schema validation measurably more expensive.
+- `src/live_payload.ts` parses each live push with Valibot. Spectrum values get
+  a plain finite-number loop instead of a schema per element, and a spectrum
+  that does not line up with its frequency axis is dropped.
+- `src/api/update.ts` checks the update, health and internet status: an update
+  replaces the server under an open page, so these can come from another
+  release. A bad answer reaches the page as an error.
 
 Top-level `LiveWsPayload` fields:
 
@@ -292,8 +284,8 @@ the dev server's proxy. A journey handler answers what it owns and calls
 - Unit-test pure logic (validators, contracts, formatting, spectrum math,
   status text, car confidence, view-model builders) without a DOM where
   possible. Rendered behaviour belongs in the Playwright journeys.
-- Use `tests/async_test_helpers.ts::flushSignalUpdates()` after mutating
-  signals or when waiting on effect-owned side effects.
+- Wait on effects and requests with `vi.waitFor()` or fake timers, never with a
+  real delay.
 
 ## Design Language
 

@@ -1,28 +1,20 @@
-import type {
-  HistoryEntry,
-  HistoryInsightWarningPayload,
-  HistoryInsightsPayload,
-} from "../../api/types";
-import { HISTORY_HEATMAP_POSITIONS } from "../../config";
-import { formatSpeed, formatSpeedRange, type SpeedUnit } from "../../format";
+import type { HistoryEntry, HistoryInsightsPayload } from "../../api/types";
+import {
+  fmt,
+  fmtShortTs,
+  fmtTs,
+  formatInt,
+  formatSpeed,
+  formatSpeedRange,
+} from "../../format";
+import { t } from "../../i18n";
 import { locationLabel } from "../../sensor_locations";
 
-/** Pure view models for the History page: run rows and the opened diagnosis.
- *
- * The diagnosis opens with the PDF's page 1, which the server words in full
- * (`owner` in the insights payload); this module only adds layout around it. */
-
-export type Translate = (key: string, vars?: Record<string, unknown>) => string;
-
-export interface Formatters {
-  t: Translate;
-  fmt: (value: number, digits?: number) => string;
-  fmtTs: (iso: string) => string;
-  /** A short date and time for a run's title ("7 Oct 17:53"). */
-  fmtShortTs: (iso: string) => string;
-  formatInt: (value: number) => string;
-  speedUnit: SpeedUnit;
-}
+/**
+ * Text and layout for the History page's runs. The diagnosis opens with the
+ * PDF's page 1, which the server words in full (`owner` in the insights
+ * payload); this module covers what surrounds it.
+ */
 
 /** Per-run state: the diagnosis (kept while a reload runs) and the PDF download. */
 export interface RunDetail {
@@ -41,63 +33,27 @@ export const EMPTY_RUN_DETAIL: RunDetail = {
   pdfError: "",
 };
 
-type Finding = HistoryInsightsPayload["findings"][number];
-export type OwnerPage = HistoryInsightsPayload["owner"];
-export type Tone = "success" | "warn" | "neutral";
-type ChipTone = "warn" | "muted";
+type FindingPayload = HistoryInsightsPayload["findings"][number];
+type Diagnosis = HistoryInsightsPayload["diagnosis"];
+type ConfidenceLevel = NonNullable<Diagnosis["confidence_level"]>;
+type Tone = "success" | "warn" | "neutral";
 
-export interface RowModel {
-  runId: string;
-  isExpanded: boolean;
-  /** Date and result: "7 Oct 17:53 · Front-left wheel · Moderate". */
+export interface Finding {
+  source: string;
+  signature: string;
+  confidence: string;
+  tone: Tone;
+  location: string;
+  speedBand: string;
+  /** The diagnosed finding's other orders at the same place (T2 next to T1). */
+  alsoAt?: string;
+  evidence: string;
+}
+
+export interface RunWarning {
+  severity: string;
   title: string;
-  /** Car name and duration. */
-  subtitle: string;
-  chips: Array<{ key: string; text: string; tone: ChipTone }>;
-  toggleTitle: string;
-  /** Shown instead of the PDF button while the report is not ready. */
-  reportPendingHint: string | null;
-  pdfLabel: string;
-  pdfLoading: boolean;
-  pdfError: string | null;
-}
-
-export interface SecondaryFinding {
-  source: string;
-  confidence: string;
-  tone: Tone;
-  signature: string;
-  location: string;
-  speedBand: string;
-  evidence: string;
-}
-
-/** The diagnosed finding for the workshop: its signature, and the same
- * source's other orders at the same place (T2 next to T1), which are part of
- * it rather than other candidates. */
-export interface PrimaryFinding {
-  source: string;
-  signature: string;
-  confidence: string;
-  tone: Tone;
-  location: string;
-  speedBand: string;
-  alsoAt: string | null;
-  evidence: string;
-}
-
-/** What this run could check, what it couldn't, and the car references it
- * used with their provenance, as the server words them for the PDF. */
-export type ChecksModel = HistoryInsightsPayload["checks"];
-export type CheckLine = ChecksModel["checked"][number];
-
-export interface FindingsModel {
-  primary: PrimaryFinding | null;
-  secondaryTitle: string | null;
-  visibleSecondary: SecondaryFinding[];
-  hiddenSecondary: SecondaryFinding[];
-  showMoreLabel: string | null;
-  checks: ChecksModel;
+  detail?: string | null;
 }
 
 export interface HeatmapZone {
@@ -115,65 +71,29 @@ export interface HeatmapModel {
   extras: string[];
 }
 
-export interface DetailsModel {
-  owner: OwnerPage | null;
-  /** Shown while there is no diagnosis yet. */
-  stateMessage: string | null;
-  error: string | null;
-  warnings: Array<{ severity: string; title: string; detail: string | null }>;
-  /** The workshop detail behind "More details", once there is a diagnosis. */
-  more: { findings: FindingsModel; heatmap: HeatmapModel } | null;
-  /** Run metadata for the details footer: id, times, duration, sensors, samples. */
-  facts: Array<{ label: string; value: string }>;
-  reloadLabel: string;
-  reloadDisabled: boolean;
-}
-
-const VISIBLE_FINDING_LIMIT = 5;
-const SOURCE_LABEL_KEYS = new Set([
-  "wheel_tire",
-  "driveline",
-  "engine",
-  "brakes",
-  "body_resonance",
-  "transient_impact",
-  "baseline_noise",
-  "unknown_resonance",
-]);
-
-type Diagnosis = HistoryInsightsPayload["diagnosis"];
-type ConfidenceLevel = NonNullable<Diagnosis["confidence_level"]>;
-
+const FINDING_LIMIT = 5;
 const NON_FAULT_SOURCES = new Set(["baseline_noise", "transient_impact"]);
 
-function findings(summary: HistoryInsightsPayload | null): Finding[] {
-  return summary?.findings?.slice(0, VISIBLE_FINDING_LIMIT) ?? [];
+/** A source ("wheel/tire", "body resonance") as its catalog key spells it. */
+function sourceKey(source: string | null | undefined): string {
+  return (source ?? "").replace(/[\s/]+/g, "_");
 }
 
-function sourceKey(source: unknown): string {
-  return String(source ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[\s/]+/g, "_");
-}
-
-export function sourceLabel(source: unknown, t: Translate): string {
-  const raw = String(source ?? "").trim();
+/** An EV's motor turns at the driveline order, so that source is its motor. */
+function sourceLabel(
+  source: string | null | undefined,
+  diagnosis: Diagnosis,
+): string {
   const key = sourceKey(source);
   if (!key) {
     return t("report.missing");
   }
-  if (SOURCE_LABEL_KEYS.has(key)) {
-    return t(`history.source.${key}`);
-  }
-  if (!/^[a-z0-9_-]+$/.test(key)) {
-    return raw;
-  }
-  return key
-    .split(/[_-]+/g)
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
+  const electric = diagnosis.conditions.fuel_type === "EV";
+  return t(
+    electric && key === "driveline"
+      ? "history.source.motor"
+      : `history.source.${key}`,
+  );
 }
 
 function levelTone(level: ConfidenceLevel | null | undefined): Tone {
@@ -185,16 +105,13 @@ function levelTone(level: ConfidenceLevel | null | undefined): Tone {
 }
 
 /** The one confidence expression: a level word, never a percentage. */
-function confidenceText(
-  level: ConfidenceLevel | null | undefined,
-  t: Translate,
-): string {
+function confidenceText(level: ConfidenceLevel | null | undefined): string {
   return level
     ? t("history.confidence", { level: t(`history.confidence_level.${level}`) })
     : "";
 }
 
-function signatureText(finding: Finding, fmt: Formatters["fmt"]): string {
+function signatureText(finding: FindingPayload): string {
   const raw = finding.frequency_hz_or_order;
   if (typeof raw === "number" && Number.isFinite(raw)) {
     return `${fmt(raw, 1)} Hz`;
@@ -202,10 +119,7 @@ function signatureText(finding: Finding, fmt: Formatters["fmt"]): string {
   return String(raw ?? "").trim() || "--";
 }
 
-function diagnosisSignature(
-  diagnosis: Diagnosis,
-  f: Pick<Formatters, "fmt" | "t" | "speedUnit">,
-): string {
+function diagnosisSignature(diagnosis: Diagnosis): string {
   const parts: string[] = [];
   if (diagnosis.order_code) {
     // Not told apart without measured RPM: both orders sit at this frequency.
@@ -217,47 +131,31 @@ function diagnosisSignature(
   if (diagnosis.frequency_hz != null) {
     const at =
       diagnosis.reference_speed_kmh != null
-        ? ` @ ${formatSpeed(diagnosis.reference_speed_kmh, f.speedUnit, f.t, 0)}`
+        ? ` @ ${formatSpeed(diagnosis.reference_speed_kmh, 0)}`
         : "";
-    parts.push(`${f.fmt(diagnosis.frequency_hz, 1)} Hz${at}`);
+    parts.push(`${fmt(diagnosis.frequency_hz, 1)} Hz${at}`);
   }
   return parts.join(" · ") || "--";
-}
-
-function electric(diagnosis: Diagnosis): boolean {
-  return diagnosis.conditions.fuel_type === "EV";
-}
-
-function speedRangeText(
-  low: number | null | undefined,
-  high: number | null | undefined,
-  f: Pick<Formatters, "t" | "speedUnit">,
-): string {
-  return formatSpeedRange(low, high, f.speedUnit, f.t) ?? f.t("report.missing");
 }
 
 /** The analysis labels speed bands "80-90 km/h" (or "80 km/h"). */
 const KMH_BAND_RE = /^(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))? km\/h$/;
 
 /** A server speed-band label in the display unit; unknown shapes pass through. */
-export function speedBandLabel(
-  label: string,
-  f: Pick<Formatters, "t" | "speedUnit">,
-): string {
+export function speedBandLabel(label: string): string {
   const match = KMH_BAND_RE.exec(label.trim());
   if (!match) {
     return label;
   }
   const low = Number(match[1]);
   return match[2] === undefined
-    ? formatSpeed(low, f.speedUnit, f.t, 0)
-    : (formatSpeedRange(low, Number(match[2]), f.speedUnit, f.t) ?? label);
+    ? formatSpeed(low, 0)
+    : (formatSpeedRange(low, Number(match[2])) ?? label);
 }
 
 function locationText(
-  finding: Finding,
+  finding: FindingPayload,
   summary: HistoryInsightsPayload,
-  t: Translate,
 ): string {
   // A near tie stores English display text ("ambiguous location: A / B") as
   // its location; its hotspot lists the corners it names.
@@ -268,17 +166,16 @@ function locationText(
     tied.length > 1
       ? tied.join(" / ")
       : finding.strongest_location || summary.most_likely_origin?.location;
-  return location ? locationLabel(location, t) : t("report.missing");
+  return location ? locationLabel(location) : t("report.missing");
 }
 
 function speedBandText(
-  finding: Finding,
+  finding: FindingPayload,
   summary: HistoryInsightsPayload,
-  f: Pick<Formatters, "t" | "speedUnit">,
 ): string {
   const band =
     finding.strongest_speed_band || summary.most_likely_origin?.speed_band;
-  return band ? speedBandLabel(band, f) : f.t("report.missing");
+  return band ? speedBandLabel(band) : t("report.missing");
 }
 
 export function postAnalysisReady(run: HistoryEntry): boolean {
@@ -288,7 +185,7 @@ export function postAnalysisReady(run: HistoryEntry): boolean {
   );
 }
 
-function reportReady(run: HistoryEntry): boolean {
+export function reportReady(run: HistoryEntry): boolean {
   return (
     run.lifecycle?.report === "ready" ||
     (run.lifecycle == null && run.status === "complete")
@@ -310,66 +207,31 @@ function durationSeconds(run: HistoryEntry, detail: RunDetail): number | null {
 }
 
 /** A run started before the Pi clock was set has wrong wall times; say so instead. */
-function runTime(run: HistoryEntry, iso: string, f: Formatters): string {
-  return run.start_time_unverified ? f.t("history.time_unknown") : f.fmtTs(iso);
+function runTime(run: HistoryEntry, iso: string): string {
+  return run.start_time_unverified ? t("history.time_unknown") : fmtTs(iso);
 }
 
-function carName(run: HistoryEntry, t: Translate): string {
-  const name = typeof run.car_name === "string" ? run.car_name.trim() : "";
-  return name || t("history.car_missing");
-}
-
-function failed(run: HistoryEntry): boolean {
+export function failed(run: HistoryEntry): boolean {
   return (
     run.lifecycle?.stage === "post_analysis_degraded" || run.status === "error"
   );
 }
 
-/** An EV's motor turns at the driveline order, so that source is its motor. */
-function carSourceLabel(
-  source: unknown,
-  diagnosis: Diagnosis,
-  t: Translate,
-): string {
-  return electric(diagnosis) && sourceKey(source) === "driveline"
-    ? t("history.source.motor")
-    : sourceLabel(source, t);
-}
-
 /** The diagnosed source; with an order not told apart from another source's,
  * both (an engine order on the propshaft's rhythm without measured RPM). */
-function diagnosedSource(diagnosis: Diagnosis, t: Translate): string {
-  const source = carSourceLabel(diagnosis.source, diagnosis, t);
+function diagnosedSource(diagnosis: Diagnosis): string {
+  const source = sourceLabel(diagnosis.source, diagnosis);
   const other = diagnosis.alternative?.source;
   if (!other) {
     return source;
   }
   return t("history.source_or", {
     source,
-    other: carSourceLabel(other, diagnosis, t).toLowerCase(),
+    other: sourceLabel(other, diagnosis).toLowerCase(),
   });
 }
 
-function secondaryFinding(
-  finding: Finding,
-  summary: HistoryInsightsPayload,
-  f: Formatters,
-): SecondaryFinding {
-  return {
-    source: carSourceLabel(finding.suspected_source, summary.diagnosis, f.t),
-    confidence: confidenceText(finding.confidence_level, f.t),
-    tone: levelTone(finding.confidence_level),
-    signature: signatureText(finding, f.fmt),
-    location: locationText(finding, summary, f.t),
-    speedBand: speedBandText(finding, summary, f),
-    evidence: String(finding.evidence_summary ?? ""),
-  };
-}
-
-function rawCaptureWarnings(
-  run: HistoryEntry,
-  t: Translate,
-): DetailsModel["warnings"] {
+function rawCaptureWarnings(run: HistoryEntry): RunWarning[] {
   const state =
     run.lifecycle?.raw_capture ??
     run.artifact_availability?.raw_capture ??
@@ -406,17 +268,16 @@ function rawCaptureWarnings(
   ];
 }
 
-/** 0..1 within [min, max]; a single value sits mid-range (or at 0 when zero). */
-export function normalizeUnit(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return 0;
-  if (max <= min) return min > 0 ? 0.5 : 0;
-  return Math.max(0, Math.min(1, (value - min) / (max - min)));
-}
-
-/** Blue (cold) to red (hot) for a 0..1 intensity. */
-export function heatColor(norm: number): string {
-  return `hsl(${Math.round(212 - norm * 190)} 76% 48%)`;
-}
+const HEATMAP_POSITIONS = [
+  { key: "front_left_wheel", area: "front-left" },
+  { key: "front_right_wheel", area: "front-right" },
+  { key: "rear_left_wheel", area: "rear-left" },
+  { key: "rear_right_wheel", area: "rear-right" },
+  { key: "engine_bay", area: "engine" },
+  { key: "driveshaft_tunnel", area: "driveshaft" },
+  { key: "driver_seat", area: "driver" },
+  { key: "trunk", area: "trunk" },
+] as const;
 
 /** Heatmap keys of the locations a sensor was assigned to when the run started. */
 function assignedLocationKeys(
@@ -440,10 +301,7 @@ function assignedLocationKeys(
   return keys;
 }
 
-export function buildHeatmap(
-  summary: HistoryInsightsPayload,
-  f: Pick<Formatters, "fmt" | "t">,
-): HeatmapModel {
+export function buildHeatmap(summary: HistoryInsightsPayload): HeatmapModel {
   const assigned = assignedLocationKeys(summary.metadata);
   const metric = new Map<string, number>();
   const labels = new Map<string, string>();
@@ -459,22 +317,21 @@ export function buildHeatmap(
     }
     const label = String(row.location ?? "").trim();
     if (key && label) {
-      labels.set(key, locationLabel(label, f.t));
+      labels.set(key, locationLabel(label));
     }
   }
-  const values = [...metric.values()];
-  const min = values.length ? Math.min(...values) : null;
-  const max = values.length ? Math.max(...values) : null;
-  const zones = HISTORY_HEATMAP_POSITIONS.map((point) => {
+  const min = Math.min(...metric.values());
+  const max = Math.max(...metric.values());
+  const zones = HEATMAP_POSITIONS.map((point) => {
     const value = metric.get(point.key);
-    const label = locationLabel(point.key, f.t);
-    if (value === undefined || min === null || max === null) {
+    const label = locationLabel(point.key);
+    if (value === undefined) {
       return {
         key: point.key,
         label,
         gridArea: point.area,
         // "missing" only when a sensor there sent nothing; most spots simply have none.
-        valueLabel: f.t(
+        valueLabel: t(
           assigned.has(point.key)
             ? "report.missing"
             : "history.heatmap_no_sensor",
@@ -483,30 +340,33 @@ export function buildHeatmap(
         accent: null,
       };
     }
-    const norm = normalizeUnit(value, min, max);
+    // Among the measured locations; a lone or level one sits mid-scale.
+    const norm = max > min ? (value - min) / (max - min) : value > 0 ? 0.5 : 0;
     return {
       key: point.key,
       label,
       gridArea: point.area,
-      valueLabel: `${f.fmt(value, 1)} dB`,
+      valueLabel: `${fmt(value, 1)} dB`,
       strongest: value === max,
-      accent: { color: heatColor(norm), fillPercent: Math.round(norm * 100) },
+      accent: {
+        // Blue (cold) to red (hot).
+        color: `hsl(${Math.round(212 - norm * 190)} 76% 48%)`,
+        fillPercent: Math.round(norm * 100),
+      },
     };
   });
-  const known = new Set<string>(
-    HISTORY_HEATMAP_POSITIONS.map((point) => point.key),
-  );
+  const known = new Set<string>(HEATMAP_POSITIONS.map((point) => point.key));
   const extras = [...metric.entries()]
     .filter(([key]) => !known.has(key))
     .map(
       ([key, value]) =>
-        `${labels.get(key) ?? locationLabel(key, f.t)} · ${f.fmt(value, 1)} dB`,
+        `${labels.get(key) ?? locationLabel(key)} · ${fmt(value, 1)} dB`,
     );
   return { zones, extras };
 }
 
 /** The row's title after the date: the result, or where the run is. */
-function rowResult(run: HistoryEntry, detail: RunDetail, t: Translate): string {
+function rowResult(run: HistoryEntry, detail: RunDetail): string {
   const owner = detail.summary?.owner;
   if (owner) {
     return owner.verdict === "fault" && owner.level_word
@@ -533,60 +393,19 @@ function durationText(seconds: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-function shortRunTime(run: HistoryEntry, f: Formatters): string {
-  return run.start_time_unverified
-    ? f.t("history.date_unknown")
-    : f.fmtShortTs(run.start_time_utc);
+/** Date and result: "7 Oct 17:53 · Front-left wheel · Moderate". */
+export function runTitle(run: HistoryEntry, detail: RunDetail): string {
+  const started = run.start_time_unverified
+    ? t("history.date_unknown")
+    : fmtShortTs(run.start_time_utc);
+  return `${started} · ${rowResult(run, detail)}`;
 }
 
-export function buildRow(
-  run: HistoryEntry,
-  detail: RunDetail,
-  isExpanded: boolean,
-  f: Formatters,
-): RowModel {
-  const { t } = f;
-  const chips: RowModel["chips"] = [];
-  if (run.interrupted) {
-    chips.push({
-      key: "interrupted",
-      text: t("history.interrupted"),
-      tone: "warn",
-    });
-  }
-  if (failed(run) && run.error_message) {
-    chips.push({
-      key: "error-message",
-      text: run.error_message,
-      tone: "muted",
-    });
-  }
+/** Car name and duration. */
+export function runSubtitle(run: HistoryEntry, detail: RunDetail): string {
+  const car = run.car_name?.trim() || t("history.car_missing");
   const duration = durationSeconds(run, detail);
-  const title = `${shortRunTime(run, f)} · ${rowResult(run, detail, t)}`;
-  return {
-    runId: run.run_id,
-    isExpanded,
-    title,
-    subtitle: [
-      carName(run, t),
-      ...(duration === null ? [] : [durationText(duration)]),
-    ].join(" · "),
-    chips,
-    toggleTitle: t(
-      isExpanded
-        ? "history.close_diagnosis_for_run"
-        : "history.open_diagnosis_for_run",
-      { run: title },
-    ),
-    reportPendingHint: reportReady(run)
-      ? null
-      : t("history.quick_report_pending"),
-    pdfLabel: t(
-      detail.pdfLoading ? "history.generating_pdf" : "history.generate_pdf",
-    ),
-    pdfLoading: detail.pdfLoading,
-    pdfError: detail.pdfError || null,
-  };
+  return duration === null ? car : `${car} · ${durationText(duration)}`;
 }
 
 /** The diagnosis' other orders from the same source at the same place (the
@@ -603,162 +422,109 @@ function harmonics(diagnosis: Diagnosis): Diagnosis["order_findings"] {
   );
 }
 
-function primaryFinding(
+/** The finding the diagnosis names, for the workshop; null without a fault. */
+export function diagnosedFinding(
   summary: HistoryInsightsPayload,
-  f: Formatters,
-): PrimaryFinding | null {
+): Finding | null {
   const { diagnosis } = summary;
   if (diagnosis.verdict === "no_fault" || !diagnosis.source) {
     return null;
   }
-  const { t } = f;
   const also = harmonics(diagnosis).map((row) =>
     row.frequency_hz == null
       ? row.order_code
-      : `${row.order_code} (${f.fmt(row.frequency_hz, 1)} Hz)`,
+      : `${row.order_code} (${fmt(row.frequency_hz, 1)} Hz)`,
   );
   const finding = summary.findings.find(
     (item) => item.finding_id === diagnosis.finding_id,
   );
   return {
-    source: diagnosedSource(diagnosis, t),
-    signature: diagnosisSignature(diagnosis, f),
-    confidence: confidenceText(diagnosis.confidence_level, t),
+    source: diagnosedSource(diagnosis),
+    signature: diagnosisSignature(diagnosis),
+    confidence: confidenceText(diagnosis.confidence_level),
     tone: levelTone(diagnosis.confidence_level),
     location: diagnosis.location
-      ? locationLabel(diagnosis.location, t)
+      ? locationLabel(diagnosis.location)
       : t("report.missing"),
-    speedBand: speedRangeText(
-      diagnosis.speed_min_kmh,
-      diagnosis.speed_max_kmh,
-      f,
-    ),
+    speedBand:
+      formatSpeedRange(diagnosis.speed_min_kmh, diagnosis.speed_max_kmh) ??
+      t("report.missing"),
     alsoAt: also.length
       ? t("history.also_at", { orders: also.join(", ") })
-      : null,
-    evidence: String(finding?.evidence_summary ?? ""),
+      : undefined,
+    evidence: finding?.evidence_summary ?? "",
   };
 }
 
-function findingsModel(
-  summary: HistoryInsightsPayload,
-  f: Formatters,
-): FindingsModel {
-  const { t } = f;
+/** The other candidates, without the diagnosed finding and its harmonics. */
+export function otherFindings(summary: HistoryInsightsPayload): Finding[] {
   const { diagnosis } = summary;
+  if (diagnosis.verdict === "no_fault") {
+    return [];
+  }
   const skip = new Set([
     diagnosis.finding_id,
     ...harmonics(diagnosis).map((row) => row.finding_id),
   ]);
-  const secondary =
-    diagnosis.verdict === "no_fault"
-      ? []
-      : findings(summary)
-          .filter(
-            (finding) =>
-              !skip.has(finding.finding_id) &&
-              !NON_FAULT_SOURCES.has(sourceKey(finding.suspected_source)),
-          )
-          .map((finding) => secondaryFinding(finding, summary, f));
-  const hidden = secondary.slice(2);
-  return {
-    primary: primaryFinding(summary, f),
-    secondaryTitle: secondary.length
-      ? t("history.secondary_candidates_title")
-      : null,
-    visibleSecondary: secondary.slice(0, 2),
-    hiddenSecondary: hidden,
-    showMoreLabel: hidden.length
-      ? t("history.show_more_findings", { count: hidden.length })
-      : null,
-    checks: summary.checks,
-  };
+  return summary.findings
+    .slice(0, FINDING_LIMIT)
+    .filter(
+      (finding) =>
+        !skip.has(finding.finding_id) &&
+        !NON_FAULT_SOURCES.has(finding.suspected_source),
+    )
+    .map((finding) => ({
+      source: sourceLabel(finding.suspected_source, diagnosis),
+      signature: signatureText(finding),
+      confidence: confidenceText(finding.confidence_level),
+      tone: levelTone(finding.confidence_level),
+      location: locationText(finding, summary),
+      speedBand: speedBandText(finding, summary),
+      evidence: finding.evidence_summary,
+    }));
 }
 
-function insightWarnings(
+/** What the reader should know about the run's data, raw capture first. */
+export function runWarnings(
+  run: HistoryEntry,
   summary: HistoryInsightsPayload | null,
-): DetailsModel["warnings"] {
-  const all: HistoryInsightWarningPayload[] = summary?.warnings ?? [];
-  return all.map((warning) => ({
-    severity: String(warning.severity),
-    title: String(warning.title),
-    detail: warning.detail ? String(warning.detail) : null,
-  }));
+): RunWarning[] {
+  return [...rawCaptureWarnings(run), ...(summary?.warnings ?? [])];
 }
 
 /** The details footer: the run's identity and size, said once. */
-function runFacts(
+export function runFacts(
   run: HistoryEntry,
   detail: RunDetail,
-  f: Formatters,
-): DetailsModel["facts"] {
-  const { t } = f;
+): Array<{ label: string; value: string }> {
   const summary = detail.summary;
   const duration = durationSeconds(run, detail);
   const facts = [
     { label: t("report.run_id"), value: run.run_id },
-    { label: t("history.started"), value: runTime(run, run.start_time_utc, f) },
+    { label: t("history.started"), value: runTime(run, run.start_time_utc) },
   ];
   if (run.end_time_utc) {
     facts.push({
       label: t("history.ended"),
-      value: runTime(run, run.end_time_utc, f),
+      value: runTime(run, run.end_time_utc),
     });
   }
   if (duration !== null) {
     facts.push({
       label: t("history.summary_size"),
-      value: `${f.fmt(duration, 1)} s`,
+      value: `${fmt(duration, 1)} s`,
     });
   }
   if (summary) {
     facts.push({
       label: t("history.summary_sensor_count"),
-      value: f.formatInt(summary.sensor_count_used),
+      value: formatInt(summary.sensor_count_used),
     });
   }
   facts.push({
     label: t("history.raw_samples"),
     value:
-      run.raw_sample_count == null ? "--" : f.formatInt(run.raw_sample_count),
+      run.raw_sample_count == null ? "--" : formatInt(run.raw_sample_count),
   });
   return facts;
-}
-
-export function buildDetails(
-  run: HistoryEntry,
-  detail: RunDetail,
-  f: Formatters,
-): DetailsModel {
-  const { t } = f;
-  const summary = detail.summary;
-  return {
-    owner: summary?.owner ?? null,
-    stateMessage: summary
-      ? null
-      : t(
-          detail.loading
-            ? "history.loading_insights"
-            : postAnalysisReady(run)
-              ? "history.diagnosis_unavailable"
-              : "history.findings_pending",
-        ),
-    error: detail.error || null,
-    warnings: [...rawCaptureWarnings(run, t), ...insightWarnings(summary)],
-    more: summary
-      ? {
-          findings: findingsModel(summary, f),
-          heatmap: buildHeatmap(summary, f),
-        }
-      : null,
-    facts: runFacts(run, detail, f),
-    reloadLabel: t(
-      detail.loading
-        ? "history.loading_insights"
-        : summary
-          ? "history.reload_insights"
-          : "history.load_insights",
-    ),
-    reloadDisabled: detail.loading,
-  };
 }

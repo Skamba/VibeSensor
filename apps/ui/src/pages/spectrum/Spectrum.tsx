@@ -2,18 +2,18 @@ import type { CSSProperties } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
 import { t } from "../../i18n";
+import { legendItem } from "./spectrum_model";
 import {
-  activeBands,
   bandCoverage,
   bandsVisible,
   hasBands,
   inspector,
-  legend,
   mountSpectrum,
   overlay,
+  pinnedId,
   selectTrace,
-  showAllTraces,
   toggleBands,
+  traces,
 } from "./spectrum_store";
 
 const colorVar = (name: "--band-color" | "--swatch-color", color: string) =>
@@ -21,7 +21,7 @@ const colorVar = (name: "--band-color" | "--swatch-color", color: string) =>
 
 function BandLegend() {
   const visible = bandsVisible.value;
-  const bands = activeBands.value;
+  const { bands } = inspector.value;
   return (
     <div id="bandLegend" class="legend band-legend" hidden={!visible}>
       {!visible ? null : bands.length ? (
@@ -80,43 +80,54 @@ function BandStatusLine() {
 }
 
 function TraceLegend() {
-  const model = legend.value;
-  if (!model) {
+  if (!traces.value.length) {
     return null;
   }
+  const allActive = pinnedId.value === null;
+  const allLabel = t("spectrum.legend.all_series");
   return (
     <>
       <button
         type="button"
         class="legend-item legend-item--interactive legend-item--reset"
-        aria-pressed={model.allActive ? "true" : "false"}
+        aria-pressed={allActive ? "true" : "false"}
         title={t("spectrum.legend.clear_focus")}
-        aria-label={model.resetAriaLabel}
-        data-legend-state={model.allActive ? "active" : undefined}
-        onClick={showAllTraces}
+        aria-label={
+          allActive
+            ? `${allLabel}. ${t("spectrum.legend.state_all_visible")}`
+            : allLabel
+        }
+        data-legend-state={allActive ? "active" : undefined}
+        onClick={() => {
+          pinnedId.value = null;
+        }}
       >
-        <span class="legend-item__label">
-          {t("spectrum.legend.all_series")}
-        </span>
+        <span class="legend-item__label">{allLabel}</span>
       </button>
-      {model.items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          class="legend-item legend-item--interactive"
-          aria-pressed={item.state === "active" ? "true" : "false"}
-          title={item.title}
-          aria-label={item.ariaLabel}
-          data-legend-state={item.state}
-          onClick={() => selectTrace(item.id)}
-        >
-          <span class="swatch" style={colorVar("--swatch-color", item.color)} />
-          <span class="legend-item__text-group">
-            <span class="legend-item__label">{item.label}</span>
-            <span class="legend-item__meta">{item.detail}</span>
-          </span>
-        </button>
-      ))}
+      {traces.value.map((entry) => {
+        const item = legendItem(entry, pinnedId.value);
+        return (
+          <button
+            key={entry.id}
+            type="button"
+            class="legend-item legend-item--interactive"
+            aria-pressed={item.state === "active" ? "true" : "false"}
+            title={item.title}
+            aria-label={item.ariaLabel}
+            data-legend-state={item.state}
+            onClick={() => selectTrace(entry.id)}
+          >
+            <span
+              class="swatch"
+              style={colorVar("--swatch-color", entry.color)}
+            />
+            <span class="legend-item__text-group">
+              <span class="legend-item__label">{entry.label}</span>
+              <span class="legend-item__meta">{item.level}</span>
+            </span>
+          </button>
+        );
+      })}
     </>
   );
 }
@@ -129,10 +140,7 @@ export function Spectrum() {
     if (!chart.current || !wrap.current) {
       return;
     }
-    return mountSpectrum({
-      specChart: chart.current,
-      specChartWrap: wrap.current,
-    });
+    return mountSpectrum(chart.current, wrap.current);
   }, []);
   const overlayText = overlay.value;
   const pressed = bandsVisible.value ? "true" : "false";
@@ -179,7 +187,7 @@ export function Spectrum() {
           <BandStatusLine />
         </div>
         <div id="spectrumInspector" class="spectrum-inspector">
-          {inspector.value}
+          {inspector.value.text}
         </div>
         <div id="legend" class="legend">
           <TraceLegend />

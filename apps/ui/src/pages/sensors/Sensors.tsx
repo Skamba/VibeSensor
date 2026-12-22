@@ -4,7 +4,7 @@ import { useRef } from "preact/hooks";
 import { Note, Pill, type Variant } from "../../components/maintenance";
 import { t } from "../../i18n";
 import { liveSensorLayout } from "../../live_store";
-import { layoutConsequence } from "../../sensor_layout";
+import { layoutConsequence } from "../../sensor_locations";
 import { activeCar } from "../../settings_store";
 import {
   type Placement,
@@ -264,7 +264,7 @@ function SpotButton(props: { spot: Spot; model: Placement }) {
       }}
       onClick={() => void tapSpot(spot.code)}
     >
-      <span class="car-spot__label">{spotLabel(spot.code, t)}</span>
+      <span class="car-spot__label">{spotLabel(spot.code)}</span>
       {occupant ? (
         <span class="car-spot__sensor">
           <StatusDot connected={occupant.connected} />
@@ -328,7 +328,7 @@ function MountingGuide(props: { placed: boolean }) {
             class="settings-help-disclosure__caption"
           >
             {layout
-              ? layoutConsequence(layout, fuelType, t)
+              ? layoutConsequence(layout, fuelType)
               : t("settings.sensors.mounting.no_layout")}
           </span>
         </span>

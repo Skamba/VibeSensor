@@ -1,12 +1,30 @@
 import type { ComponentChildren } from "preact";
 
+import { t } from "../i18n";
+
 /** Building blocks shared by the maintenance pages (ESP flash, update, internet). */
 
 export type Variant = "bad" | "muted" | "ok" | "warn";
 
+export interface Badge {
+  text: string;
+  variant: Variant;
+}
+
 export interface StatusRow {
   label: string;
   value: string;
+}
+
+/** Rows from (catalog key, value) pairs; a pair without a value is left out. */
+export function statusRows(
+  pairs: ReadonlyArray<
+    readonly [labelKey: string, value: string | null | undefined | false]
+  >,
+): StatusRow[] {
+  return pairs.flatMap(([labelKey, value]) =>
+    typeof value === "string" ? [{ label: t(labelKey), value }] : [],
+  );
 }
 
 export interface ReadinessItem {
@@ -23,14 +41,39 @@ export interface Readiness {
   items: readonly ReadinessItem[];
 }
 
-export type StageState = "active" | "attention" | "done" | "upcoming";
-
 export interface Stage {
   phase: string;
-  state: StageState;
+  state: "active" | "attention" | "done" | "upcoming";
   title: string;
   detail: string;
-  stateText: string;
+}
+
+/**
+ * The stages of a job of *family* that is (or stopped) at phase *current*:
+ * done before it, upcoming after it. A `state` other than idle, running or
+ * success stopped the job.
+ */
+export function jobStages(
+  family: "update" | "esp_flash",
+  phases: readonly string[],
+  state: string,
+  current: string | null,
+): Stage[] {
+  const reached = current === null ? -1 : phases.indexOf(current);
+  return phases.map((phase, index) => {
+    let stage: Stage["state"] = "upcoming";
+    if (state === "success" || (state !== "idle" && index < reached)) {
+      stage = "done";
+    } else if (state !== "idle" && index === reached) {
+      stage = state === "running" ? "active" : "attention";
+    }
+    return {
+      phase,
+      state: stage,
+      title: t(`settings.${family}.phase.${phase}`),
+      detail: t(`settings.${family}.journey.detail.${phase}`),
+    };
+  });
 }
 
 export function Pill(props: {
@@ -117,9 +160,7 @@ export function ReadinessPanel(props: { model: Readiness }) {
           <div class="maintenance-readiness__title">{model.title}</div>
           <div class="maintenance-readiness__summary">{model.summary}</div>
         </div>
-        {model.stateLabel ? (
-          <Pill variant={model.stateVariant}>{model.stateLabel}</Pill>
-        ) : null}
+        <Pill variant={model.stateVariant}>{model.stateLabel}</Pill>
       </div>
       <ul class="maintenance-readiness__list">
         {model.items.map((item, index) => (
@@ -144,13 +185,10 @@ export function ReadinessPanel(props: { model: Readiness }) {
 
 /**
  * The stages of a maintenance job. Before a job starts every stage is upcoming
- * and the list only explains what will happen, so it folds away behind
- * `idleSummary`; once a job runs it shows as live progress.
+ * and the list only explains what will happen, so it folds away; once a job
+ * runs it shows as live progress.
  */
-export function StageList(props: {
-  stages: readonly Stage[];
-  idleSummary: string;
-}) {
+export function StageList(props: { stages: readonly Stage[] }) {
   const list = (
     <ol class="maintenance-stage-list">
       {props.stages.map((stage, index) => (
@@ -168,7 +206,9 @@ export function StageList(props: {
             <div class="maintenance-stage__title">{stage.title}</div>
             <div class="maintenance-stage__detail">{stage.detail}</div>
           </div>
-          <span class="maintenance-stage__state">{stage.stateText}</span>
+          <span class="maintenance-stage__state">
+            {t(`maintenance.stage_state.${stage.state}`)}
+          </span>
         </li>
       ))}
     </ol>
@@ -181,7 +221,7 @@ export function StageList(props: {
       <summary class="settings-help-disclosure__summary">
         <span class="settings-help-disclosure__heading">
           <span class="settings-help-disclosure__title">
-            {props.idleSummary}
+            {t("maintenance.stages_idle_summary")}
           </span>
         </span>
       </summary>

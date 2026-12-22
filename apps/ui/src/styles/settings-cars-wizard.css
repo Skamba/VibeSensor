@@ -1,46 +1,22 @@
 /* Add car wizard */
-/* A native <dialog> opened with showModal(); its own backdrop replaces the
-   browser's frame and ::backdrop. */
 .wizard-modal-layer {
-  position: fixed;
-  inset: 0;
   z-index: 105;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  border: 0;
   padding: 0;
-  background: transparent;
-  color: inherit;
   overflow: auto;
   overscroll-behavior: contain;
-}
-.wizard-modal-layer::backdrop {
-  background: transparent;
-}
-.wizard-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background: rgba(15, 23, 42, 0.48);
-  backdrop-filter: blur(4px);
 }
 .add-car-wizard {
   position: relative;
   z-index: 1;
+  /* Header and buttons stay put; only the step content between them scrolls. */
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
   width: min(1120px, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
   margin: clamp(1rem, 3vw, 2rem) auto;
   border: 1px solid var(--md-sys-color-outline);
   box-shadow: 0 28px 80px rgba(15, 23, 42, 0.24);
-}
-/* Header and buttons stay put; only the step content between them scrolls. */
-.add-car-wizard:not([hidden]) {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  overflow: hidden;
 }
 .wizard-header {
   display: grid;
@@ -175,10 +151,6 @@
   background: var(--md-sys-color-tertiary);
   color: var(--on-fill);
 }
-.wizard-step[hidden],
-.wizard-step-indicators[hidden] {
-  display: none !important;
-}
 .wizard-info-line {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
@@ -189,7 +161,6 @@
 .wizard-library-picks + .wizard-library-picks .wizard-section-title {
   margin-top: var(--space-3);
 }
-.wizard-library-picks + .wizard-custom-specs,
 .wizard-library-picks ~ .wizard-custom-specs {
   margin-top: var(--space-4);
 }
@@ -340,8 +311,7 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.wizard-custom,
-.wizard-custom-specs {
+.wizard-custom {
   margin-top: var(--space-3);
   padding-top: var(--space-3);
   border-top: 1px solid var(--md-sys-color-outline-variant);
@@ -359,20 +329,10 @@
 }
 .wizard-custom--branch {
   align-items: stretch;
-  padding-top: var(--space-3);
-  border-top: none;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--radius-md);
   background: var(--md-sys-color-surface-container-high);
   padding: var(--space-3);
-}
-.wizard-custom-specs {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-3);
-  margin-top: 0;
-  padding-top: 0;
-  border-top: none;
 }
 .wizard-branch-card {
   display: grid;
@@ -406,9 +366,6 @@
   padding-top: var(--space-3);
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
-.wizard-nav[hidden] {
-  display: none;
-}
 .wizard-nav__status:not(:empty) {
   margin-bottom: var(--space-2);
 }
@@ -416,9 +373,6 @@
   display: flex;
   justify-content: space-between;
   gap: var(--space-2);
-}
-.wizard-nav .btn[hidden] {
-  display: none !important;
 }
 .wizard-summary-card {
   display: grid;
@@ -503,7 +457,7 @@
 }
 
 @media (max-width: 720px) {
-  .add-car-wizard:not([hidden]) {
+  .add-car-wizard {
     margin: 0;
     width: 100vw;
     height: 100dvh;

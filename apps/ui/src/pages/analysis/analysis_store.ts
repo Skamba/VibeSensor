@@ -1,10 +1,7 @@
 import { batch, computed, effect, signal } from "@preact/signals";
 
 import { getAnalysisSettings, setAnalysisSettings } from "../../api/settings";
-import type {
-  AnalysisSettingsPayload,
-  AnalysisSettingsRequest,
-} from "../../api/types";
+import type { AnalysisSettingsRequest } from "../../api/types";
 import {
   errorMessage,
   onViewEnter,
@@ -13,11 +10,14 @@ import {
 } from "../../app_store";
 import type { Feedback } from "../../components/feedback";
 import { lang, t } from "../../i18n";
-import { activeCar, analysisTuning, carSelection } from "../../settings_store";
 import {
-  defaultAnalysisTuningSettings,
-  mergeAnalysisTuningSettings,
-} from "../../vehicle_settings";
+  type AnalysisTuning,
+  activeCar,
+  analysisTuning,
+  carSelection,
+  defaultAnalysisTuning,
+  tuningOf,
+} from "../../settings_store";
 import {
   checkDrafts,
   type Drafts,
@@ -36,9 +36,8 @@ export const saveFeedback = signal<Feedback | null>(null);
 export const loadFailure = signal<string | null>(null);
 /** Bumped to open the guidance disclosure. */
 export const guidanceRequest = signal(0);
-export const focusRequest = signal<{ field: FieldKey; seq: number } | null>(
-  null,
-);
+/** The field to focus; each request is a new object, so a repeat focuses again. */
+export const focusRequest = signal<{ field: FieldKey } | null>(null);
 export const hasActiveCar = computed(
   () => carSelection.value.kind === "active",
 );
@@ -63,11 +62,8 @@ effect(() => {
   resetDrafts();
 });
 
-function apply(payload: AnalysisSettingsPayload): void {
-  analysisTuning.value = mergeAnalysisTuningSettings(
-    analysisTuning.peek(),
-    payload,
-  );
+function apply(saved: AnalysisTuning): void {
+  analysisTuning.value = tuningOf(saved);
   resetDrafts();
 }
 
@@ -170,14 +166,11 @@ export async function saveAnalysis(): Promise<void> {
     fieldErrors.value = {};
     saveFeedback.value = null;
   });
-  const check = checkDrafts(drafts.value, t);
+  const check = checkDrafts(drafts.value);
   if (check.kind === "invalid") {
     batch(() => {
       fieldErrors.value = { [check.field]: check.message };
-      focusRequest.value = {
-        field: check.field,
-        seq: (focusRequest.peek()?.seq ?? 0) + 1,
-      };
+      focusRequest.value = { field: check.field };
       guidanceRequest.value += 1;
     });
     return;
@@ -209,7 +202,7 @@ export async function resetAnalysis(): Promise<void> {
       fieldErrors.value = {};
       saveFeedback.value = null;
     });
-    await persist({ ...defaultAnalysisTuningSettings });
+    await persist(defaultAnalysisTuning);
   } finally {
     mutationInFlight = false;
   }

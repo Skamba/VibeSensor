@@ -1,4 +1,4 @@
-import { signal } from "@preact/signals";
+import { type ReadonlySignal, signal } from "@preact/signals";
 
 import { InvalidResponseError, NetworkError } from "./api/http";
 import {
@@ -8,9 +8,8 @@ import {
   setSettingsSpeedUnit,
 } from "./api/settings";
 import type { Feedback } from "./components/feedback";
-import { type SpeedUnit, speedUnitKey } from "./format";
+import { type SpeedUnit, speedUnit, speedUnitText } from "./format";
 import { lang, normalizeLang, setLanguage, t } from "./i18n";
-import { uiLogger } from "./ui_logger";
 
 /** Shell-wide state: navigation, error banner, confirmation, preferences. */
 
@@ -54,7 +53,6 @@ export function isDemoMode(): boolean {
 export const activeView = signal<ViewId>("dashboardView");
 export const settingsTab = signal<SettingsTabId>("carTab");
 export const errorBanner = signal<string | null>(null);
-export const speedUnit = signal<SpeedUnit>("kmh");
 
 /**
  * What to show for a failed request: the server's own detail when it sent one,
@@ -187,115 +185,106 @@ export function dismissHotspotHint(): void {
 
 // --- Preferences (language and speed unit) ---------------------------------
 
-/** What the selects show; differs from the active value while a save runs. */
-export const selectedLanguage = signal<string>(lang.value);
-export const selectedSpeedUnit = signal<SpeedUnit>("kmh");
-export const languageFeedback = signal<Feedback | null>(null);
-export const speedUnitFeedback = signal<Feedback | null>(null);
-
-function normalizeSpeedUnit(value: string | null | undefined): SpeedUnit {
-  return value === "mps" ? "mps" : "kmh";
+interface Preference {
+  /** What the select shows; differs from the active value while a save runs. */
+  selected: ReadonlySignal<string>;
+  feedback: ReadonlySignal<Feedback | null>;
+  /** Applies the value stored on the Pi. */
+  load(): Promise<void>;
+  save(value: string): Promise<void>;
 }
 
-function applySpeedUnit(value: string | null | undefined): void {
-  speedUnit.value = normalizeSpeedUnit(value);
-  selectedSpeedUnit.value = speedUnit.value;
-}
-
-async function applyLanguage(value: string): Promise<void> {
-  await setLanguage(value);
-  selectedLanguage.value = lang.value;
-}
-
-function saveFailedFeedback(
-  label: string,
-  activeValue: string,
-  error: unknown,
-): Feedback {
+/**
+ * A setting stored on the Pi and used as soon as it is saved. It counts its
+ * saves: only the latest one's answer (or failure) applies, so the value
+ * picked last stays whatever order the answers come in, and a stored value
+ * that loads late never undoes a save made since.
+ */
+function preference<T extends string>(options: {
+  labelKey: string;
+  active: ReadonlySignal<T>;
+  /** The active value as the select words it. */
+  activeText: () => string;
+  apply: (value: string) => void | Promise<void>;
+  read: () => Promise<string>;
+  write: (value: string) => Promise<string>;
+}): Preference {
+  const { active } = options;
+  const selected = signal<string>(active.value);
+  const feedback = signal<Feedback | null>(null);
+  let saves = 0;
+  const apply = async (value: string) => {
+    await options.apply(value);
+    selected.value = active.value;
+  };
   return {
-    body: t("settings.preference.save_failed_active", {
-      label,
-      value: activeValue,
-    }),
-    compact: true,
-    detail: errorMessage(error, t("settings.save_failed")),
-    tone: "error",
+    selected,
+    feedback,
+    async load() {
+      const savesBefore = saves;
+      try {
+        const stored = await options.read();
+        if (saves === savesBefore) {
+          await apply(stored);
+        }
+      } catch (error) {
+        console.warn(`Failed to load ${options.labelKey}`, error);
+      }
+    },
+    async save(value) {
+      const save = ++saves;
+      feedback.value = null;
+      selected.value = value;
+      try {
+        const saved = await options.write(value);
+        if (save === saves) {
+          await apply(saved);
+        }
+      } catch (error) {
+        if (save !== saves) {
+          return;
+        }
+        selected.value = active.value;
+        feedback.value = {
+          body: t("settings.preference.save_failed_active", {
+            label: t(options.labelKey),
+            value: options.activeText(),
+          }),
+          compact: true,
+          detail: errorMessage(error, t("settings.save_failed")),
+          tone: "error",
+        };
+      }
+    },
   };
 }
 
-// Each preference counts its saves: only the latest one's answer (or
-// failure) applies, so the value picked last stays whatever order the answers
-// come in, and stored values loaded at start never undo a save made since.
-let languageSaves = 0;
-let speedUnitSaves = 0;
+export const languagePreference = preference({
+  labelKey: "settings.language",
+  active: lang,
+  activeText: () => (lang.value === "nl" ? "Nederlands" : "English"),
+  apply: setLanguage,
+  read: async () => (await getSettingsLanguage()).language,
+  write: async (value) =>
+    (await setSettingsLanguage(normalizeLang(value))).language,
+});
+
+export const speedUnitPreference = preference({
+  labelKey: "speed.unit",
+  active: speedUnit,
+  activeText: speedUnitText,
+  apply: (value) => {
+    speedUnit.value = normalizeSpeedUnit(value);
+  },
+  read: async () => (await getSettingsSpeedUnit()).speed_unit,
+  write: async (value) =>
+    (await setSettingsSpeedUnit(normalizeSpeedUnit(value))).speed_unit,
+});
+
+function normalizeSpeedUnit(value: string): SpeedUnit {
+  return value === "mps" ? "mps" : "kmh";
+}
 
 export async function loadPreferences(): Promise<void> {
-  const languageSavesBefore = languageSaves;
-  const speedUnitSavesBefore = speedUnitSaves;
-  const [language, unit] = await Promise.allSettled([
-    getSettingsLanguage(),
-    getSettingsSpeedUnit(),
-  ]);
-  if (language.status === "rejected") {
-    uiLogger.warn("Failed to load persisted language", language.reason);
-  } else if (
-    language.value?.language &&
-    languageSaves === languageSavesBefore
-  ) {
-    await applyLanguage(language.value.language);
-  }
-  if (unit.status === "rejected") {
-    uiLogger.warn("Failed to load persisted speed unit", unit.reason);
-  } else if (
-    unit.value?.speed_unit &&
-    speedUnitSaves === speedUnitSavesBefore
-  ) {
-    applySpeedUnit(unit.value.speed_unit);
-  }
-}
-
-export async function saveLanguage(value: string): Promise<void> {
-  const save = ++languageSaves;
-  const previous = lang.value;
-  languageFeedback.value = null;
-  selectedLanguage.value = normalizeLang(value);
-  try {
-    const saved = await setSettingsLanguage(selectedLanguage.value);
-    if (save === languageSaves) {
-      await applyLanguage(saved?.language || selectedLanguage.value);
-    }
-  } catch (error) {
-    if (save !== languageSaves) {
-      return;
-    }
-    selectedLanguage.value = previous;
-    languageFeedback.value = saveFailedFeedback(
-      t("settings.language"),
-      previous === "nl" ? "Nederlands" : "English",
-      error,
-    );
-  }
-}
-
-export async function saveSpeedUnit(value: string): Promise<void> {
-  const save = ++speedUnitSaves;
-  const previous = speedUnit.value;
-  speedUnitFeedback.value = null;
-  selectedSpeedUnit.value = normalizeSpeedUnit(value);
-  try {
-    const saved = await setSettingsSpeedUnit(selectedSpeedUnit.value);
-    if (save === speedUnitSaves) {
-      applySpeedUnit(saved?.speed_unit || selectedSpeedUnit.value);
-    }
-  } catch (error) {
-    if (save !== speedUnitSaves) {
-      return;
-    }
-    selectedSpeedUnit.value = previous;
-    speedUnitFeedback.value = saveFailedFeedback(
-      t("speed.unit"),
-      t(speedUnitKey(previous)),
-      error,
-    );
-  }
+  await Promise.all([languagePreference.load(), speedUnitPreference.load()]);
 }

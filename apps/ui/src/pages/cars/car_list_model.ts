@@ -1,26 +1,19 @@
 import type { CarRecord } from "../../api/types";
-import {
-  type Capabilities,
-  carCapabilities,
-  type FuelType,
-} from "../../capabilities";
+import { type Capabilities, carCapabilities } from "../../capabilities";
 import {
   engineLabel,
+  hasTireSize,
   type ProvenanceTier,
   provenanceTier,
   savedCarReferences,
 } from "../../car_references";
-import {
-  type CarSelectionState,
-  getCarCompleteness,
-} from "../../car_selection";
+import { fmt } from "../../format";
+import { t } from "../../i18n";
+import type { CarSelectionState } from "../../settings_store";
 import { formatSavedCarTireSummary } from "./tires";
 import { estimateNoteKey } from "./wizard_model";
 
 /** Pure view models for the saved-car list and its guidance banner. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
-type FormatNumber = (value: number, digits?: number) => string;
 
 export interface InlineState {
   title: string;
@@ -30,15 +23,10 @@ export interface InlineState {
 }
 
 export interface CarRow {
-  carId: string;
-  name: string;
-  type: string | null;
-  variant: string | null;
+  car: CarRecord;
   isActive: boolean;
   isComplete: boolean;
   isHighlighted: boolean;
-  activeText: string;
-  readinessText: string;
   detail: string | null;
   metrics: Array<{
     label: string;
@@ -47,19 +35,13 @@ export interface CarRow {
     /** The reference's source chip; facts the owner states have none. */
     tier?: ProvenanceTier;
   }>;
-  fuelType: FuelType;
   capabilities: Capabilities;
-  /** Activate a ready inactive car; `null` for the active one or an incomplete one. */
-  activateLabel: string | null;
-  /** "Finish setup" on an incomplete car, plain "Edit" otherwise. */
-  editLabel: string;
 }
 
 /** The banner above the list: just-added feedback or "no active car". */
 export function guidance(
   selection: CarSelectionState,
   highlighted: { carName: string } | null,
-  t: Translate,
 ): InlineState | null {
   if (selection.kind === "loading" || selection.kind === "no_cars") {
     return null;
@@ -82,13 +64,13 @@ export function guidance(
   };
 }
 
-function ratioText(value: unknown, fmt: FormatNumber, t: Translate): string {
+function ratioText(value: unknown): string {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? fmt(value, 2)
     : t("settings.car.value_missing");
 }
 
-function rowDetail(car: CarRecord, isComplete: boolean, t: Translate) {
+function rowDetail(car: CarRecord, isComplete: boolean) {
   if (!isComplete) {
     return t(
       car.fuel_type === "EV"
@@ -109,36 +91,22 @@ export function carRows(
   cars: readonly CarRecord[],
   activeCarId: string | null,
   highlightedCarId: string | null,
-  fmt: FormatNumber,
-  t: Translate,
 ): CarRow[] {
   return cars.map((car) => {
-    const isActive = car.id === activeCarId;
-    const { isComplete } = getCarCompleteness(car);
+    const isComplete = hasTireSize(car);
+    const electric = car.fuel_type === "EV";
     const refs = savedCarReferences(car);
     return {
-      carId: car.id,
-      name: car.name,
-      type: car.type ?? null,
-      variant: car.variant ?? null,
-      isActive,
+      car,
+      isActive: car.id === activeCarId,
       isComplete,
       isHighlighted: car.id === highlightedCarId,
-      activeText: t(
-        isActive ? "settings.car.active_label" : "settings.car.inactive_label",
-      ),
-      readinessText: t(
-        isComplete
-          ? "settings.car.ready_label"
-          : "settings.car.incomplete_label",
-      ),
-      detail: rowDetail(car, isComplete, t),
+      detail: rowDetail(car, isComplete),
       metrics: [
         {
           label: t("settings.car.col_tires"),
           value: formatSavedCarTireSummary(
             car.aspects,
-            fmt,
             t("settings.car.tires_missing"),
           ),
           code: true,
@@ -147,20 +115,18 @@ export function carRows(
         {
           // An EV's final drive is its single reduction ratio.
           label: t(
-            car.fuel_type === "EV"
-              ? "settings.car.col_reduction"
-              : "settings.car.col_drive",
+            electric ? "settings.car.col_reduction" : "settings.car.col_drive",
           ),
-          value: ratioText(car.aspects?.final_drive_ratio, fmt, t),
+          value: ratioText(car.aspects?.final_drive_ratio),
           tier: provenanceTier(refs.finalDrive),
         },
         // An EV has one fixed reduction: no top gear to show.
-        ...(car.fuel_type === "EV"
+        ...(electric
           ? []
           : [
               {
                 label: t("settings.car.col_gear"),
-                value: ratioText(car.aspects?.current_gear_ratio, fmt, t),
+                value: ratioText(car.aspects?.current_gear_ratio),
                 tier: provenanceTier(refs.topGear),
               },
             ]),
@@ -171,24 +137,18 @@ export function carRows(
           ),
         },
         // An EV has no combustion engine to name.
-        ...(car.fuel_type === "EV"
+        ...(electric
           ? []
           : [
               {
                 label: t("settings.car.col_engine"),
                 value: car.engine_profile
-                  ? engineLabel(car.engine_profile, t)
+                  ? engineLabel(car.engine_profile)
                   : t("settings.car.engine.unknown"),
               },
             ]),
       ],
-      fuelType: car.fuel_type ?? null,
       capabilities: carCapabilities(refs, car.fuel_type ?? null),
-      activateLabel:
-        isComplete && !isActive ? t("settings.car.activate") : null,
-      editLabel: t(
-        isComplete ? "settings.car.edit" : "settings.car.finish_setup",
-      ),
     };
   });
 }

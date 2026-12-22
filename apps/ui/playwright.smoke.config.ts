@@ -23,6 +23,7 @@ export default defineConfig({
       ? configuredSmokeWorkers
       : 1,
   use: {
+    timezoneId: "UTC",
     baseURL,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",

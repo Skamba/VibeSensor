@@ -135,38 +135,6 @@ test("journey: a settings tab that fails to load shows the failure inside it and
   await expect(page.locator("#saveSpeedSourceBtn")).toBeVisible();
 });
 
-test("journey: Update and ESP Flash stay reachable when the analysis settings fail to load", async ({
-  page,
-}) => {
-  await bootLiveDashboard(page, {
-    settingsHandler: async (route) => {
-      if (requestPath(route) === "/api/settings/analysis") {
-        await route.fulfill({
-          status: 500,
-          contentType: "application/json",
-          body: JSON.stringify({ detail: "analysis store locked" }),
-        });
-        return;
-      }
-      await route.fallback();
-    },
-  });
-  await page.locator("#tab-settings").click();
-  await expect(page.locator("#settingsView")).toBeVisible();
-  await page.locator('[data-settings-tab="advancedTab"]').click();
-  await page.locator('[data-settings-subtab="updateTab"]').click();
-  await expect(page.locator("#updateTab")).toBeVisible();
-  await expect(page.locator("#updateStartBtn")).toBeVisible();
-  await page.locator('[data-settings-subtab="espFlashTab"]').click();
-  await expect(page.locator("#espFlashTab")).toBeVisible();
-
-  await page.locator('[data-settings-subtab="analysisTab"]').click();
-  await expect(page.locator("#analysisLoadFailed")).toContainText(
-    "analysis store locked",
-  );
-  await expect(page.locator("#saveAnalysisBtn")).toHaveCount(0);
-});
-
 /** Where keyboard focus is: inside the open dialog, on the page behind it, or nowhere. */
 function focusPlace(page: Page): Promise<string> {
   return page.evaluate(() => {

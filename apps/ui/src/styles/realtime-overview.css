@@ -27,9 +27,6 @@
 .dashboard-grid__controls .card__header > :first-child {
   width: 100%;
 }
-.dashboard-grid__controls .card__subtle {
-  text-align: left;
-}
 
 .live-overview__stats {
   margin-bottom: var(--space-3);
@@ -69,17 +66,6 @@
   }
 }
 
-.stat[data-variant] {
-  border: 1px solid var(--variant-border);
-  border-radius: var(--radius-sm);
-  background: var(--variant-surface);
-  padding-inline: var(--space-3);
-}
-
-.stat[data-variant] .stat__label {
-  color: var(--variant-text);
-}
-
 .live-sensor-roster__header {
   display: flex;
   align-items: center;
@@ -108,7 +94,6 @@
 .live-sensor-card__header {
   display: flex;
   align-items: flex-start;
-  justify-content: flex-start;
   gap: var(--space-2);
 }
 
@@ -156,14 +141,6 @@
 
 .live-sensor-card[data-strongest="true"] .live-sensor-card__header strong {
   color: var(--brand-700);
-}
-
-.speed {
-  min-width: 0;
-  text-align: left;
-  font-size: 1.1rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 
 @media (min-width: 1180px) {

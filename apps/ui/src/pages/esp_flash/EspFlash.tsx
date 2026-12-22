@@ -13,7 +13,6 @@ import { t } from "../../i18n";
 import {
   AUTO_PORT,
   canStart,
-  flashState,
   historyItems,
   journeyNote,
   journeyStages,
@@ -37,7 +36,7 @@ import {
 function FlashLog() {
   const view = flashView.value;
   const text = logText.value;
-  const placeholder = logPlaceholder(view, text, t);
+  const placeholder = logPlaceholder(view, text);
   const panel = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const element = panel.current;
@@ -70,7 +69,7 @@ function FlashLog() {
 }
 
 function FlashHistory() {
-  const items = historyItems(flashView.value, t);
+  const items = historyItems(flashView.value);
   if (items.length === 0) {
     return (
       <InlineEmpty
@@ -97,10 +96,10 @@ function FlashHistory() {
 
 export function EspFlash() {
   const view = flashView.value;
-  const running = flashState(view.status) === "running";
-  const badge = statusBadge(view, t);
-  const rows = readinessRows(view, t);
-  const note = journeyNote(view, t);
+  const running = view.status.state === "running";
+  const badge = statusBadge(view);
+  const rows = readinessRows(view);
+  const note = journeyNote(view);
   return (
     <div class="panel card">
       <div class="maintenance-layout maintenance-layout--compact">
@@ -152,7 +151,7 @@ export function EspFlash() {
                 class="maintenance-stack maintenance-stack--tight"
                 aria-live="polite"
               >
-                <ReadinessPanel model={startReadiness(view, t)} />
+                <ReadinessPanel model={startReadiness(view)} />
               </div>
               <div
                 id="espFlashReadinessPanel"
@@ -160,7 +159,7 @@ export function EspFlash() {
                 aria-live="polite"
               >
                 <div class="maintenance-stack maintenance-stack--tight">
-                  <div class="subtle">{readinessSummary(view, t)}</div>
+                  <div class="subtle">{readinessSummary(view)}</div>
                   {rows.length > 0 ? <StatusGrid rows={rows} /> : null}
                   {view.status.error ? (
                     <Note bad>{view.status.error}</Note>
@@ -191,7 +190,7 @@ export function EspFlash() {
                   disabled={!canStart(view)}
                   onClick={() => void startFlash()}
                 >
-                  {startLabel(view, t)}
+                  {startLabel(view)}
                 </button>
                 <button
                   type="button"
@@ -216,10 +215,7 @@ export function EspFlash() {
               >
                 <div class="maintenance-journey">
                   {note ? <Note bad>{note}</Note> : null}
-                  <StageList
-                    stages={journeyStages(view, t)}
-                    idleSummary={t("maintenance.stages_idle_summary")}
-                  />
+                  <StageList stages={journeyStages(view)} />
                 </div>
               </div>
             </Card>

@@ -1,15 +1,14 @@
 import { useEffect, useRef } from "preact/hooks";
 
 import type { SpeedSourceKind } from "../../api/types";
-import { speedUnit } from "../../app_store";
 import {
   FeedbackBlock,
   FeedbackSlot,
   LoadFailedNotice,
 } from "../../components/feedback";
 import { Note } from "../../components/maintenance";
-import { formatIntLocale, speedUnitKey } from "../../format";
-import { lang, t } from "../../i18n";
+import { formatInt, speedUnit, speedUnitText } from "../../format";
+import { t } from "../../i18n";
 import {
   obdStatus,
   obdStatusFailed,
@@ -22,19 +21,20 @@ import { gpsFixWaitS, gpsReceiverMissing } from "../../speed_source";
 import {
   choiceState,
   configuredDeviceText,
+  type DiagnosticRow,
   deviceActionLabel,
   deviceBadges,
-  type DiagnosticRow,
   gpsDiagnostics,
   hasReadableName,
   liveSourceText,
   obdDiagnostics,
+  type SaveProblem,
+  SOURCE_TITLE_KEYS,
   selectedSourceLabel,
 } from "./speed_source_model";
 import {
   advancedOpen,
   chooseMode,
-  draftPending,
   editManualSpeed,
   editStaleTimeout,
   focusRequest,
@@ -45,7 +45,6 @@ import {
   pairDevice,
   pairingMac,
   retryLoad,
-  savedMode,
   saveFeedback,
   saveSpeedSource,
   scanDevices,
@@ -57,30 +56,10 @@ import {
   staleTimeoutInput,
 } from "./speed_source_store";
 
-const CHOICES: ReadonlyArray<{
-  mode: SpeedSourceKind;
-  id: string;
-  titleKey: string;
-  captionKey: string;
-}> = [
-  {
-    mode: "gps",
-    id: "speedSourceChoiceGps",
-    titleKey: "settings.speed.gps",
-    captionKey: "settings.speed.gps_caption",
-  },
-  {
-    mode: "obd2",
-    id: "speedSourceChoiceObd",
-    titleKey: "settings.speed.obd",
-    captionKey: "settings.speed.obd_caption",
-  },
-  {
-    mode: "manual",
-    id: "speedSourceChoiceManual",
-    titleKey: "settings.speed.manual",
-    captionKey: "settings.speed.manual_caption",
-  },
+const CHOICES: ReadonlyArray<{ mode: SpeedSourceKind; id: string }> = [
+  { mode: "gps", id: "speedSourceChoiceGps" },
+  { mode: "obd2", id: "speedSourceChoiceObd" },
+  { mode: "manual", id: "speedSourceChoiceManual" },
 ];
 
 /** The saved choice next to what gives the app its speed right now. */
@@ -89,20 +68,16 @@ function Summary() {
     [
       "speedSourceSelected",
       "settings.speed.selected",
-      selectedSourceLabel(savedMode.value, t),
+      selectedSourceLabel(speedSettings.source.value),
     ],
     [
       "speedSourceLive",
       "settings.speed.live",
-      liveSourceText(
-        {
-          settings: speedSourceSnapshot.value,
-          status: speedStatus.value,
-          liveSpeedKph: speedSettings.gpsEffectiveSpeedKph.value,
-          unit: speedUnit.value,
-        },
-        t,
-      ),
+      liveSourceText({
+        settings: speedSourceSnapshot.value,
+        status: speedStatus.value,
+        liveSpeedKph: speedSettings.gpsEffectiveSpeedKph.value,
+      }),
     ],
   ];
   return (
@@ -131,16 +106,14 @@ function Summary() {
 
 function Choices() {
   const selected = selectedMode.value;
-  const saved = savedMode.value;
-  const pending = draftPending.value;
+  const saved = speedSettings.source.value;
   return (
     <div class="speed-source-choice-grid">
       {CHOICES.map((choice) => {
         const state = choiceState({
           active: saved === choice.mode,
-          pending: pending && selected === choice.mode,
+          pending: selected !== saved && selected === choice.mode,
           error: choice.mode === "obd2" && obdSelectionError.value,
-          t,
         });
         return (
           <label
@@ -165,9 +138,11 @@ function Choices() {
                   : undefined
               }
             />
-            <span class="speed-source-choice__title">{t(choice.titleKey)}</span>
+            <span class="speed-source-choice__title">
+              {selectedSourceLabel(choice.mode)}
+            </span>
             <span class="speed-source-choice__caption">
-              {t(choice.captionKey)}
+              {t(`${SOURCE_TITLE_KEYS[choice.mode]}_caption`)}
             </span>
           </label>
         );
@@ -199,7 +174,7 @@ function Consequences() {
             data-speed-source-consequence={choice.mode}
           >
             <dt class="speed-source-consequence__source">
-              {t(choice.titleKey)}
+              {selectedSourceLabel(choice.mode)}
             </dt>
             {(["hardware", "enables", "limits"] as const).map((aspect) => (
               <dd key={aspect} class="speed-source-consequence__row">
@@ -230,7 +205,7 @@ function GpsReceiverHint() {
         <FeedbackBlock
           message={{
             body: t("speed.gps_waiting_fix", {
-              seconds: formatIntLocale(Math.floor(waitS), lang.value),
+              seconds: formatInt(Math.floor(waitS)),
             }),
           }}
         />
@@ -308,7 +283,6 @@ function ObdConfig(props: {
             {configuredDeviceText(
               configuredMac,
               speedSettings.obdDeviceName.value,
-              t,
             )}
           </div>
         </div>
@@ -349,7 +323,7 @@ function ObdConfig(props: {
                 ) : null}
               </div>
               <div class="speed-source-device__badges">
-                {deviceBadges(device, configuredMac, t).map((badge) => (
+                {deviceBadges(device, configuredMac).map((badge) => (
                   <span
                     key={`${device.mac_address}-${badge.label}`}
                     class="speed-source-device__badge"
@@ -368,7 +342,7 @@ function ObdConfig(props: {
                 data-obd-pair-mac={device.mac_address}
                 onClick={() => void pairDevice(device.mac_address)}
               >
-                {deviceActionLabel(device, pairingMac.value, t)}
+                {deviceActionLabel(device, pairingMac.value)}
               </button>
             </div>
           </div>
@@ -388,7 +362,7 @@ function DiagnosticsTable(props: {
       <tbody>
         {props.rows.map((row) => (
           <tr key={row.id}>
-            <td>{t(row.labelKey)}</td>
+            <td>{row.label}</td>
             <td id={row.id}>{row.value}</td>
           </tr>
         ))}
@@ -449,11 +423,11 @@ function Advanced(props: {
         </strong>
         <DiagnosticsTable
           id="gpsStatusPanel"
-          rows={gpsDiagnostics(speedStatus.value, speedUnit.value, t)}
+          rows={gpsDiagnostics(speedStatus.value)}
         />
         <DiagnosticsTable
           id="obdStatusPanel"
-          rows={obdDiagnostics(obdStatus.value, t)}
+          rows={obdDiagnostics(obdStatus.value)}
           hidden={obdStatus.value === null}
         />
       </div>
@@ -462,11 +436,7 @@ function Advanced(props: {
 }
 
 export function SpeedSource() {
-  const refs = useRef<{
-    manual: HTMLInputElement | null;
-    stale: HTMLInputElement | null;
-    scan: HTMLButtonElement | null;
-  }>({ manual: null, stale: null, scan: null });
+  const refs = useRef<Partial<Record<SaveProblem, HTMLElement | null>>>({});
   const focus = focusRequest.value;
   useEffect(() => {
     if (focus) {
@@ -503,7 +473,7 @@ export function SpeedSource() {
           <NumberField
             id="manualSpeedInput"
             label={t("settings.speed.manual_label", {
-              unit: t(speedUnitKey(speedUnit.value)),
+              unit: speedUnitText(),
             })}
             value={manualSpeedInput.value}
             step={speedUnit.value === "mps" ? "0.01" : "0.1"}
@@ -511,19 +481,19 @@ export function SpeedSource() {
             feedbackId="manualSpeedFeedback"
             feedback={manualSpeedFeedback.value}
             inputRef={(element) => {
-              refs.current.manual = element;
+              refs.current.manual_speed = element;
             }}
             onInput={editManualSpeed}
           />
         </div>
         <ObdConfig
           scanRef={(element) => {
-            refs.current.scan = element;
+            refs.current.obd_device = element;
           }}
         />
         <Advanced
           staleRef={(element) => {
-            refs.current.stale = element;
+            refs.current.stale_timeout = element;
           }}
         />
         <FeedbackSlot

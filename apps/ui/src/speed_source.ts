@@ -54,10 +54,18 @@ export function fallbackReasonKey(
   ) {
     return null;
   }
-  if (settings.speedSource === "obd2") {
+  return noLiveSpeedReasonKey(settings.speedSource, status);
+}
+
+/** Why the chosen live source gives no speed. */
+export function noLiveSpeedReasonKey(
+  source: SpeedSourceKind,
+  status: SpeedSourceStatusPayload | null,
+): string {
+  if (source === "obd2") {
     return "speed.fallback_reason.obd2";
   }
-  return gpsReceiverMissing(settings.speedSource, status)
+  return gpsReceiverMissing(source, status)
     ? "speed.gps_no_receiver.title"
     : "speed.fallback_reason.gps_no_fix";
 }
