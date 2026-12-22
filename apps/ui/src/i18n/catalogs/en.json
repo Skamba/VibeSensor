@@ -322,6 +322,7 @@
   "settings.car.col_reduction": "Reduction ratio",
   "settings.car.col_actions": "Actions",
   "settings.car.tires_missing": "Tire size not set",
+  "settings.car.tires_staggered": "Front {front} · Rear {rear}",
   "settings.car.value_missing": "Not set",
   "settings.car.finish_setup": "Finish setup",
   "settings.car.incomplete_detail": "Add the tire size with Finish setup to use this car. Final drive and top gear are optional; add them to test the driveline and engine.",

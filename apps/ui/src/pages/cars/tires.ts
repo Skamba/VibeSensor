@@ -3,6 +3,7 @@
 import type { CarLibraryTireOption, CarUpsertRequest } from "../../api/types";
 import { isPositiveNumber } from "../../car_references";
 import { fmt } from "../../format";
+import { t } from "../../i18n";
 
 interface TireDimensions {
   width_mm: number;
@@ -42,7 +43,10 @@ function formatTireSize(size: TireDimensions): string {
 function formatTireSetup(front: TireDimensions, rear: TireDimensions): string {
   return sameSize(front, rear)
     ? formatTireSize(front)
-    : `Front ${formatTireSize(front)} · Rear ${formatTireSize(rear)}`;
+    : t("settings.car.tires_staggered", {
+        front: formatTireSize(front),
+        rear: formatTireSize(rear),
+      });
 }
 
 export function formatCarLibraryTireOption(

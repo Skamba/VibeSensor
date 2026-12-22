@@ -309,7 +309,9 @@ test("staggered tires show front and rear sizes", () => {
     null,
     null,
   );
-  expect(row.metrics[0].value).toBe("Front 275/35R22 · Rear 315/30R22");
+  expect(row.metrics[0].value).toBe(
+    'settings.car.tires_staggered:{"front":"275/35R22","rear":"315/30R22"}',
+  );
 });
 
 test("guidance shows creation feedback or asks for an active car", () => {
@@ -376,7 +378,7 @@ function specs(overrides: Partial<WizardState> = {}): WizardState {
 
 test("tire options format staggered sizes and keep front/rear aspects", () => {
   expect(formatCarLibraryTireOption(TIRE)).toBe(
-    "Front 225/40R18 · Rear 255/35R18",
+    'settings.car.tires_staggered:{"front":"225/40R18","rear":"255/35R18"}',
   );
   expect(tireSetupAspectsFromOption(TIRE)).toMatchObject({
     front_tire_width_mm: 225,
@@ -720,7 +722,7 @@ test("editing a car sends only what changed, and clearing a ratio unsets it", ()
   );
   expect(staggered.inputs.tireWidth).toBe("275");
   expect(staggered.target.staggeredTire).toBe(
-    "Front 275/35R22 · Rear 315/30R22",
+    'settings.car.tires_staggered:{"front":"275/35R22","rear":"315/30R22"}',
   );
 });
 
@@ -743,7 +745,7 @@ test("the summary fills in as the wizard advances", () => {
     "Golf",
     "Hatchback",
     "settings.car.wizard_summary_not_needed",
-    "Sport · Front 225/40R18 · Rear 255/35R18",
+    'Sport · settings.car.tires_staggered:{"front":"225/40R18","rear":"255/35R18"}',
     '6-speed manual · settings.car.wizard_summary_manual_gearbox:{"finalDrive":"3.94","topGear":"settings.car.ratio_unknown"}',
   ]);
   expect(progressText(SPECS_STEP)).toBe(

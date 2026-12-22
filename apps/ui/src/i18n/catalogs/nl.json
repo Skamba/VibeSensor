@@ -322,6 +322,7 @@
   "settings.car.col_reduction": "Reductieverhouding",
   "settings.car.col_actions": "Acties",
   "settings.car.tires_missing": "Bandmaat ontbreekt",
+  "settings.car.tires_staggered": "Voor {front} · Achter {rear}",
   "settings.car.value_missing": "Niet ingesteld",
   "settings.car.finish_setup": "Configuratie afronden",
   "settings.car.incomplete_detail": "Vul de bandmaat in via Configuratie afronden om deze auto te gebruiken. Eindoverbrenging en hoogste versnelling zijn optioneel; vul ze in om de aandrijflijn en motor te testen.",
