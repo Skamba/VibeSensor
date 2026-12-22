@@ -56,7 +56,6 @@
   "dashboard.data_freshness_delayed": "Delayed",
   "dashboard.data_freshness_stale": "Stale",
   "dashboard.recording_progress": "Run progress",
-  "dashboard.recording_phase": "Run phase",
   "dashboard.recording_phase.blocked": "Blocked",
   "dashboard.recording_phase.preparing": "Preparing",
   "dashboard.recording_phase.ready": "Ready",

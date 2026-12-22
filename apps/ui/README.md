@@ -284,8 +284,8 @@ the dev server's proxy. A journey handler answers what it owns and calls
 - Unit-test pure logic (validators, contracts, formatting, spectrum math,
   status text, car confidence, view-model builders) without a DOM where
   possible. Rendered behaviour belongs in the Playwright journeys.
-- Use `tests/async_test_helpers.ts::flushSignalUpdates()` after mutating
-  signals or when waiting on effect-owned side effects.
+- Wait on effects and requests with `vi.waitFor()` or fake timers, never with a
+  real delay.
 
 ## Design Language
 

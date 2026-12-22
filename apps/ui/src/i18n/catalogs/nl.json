@@ -56,7 +56,6 @@
   "dashboard.data_freshness_delayed": "Vertraagd",
   "dashboard.data_freshness_stale": "Verouderd",
   "dashboard.recording_progress": "Voortgang meetrun",
-  "dashboard.recording_phase": "Meetrunfase",
   "dashboard.recording_phase.blocked": "Geblokkeerd",
   "dashboard.recording_phase.preparing": "Voorbereiden",
   "dashboard.recording_phase.ready": "Klaar",
