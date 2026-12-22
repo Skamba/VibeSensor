@@ -73,12 +73,12 @@ def test_raw_capture_round_trip_persists_manifest_and_samples(
     assert manifest is not None
     assert manifest.total_samples == 3
     assert manifest.run_start_monotonic_us == 1_234_567
-    assert manifest.sensor_manifest("sensor-a") is not None
-    assert manifest.sensor_manifest("sensor-a").clock_sync is not None
-    assert manifest.sensor_manifest("sensor-a").clock_sync.verified is True
-    assert manifest.sensor_manifest("sensor-a").sample_rate_hz == 800
-    assert manifest.sensor_manifest("sensor-a").declared_sample_rate_hz == 800
-    assert manifest.sensor_manifest("sensor-a").sample_rate_proof_state == "observed_consistent"
+    (sensor_a,) = manifest.sensors
+    assert sensor_a.clock_sync is not None
+    assert sensor_a.clock_sync.verified is True
+    assert sensor_a.sample_rate_hz == 800
+    assert sensor_a.declared_sample_rate_hz == 800
+    assert sensor_a.sample_rate_proof_state == "observed_consistent"
 
     stored = db.get_run("run-raw")
     assert stored is not None
@@ -107,8 +107,7 @@ def test_a_loaded_waveform_is_mapped_read_only_and_a_torn_index_line_is_skipped(
     _append_chunk(db, run_id="run-torn", sensor_id="sensor-a", t0_us=3500, samples=second)
     manifest = db.finalize_raw_capture("run-torn")
     assert manifest is not None
-    sensor_manifest = manifest.sensor_manifest("sensor-a")
-    assert sensor_manifest is not None
+    (sensor_manifest,) = manifest.sensors
     # A power cut mid-write leaves half an index line behind.
     index_path = tmp_path / "raw-runs" / "run-torn" / sensor_manifest.index_file
     with index_path.open("a", encoding="utf-8") as handle:
@@ -135,35 +134,25 @@ def test_raw_capture_round_trip_persists_chunk_loss_counts_across_reload(
     samples = np.asarray([[1, 2, 3], [4, 5, 6]], dtype=np.int16)
 
     _append_chunk(db, run_id="run-losses", sensor_id="sensor-a", t0_us=1000, samples=samples)
-    manifest = db.finalize_raw_capture(
-        "run-losses",
-        sensor_losses={
-            "sensor-a": RawCaptureLossStats(
-                udp_ingest_queue_drop_count=1,
-                late_packet_chunk_count=1,
-                queue_overflow_chunk_count=2,
-            ),
-            "sensor-b": RawCaptureLossStats(
-                invalid_chunk_count=1,
-                write_error_chunk_count=1,
-            ),
-        },
-    )
+    sensor_losses = {
+        "sensor-a": RawCaptureLossStats(
+            udp_ingest_queue_drop_count=1, late_packet_chunk_count=1, queue_overflow_chunk_count=2
+        ),
+        "sensor-b": RawCaptureLossStats(invalid_chunk_count=1, write_error_chunk_count=1),
+    }
+    manifest = db.finalize_raw_capture("run-losses", sensor_losses=sensor_losses)
 
     assert manifest is not None
-    assert manifest.total_dropped_chunk_count == 5
-    assert manifest.total_late_packet_chunk_count == 1
-    assert manifest.losses.udp_ingest_queue_drop_count == 1
-    assert manifest.losses.late_packet_chunk_count == 1
-    assert manifest.losses.queue_overflow_chunk_count == 2
-    assert manifest.losses.invalid_chunk_count == 1
-    assert manifest.losses.write_error_chunk_count == 1
-    assert manifest.sensor_loss("sensor-a") is not None
-    assert manifest.sensor_loss("sensor-a").losses.udp_ingest_queue_drop_count == 1
-    assert manifest.sensor_loss("sensor-a").losses.late_packet_chunk_count == 1
-    assert manifest.sensor_loss("sensor-a").losses.queue_overflow_chunk_count == 2
-    assert manifest.sensor_loss("sensor-b") is not None
-    assert manifest.sensor_loss("sensor-b").losses.write_error_chunk_count == 1
+    assert manifest.losses == RawCaptureLossStats(
+        udp_ingest_queue_drop_count=1,
+        late_packet_chunk_count=1,
+        queue_overflow_chunk_count=2,
+        invalid_chunk_count=1,
+        write_error_chunk_count=1,
+    )
+    assert manifest.losses.total_loss_event_count == 6
+    assert manifest.losses.total_dropped_chunk_count == 5
+    assert {row.sensor_id: row.losses for row in manifest.sensor_losses} == sensor_losses
 
     db.close()
     reopened = build_history_db(tmp_path)
@@ -171,13 +160,7 @@ def test_raw_capture_round_trip_persists_chunk_loss_counts_across_reload(
 
     assert stored is not None
     assert stored.raw_capture_manifest is not None
-    assert stored.raw_capture_manifest.total_dropped_chunk_count == 5
-    assert stored.raw_capture_manifest.total_late_packet_chunk_count == 1
-    assert stored.raw_capture_manifest.losses.udp_ingest_queue_drop_count == 1
-    assert stored.raw_capture_manifest.losses.late_packet_chunk_count == 1
-    assert stored.raw_capture_manifest.losses.invalid_chunk_count == 1
-    assert stored.raw_capture_manifest.sensor_loss("sensor-b") is not None
-    assert stored.raw_capture_manifest.sensor_loss("sensor-b").losses.invalid_chunk_count == 1
+    assert stored.raw_capture_manifest == manifest
 
 
 def test_delete_run_removes_raw_capture_artifacts(tmp_path: Path, db: HistoryDB) -> None:
@@ -245,8 +228,7 @@ def test_raw_capture_finalization_persists_corrected_observed_sample_rate(
     manifest = db.finalize_raw_capture("run-observed-rate")
 
     assert manifest is not None
-    sensor_manifest = manifest.sensor_manifest("sensor-a")
-    assert sensor_manifest is not None
+    (sensor_manifest,) = manifest.sensors
     assert sensor_manifest.sample_rate_hz == 780
     assert sensor_manifest.declared_sample_rate_hz == 800
     assert sensor_manifest.sample_rate_proof_state == "observed_consistent"
@@ -474,8 +456,7 @@ def test_a_data_file_of_no_whole_samples_is_analysed_without(tmp_path: Path, db:
     _append_chunk(db, run_id="run-partial", sensor_id="sensor-a", t0_us=1000, samples=samples)
     manifest = db.finalize_raw_capture("run-partial")
     assert manifest is not None
-    sensor_manifest = manifest.sensor_manifest("sensor-a")
-    assert sensor_manifest is not None
+    (sensor_manifest,) = manifest.sensors
     with (tmp_path / "raw-runs" / "run-partial" / sensor_manifest.data_file).open("ab") as handle:
         handle.write(b"\x00")
 

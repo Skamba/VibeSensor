@@ -23,7 +23,7 @@ def test_start_append_stop_produces_complete_run_in_db(
             "analysis_metadata": {},
         },
     )
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
 
     run_id = started_run_with_sample(logger).run_id
     logger.stop_recording()
@@ -44,7 +44,7 @@ def test_run_lifecycle_events_and_what_the_status_keeps_of_a_stopped_run(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
 
     with caplog.at_level(logging.INFO, logger="vibesensor.recording.recorder"):

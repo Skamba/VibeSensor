@@ -91,8 +91,7 @@ def test_a_run_cut_off_before_stop_is_recovered_for_analysis(tmp_path: Path) -> 
     manifest = run.raw_capture_manifest
     assert manifest is not None
     assert manifest.run_start_monotonic_us == _RUN_START_MONOTONIC_US
-    sensor = manifest.sensor_manifest("sensor-a")
-    assert sensor is not None
+    (sensor,) = manifest.sensors
     assert (sensor.sample_count, sensor.chunk_count, sensor.bytes_written) == (16, 4, 96)
     assert sensor.clock_sync == _SYNC
     assert sensor.sample_rate_hz == 800

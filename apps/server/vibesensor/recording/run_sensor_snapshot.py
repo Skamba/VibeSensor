@@ -17,13 +17,12 @@ def build_run_sensor_snapshot(
     record: SensorRecord,
     *,
     sample_rate_hz: int | None,
-    sensor_metadata_reader: SensorSettingsService | None,
+    sensor_metadata_reader: SensorSettingsService,
 ) -> RunSensorMetadata:
     """Join what a sensor announced with its stored name and location."""
-    sensors_by_mac = {} if sensor_metadata_reader is None else sensor_metadata_reader.get_sensors()
     display_name, location_code = resolve_sensor_presentation(
         sensor_id=record.sensor_id,
-        sensors_by_mac=sensors_by_mac,
+        sensors_by_mac=sensor_metadata_reader.get_sensors(),
         fallback_name=record.name,
     )
     return RunSensorMetadata(
@@ -39,7 +38,7 @@ def capture_run_sensor_snapshots(
     *,
     sensor_ids: Iterable[str],
     registry: SensorRegistry,
-    sensor_metadata_reader: SensorSettingsService | None,
+    sensor_metadata_reader: SensorSettingsService,
 ) -> dict[str, RunSensorMetadata]:
     """The snapshots of the sensors connected when a run starts."""
     records = (registry.get(sensor_id) for sensor_id in sorted(sensor_ids))

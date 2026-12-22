@@ -7,11 +7,12 @@ from collections.abc import Sequence
 from enum import StrEnum
 
 from vibesensor.recording.raw_capture import RawCaptureLossStats, RawRunCapture
-from vibesensor.recording.raw_capture_quality import assess_raw_capture_loss_policy
+from vibesensor.recording.raw_capture_quality import (
+    RawCaptureLossPolicyAssessment,
+    assess_raw_capture_loss_policy,
+)
 from vibesensor.recording.raw_capture_timeline import (
     RawSensorTimeline,
-    raw_timeline_has_unverified_sync,
-    raw_timeline_is_legacy,
 )
 from vibesensor.summary.analysis_metadata import AnalysisMetadataPayload
 from vibesensor.summary.contracts import SummaryWarningResponse
@@ -60,7 +61,11 @@ def raw_replay_metadata(
     )
     manifest = raw_capture.manifest if raw_capture is not None else None
     losses = manifest.losses if manifest is not None else RawCaptureLossStats()
-    loss_policy = assess_raw_capture_loss_policy(manifest)
+    loss_policy = (
+        assess_raw_capture_loss_policy(manifest)
+        if manifest is not None
+        else RawCaptureLossPolicyAssessment()
+    )
     metadata: AnalysisMetadataPayload = {
         "raw_capture_available": raw_capture is not None,
         "raw_backed_sample_count": raw_backed,
@@ -71,16 +76,14 @@ def raw_replay_metadata(
         "raw_replay_missing_window_count": outcomes[WindowOutcome.MISSING],
         "raw_replay_gap_count": sum(len(timeline.gap_intervals) for timeline in timelines),
         "raw_replay_overlap_count": sum(len(timeline.overlap_intervals) for timeline in timelines),
-        "raw_replay_dropped_chunk_count": manifest.total_dropped_chunk_count if manifest else 0,
-        "raw_replay_late_packet_chunk_count": (
-            manifest.total_late_packet_chunk_count if manifest else 0
-        ),
+        "raw_replay_dropped_chunk_count": losses.total_dropped_chunk_count,
+        "raw_replay_late_packet_chunk_count": losses.late_packet_chunk_count,
         "raw_replay_udp_ingest_queue_drop_count": losses.udp_ingest_queue_drop_count,
         "raw_replay_queue_overflow_chunk_count": losses.queue_overflow_chunk_count,
         "raw_replay_invalid_chunk_count": losses.invalid_chunk_count,
         "raw_replay_write_error_chunk_count": losses.write_error_chunk_count,
         "raw_capture_loss_policy_severity": loss_policy.severity,
-        "raw_capture_loss_policy_reason": loss_policy.reason if manifest else "raw_capture_loss_ok",
+        "raw_capture_loss_policy_reason": loss_policy.reason,
         "raw_capture_loss_policy_max_sensor_drop_ratio": loss_policy.max_sensor_drop_ratio,
         "raw_capture_loss_policy_max_events_per_minute": (
             loss_policy.max_sensor_loss_events_per_minute
@@ -94,9 +97,9 @@ def raw_replay_metadata(
             else 0
         ),
         "raw_replay_unanchored_sensor_count": sum(not timeline.anchored for timeline in timelines),
-        "raw_replay_legacy_sensor_count": sum(map(raw_timeline_is_legacy, timelines)),
+        "raw_replay_legacy_sensor_count": sum(timeline.legacy for timeline in timelines),
         "raw_replay_sync_unverified_sensor_count": sum(
-            map(raw_timeline_has_unverified_sync, timelines)
+            timeline.sync_unverified for timeline in timelines
         ),
         "raw_replay_stale_sync_sensor_count": sync_states["stale_sync"],
         "raw_replay_high_rtt_sensor_count": sync_states["high_rtt"],

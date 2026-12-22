@@ -19,13 +19,10 @@ from test_support.raw_capture_fixtures import verified_clock_sync
 from vibesensor.recording.raw_capture import (
     RawCaptureChunkIndex,
     RawCaptureChunkTable,
-    RawCaptureManifest,
     RawCaptureSensorData,
     RawCaptureSensorManifest,
-    RawRunCapture,
 )
 from vibesensor.recording.raw_capture_timeline import (
-    RawTimelineWindow,
     RawWindowSegment,
     build_raw_sensor_timeline,
     contiguous_raw_window_starts,
@@ -149,36 +146,21 @@ def _gappy_chunk_rows(rng: random.Random) -> list[RawCaptureChunkIndex]:
     return rows
 
 
-def _capture(rows: list[RawCaptureChunkIndex]) -> RawRunCapture:
+def _sensor_data(rows: list[RawCaptureChunkIndex]) -> RawCaptureSensorData:
     total = sum(row.sample_count for row in rows)
-    sensor = RawCaptureSensorManifest(
-        sensor_id="s1",
-        sample_rate_hz=_RATE_HZ,
-        data_file="s1.i16",
-        index_file="s1.jsonl",
-        sample_count=total,
-        chunk_count=len(rows),
-        bytes_written=total * 6,
-        clock_sync=verified_clock_sync(),
-    )
-    manifest = RawCaptureManifest(
-        run_id="run-timeline",
-        relative_dir="run-timeline",
-        sensors=(sensor,),
-        total_samples=total,
-        total_bytes=total * 6,
-        created_at="2026-01-01T00:00:00Z",
-        run_start_monotonic_us=0,
-    )
-    return RawRunCapture(
-        manifest=manifest,
-        sensors=(
-            RawCaptureSensorData(
-                manifest=sensor,
-                samples_i16=np.zeros((total, 3), dtype=np.int16),
-                chunks=RawCaptureChunkTable.from_rows(rows),
-            ),
+    return RawCaptureSensorData(
+        manifest=RawCaptureSensorManifest(
+            sensor_id="s1",
+            sample_rate_hz=_RATE_HZ,
+            data_file="s1.i16",
+            index_file="s1.jsonl",
+            sample_count=total,
+            chunk_count=len(rows),
+            bytes_written=total * 6,
+            clock_sync=verified_clock_sync(),
         ),
+        samples_i16=np.zeros((total, 3), dtype=np.int16),
+        chunks=RawCaptureChunkTable.from_rows(rows),
     )
 
 
@@ -199,7 +181,7 @@ def test_window_lookup_matches_a_full_scan_on_gappy_timelines(seed: int) -> None
     rows = _gappy_chunk_rows(rng)
     chunks, gaps, overlaps = _reference_timeline(rows)
 
-    timeline = build_raw_sensor_timeline(_capture(rows), sensor_id="s1")
+    timeline = build_raw_sensor_timeline(_sensor_data(rows), run_start_monotonic_us=0)
 
     for intervals, expected in (
         (timeline.gap_intervals, gaps),
@@ -219,24 +201,24 @@ def test_window_lookup_matches_a_full_scan_on_gappy_timelines(seed: int) -> None
             sample_count=sample_count,
         ).tolist()
         for requested_end_us, raw_start in zip(requested_ends, raw_starts, strict=True):
-            window: RawTimelineWindow = resolve_raw_window_end_time(
+            window = resolve_raw_window_end_time(
                 timeline=timeline,
                 requested_end_us=requested_end_us,
                 sample_count=sample_count,
             )
-            expected = _reference_window(
+            state, _reason, segments = _reference_window(
                 chunks,
                 gaps,
                 overlaps,
                 requested_end_us=requested_end_us,
                 sample_count=sample_count,
             )
-            assert (window.coverage_state, window.reason, window.segments) == expected, (
+            assert (window.coverage_state, window.segments) == (state, segments), (
                 requested_end_us,
                 sample_count,
             )
             # At once: where the window starts when it is complete and one slice.
-            assert raw_start == _one_slice_start(expected[2]), (requested_end_us, sample_count)
+            assert raw_start == _one_slice_start(segments), (requested_end_us, sample_count)
 
 
 def _one_slice_start(segments: tuple[RawWindowSegment, ...]) -> int:

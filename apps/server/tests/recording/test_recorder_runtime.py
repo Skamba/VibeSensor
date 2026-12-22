@@ -13,7 +13,7 @@ from vibesensor.recording.recorder import RunRecorder
 
 
 async def test_an_idle_tick_creates_no_run(make_logger, history_db) -> None:
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     logger.registry.get("aabbccddee01").frames_total = 5
 
     await logger._run_tick()
@@ -29,7 +29,7 @@ async def test_a_quiet_sensor_shows_while_recording_and_stops_the_run_after_a_mi
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A sensor reconnecting over Wi-Fi can take longer than 15 s: the run waits a minute."""
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
     run = started_run(logger)
     assert logger.status().no_data_timeout_s == 60.0
@@ -60,7 +60,7 @@ async def test_a_quiet_sensor_shows_while_recording_and_stops_the_run_after_a_mi
 async def test_a_run_stops_at_the_thirty_minute_limit(
     make_logger, history_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
     run = started_run(logger)
     now_s = run.start_mono_s + 30 * 60 + 1.0
@@ -140,7 +140,7 @@ async def test_an_overrunning_tick_resyncs_instead_of_bursting(
 async def test_a_tick_stuck_on_the_db_is_reported_until_a_good_tick_clears_it(
     make_logger, history_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     monkeypatch.setattr(recorder_module, "_DB_THREAD_TIMEOUT_S", 0.05)
     db_released = threading.Event()
 
@@ -160,6 +160,6 @@ async def test_a_tick_stuck_on_the_db_is_reported_until_a_good_tick_clears_it(
     assert logger.status().write_error is None
 
     # A good tick clears only its own timeout, not a write that failed.
-    logger._persistence.set_last_write_error("disk full")
+    logger._persistence.last_write_error = "disk full"
     await logger._run_tick()
     assert logger.status().write_error == "disk full"

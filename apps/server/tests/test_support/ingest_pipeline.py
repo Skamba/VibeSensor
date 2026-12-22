@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import math
-from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 
 from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.history_db import HistoryDB
+from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_packing import pack_data
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.live.processor import SignalProcessor
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
+from vibesensor.settings.services import build_settings_services
 from vibesensor.speed.source_coordinator import SpeedSourceService
 
 FRAME_N = 256
@@ -39,8 +40,15 @@ def build_recorder(
     history_db: HistoryDB,
     **collaborators: Any,
 ) -> RunRecorder:
-    """A recorder that persists to *history_db*, as the Pi's is wired (English, no time zone)."""
-    collaborators.setdefault("ui_preferences", SimpleNamespace(language="en", time_zone=None))
+    """A recorder that persists to *history_db*, with a fresh installation's settings."""
+    settings = build_settings_services()
+    collaborators = {
+        "settings_reader": settings.car_settings,
+        "sensor_metadata_reader": settings.sensor_settings,
+        "ui_preferences": settings.ui_preferences,
+        "ingest_diagnostics": IngestDiagnosticsCollector(),
+        **collaborators,
+    }
     return RunRecorder(
         RunRecorderConfig(
             metrics_log_hz=20,

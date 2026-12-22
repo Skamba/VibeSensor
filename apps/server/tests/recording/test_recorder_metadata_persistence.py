@@ -81,7 +81,7 @@ def test_run_metadata_records_the_users_time_zone_offset_not_the_servers(
 
 
 def test_a_run_started_before_the_pi_clock_was_set_is_marked_unverified(
-    make_logger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    make_logger, history_db: HistoryDB, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No RTC, no NTP, no browser yet: the run's wall times are wrong and say so.
 
@@ -89,9 +89,8 @@ def test_a_run_started_before_the_pi_clock_was_set_is_marked_unverified(
     wrong clock base when NTP steps the clock mid-run, so a later correction can
     shift both and the duration stays the monotonic one.
     """
-    history_db = HistoryDB(tmp_path / "history.db")
     clock = {"trusted": False}
-    logger = make_logger(history_db=history_db, clock_trusted=lambda: clock["trusted"])
+    logger = make_logger(clock_trusted=lambda: clock["trusted"])
 
     started = started_run_with_sample(logger)
     # NTP sets the clock three days forward mid-run.
@@ -130,12 +129,11 @@ def test_a_run_started_before_the_pi_clock_was_set_is_marked_unverified(
 
 
 def test_a_run_during_which_the_supply_dipped_stores_it_and_the_next_run_does_not(
-    make_logger, tmp_path: Path
+    make_logger, history_db: HistoryDB, tmp_path: Path
 ) -> None:
     sysfs = FakePiSysfs(tmp_path / "sys")
     monitor = PowerMonitor(hwmon_dir=sysfs.hwmon, thermal_path=sysfs.thermal)
-    history_db = HistoryDB(tmp_path / "history.db")
-    logger = make_logger(history_db=history_db, power_issues_since=monitor.issues_since)
+    logger = make_logger(power_issues_since=monitor.issues_since)
 
     dipped = started_run_with_sample(logger).run_id
     sysfs.set(undervoltage=True, celsius=82.0)
@@ -159,7 +157,7 @@ def test_a_run_during_which_the_supply_dipped_stores_it_and_the_next_run_does_no
 def test_a_run_stopped_after_its_sensors_went_quiet_keeps_their_firmware_version(
     make_logger, history_db, fake_registry, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    logger = make_logger(history_db=history_db, registry=fake_registry)
+    logger = make_logger(registry=fake_registry)
     run_id = started_run_with_sample(logger).run_id
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
     # The no-data auto stop comes after the sensors left the live set.

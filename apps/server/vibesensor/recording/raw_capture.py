@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field
 from typing import Annotated, Literal
 
 import numpy as np
@@ -79,29 +80,14 @@ class RawCaptureLossStats(JsonContract):
 
     @property
     def total_dropped_chunk_count(self) -> int:
-        return (
-            max(0, self.udp_ingest_queue_drop_count)
-            + max(0, self.queue_overflow_chunk_count)
-            + max(0, self.invalid_chunk_count)
-            + max(0, self.write_error_chunk_count)
-        )
+        return self.total_loss_event_count - self.late_packet_chunk_count
 
     @property
     def total_loss_event_count(self) -> int:
-        return self.total_dropped_chunk_count + max(0, self.late_packet_chunk_count)
+        return sum(astuple(self))
 
-    def merged(self, other: RawCaptureLossStats) -> RawCaptureLossStats:
-        return RawCaptureLossStats(
-            udp_ingest_queue_drop_count=(
-                self.udp_ingest_queue_drop_count + other.udp_ingest_queue_drop_count
-            ),
-            late_packet_chunk_count=self.late_packet_chunk_count + other.late_packet_chunk_count,
-            queue_overflow_chunk_count=(
-                self.queue_overflow_chunk_count + other.queue_overflow_chunk_count
-            ),
-            invalid_chunk_count=self.invalid_chunk_count + other.invalid_chunk_count,
-            write_error_chunk_count=(self.write_error_chunk_count + other.write_error_chunk_count),
-        )
+    def __add__(self, other: RawCaptureLossStats) -> RawCaptureLossStats:
+        return RawCaptureLossStats(*map(operator.add, astuple(self), astuple(other)))
 
 
 # Manifest and checkpoint files keep the stored key "client_id", so raw captures
@@ -115,18 +101,6 @@ class RawCaptureSensorLossStats(JsonContract):
 
     sensor_id: StoredSensorId
     losses: RawCaptureLossStats = field(default_factory=RawCaptureLossStats)
-
-    @property
-    def total_dropped_chunk_count(self) -> int:
-        return self.losses.total_dropped_chunk_count
-
-    @property
-    def total_loss_event_count(self) -> int:
-        return self.losses.total_loss_event_count
-
-    @property
-    def late_packet_chunk_count(self) -> int:
-        return max(0, self.losses.late_packet_chunk_count)
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,45 +167,9 @@ class RawCaptureManifest(JsonContract):
     total_bytes: int
     created_at: str
     run_start_monotonic_us: int | None = None
+    # Per sensor that lost chunks, and all of them together.
     sensor_losses: tuple[RawCaptureSensorLossStats, ...] = ()
     losses: RawCaptureLossStats = field(default_factory=RawCaptureLossStats)
-
-    def sensor_manifest(self, sensor_id: str) -> RawCaptureSensorManifest | None:
-        for sensor in self.sensors:
-            if sensor.sensor_id == sensor_id:
-                return sensor
-        return None
-
-    def sensor_loss(self, sensor_id: str) -> RawCaptureSensorLossStats | None:
-        for sensor_loss in self.sensor_losses:
-            if sensor_loss.sensor_id == sensor_id:
-                return sensor_loss
-        return None
-
-    @property
-    def total_chunk_count(self) -> int:
-        return sum(max(0, sensor.chunk_count) for sensor in self.sensors)
-
-    @property
-    def total_dropped_chunk_count(self) -> int:
-        sensor_total = sum(
-            max(0, sensor_loss.total_dropped_chunk_count) for sensor_loss in self.sensor_losses
-        )
-        return self.losses.total_dropped_chunk_count or sensor_total
-
-    @property
-    def total_late_packet_chunk_count(self) -> int:
-        sensor_total = sum(
-            max(0, sensor_loss.late_packet_chunk_count) for sensor_loss in self.sensor_losses
-        )
-        return max(0, self.losses.late_packet_chunk_count) or sensor_total
-
-    @property
-    def total_loss_event_count(self) -> int:
-        sensor_total = sum(
-            max(0, sensor_loss.total_loss_event_count) for sensor_loss in self.sensor_losses
-        )
-        return self.losses.total_loss_event_count or sensor_total
 
 
 @dataclass(frozen=True, slots=True, eq=False)

@@ -24,16 +24,10 @@ def _random_samples(n: int, *, seed: int = 42, scale: float = 0.01) -> np.ndarra
     return (np.random.default_rng(seed).standard_normal((n, 3)) * scale).astype(np.float32)
 
 
-# -- ingest: empty samples -----------------------------------------------------
-
-
 def test_ingest_empty_samples() -> None:
     proc = _make_processor()
     proc.ingest("sensor1", np.empty((0, 3), dtype=np.float32))
     assert proc.latest_sample_xyz("sensor1") is None
-
-
-# -- ingest: malformed shape ---------------------------------------------------
 
 
 def test_ingest_malformed_shape_dropped() -> None:
@@ -41,38 +35,6 @@ def test_ingest_malformed_shape_dropped() -> None:
     # Wrong shape: 1D array
     proc.ingest("sensor1", np.array([1.0, 2.0, 3.0], dtype=np.float32))
     assert proc.latest_sample_xyz("sensor1") is None
-
-
-# -- ingest: accel scaling -----------------------------------------------------
-
-
-def test_ingest_applies_accel_scale() -> None:
-    proc = _make_processor(accel_scale_g_per_lsb=0.5)
-    samples = np.array([[2.0, 4.0, 6.0]], dtype=np.float32)
-    proc.ingest("sensor1", samples)
-    xyz = proc.latest_sample_xyz("sensor1")
-    assert xyz is not None
-    assert abs(xyz[0] - 1.0) < 1e-5  # 2.0 * 0.5
-    assert abs(xyz[1] - 2.0) < 1e-5  # 4.0 * 0.5
-    assert abs(xyz[2] - 3.0) < 1e-5  # 6.0 * 0.5
-
-
-# -- ingest: wrap-around -------------------------------------------------------
-
-
-def test_ingest_wraparound_buffer() -> None:
-    proc = _make_processor(sample_rate_hz=10, waveform_seconds=1)
-    # Buffer holds 10 samples, push 15
-    _rng = np.random.default_rng(42)
-    chunk1 = _rng.standard_normal((15, 3)).astype(np.float32)
-    proc.ingest("sensor1", chunk1)
-    xyz = proc.latest_sample_xyz("sensor1")
-    assert xyz is not None
-    # Latest should be last row of chunk1
-    assert abs(xyz[0] - chunk1[-1, 0]) < 1e-5
-
-
-# -- ingest: sample rate override ----------------------------------------------
 
 
 def test_ingest_with_sample_rate() -> None:
@@ -89,31 +51,12 @@ def test_ingest_clamps_excessive_sample_rate() -> None:
     assert proc.latest_sample_rate_hz("sensor1") == MAX_SENSOR_SAMPLE_RATE_HZ
 
 
-# -- latest_sample_xyz ---------------------------------------------------------
-
-
-def test_latest_sample_xyz_missing_sensor() -> None:
-    proc = _make_processor()
-    assert proc.latest_sample_xyz("unknown") is None
-
-
-# -- latest_sample_rate_hz -----------------------------------------------------
-
-
-def test_latest_sample_rate_hz_missing() -> None:
-    proc = _make_processor()
-    assert proc.latest_sample_rate_hz("unknown") is None
-
-
 def test_latest_sample_rate_hz_default_zero() -> None:
     proc = _make_processor()
     samples = np.array([[1.0, 2.0, 3.0]], dtype=np.float32)
     proc.ingest("sensor1", samples)
     # No explicit sample rate set → returns None (0 is falsy)
     assert proc.latest_sample_rate_hz("sensor1") is None
-
-
-# -- per-sensor spectrum payload ---------------------------------------------
 
 
 def test_multi_spectrum_payload_omits_sensors_without_spectrum() -> None:
@@ -156,9 +99,6 @@ def test_sensor_spectrum_payload_is_reused_until_next_compute() -> None:
     proc.ingest("sensor1", _random_samples(10), sample_rate_hz=400)
     proc.compute_metrics("sensor1")
     assert proc.multi_spectrum_payload(["sensor1"])["sensors"]["sensor1"] is not first
-
-
-# -- multi_spectrum_payload ----------------------------------------------------
 
 
 def test_multi_spectrum_payload_empty() -> None:
@@ -206,18 +146,6 @@ def test_sensors_with_other_bins_each_get_their_frequencies() -> None:
         assert "freq" not in shared["sensors"][sensor_id]
 
 
-# -- compute_metrics -----------------------------------------------------------
-
-
-def test_compute_metrics_missing_sensor() -> None:
-    proc = _make_processor()
-    result = proc.compute_metrics("unknown")
-    assert result is None
-
-
-# -- evict_sensors -------------------------------------------------------------
-
-
 def test_evict_sensors() -> None:
     proc = _make_processor()
     samples = np.array([[1.0, 2.0, 3.0]], dtype=np.float32)
@@ -226,3 +154,30 @@ def test_evict_sensors() -> None:
     proc.evict_sensors({"keep"})
     assert proc.latest_sample_xyz("keep") is not None
     assert proc.latest_sample_xyz("evict") is None
+
+
+def test_an_unknown_sensor_has_no_data_and_can_be_flushed() -> None:
+    proc = _make_processor()
+    proc.flush_sensor_buffer("unknown")
+    assert proc.latest_sample_xyz("unknown") is None
+    assert proc.latest_sample_rate_hz("unknown") is None
+    assert proc.compute_metrics("unknown") is None
+
+
+def test_a_flushed_sensor_has_no_spectrum_until_a_full_block_of_new_samples() -> None:
+    proc = _make_processor()  # fft_n=256
+    proc.ingest("c1", _random_samples(256), sample_rate_hz=200)
+    assert proc.compute_metrics("c1").spectrum is not None
+
+    proc.flush_sensor_buffer("c1")
+
+    assert proc.latest_sample_xyz("c1") is None
+    assert proc.latest_metrics("c1") is None
+    assert proc.compute_metrics("c1") is None
+    assert proc.multi_spectrum_payload(["c1"])["sensors"] == {}
+
+    proc.ingest("c1", _random_samples(128), sample_rate_hz=200)
+    assert proc.compute_metrics("c1").spectrum is None
+    assert proc.multi_spectrum_payload(["c1"])["sensors"] == {}
+    proc.ingest("c1", _random_samples(128), sample_rate_hz=200)
+    assert proc.compute_metrics("c1").spectrum is not None

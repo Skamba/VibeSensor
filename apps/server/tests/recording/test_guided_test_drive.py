@@ -15,7 +15,7 @@ from vibesensor.recording.run_schema import RunGuidedPhase
 def test_guided_phases_close_each_step_when_the_next_starts(
     make_logger, history_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    recorder = make_logger(history_db=history_db)
+    recorder = make_logger()
     monkeypatch.setattr(recorder.post_analysis, "schedule", lambda _run_id: None)
     run = started_run(recorder)
     # An exact start, so step times compare exactly.

@@ -302,6 +302,7 @@ async def test_export_shapes_windows_csv_and_safe_names(
     create_completed_run(
         db,
         "run/1 sample",
+        analysis={"score": 1, "_internal": "secret"},
         samples=[
             sensor_frame_from_mapping(
                 {
@@ -309,6 +310,7 @@ async def test_export_shapes_windows_csv_and_safe_names(
                     "timestamp_utc": "2026-01-01T00:00:01Z",
                     "t_s": 1.0,
                     "sensor_id": "sensor-1",
+                    "location": "front_left_wheel",
                     "top_peaks": [{"hz": 30.0, "amp": 0.1}],
                     "vibration_strength_db": 21.5,
                 }
@@ -328,6 +330,10 @@ async def test_export_shapes_windows_csv_and_safe_names(
 
     export = await HistoryExportService(db).build_export("run/1 sample")
     with zipfile.ZipFile(io.BytesIO(b"".join(export.iter_bytes()))) as archive:
+        assert set(archive.namelist()) == {
+            "run_1_sample.json",
+            "run_1_sample_analysis_windows.csv",
+        }
         windows_csv = archive.read("run_1_sample_analysis_windows.csv").decode("utf-8")
         details = json.loads(archive.read("run_1_sample.json"))
     reader = csv.DictReader(io.StringIO(windows_csv))
@@ -335,8 +341,11 @@ async def test_export_shapes_windows_csv_and_safe_names(
 
     assert export.filename == "run_1_sample.zip"
     assert details["sample_count"] == 2
+    # Internal (``_``) analysis fields stay out of the export.
+    assert details["analysis"] == {"score": 1}
     assert tuple(reader.fieldnames or ()) == EXPORT_CSV_COLUMNS
     assert [row["t_s"] for row in rows] == ["1.0", "2.0"]
     assert json.loads(rows[0]["top_peaks"]) == [{"hz": 30.0, "amp": 0.1}]
     assert rows[0]["vibration_strength_db"] == "21.5"
+    assert rows[0]["location"] == "front_left_wheel"
     assert rows[1]["speed_kmh"] == "50.0"

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Literal
 
 from vibesensor.common.json_types import JsonObject
 from vibesensor.recording.raw_capture import (
+    RawCaptureLossStats,
     RawCaptureManifest,
-    RawCaptureSensorLossStats,
+    RawCaptureSensorManifest,
 )
 
 type RawCaptureLossPolicySeverity = Literal["ok", "warn", "degraded", "fatal"]
@@ -24,161 +25,95 @@ _MIN_LOSS_RATE_DURATION_S = 60.0
 
 @dataclass(frozen=True, slots=True)
 class RawCaptureLossPolicyAssessment:
-    """Compact policy result for persisted raw-capture loss counters."""
+    """How bad a run's raw-capture losses are; the defaults are a capture without any."""
 
-    severity: RawCaptureLossPolicySeverity
-    reason: str
-    affected_sensor_count: int
-    queue_overflow_sensor_count: int
-    total_chunk_count: int
-    total_loss_event_count: int
-    total_dropped_chunk_count: int
-    queue_overflow_chunk_count: int
-    max_sensor_drop_ratio: float
-    max_sensor_loss_events_per_minute: float
+    severity: RawCaptureLossPolicySeverity = "ok"
+    reason: str = "raw_capture_loss_ok"
+    affected_sensor_count: int = 0
+    queue_overflow_sensor_count: int = 0
+    total_chunk_count: int = 0
+    total_loss_event_count: int = 0
+    total_dropped_chunk_count: int = 0
+    queue_overflow_chunk_count: int = 0
+    max_sensor_drop_ratio: float = 0.0
+    max_sensor_loss_events_per_minute: float = 0.0
 
     def to_json_object(self) -> JsonObject:
         return {
-            "severity": self.severity,
-            "reason": self.reason,
-            "affected_sensor_count": self.affected_sensor_count,
-            "queue_overflow_sensor_count": self.queue_overflow_sensor_count,
-            "total_chunk_count": self.total_chunk_count,
-            "total_loss_event_count": self.total_loss_event_count,
-            "total_dropped_chunk_count": self.total_dropped_chunk_count,
-            "queue_overflow_chunk_count": self.queue_overflow_chunk_count,
+            **asdict(self),
             "max_sensor_drop_ratio": round(self.max_sensor_drop_ratio, 6),
-            "max_sensor_loss_events_per_minute": round(
-                self.max_sensor_loss_events_per_minute,
-                3,
-            ),
+            "max_sensor_loss_events_per_minute": round(self.max_sensor_loss_events_per_minute, 3),
         }
 
 
-def assess_raw_capture_loss_policy(
-    manifest: RawCaptureManifest | None,
-) -> RawCaptureLossPolicyAssessment:
+def assess_raw_capture_loss_policy(manifest: RawCaptureManifest) -> RawCaptureLossPolicyAssessment:
     """Classify raw-capture loss against stable per-sensor/run-duration thresholds."""
-    if manifest is None:
-        return RawCaptureLossPolicyAssessment(
-            severity="ok",
-            reason="raw_capture_not_available",
-            affected_sensor_count=0,
-            queue_overflow_sensor_count=0,
-            total_chunk_count=0,
-            total_loss_event_count=0,
-            total_dropped_chunk_count=0,
-            queue_overflow_chunk_count=0,
-            max_sensor_drop_ratio=0.0,
-            max_sensor_loss_events_per_minute=0.0,
-        )
-    sensor_durations = {
-        sensor.sensor_id: _sensor_duration_s(
-            sample_count=sensor.sample_count,
-            sample_rate_hz=sensor.sample_rate_hz,
-            first_t0_us=sensor.first_t0_us,
-            last_t0_us=sensor.last_t0_us,
-        )
-        for sensor in manifest.sensors
-    }
-    sensor_chunk_counts = {
-        sensor.sensor_id: max(0, int(sensor.chunk_count)) for sensor in manifest.sensors
-    }
-    affected_sensor_count = 0
-    queue_overflow_sensor_count = 0
-    max_sensor_drop_ratio = 0.0
-    max_sensor_loss_events_per_minute = 0.0
-    for sensor_loss in manifest.sensor_losses:
-        if sensor_loss.total_loss_event_count <= 0:
-            continue
-        affected_sensor_count += 1
-        if sensor_loss.losses.queue_overflow_chunk_count > 0:
-            queue_overflow_sensor_count += 1
-        max_sensor_drop_ratio = max(
-            max_sensor_drop_ratio,
-            _sensor_drop_ratio(sensor_loss, sensor_chunk_counts.get(sensor_loss.sensor_id, 0)),
-        )
-        max_sensor_loss_events_per_minute = max(
-            max_sensor_loss_events_per_minute,
-            _loss_events_per_minute(
-                sensor_loss.total_loss_event_count,
-                sensor_durations.get(sensor_loss.sensor_id),
-            ),
-        )
-    total_chunk_count = manifest.total_chunk_count
-    total_loss_event_count = manifest.total_loss_event_count
-    total_dropped_chunk_count = manifest.total_dropped_chunk_count
-    queue_overflow_chunk_count = manifest.losses.queue_overflow_chunk_count
+    sensors = {sensor.sensor_id: sensor for sensor in manifest.sensors}
+    affected = [
+        (row.losses, sensors.get(row.sensor_id))
+        for row in manifest.sensor_losses
+        if row.losses.total_loss_event_count > 0
+    ]
+    max_drop_ratio = max((_drop_ratio(*sensor) for sensor in affected), default=0.0)
+    max_events_per_minute = max((_events_per_minute(*sensor) for sensor in affected), default=0.0)
     severity, reason = _classify_loss(
-        total_loss_event_count=total_loss_event_count,
-        queue_overflow_chunk_count=queue_overflow_chunk_count,
-        write_error_chunk_count=manifest.losses.write_error_chunk_count,
-        max_sensor_drop_ratio=max_sensor_drop_ratio,
-        max_sensor_loss_events_per_minute=max_sensor_loss_events_per_minute,
+        manifest.losses,
+        max_sensor_drop_ratio=max_drop_ratio,
+        max_sensor_loss_events_per_minute=max_events_per_minute,
     )
     return RawCaptureLossPolicyAssessment(
         severity=severity,
         reason=reason,
-        affected_sensor_count=affected_sensor_count,
-        queue_overflow_sensor_count=queue_overflow_sensor_count,
-        total_chunk_count=total_chunk_count,
-        total_loss_event_count=total_loss_event_count,
-        total_dropped_chunk_count=total_dropped_chunk_count,
-        queue_overflow_chunk_count=queue_overflow_chunk_count,
-        max_sensor_drop_ratio=max_sensor_drop_ratio,
-        max_sensor_loss_events_per_minute=max_sensor_loss_events_per_minute,
+        affected_sensor_count=len(affected),
+        queue_overflow_sensor_count=sum(
+            losses.queue_overflow_chunk_count > 0 for losses, _sensor in affected
+        ),
+        total_chunk_count=sum(sensor.chunk_count for sensor in manifest.sensors),
+        total_loss_event_count=manifest.losses.total_loss_event_count,
+        total_dropped_chunk_count=manifest.losses.total_dropped_chunk_count,
+        queue_overflow_chunk_count=manifest.losses.queue_overflow_chunk_count,
+        max_sensor_drop_ratio=max_drop_ratio,
+        max_sensor_loss_events_per_minute=max_events_per_minute,
     )
 
 
 def _classify_loss(
+    losses: RawCaptureLossStats,
     *,
-    total_loss_event_count: int,
-    queue_overflow_chunk_count: int,
-    write_error_chunk_count: int,
     max_sensor_drop_ratio: float,
     max_sensor_loss_events_per_minute: float,
 ) -> tuple[RawCaptureLossPolicySeverity, str]:
-    if total_loss_event_count <= 0:
+    if losses.total_loss_event_count == 0:
         return "ok", "raw_capture_loss_ok"
     if (
         max_sensor_drop_ratio >= _FATAL_SENSOR_DROP_RATIO
         or max_sensor_loss_events_per_minute >= _FATAL_LOSS_EVENTS_PER_MINUTE
-        or queue_overflow_chunk_count >= _FATAL_QUEUE_OVERFLOW_CHUNKS
+        or losses.queue_overflow_chunk_count >= _FATAL_QUEUE_OVERFLOW_CHUNKS
     ):
         return "fatal", "raw_capture_queue_overflow_fatal"
     if (
         max_sensor_drop_ratio >= _DEGRADED_SENSOR_DROP_RATIO
         or max_sensor_loss_events_per_minute >= _DEGRADED_LOSS_EVENTS_PER_MINUTE
-        or queue_overflow_chunk_count >= _DEGRADED_QUEUE_OVERFLOW_CHUNKS
-        or write_error_chunk_count > 0
+        or losses.queue_overflow_chunk_count >= _DEGRADED_QUEUE_OVERFLOW_CHUNKS
+        or losses.write_error_chunk_count > 0
     ):
         return "degraded", "raw_capture_loss_degraded"
     return "warn", "raw_capture_loss_warn"
 
 
-def _sensor_drop_ratio(sensor_loss: RawCaptureSensorLossStats, chunk_count: int) -> float:
-    dropped = max(0, int(sensor_loss.total_dropped_chunk_count))
-    denominator = max(0, int(chunk_count)) + dropped
-    if denominator <= 0:
+def _drop_ratio(losses: RawCaptureLossStats, sensor: RawCaptureSensorManifest | None) -> float:
+    """The share of the sensor's chunks that were dropped; *sensor* is None if none were stored."""
+    dropped = losses.total_dropped_chunk_count
+    stored = sensor.chunk_count if sensor is not None else 0
+    return dropped / (stored + dropped) if dropped else 0.0
+
+
+def _events_per_minute(
+    losses: RawCaptureLossStats, sensor: RawCaptureSensorManifest | None
+) -> float:
+    if sensor is None or sensor.sample_rate_hz <= 0:
         return 0.0
-    return dropped / float(denominator)
-
-
-def _loss_events_per_minute(loss_event_count: int, duration_s: float | None) -> float:
-    if duration_s is None or duration_s < _MIN_LOSS_RATE_DURATION_S:
+    duration_s = sensor.sample_count / sensor.sample_rate_hz
+    if duration_s < _MIN_LOSS_RATE_DURATION_S:
         return 0.0
-    return max(0, int(loss_event_count)) / (duration_s / 60.0)
-
-
-def _sensor_duration_s(
-    *,
-    sample_count: int,
-    sample_rate_hz: int,
-    first_t0_us: int | None,
-    last_t0_us: int | None,
-) -> float | None:
-    if sample_count > 0 and sample_rate_hz > 0:
-        return max(0.0, float(sample_count) / float(sample_rate_hz))
-    if first_t0_us is not None and last_t0_us is not None and last_t0_us >= first_t0_us:
-        return max(0.0, (last_t0_us - first_t0_us) / 1_000_000.0)
-    return None
+    return losses.total_loss_event_count / (duration_s / 60.0)

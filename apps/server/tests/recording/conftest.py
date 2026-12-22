@@ -12,6 +12,7 @@ import sqlite3
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -23,6 +24,7 @@ from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.clock_sync import SensorClockSync
+from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
 from vibesensor.live.models import AnalysisTimeRange, ComputedMetrics
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
@@ -267,13 +269,12 @@ class _FailingAppendHistoryDB(HistoryDB):
 
 
 def _make_logger(
-    tmp_path: Path,
     *,
     registry: object | None = None,
     gps_monitor: object | None = None,
     processor: object | None = None,
     settings_reader: object | None = None,
-    history_db: object | None = None,
+    history_db: HistoryDB,
     **extra: Any,
 ) -> RunRecorder:
     """Build a ``RunRecorder`` with sensible test defaults."""
@@ -302,6 +303,8 @@ def _make_logger(
     )
     reg = registry or _FakeRegistry()
     extra.setdefault("sensor_metadata_reader", _FakeSensorSettings())
+    extra.setdefault("ingest_diagnostics", IngestDiagnosticsCollector())
+    extra.setdefault("ui_preferences", SimpleNamespace(language="en", time_zone=None))
     return RunRecorder(
         config,
         registry=reg,
@@ -314,7 +317,7 @@ def _make_logger(
 
 
 @pytest.fixture
-def make_logger(tmp_path: Path):
+def make_logger(history_db: HistoryDB):
     """Factory fixture: call ``make_logger(...)`` to get a RunRecorder.
 
     Accepts the same keyword overrides as ``RunRecorder`` (e.g.
@@ -325,7 +328,7 @@ def make_logger(tmp_path: Path):
     created: list[RunRecorder] = []
 
     def _factory(**kwargs: Any) -> RunRecorder:
-        recorder = _make_logger(tmp_path, **kwargs)
+        recorder = _make_logger(**{"history_db": history_db, **kwargs})
         created.append(recorder)
         return recorder
 

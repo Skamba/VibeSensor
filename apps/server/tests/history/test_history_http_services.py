@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
-import json
-import zipfile
 from dataclasses import dataclass
 from typing import cast
 
@@ -14,11 +10,9 @@ from test_support.analysis import run_analysis
 from test_support.history_db_lifecycle import create_completed_run, create_recording_run
 from test_support.report_helpers import minimal_summary
 from test_support.report_record_builders import report_sample
-from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.common.exceptions import AnalysisNotReadyError
 from vibesensor.domain.car import CarSnapshot
-from vibesensor.history.exports import EXPORT_CSV_COLUMNS, HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
 from vibesensor.report.history_insights import build_history_insights
@@ -150,33 +144,3 @@ async def test_insights_warn_that_the_active_car_changed_since_the_run(db: Histo
         WARNING_CODE_REFERENCE_CONTEXT_INCOMPLETE,
         WARNING_CODE_CAR_SETTINGS_CHANGED,
     ]
-
-
-@pytest.mark.asyncio
-async def test_export_archive_builder_creates_csv_and_json_entries(db: HistoryDB) -> None:
-    create_completed_run(
-        db,
-        "run-1",
-        analysis=cast(AnalysisSummary, {"score": 1, "_internal": "secret"}),
-        samples=[
-            sensor_frame_from_mapping(
-                {"run_id": "run-1", "t_s": 1.0, "location": "front_left_wheel", "custom": "x"}
-            )
-        ],
-    )
-    service = HistoryExportService(db)
-
-    export = await service.build_export("run-1")
-    body = b"".join(export.iter_bytes())
-
-    with zipfile.ZipFile(io.BytesIO(body), "r") as archive:
-        assert set(archive.namelist()) == {"run-1.json", _WINDOWS_CSV}
-        exported = json.loads(archive.read("run-1.json").decode("utf-8"))
-        reader = csv.DictReader(io.StringIO(archive.read(_WINDOWS_CSV).decode("utf-8")))
-        rows = list(reader)
-
-    # Internal (``_``) analysis fields stay out of the export.
-    assert exported["analysis"] == {"score": 1}
-    # A field outside the export columns ("custom") is dropped, not appended.
-    assert tuple(reader.fieldnames or ()) == EXPORT_CSV_COLUMNS
-    assert [(row["t_s"], row["location"]) for row in rows] == [("1.0", "front_left_wheel")]

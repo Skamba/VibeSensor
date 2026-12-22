@@ -21,7 +21,6 @@ from vibesensor.recording.raw_capture import (
     RawCaptureManifest,
     RawCaptureSensorClockSync,
     RawCaptureSensorLossStats,
-    RawCaptureSensorManifest,
 )
 from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult, RunRawCaptureWriter
 
@@ -48,67 +47,14 @@ def _overfill_capture_queue(
         )
 
 
-def _merged_loss_stats(sensor_losses: dict[str, RawCaptureLossStats] | None) -> RawCaptureLossStats:
-    merged = RawCaptureLossStats()
-    for loss_stats in (sensor_losses or {}).values():
-        merged = merged.merged(loss_stats)
-    return merged
-
-
-def _manifest_from_chunks(
-    *,
-    run_id: str,
-    stored_chunks: dict[str, list[RawCaptureChunk]],
-    run_start_monotonic_us: int | None,
-    sensor_clock_sync: dict[str, RawCaptureSensorClockSync] | None,
-    sensor_losses: dict[str, RawCaptureLossStats] | None,
-) -> RawCaptureManifest:
-    sensor_manifests: list[RawCaptureSensorManifest] = []
-    total_samples = 0
-    total_bytes = 0
-    for sensor_id, chunks in sorted(stored_chunks.items()):
-        sample_count = sum(chunk.sample_count for chunk in chunks)
-        bytes_written = sum(len(chunk.samples_i16le) for chunk in chunks)
-        total_samples += sample_count
-        total_bytes += bytes_written
-        sensor_manifests.append(
-            RawCaptureSensorManifest(
-                sensor_id=sensor_id,
-                sample_rate_hz=chunks[0].sample_rate_hz,
-                data_file=f"{sensor_id}.raw.i16le",
-                index_file=f"{sensor_id}.index.jsonl",
-                sample_count=sample_count,
-                chunk_count=len(chunks),
-                bytes_written=bytes_written,
-                first_t0_us=chunks[0].t0_us,
-                last_t0_us=chunks[-1].t0_us,
-                clock_sync=(
-                    sensor_clock_sync.get(sensor_id) if sensor_clock_sync is not None else None
-                ),
-                declared_sample_rate_hz=chunks[0].sample_rate_hz,
-                sample_rate_proof_state="observed_consistent",
-            )
-        )
-    return RawCaptureManifest(
-        run_id=run_id,
-        relative_dir=f"raw-runs/{run_id}",
-        sensors=tuple(sensor_manifests),
-        total_samples=total_samples,
-        total_bytes=total_bytes,
-        created_at="2025-01-01T00:00:00Z",
-        run_start_monotonic_us=run_start_monotonic_us,
-        sensor_losses=tuple(
-            RawCaptureSensorLossStats(sensor_id=sensor_id, losses=loss_stats)
-            for sensor_id, loss_stats in sorted((sensor_losses or {}).items())
-            if loss_stats.total_loss_event_count > 0
-        ),
-        losses=_merged_loss_stats(sensor_losses),
-    )
+def _losses_of(manifest: RawCaptureManifest) -> dict[str, RawCaptureLossStats]:
+    return {row.sensor_id: row.losses for row in manifest.sensor_losses}
 
 
 class _StoringHistoryDb:
     def __init__(self) -> None:
         self.stored_chunks: dict[str, list[RawCaptureChunk]] = {}
+        self.clock_sync: dict[str, RawCaptureSensorClockSync] | None = None
 
     def append_raw_capture_chunk(self, _run_id: str, chunk: RawCaptureChunk) -> None:
         self.stored_chunks.setdefault(chunk.sensor_id, []).append(chunk)
@@ -120,16 +66,26 @@ class _StoringHistoryDb:
         self,
         run_id: str,
         *,
-        run_start_monotonic_us: int | None = None,
-        sensor_clock_sync=None,
-        sensor_losses=None,
+        run_start_monotonic_us: int | None,
+        sensor_clock_sync: dict[str, RawCaptureSensorClockSync] | None,
+        sensor_losses: dict[str, RawCaptureLossStats] | None,
     ) -> RawCaptureManifest:
-        return _manifest_from_chunks(
+        """A manifest of what the writer passed on; the files are the raw-capture store's."""
+        self.clock_sync = sensor_clock_sync
+        return RawCaptureManifest(
             run_id=run_id,
-            stored_chunks=self.stored_chunks,
+            relative_dir=run_id,
+            sensors=(),
+            total_samples=sum(
+                chunk.sample_count for chunks in self.stored_chunks.values() for chunk in chunks
+            ),
+            total_bytes=0,
+            created_at="2025-01-01T00:00:00Z",
             run_start_monotonic_us=run_start_monotonic_us,
-            sensor_clock_sync=dict(sensor_clock_sync or {}),
-            sensor_losses=dict(sensor_losses or {}),
+            sensor_losses=tuple(
+                RawCaptureSensorLossStats(sensor_id=sensor_id, losses=losses)
+                for sensor_id, losses in (sensor_losses or {}).items()
+            ),
         )
 
 
@@ -210,23 +166,14 @@ def test_raw_capture_writer_finalize_returns_manifest_with_persisted_loss_counts
     assert manifest is not None
     assert manifest.run_start_monotonic_us == 1234
     assert manifest.total_samples > 0
-    assert manifest.total_bytes > 0
-    sensor_a_manifest = manifest.sensor_manifest("sensor-a")
-    assert sensor_a_manifest is not None
-    assert sensor_a_manifest.clock_sync == expected_sync["sensor-a"]
-    sensor_a_loss = manifest.sensor_loss("sensor-a")
-    assert sensor_a_loss is not None
-    assert sensor_a_loss.losses.queue_overflow_chunk_count > 0
-    sensor_b_loss = manifest.sensor_loss("sensor-b")
-    assert sensor_b_loss is not None
-    assert sensor_b_loss.losses.write_error_chunk_count == 1
-    assert sensor_b_loss.losses.late_packet_chunk_count == 1
-    sensor_c_loss = manifest.sensor_loss("sensor-c")
-    assert sensor_c_loss is not None
-    assert sensor_c_loss.losses.invalid_chunk_count == 1
-    sensor_d_loss = manifest.sensor_loss("sensor-d")
-    assert sensor_d_loss is not None
-    assert sensor_d_loss.losses.udp_ingest_queue_drop_count == 2
+    assert history_db.clock_sync is not None
+    assert history_db.clock_sync["sensor-a"] == expected_sync["sensor-a"]
+    losses = _losses_of(manifest)
+    assert losses["sensor-a"].queue_overflow_chunk_count > 0
+    assert losses["sensor-b"].write_error_chunk_count == 1
+    assert losses["sensor-b"].late_packet_chunk_count == 1
+    assert losses["sensor-c"].invalid_chunk_count == 1
+    assert losses["sensor-d"].udp_ingest_queue_drop_count == 2
     # Live counts only the samples stored, so it ends at History's raw-sample
     # total: the failed write and the invalid chunk are not in either. It
     # describes the stopped run until the next one starts.
@@ -292,7 +239,7 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
     result = writer.finalize_run()
 
     assert result.manifest is not None
-    assert result.manifest.sensor_loss(sensor_id) is None
+    assert _losses_of(result.manifest) == {}
     chunks = history_db.stored_chunks[sensor_id]
     assert [chunk.t0_us for chunk in chunks] == [
         server_base_us + frame * 250_000 for frame in range(2, 14)
@@ -313,9 +260,7 @@ def test_chunks_of_a_sensor_that_never_announces_its_rate_count_as_invalid() -> 
     result = writer.finalize_run()
 
     assert result.manifest is not None
-    loss = result.manifest.sensor_loss("sensor-x")
-    assert loss is not None
-    assert loss.losses.invalid_chunk_count == 25
+    assert _losses_of(result.manifest)["sensor-x"].invalid_chunk_count == 25
     assert history_db.stored_chunks == {}
     assert writer.shutdown()
 
@@ -471,9 +416,7 @@ def test_a_sensor_that_never_announces_its_rate_holds_at_most_20_chunks() -> Non
     result = writer.finalize_run()
 
     assert result.manifest is not None
-    loss = result.manifest.sensor_loss("sensor-x")
-    assert loss is not None
-    assert loss.losses.invalid_chunk_count == 5
+    assert _losses_of(result.manifest)["sensor-x"].invalid_chunk_count == 5
     assert [chunk.t0_us for chunk in history_db.stored_chunks["sensor-x"]] == [
         *range(20),
         25,

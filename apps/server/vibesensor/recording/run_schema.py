@@ -175,7 +175,7 @@ class RunMetadata:
     fft_window_type: str | None
     peak_picker_method: str
     accel_scale_g_per_lsb: float | None
-    incomplete_for_order_analysis: bool
+    incomplete_for_order_analysis: bool = False
     analysis_settings: AnalysisSettingsSnapshot = field(default_factory=AnalysisSettingsSnapshot)
     car: RunCarMetadata | None = None
     sensor_snapshots: tuple[RunSensorMetadata, ...] = field(default_factory=tuple)

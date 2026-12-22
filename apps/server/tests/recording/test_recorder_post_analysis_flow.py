@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +14,7 @@ from vibesensor.history.history_db import HistoryDB
 
 def test_stop_recording_does_not_block_on_post_analysis(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Stopping capture should be fast even when analysis is slow.
@@ -24,7 +23,6 @@ def test_stop_recording_does_not_block_on_post_analysis(
     promptly. This test simulates a slow summarizer and requires stop_recording to return quickly
     while analysis completes asynchronously afterward.
     """
-    history_db = HistoryDB(tmp_path / "history.db")
     summary_started = threading.Event()
     allow_summary_finish = threading.Event()
 
@@ -41,7 +39,7 @@ def test_stop_recording_does_not_block_on_post_analysis(
         "vibesensor.recording.recorder.build_post_analysis_summary",
         _slow_analysis_runner,
     )
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
 
     run_id = started_run_with_sample(logger).run_id
 
@@ -62,7 +60,7 @@ def test_stop_recording_does_not_block_on_post_analysis(
 
 def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With no earlier completed run, the stop response must still not read as idle.
@@ -70,7 +68,6 @@ def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
     The Live page keeps the stopped run's elapsed time until the recorder is idle, so
     a stop response without the queued analysis made the first run's time vanish.
     """
-    history_db = HistoryDB(tmp_path / "history.db")
     allow_summary_finish = threading.Event()
 
     def _slow_analysis_runner(_run):
@@ -81,7 +78,7 @@ def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
         "vibesensor.recording.recorder.build_post_analysis_summary",
         _slow_analysis_runner,
     )
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     started_run_with_sample(logger)
 
     try:
@@ -96,11 +93,9 @@ def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
 
 def test_post_analysis_unexpected_failure_surfaces_worker_error_status(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
-
     def _failing_analysis_runner(_run) -> dict[str, object]:
         raise RuntimeError("analysis exploded")
 
@@ -108,7 +103,7 @@ def test_post_analysis_unexpected_failure_surfaces_worker_error_status(
         "vibesensor.recording.recorder.build_post_analysis_summary",
         _failing_analysis_runner,
     )
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
 
     run_id = started_run_with_sample(logger).run_id
 
@@ -131,10 +126,9 @@ def test_post_analysis_unexpected_failure_surfaces_worker_error_status(
 
 def test_shutdown_blocks_new_start_recording_until_wait_completes(
     make_logger,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    logger = make_logger(history_db=HistoryDB(tmp_path / "history.db"))
+    logger = make_logger()
     logger.start_recording()
     initial_run_id = logger.status().run_id
     assert initial_run_id is not None
@@ -193,11 +187,9 @@ def test_shutdown_report_exposes_timeout_state(
 
 def test_post_analysis_uses_run_language_from_metadata(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
     logger = make_logger(
-        history_db=history_db,
         ui_preferences=SimpleNamespace(language="nl", time_zone=None),
     )
 
@@ -238,7 +230,7 @@ def test_post_analysis_uses_run_language_from_metadata(
 
 def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Reduce the cap so we only need ~250 iterations instead of 13 000 (28 s -> <1 s).
@@ -248,8 +240,7 @@ def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
         cap,
     )
 
-    history_db = HistoryDB(tmp_path / "history.db")
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
 
     run_id = started_run(logger).run_id
     for _ in range(cap + 50):

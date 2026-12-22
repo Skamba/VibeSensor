@@ -80,7 +80,7 @@ class PostAnalysisWorker:
 
     def __init__(
         self,
-        history_db: HistoryDB | None,
+        history_db: HistoryDB,
         error_callback: Callable[[str], None] | None = None,
         clear_error_callback: Callable[[], None] | None = None,
         analysis_runner: PostAnalysisRunner = build_post_analysis_summary,
@@ -249,10 +249,7 @@ class PostAnalysisWorker:
 
     def _run_post_analysis(self, run_id: str) -> None:
         """Analyse one run and store the result, or its error once no retry is left."""
-        db = self._history_db
-        if db is None:
-            return
-        crashed_attempts = self._begin_attempt(db, run_id)
+        crashed_attempts = self._begin_attempt(run_id)
         if crashed_attempts >= MAX_CRASHED_ANALYSIS_ATTEMPTS:
             self._abandon_run(run_id, crashed_attempts)
             return
@@ -260,7 +257,7 @@ class PostAnalysisWorker:
             if self._shutdown_event.is_set():
                 return
             try:
-                analyze_stored_run(run_id, db, self._analysis_runner)
+                analyze_stored_run(run_id, self._history_db, self._analysis_runner)
             except RunNotAnalysableError as exc:
                 self._fail_run(run_id, str(exc))
                 return
@@ -301,10 +298,10 @@ class PostAnalysisWorker:
                 self._clear_error_cb()
                 return
 
-    def _begin_attempt(self, db: HistoryDB, run_id: str) -> int:
+    def _begin_attempt(self, run_id: str) -> int:
         """Persist the started attempt; return the earlier ones that crashed (0 if unknown)."""
         try:
-            return db.begin_analysis_attempt(run_id, boot_id=self._boot_id)
+            return self._history_db.begin_analysis_attempt(run_id, boot_id=self._boot_id)
         except sqlite3.Error:
             LOGGER.warning("Could not count the analysis attempt for run %s", run_id, exc_info=True)
             return 0
@@ -334,23 +331,22 @@ class PostAnalysisWorker:
     def _fail_run(self, run_id: str, error: str, *, reported: str | None = None) -> None:
         """Store *error* as the run's analysis error, and report *reported* as a write error."""
         reports = [reported] if reported is not None else []
-        if self._history_db is not None:
-            try:
-                self._history_db.store_analysis_error(run_id, error)
-            except (sqlite3.Error, OSError) as exc:
-                LOGGER.warning(
-                    "Failed to store analysis error for run %s",
-                    run_id,
-                    exc_info=True,
-                    extra=log_extra(
-                        event="post_analysis_error_persist_failed",
-                        run_id=run_id,
-                        error_message=str(exc),
-                    ),
-                )
-                # Reported too, so the run that stays 'analyzing' (startup
-                # re-queues it) shows up in write_error.
-                reports.append(f"history store_analysis_error failed for run {run_id}: {exc}")
+        try:
+            self._history_db.store_analysis_error(run_id, error)
+        except (sqlite3.Error, OSError) as exc:
+            LOGGER.warning(
+                "Failed to store analysis error for run %s",
+                run_id,
+                exc_info=True,
+                extra=log_extra(
+                    event="post_analysis_error_persist_failed",
+                    run_id=run_id,
+                    error_message=str(exc),
+                ),
+            )
+            # Reported too, so the run that stays 'analyzing' (startup
+            # re-queues it) shows up in write_error.
+            reports.append(f"history store_analysis_error failed for run {run_id}: {exc}")
         self._mark_completed(run_id, error=error)
         for message in reports:
             self._error_cb(message)

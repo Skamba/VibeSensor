@@ -73,7 +73,7 @@ class _RunCapture:
     clock_proofs: dict[str, RawCaptureSensorClockSync] = field(default_factory=dict)
 
     def count_loss(self, sensor_id: str, loss: RawCaptureLossStats) -> None:
-        self.losses[sensor_id] = self.losses.get(sensor_id, RawCaptureLossStats()).merged(loss)
+        self.losses[sensor_id] = self.losses.get(sensor_id, RawCaptureLossStats()) + loss
 
 
 @dataclass(slots=True, eq=False)
@@ -94,7 +94,8 @@ class RunRawCaptureWriter:
 
     Ingest queues chunks and the worker thread stores them. Stop queues a finalize
     request behind the run's chunks, so the worker closes the run after its last
-    one. Without a *history_db* there is no worker and nothing is captured.
+    one. Without a *history_db* (a write-disabled one) there is no worker and nothing
+    is captured.
     """
 
     def __init__(
