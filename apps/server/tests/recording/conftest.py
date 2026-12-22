@@ -22,6 +22,7 @@ from test_support.synthetic_samples import live_metrics
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
+from vibesensor.ingest.clock_sync import SensorClockSync
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
 from vibesensor.live.models import AnalysisTimeRange, ComputedMetrics
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
@@ -52,9 +53,7 @@ class _FakeRecord:
     expected_queue_overflow_drops: int = 0
     server_queue_drops: int = 0
     parse_errors: int = 0
-    sync_offset_us: int | None = None
-    sync_rtt_us: int | None = None
-    last_sync_monotonic_us: int | None = None
+    clock: SensorClockSync = field(default_factory=SensorClockSync)
     timing_guard: SensorTimingGuard = field(default_factory=SensorTimingGuard)
 
 

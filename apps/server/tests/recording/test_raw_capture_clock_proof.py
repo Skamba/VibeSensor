@@ -48,7 +48,6 @@ def _registry() -> SensorRegistry:
             firmware_version="fw",
         ),
         ("10.4.0.2", 50000),
-        now=1.0,
         now_mono=_START_S - 2.0,
     )
     return registry

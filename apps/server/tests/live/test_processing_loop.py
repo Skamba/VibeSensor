@@ -342,8 +342,7 @@ class TestProcessingLoopMismatchDetection:
 
         record = registry.get("aabbccddeeff")
         assert record is not None
-        assert record.pending_sync_cmd_seq is None
-        assert record.sync_offset_us is not None
+        assert record.clock.estimate is not None
 
 
 class TestProcessingLoopCadence:

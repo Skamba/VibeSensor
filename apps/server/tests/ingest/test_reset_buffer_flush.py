@@ -144,7 +144,6 @@ def registry_ctx(tmp_path: Path) -> SensorRegistry:
             firmware_version="fw",
         ),
         ("10.4.0.2", 9010),
-        now=1.0,
     )
     return registry
 
@@ -155,7 +154,7 @@ def registry_ctx(tmp_path: Path) -> SensorRegistry:
 
 
 def test_registry_update_from_data_returns_false_on_normal_seq(registry_ctx) -> None:
-    first_result = registry_ctx.update_from_data(_data_msg(100, 100_000), _ADDR, now=2.0)
-    second_result = registry_ctx.update_from_data(_data_msg(101, 200_000), _ADDR, now=3.0)
+    first_result = registry_ctx.update_from_data(_data_msg(100, 100_000), _ADDR)
+    second_result = registry_ctx.update_from_data(_data_msg(101, 200_000), _ADDR)
     assert first_result.reset_detected is False
     assert second_result.reset_detected is False

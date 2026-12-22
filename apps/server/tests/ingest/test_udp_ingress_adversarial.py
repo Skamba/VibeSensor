@@ -12,8 +12,7 @@ import pytest
 
 from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.protocol_packing import pack_data
-from vibesensor.ingest.protocol_validator import MAX_SAMPLE_COUNT
-from vibesensor.ingest.protocol_wire import DATA_ACK_STRUCT, DATA_HEADER_BYTES
+from vibesensor.ingest.protocol_wire import DATA_ACK_STRUCT, DATA_HEADER_BYTES, MAX_SAMPLE_COUNT
 from vibesensor.ingest.registry import DataUpdateResult, SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 
@@ -91,7 +90,6 @@ async def test_duplicate_packet_is_acked_but_not_ingested(
             firmware_version="fw",
         ),
         ("127.0.0.1", 12345),
-        now=1.0,
     )
     processor = Mock()
     proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=8)

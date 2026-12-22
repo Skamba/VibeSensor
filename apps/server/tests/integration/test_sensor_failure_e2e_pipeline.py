@@ -172,7 +172,7 @@ def _run_pipeline(
                 seq=seq_by_sensor[sensor_id],
                 wheel_hz=wheel_hz(speed_kmh),
             )
-            proto._process_datagram(packet, ("127.0.0.1", 5005))
+            proto._process_datagram(packet, ("127.0.0.1", 5005), received_mono_s=time.monotonic())
             seq_by_sensor[sensor_id] += 1
 
         _run_tick(loop)

@@ -21,7 +21,6 @@ def _make_registry_with_sensor() -> tuple[SensorRegistry, str]:
             frame_samples=200,
         ),
         ("10.4.0.2", 9010),
-        now=1.0,
         now_mono=1.0,
     )
     return registry, sensor_id
@@ -47,7 +46,7 @@ def test_registry_get_returns_point_in_time_snapshot() -> None:
     assert first is not None
 
     registry.update_from_hello(
-        make_hello_message(sensor_id, name="renamed-node"), ("10.4.0.2", 9010), now=2.0
+        make_hello_message(sensor_id, name="renamed-node"), ("10.4.0.2", 9010)
     )
 
     second = registry.get(sensor_id)

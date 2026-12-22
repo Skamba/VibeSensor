@@ -207,7 +207,7 @@ def test_build_shared_payload_marks_retained_stale_sensors_disconnected(
         name="sensor",
         firmware_version="fw",
     )
-    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0, now_mono=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", 9010), now_mono=1.0)
 
     now = {"wall": 9.0, "mono": 9.0}
     monkeypatch.setattr("vibesensor.ingest.registry.time.time", lambda: now["wall"])

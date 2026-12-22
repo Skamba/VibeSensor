@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from test_support.clock_sync import complete_clock_sync
 
+from vibesensor.ingest.clock_sync import ClockEstimate
 from vibesensor.ingest.protocol_messages import AckMessage, DataMessage, HelloMessage
 from vibesensor.ingest.registry import SensorRegistry
 
@@ -30,7 +31,6 @@ def _hello(registry: SensorRegistry, *, now_mono: float) -> bool:
             firmware_version="fw",
         ),
         ("10.4.0.2", 50000),
-        now=1.0,
         now_mono=now_mono,
     )
 
@@ -117,8 +117,8 @@ def test_sensor_reboot_forgets_its_clock_sync() -> None:
     # Its HELLO came before the reboot showed, so its first DATA starts the re-sync.
     assert rebooted.sync_due is True
     assert record is not None
-    assert record.clock_offset_applied is False
-    assert record.sync_offset_us is None
+    assert record.clock.offset_applied is False
+    assert record.clock.estimate is None
 
 
 def test_data_before_the_first_hello_starts_one_sync_exchange_at_a_time() -> None:
@@ -199,9 +199,7 @@ def test_a_delayed_sync_exchange_does_not_move_the_clock_offset() -> None:
 
     record = registry.get("aabbccddeeff")
     assert record is not None
-    assert record.sync_offset_us == offset_us
-    assert record.sync_rtt_us == 300
-    assert record.last_sync_monotonic_us == 1_000_000_300
+    assert record.clock.estimate == ClockEstimate(offset_us, 300, 1_000_000_300)
 
 
 def test_a_slower_sync_exchange_is_adopted_once_the_current_offset_is_old() -> None:
@@ -221,9 +219,7 @@ def test_a_slower_sync_exchange_is_adopted_once_the_current_offset_is_old() -> N
     record = registry.get("aabbccddeeff")
     assert record is not None
     # Each 1 ms-skewed estimate moves the applied offset by the slew limit only.
-    assert record.sync_offset_us == offset_us + 400
-    assert record.sync_rtt_us == 10_000
-    assert record.last_sync_monotonic_us == 1_012_010_000
+    assert record.clock.estimate == ClockEstimate(offset_us + 400, 10_000, 1_012_010_000)
 
 
 def test_sync_exchanges_beyond_twice_the_accepted_round_trip_are_skipped() -> None:
@@ -239,7 +235,7 @@ def test_sync_exchanges_beyond_twice_the_accepted_round_trip_are_skipped() -> No
     )
     record = registry.get("aabbccddeeff")
     assert record is not None
-    assert (record.sync_offset_us, record.sync_rtt_us) == (offset_us, 4_000)
+    assert record.clock.estimate == ClockEstimate(offset_us, 4_000, 1_000_004_000)
 
     # 1.5x the accepted round trip (6 ms, skewed by 1 ms): adopted, slewed.
     _sync_exchange(
@@ -247,7 +243,7 @@ def test_sync_exchanges_beyond_twice_the_accepted_round_trip_are_skipped() -> No
     )
     record = registry.get("aabbccddeeff")
     assert record is not None
-    assert (record.sync_offset_us, record.sync_rtt_us) == (offset_us + 200, 6_000)
+    assert record.clock.estimate == ClockEstimate(offset_us + 200, 6_000, 1_004_006_000)
 
 
 # The raw-capture timeline treats a jump of more than 0.75 sample between chunk
@@ -258,8 +254,8 @@ _RAW_TIMELINE_TOLERANCE_US_800HZ = 0.75 * 1_000_000 / 800
 def _applied_offset(registry: SensorRegistry) -> int:
     record = registry.get("aabbccddeeff")
     assert record is not None
-    assert record.sync_offset_us is not None
-    return record.sync_offset_us
+    assert record.clock.estimate is not None
+    return record.clock.estimate.offset_us
 
 
 def test_resync_noise_never_steps_sensor_timestamps_past_the_raw_timeline_tolerance() -> None:

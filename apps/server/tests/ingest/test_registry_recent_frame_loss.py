@@ -26,7 +26,6 @@ def _feed(registry, sensor_id: bytes, seqs: range | list[int], start_mono: float
         registry.update_from_data(
             make_data_message(sensor_id, seq, 10 + seq * 250_000, sample_count=200),
             ("10.4.0.2", 50000),
-            now=mono,
             now_mono=mono,
         )
     return mono
@@ -74,7 +73,6 @@ def test_queue_overflow_while_streaming_warns_and_its_total_survives_reboots() -
                 queue_overflow_drops=drops,
             ),
             ("10.4.0.2", 9010),
-            now=mono,
             now_mono=mono,
         )
 
@@ -94,11 +92,11 @@ def test_queue_overflow_reported_after_a_server_restart_is_stream_start_loss() -
     sensor_id = hello_msg.sensor_id
     # Its DATA can arrive first; its first HELLO here reports the overflow.
     mono = _feed(registry, sensor_id, range(500, 504), start_mono=10.0)
-    registry.update_from_hello(hello_msg, ("10.4.0.2", 9010), now=mono, now_mono=mono)
+    registry.update_from_hello(hello_msg, ("10.4.0.2", 9010), now_mono=mono)
     mono = _feed(registry, sensor_id, range(504, 512), start_mono=mono)
     # The next HELLO, while the backlog drains, reports one more.
     registry.update_from_hello(
-        replace(hello_msg, queue_overflow_drops=32), ("10.4.0.2", 9010), now=mono, now_mono=mono
+        replace(hello_msg, queue_overflow_drops=32), ("10.4.0.2", 9010), now_mono=mono
     )
 
     assert registry.recent_data_loss_snapshot(now_mono=mono)["queue_overflow_drops"] == 0

@@ -267,7 +267,9 @@ def test_a_run_keeps_the_chunks_a_sensor_streams_before_its_hello() -> None:
             t0_us = server_base_us + seq * 250_000 - (0 if synced else offset_us)
             samples = np.full((frame_samples, 3), seq, dtype=np.int16)
             data_rx._process_datagram(
-                pack_data(bytes.fromhex(sensor_id), seq, t0_us, samples), addr
+                pack_data(bytes.fromhex(sensor_id), seq, t0_us, samples),
+                addr,
+                received_mono_s=time.monotonic(),
             )
 
     stream(1, synced=False)

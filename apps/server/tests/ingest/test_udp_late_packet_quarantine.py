@@ -50,7 +50,6 @@ async def test_late_packet_is_quarantined_to_raw_capture_only(
             firmware_version="fw",
         ),
         _ADDR,
-        now=1.0,
     )
     complete_clock_sync(registry, "aabbccddeeff")
     processor = _make_processor()
