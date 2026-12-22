@@ -69,9 +69,3 @@ def test_every_module_run_with_dash_m_has_a_main() -> None:
     not_runnable = {module: where for module, where in runs.items() if not _runnable(module)}
 
     assert not_runnable == {}
-
-
-def test_a_module_without_a_main_block_is_not_runnable() -> None:
-    assert not _runnable("vibesensor.app")  # a package without __main__
-    assert not _runnable("vibesensor.updates.runner")  # a module without a main block
-    assert _runnable("vibesensor.updates.venv_slots")

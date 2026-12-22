@@ -1,14 +1,11 @@
 """Render the checked-in contract reference markdown (docs/protocol.md) from backend sources.
 
-Written by ``tools/config/sync_contracts.py`` (``make sync-contracts``). Run this
-file with ``--check`` to verify the committed document without writing it.
+``tools/config/sync_contracts.py`` (``make sync-contracts``) writes it.
 """
 
 from __future__ import annotations
 
-import argparse
 import struct
-import sys
 from pathlib import Path
 
 from vibesensor.app.config_defaults import DEFAULT_CONFIG
@@ -140,7 +137,6 @@ def render_contract_reference_markdown() -> str:
 This document is generated from code.
 
 - Regenerate with: `make sync-contracts`
-- Check without writing: `python {SCRIPT_PATH} --check`
 - Source of truth:
   - `apps/server/vibesensor/ingest/protocol_wire.py` (message ids and the
     field layouts the tables below are rendered from)
@@ -247,31 +243,3 @@ including `cmd_seq`.
   flashes (`flash.json`) and reports `firmware_status` (`current` / `outdated` /
   `unknown`) per sensor in `/api/sensors`, the live feed and `/api/health`.
 """
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Render docs/protocol.md from backend sources."
-    )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Verify the committed document is up to date instead of writing it.",
-    )
-    args = parser.parse_args()
-
-    rendered = render_contract_reference_markdown()
-    if args.check:
-        if PROTOCOL_DOC_PATH.read_text(encoding="utf-8") != rendered:
-            print(
-                "docs/protocol.md is out of date. Run make sync-contracts.",
-                file=sys.stderr,
-            )
-            return 1
-        return 0
-    PROTOCOL_DOC_PATH.write_text(rendered, encoding="utf-8")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

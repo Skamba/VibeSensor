@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help doctor setup dev clean pristine format shell-lint lint typecheck-backend typecheck ui-lint ui-typecheck ui-test test test-diagnostic-matrix ci ci-full contract-drift release-smoke test-e2e test-e2e-browser benchmark-post-analysis-30min benchmark-compare-backend sync-contracts update-constraints coverage smoke
+.PHONY: help doctor setup dev clean pristine format shell-lint lint typecheck-backend typecheck ui-typecheck ui-test test test-diagnostic-matrix ci ci-full contract-drift release-smoke test-e2e test-e2e-browser benchmark-post-analysis-30min benchmark-compare-backend sync-contracts update-constraints coverage smoke
 
 SERVER_DIR := apps/server
 UI_DIR := apps/ui
@@ -32,8 +32,7 @@ CLEAN_PATHS := \
 	.mypy_cache \
 	.coverage \
 	htmlcov \
-	infra/pi-image/pi-gen/.cache \
-	tools/dev/.ruff_cache
+	infra/pi-image/pi-gen/.cache
 
 # Prefer the repo venv after setup, but still allow bootstrap targets to run
 # against the pinned host interpreter before `.venv` exists.
@@ -162,9 +161,6 @@ smoke: ## Run simulator and websocket smoke checks against a local server
 	@$(RESOLVE_PYTHON) \
 	"$$PYTHON" -m vibesensor.simulator.sim_sender --count 3 --duration 20 --server-host 127.0.0.1 --no-auto-server && \
 	"$$PYTHON" -m vibesensor.simulator.ws_smoke --uri ws://127.0.0.1:8000/ws --min-sensors 3 --timeout 35
-
-ui-lint: ## Run UI lint checks
-	cd $(UI_DIR) && npm run lint
 
 ui-typecheck: ## Run UI format, lint, and TypeScript checks
 	cd $(UI_DIR) && npm run format:check && npm run lint && npm run lint:unused && npm run typecheck && npm run typecheck:tests
