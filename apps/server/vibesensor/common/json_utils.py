@@ -20,7 +20,6 @@ from vibesensor.common.json_types import (
     JsonValue,
     is_json_object,
 )
-from vibesensor.domain._numeric import coerce_float
 
 __all__ = [
     "as_float_or_none",
@@ -41,11 +40,11 @@ def as_float_or_none(value: object) -> float | None:
     if type(value) is float:
         # The common case (decoded JSON, typed rows), checked first: it runs per field per row.
         return value if math.isfinite(value) else None
-    if value in (None, "") or isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str, bytes)):
         return None
     try:
-        out = coerce_float(value)
-    except (TypeError, ValueError, OverflowError):
+        out = float(value)
+    except (ValueError, OverflowError):
         return None
     if not math.isfinite(out):
         return None

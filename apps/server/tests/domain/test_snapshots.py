@@ -91,9 +91,8 @@ class TestAnalysisSettingsSnapshotFromDict:
         spec = order_reference_spec_from_snapshot(snap)
 
         assert spec is not None
-        assert spec.tire_spec is not None
-        assert spec.tire_spec.width_mm == 285.0
-        assert spec.tire_spec.deflection_factor == 0.96
+        assert spec.tire_setup.boundary_tire_spec.width_mm == 285.0
+        assert spec.tire_setup.boundary_tire_spec.deflection_factor == 0.96
         assert spec.final_drive_ratio == pytest.approx(3.08)
         assert spec.current_gear_ratio == pytest.approx(0.64)
         assert spec.has_engine_reference is True
@@ -130,8 +129,7 @@ class TestAnalysisSettingsOrderRef:
         )
         spec = order_reference_spec_from_snapshot(snap)
         assert spec is not None
-        assert spec.tire_spec is not None
-        assert spec.tire_spec.width_mm == 285.0
+        assert spec.tire_setup.boundary_tire_spec.width_mm == 285.0
 
     def test_snapshot_projection_preserves_engine_reference_inputs(self) -> None:
         snap = AnalysisSettingsSnapshot(
@@ -148,8 +146,7 @@ class TestAnalysisSettingsOrderRef:
         assert spec is not None
         assert spec.final_drive_ratio == pytest.approx(3.08)
         assert spec.current_gear_ratio == pytest.approx(0.64)
-        assert spec.tire_spec is not None
-        assert spec.tire_spec.deflection_factor == pytest.approx(0.97)
+        assert spec.tire_setup.boundary_tire_spec.deflection_factor == pytest.approx(0.97)
         assert spec.has_engine_reference is True
 
 

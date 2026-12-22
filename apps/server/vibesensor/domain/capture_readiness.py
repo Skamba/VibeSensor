@@ -91,10 +91,6 @@ class CaptureReadinessCheck:
     def warning(self) -> bool:
         return self.state == "warn"
 
-    @property
-    def details_dict(self) -> dict[str, CaptureReadinessDetailValue]:
-        return dict(self.details)
-
 
 @dataclass(frozen=True, slots=True)
 class CaptureCapabilities:

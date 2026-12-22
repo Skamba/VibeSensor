@@ -35,20 +35,20 @@ class TireSpec:
         *,
         deflection_factor: float = 1.0,
     ) -> TireSpec | None:
-        """Return a ``TireSpec`` if all three dimensions are present and valid."""
-        width = aspects.get("tire_width_mm")
-        aspect = aspects.get("tire_aspect_pct")
-        rim = aspects.get("rim_in")
-        if width is None or aspect is None or rim is None:
+        """A ``TireSpec`` when all three dimensions are given and positive, else ``None``.
+
+        A deflection factor that is not in (0, 1] counts as none (1.0).
+        """
+        width = aspects.get("tire_width_mm", 0.0)
+        aspect = aspects.get("tire_aspect_pct", 0.0)
+        rim = aspects.get("rim_in", 0.0)
+        if not all(math.isfinite(value) and value > 0 for value in (width, aspect, rim)):
             return None
-        if not (math.isfinite(width) and math.isfinite(aspect) and math.isfinite(rim)):
-            return None
-        if width <= 0 or aspect <= 0 or rim <= 0:
-            return None
-        df = float(deflection_factor) if math.isfinite(deflection_factor) else 1.0
-        if df <= 0 or df > 1.0:
-            df = 1.0
-        return cls(width_mm=width, aspect_pct=aspect, rim_in=rim, deflection_factor=df)
+        if not 0 < deflection_factor <= 1.0:
+            deflection_factor = 1.0
+        return cls(
+            width_mm=width, aspect_pct=aspect, rim_in=rim, deflection_factor=deflection_factor
+        )
 
     @property
     def sidewall_mm(self) -> float:
