@@ -740,7 +740,7 @@ def _assert_speed_breakdown(result: SimPipelineResult, case: Case) -> None:
     ]
     standstill = sum(1 for speed in speeds if speed == 0)
     assert (standstill > 0) is case.stands_still, standstill
-    breakdown = result.analysis["speed_breakdown"]
+    breakdown = result.analysis.payload["speed_breakdown"]
     assert sum(row["count"] for row in breakdown) == len(speeds) - standstill, breakdown
 
 
@@ -751,7 +751,7 @@ def assert_frame_integrity(result: SimPipelineResult, *, lossy: bool) -> None:
     """
     checks = {check.label: check for check in result.report.quality.checks}
     frame_integrity = checks["Frame integrity"]
-    codes = {warning["code"] for warning in result.analysis["warnings"]}
+    codes = {warning["code"] for warning in result.analysis.payload["warnings"]}
     incomplete = lossy or "raw_replay_coverage_incomplete" in codes
     assert frame_integrity.passed is not incomplete, frame_integrity
     assert frame_integrity.state == ("Check" if incomplete else "OK"), frame_integrity
@@ -792,7 +792,7 @@ def _assert_raw_backed(result: SimPipelineResult, case: Case) -> None:
     On a clean network every recorded row is replayed from raw samples (rows
     whose spectrum reaches back before the start are not recorded at all).
     """
-    metadata = result.analysis["analysis_metadata"]
+    metadata = result.analysis.payload["analysis_metadata"]
     assert isinstance(metadata, dict)
     raw_backed, total = metadata["raw_backed_sample_count"], metadata["total_sample_count"]
     assert isinstance(raw_backed, int) and isinstance(total, int)
@@ -1031,7 +1031,7 @@ def assert_pdf_text(result: SimPipelineResult, case: Case, car: BenchCar) -> Non
     verdict = result.diagnosis["verdict"]
     unlocated_wheel = result.diagnosis["source"] == "wheel/tire" and not case.corners_compared
     for lang, headline in zip(("en", "nl"), _PDF_HEADLINES[verdict], strict=True):
-        view = build_report_view(result.analysis, result.metadata, lang=lang)
+        view = build_report_view(result.analysis.payload, result.metadata, lang=lang)
         reader = PdfReader(io.BytesIO(render_report_pdf(view)))
         pages = [" ".join((page.extract_text() or "").split()).lower() for page in reader.pages]
         assert len(pages) >= 2

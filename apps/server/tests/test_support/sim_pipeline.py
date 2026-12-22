@@ -238,10 +238,17 @@ class BenchSensor:
     accessories: tuple[AccessoryTone, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class DriveAnalysis:
+    """A drive's stored analysis. Tools outside this repo read its *payload*."""
+
+    payload: AnalysisSummary
+
+
 @dataclass(slots=True)
 class SimPipelineResult:
     run_id: str
-    analysis: AnalysisSummary
+    analysis: DriveAnalysis
     report: ReportView
     sensor_ids: dict[str, str]
     history_db: HistoryDB
@@ -256,7 +263,7 @@ class SimPipelineResult:
 
     @property
     def diagnosis(self) -> dict[str, Any]:
-        diagnosis = self.analysis.get("diagnosis")
+        diagnosis = self.analysis.payload.get("diagnosis")
         assert isinstance(diagnosis, dict)
         return diagnosis
 
@@ -501,7 +508,7 @@ def _analysed(runtime: AppRuntime, recorded: _RecordedDrive, *, lang: str) -> Si
     report = build_report_view(run.analysis, run.metadata, lang=lang)
     return SimPipelineResult(
         run_id=recorded.run_id,
-        analysis=run.analysis,
+        analysis=DriveAnalysis(run.analysis),
         report=report,
         sensor_ids=recorded.sensor_ids,
         history_db=history_db,
