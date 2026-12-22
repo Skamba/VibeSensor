@@ -50,7 +50,6 @@ misbehaving device is in [operational-runbooks.md](operational-runbooks.md).
 
 | File | Covers |
 |------|--------|
-| [dataflows.md](dataflows.md) | The four main flows on one page: live, recording, raw capture, report. |
 | [domain-model.md](domain-model.md) | Domain objects and modelling rules. |
 | [protocol.md](protocol.md) | UDP and WebSocket protocol (generated). |
 | [intake_buffering.md](intake_buffering.md) | Sample intake, buffers and live processing. |
