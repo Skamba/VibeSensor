@@ -15,7 +15,7 @@ import pytest
 from test_support.sim_pipeline import BenchCar, BenchSensor, run_sim_pipeline
 
 from vibesensor.recording.lifecycle_state import MAX_RECORDING_DURATION_S
-from vibesensor.simulator.scripted_scenario_models import PhaseOverride, ScenarioPhase
+from vibesensor.simulator.scripted_scenarios import PhaseOverride, ScenarioPhase
 
 _CAR = BenchCar("Default car", 285.0, 30.0, 21.0, 3.08, 0.64)
 _SENSORS = (

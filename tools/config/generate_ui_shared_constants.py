@@ -172,8 +172,12 @@ def render_ui_shared_constants_module() -> str:
         "fftWindowSizeSamples": _load_number_constant(DSP_CONSTANTS_PATH, "FFT_N"),
         "spectrumMinHz": _load_number_constant(DSP_CONSTANTS_PATH, "SPECTRUM_MIN_HZ"),
         "spectrumMaxHz": _load_number_constant(DSP_CONSTANTS_PATH, "SPECTRUM_MAX_HZ"),
-        "peakBandwidthHz": _load_number_constant(DSP_CONSTANTS_PATH, "PEAK_BANDWIDTH_HZ"),
-        "peakSeparationHz": _load_number_constant(DSP_CONSTANTS_PATH, "PEAK_SEPARATION_HZ"),
+        "peakBandwidthHz": _load_number_constant(
+            DSP_CONSTANTS_PATH, "PEAK_BANDWIDTH_HZ"
+        ),
+        "peakSeparationHz": _load_number_constant(
+            DSP_CONSTANTS_PATH, "PEAK_SEPARATION_HZ"
+        ),
         "strengthAlgorithmVersion": _load_string_constant(
             VIBRATION_STRENGTH_PATH, "STRENGTH_ALGORITHM_VERSION"
         ),

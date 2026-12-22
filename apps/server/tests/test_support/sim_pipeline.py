@@ -61,8 +61,12 @@ from vibesensor.simulator.confounders import (
     SensorFixing,
 )
 from vibesensor.simulator.road_surface import RoadSurface
-from vibesensor.simulator.scripted_scenario_models import ScenarioPhase, phase_speed_kmh
-from vibesensor.simulator.scripted_targeting import apply_phase, target_sensors
+from vibesensor.simulator.scripted_scenarios import (
+    ScenarioPhase,
+    apply_phase,
+    phase_speed_kmh,
+    target_sensors,
+)
 from vibesensor.simulator.sim_runtime import SensorProtocol
 from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 from vibesensor.simulator.wheel_kinematics import DrivenAxle, DriveState, SimCar, SimTire
@@ -937,7 +941,7 @@ def _schedule_phase(
     mark_step: bool,
     recorder: RunRecorder,
 ) -> None:
-    """Replay one scripted phase the way ``run_scripted_scenario`` does."""
+    """Replay one scripted phase the way ``ScriptedDrive`` does."""
 
     def begin() -> None:
         apply_phase(devices, scenario_name, phase)

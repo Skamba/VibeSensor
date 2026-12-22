@@ -17,29 +17,18 @@ from vibesensor.simulator.commands import (
 )
 from vibesensor.simulator.gps_feed import start_gps_feed
 from vibesensor.simulator.profiles import DEFAULT_SPEED_KMH, SIMULATOR_CAR
-from vibesensor.simulator.scripted_scenario_catalog import (
-    SCRIPTED_SCENARIOS,
-    is_scripted_scenario,
-    scripted_scenario_help,
-    scripted_scenario_names,
-)
-from vibesensor.simulator.scripted_scenarios import run_scripted_scenario
-from vibesensor.simulator.scripted_targeting import apply_phase
-from vibesensor.simulator.server_http import (
-    maybe_start_server,
-    select_server_gps_speed,
-    set_server_speed_override_kmh,
-    wait_for_server_gps_speed,
-)
+from vibesensor.simulator.scripted_run import ScriptedDrive
+from vibesensor.simulator.scripted_scenarios import SCRIPTED_SCENARIOS, apply_phase
+from vibesensor.simulator.server_http import SimServer, maybe_start_server
 from vibesensor.simulator.sim_runtime import (
     active_car_order_loop,
     auto_stop,
     command_loop,
+    order_tones_summary,
     road_scene_loop,
     run_sensor,
 )
 from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
-from vibesensor.simulator.wheel_kinematics import DriveState
 
 ROOT = Path(__file__).resolve().parents[2]
 _STATIC_SCENARIOS: tuple[str, ...] = ("road", "one-wheel-mild", "engine-order", "road-fixed")
@@ -47,15 +36,10 @@ _STATIC_SCENARIOS: tuple[str, ...] = ("road", "one-wheel-mild", "engine-order", 
 _GPS_FIX_TIMEOUT_S = 30.0
 
 
-async def async_main(args: argparse.Namespace) -> None:
-    managed_server: subprocess.Popen[str] | None = None
-    if not args.no_auto_server:
-        managed_server = maybe_start_server(args, ROOT)
-
-    names = [n.strip() for n in args.names.split(",") if n.strip()] if args.names else []
-    while len(names) < args.count:
-        names.append(f"sim-{len(names) + 1}")
-
+def _build_sensors(args: argparse.Namespace) -> list[SimSensor]:
+    """The simulated sensors, in the starting state their scenario gives them."""
+    names = [name.strip() for name in args.names.split(",") if name.strip()]
+    names += [f"sim-{number}" for number in range(len(names) + 1, args.count + 1)]
     sensors = [
         SimSensor(
             name=names[i],
@@ -71,39 +55,72 @@ async def async_main(args: argparse.Namespace) -> None:
         )
         for i in range(args.count)
     ]
-
     if args.scenario == "one-wheel-mild":
         apply_one_wheel_mild_scenario(sensors, args.fault_wheel)
     elif args.scenario == "engine-order":
         apply_engine_order_scenario(sensors)
     elif args.scenario == "road-fixed":
         apply_road_fixed_scenario(sensors)
-    elif is_scripted_scenario(args.scenario):
-        initial_phase = SCRIPTED_SCENARIOS[args.scenario].phases[0]
-        apply_phase(sensors, args.scenario, initial_phase)
+    elif args.scenario in SCRIPTED_SCENARIOS:
+        first_phase = SCRIPTED_SCENARIOS[args.scenario].phases[0]
+        apply_phase(sensors, args.scenario, first_phase)
         for sensor in sensors:
-            sensor.current_speed_kmh = initial_phase.speed_start_kmh
-
-    scripted = is_scripted_scenario(args.scenario)
-    override_speed_kmh = max(0.0, float(args.speed_kmh))
-    gps_feed = args.gps_port > 0 and (scripted or override_speed_kmh > 0.0)
-    if override_speed_kmh > 0.0 and not scripted:
-        # Propagate speed to all sensors so order-based profiles scale tones.
+            sensor.current_speed_kmh = first_phase.speed_start_kmh
+        return sensors
+    if args.speed_kmh > 0.0:
         for sensor in sensors:
-            sensor.current_speed_kmh = override_speed_kmh
-        if not gps_feed:
-            applied_speed = set_server_speed_override_kmh(
-                args.server_host,
-                args.server_http_port,
-                override_speed_kmh,
-                args.server_check_timeout,
-            )
-            shown_speed = applied_speed if applied_speed is not None else override_speed_kmh
-            print(f"Applied server speed override: {shown_speed:.1f} km/h")
+            sensor.current_speed_kmh = args.speed_kmh
+    return sensors
 
-    interactive = args.interactive or (
-        not args.no_interactive and args.duration <= 0 and sys.stdin.isatty()
+
+def _print_start(args: argparse.Namespace, sensors: list[SimSensor], server: SimServer) -> None:
+    print(
+        f"Starting {len(sensors)} simulated sensors -> "
+        f"{args.server_host}:{args.server_data_port} (open {server.url('/')}) "
+        f"rate={args.sample_rate_hz}Hz frame={args.frame_samples} samples "
+        f"({args.sample_rate_hz / max(1, args.frame_samples):.2f} fps)"
     )
+    print(f"Default order tones: {order_tones_summary(SIMULATOR_CAR)}")
+    print("\n".join(sensor.summary() for sensor in sensors))
+    if args.scenario in SCRIPTED_SCENARIOS:
+        print(f"[scenario] scripted={args.scenario} (complex speed/profile timeline enabled)")
+    elif args.scenario != "road" or args.no_road_scene:
+        print(
+            f"[scenario] fixed={args.scenario} fault_wheel={args.fault_wheel} "
+            "(no road-scene randomization)"
+        )
+
+
+async def _tell_server_the_speed(
+    args: argparse.Namespace,
+    sensors: list[SimSensor],
+    server: SimServer,
+    stop_event: asyncio.Event,
+) -> asyncio.Server | None:
+    """Have the server read the simulated speed; returns the GPS receiver reporting it, if any."""
+    scripted = args.scenario in SCRIPTED_SCENARIOS
+    if not scripted and args.speed_kmh <= 0.0:
+        return None  # The server keeps the speed it has.
+    if args.gps_port <= 0:
+        if not scripted:  # A scripted drive types its own changing speed in.
+            applied = server.type_in_speed(args.speed_kmh)
+            shown_kmh = args.speed_kmh if applied is None else applied
+            print(f"Applied server speed override: {shown_kmh:.1f} km/h")
+        return None
+    receiver = await start_gps_feed(sensors, args.gps_host, args.gps_port, stop_event)
+    try:
+        await asyncio.to_thread(server.select_gps_speed)
+        await asyncio.to_thread(server.wait_for_gps_speed, _GPS_FIX_TIMEOUT_S)
+    except BaseException:
+        receiver.close()
+        raise
+    print(f"Server reads the simulated GPS speed from port {args.gps_port}")
+    return receiver
+
+
+async def _simulate(args: argparse.Namespace, server: SimServer) -> None:
+    sensors = _build_sensors(args)
+    _print_start(args, sensors, server)
     stop_event = asyncio.Event()
     tasks: list[asyncio.Task[Any]] = []
     failures: list[BaseException] = []
@@ -120,78 +137,28 @@ async def async_main(args: argparse.Namespace) -> None:
         task.add_done_callback(stop_on_failure)
         tasks.append(task)
 
-    gps_server: asyncio.Server | None = None
-    server_url = f"http://{args.server_host}"
-    if int(args.server_http_port) != 80:
-        server_url = f"{server_url}:{args.server_http_port}"
-
-    print(
-        f"Starting {len(sensors)} simulated sensors -> "
-        f"{args.server_host}:{args.server_data_port} (open {server_url}) "
-        f"rate={args.sample_rate_hz}Hz frame={args.frame_samples} samples "
-        f"({args.sample_rate_hz / max(1, args.frame_samples):.2f} fps)"
-    )
-    cruise = DriveState(DEFAULT_SPEED_KMH)
-    print(
-        "Default order tones: "
-        f"wheel1={SIMULATOR_CAR.wheel_hz(None, cruise):.3f}Hz "
-        f"shaft1={SIMULATOR_CAR.shaft_hz(cruise):.3f}Hz "
-        f"engine1={SIMULATOR_CAR.engine_hz(cruise):.3f}Hz"
-    )
-    print("\n".join(c.summary() for c in sensors))
-
+    gps_receiver: asyncio.Server | None = None
     try:
-        if gps_feed:
-            gps_server = await start_gps_feed(sensors, args.gps_host, args.gps_port, stop_event)
-            await asyncio.to_thread(
-                select_server_gps_speed,
-                args.server_host,
-                args.server_http_port,
-                args.server_check_timeout,
+        gps_receiver = await _tell_server_the_speed(args, sensors, server, stop_event)
+        if args.scenario in SCRIPTED_SCENARIOS:
+            drive = ScriptedDrive(
+                sensors,
+                SCRIPTED_SCENARIOS[args.scenario],
+                server,
+                gps_feed=gps_receiver is not None,
             )
-            await asyncio.to_thread(
-                wait_for_server_gps_speed,
-                args.server_host,
-                args.server_http_port,
-                _GPS_FIX_TIMEOUT_S,
-            )
-            print(f"Server reads the simulated GPS speed from port {args.gps_port}")
-        if scripted:
-            spawn(
-                run_scripted_scenario(
-                    sensors,
-                    args.scenario,
-                    stop_event,
-                    server_host=args.server_host,
-                    server_http_port=args.server_http_port,
-                    server_check_timeout=args.server_check_timeout,
-                    gps_feed=gps_feed,
-                )
-            )
+            spawn(drive.run(stop_event))
+        elif args.scenario == "road" and not args.no_road_scene:
+            spawn(road_scene_loop(sensors, stop_event))
         if not args.no_car_sync:
-            spawn(
-                active_car_order_loop(
-                    sensors,
-                    stop_event,
-                    server_host=args.server_host,
-                    server_http_port=args.server_http_port,
-                    server_check_timeout=args.server_check_timeout,
-                )
-            )
+            spawn(active_car_order_loop(sensors, stop_event, server))
         for sensor in sensors:
             spawn(run_sensor(sensor, args.hello_interval, stop_event))
-        if args.scenario == "road" and not args.no_road_scene:
-            spawn(road_scene_loop(sensors, stop_event))
-        elif scripted:
-            print(f"[scenario] scripted={args.scenario} (complex speed/profile timeline enabled)")
-        else:
-            print(
-                f"[scenario] fixed={args.scenario} fault_wheel={args.fault_wheel} "
-                "(no road-scene randomization)"
-            )
         if args.duration > 0:
             spawn(auto_stop(args.duration, stop_event))
-        if interactive:
+        if args.interactive or (
+            not args.no_interactive and args.duration <= 0 and sys.stdin.isatty()
+        ):
             spawn(command_loop(sensors, stop_event))
         await stop_event.wait()
     finally:
@@ -199,16 +166,31 @@ async def async_main(args: argparse.Namespace) -> None:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        if gps_server is not None:
-            gps_server.close()
+        if gps_receiver is not None:
+            gps_receiver.close()
+    if failures:
+        raise failures[0]
+
+
+async def async_main(args: argparse.Namespace) -> None:
+    server = SimServer(args.server_host, args.server_http_port, args.server_check_timeout)
+    managed_server: subprocess.Popen[str] | None = None
+    if not args.no_auto_server:
+        managed_server = maybe_start_server(
+            server,
+            config_path=Path(args.server_config),
+            start_timeout_s=args.server_start_timeout,
+            repo_root=ROOT,
+        )
+    try:
+        await _simulate(args, server)
+    finally:
         if managed_server is not None:
             managed_server.terminate()
             try:
                 managed_server.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 managed_server.kill()
-    if failures:
-        raise failures[0]
 
 
 def parse_args() -> argparse.Namespace:
@@ -216,7 +198,10 @@ def parse_args() -> argparse.Namespace:
         description="VibeSensor UDP simulator",
         epilog=(
             "Scripted scenarios with temporary vibrations and speed sweeps:\n"
-            f"{scripted_scenario_help()}"
+            + "\n".join(
+                f"  {scenario.name}: {scenario.description}"
+                for scenario in SCRIPTED_SCENARIOS.values()
+            )
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -258,7 +243,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--gps-host", default="127.0.0.1", help="Address for --gps-port")
     parser.add_argument(
         "--scenario",
-        choices=(*_STATIC_SCENARIOS, *scripted_scenario_names()),
+        choices=(*_STATIC_SCENARIOS, *SCRIPTED_SCENARIOS),
         default="road",
         help=(
             "Simulation scenario: random road scene, deterministic mild "
