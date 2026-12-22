@@ -5,6 +5,7 @@ import type {
   CarLibraryVariant,
   CarOrderReferenceStatus,
   CarRecord,
+  CarUpsertRequest,
 } from "../../api/types";
 import type { FuelType } from "../../capabilities";
 import {
@@ -21,6 +22,7 @@ import { fmt } from "../../format";
 import { t } from "../../i18n";
 import {
   formatCarLibraryTireOption,
+  formatRim,
   formatSavedCarTireSummary,
   tireOptionFront,
   tireSetupAspectsFromOption,
@@ -30,13 +32,11 @@ import {
 
 /** Front-, rear- or all-wheel drive; `null` when nobody said. */
 export type DriveLayout = NonNullable<CarRecord["drive_layout"]> | null;
-/** The axle a final drive belongs to; `null` when not known. */
-export type FinalDriveAxle = NonNullable<CarRecord["final_drive_axle"]> | null;
 
 export const DRIVE_LAYOUTS = ["FWD", "RWD", "AWD"] as const;
 
 /** The engine's layout and cylinder count; `null` when not known (always for an EV). */
-export type EngineProfile = NonNullable<CarRecord["engine_profile"]> | null;
+type EngineProfile = NonNullable<CarRecord["engine_profile"]> | null;
 /** An engine the wizard offers, `"<layout>-<cylinders>"`; `null` is "not sure". */
 export type EngineChoice = string | null;
 
@@ -61,9 +61,11 @@ function engineChoice(profile: EngineProfile | undefined): EngineChoice {
   return profile ? `${profile.layout}-${profile.cylinders}` : null;
 }
 
-function engineProfileFromChoice(choice: EngineChoice): EngineProfile {
+function engineProfileFromChoice(
+  choice: EngineChoice,
+): NonNullable<EngineProfile> | undefined {
   if (!choice) {
-    return null;
+    return undefined;
   }
   const [layout, cylinders] = choice.split("-");
   return {
@@ -104,18 +106,11 @@ export function matchesFilter(query: string, text: string): boolean {
 
 /** A saved car being edited: the specs it started with and where they came from. */
 export interface EditTarget {
-  carId: string;
-  name: string;
+  car: CarRecord;
   original: ManualInputs;
   provenance: CarReferences;
   /** The saved front/rear sizes when they differ; editing the tire sets one size. */
   staggeredTire: string | null;
-  /** The saved powertrain; `null` when it was never set. */
-  fuelType: FuelType;
-  /** The saved drive layout; `null` when it was never set. */
-  driveLayout: DriveLayout;
-  /** The saved engine; `null` when it was never set. */
-  engineProfile: EngineProfile;
 }
 
 export interface WizardState {
@@ -330,7 +325,7 @@ function tireMatchesOption(
 ): option is CarLibraryTireOption {
   const front = option ? tireOptionFront(option) : null;
   return (
-    front != null &&
+    front !== null &&
     positive(inputs.tireWidth) === front.width_mm &&
     positive(inputs.tireAspect) === front.aspect_pct &&
     positive(inputs.rim) === front.rim_in
@@ -367,14 +362,12 @@ export function tireInputsFromOption(
   current: ManualInputs,
 ): ManualInputs {
   const front = tireOptionFront(option);
-  return front
-    ? {
-        ...current,
-        tireWidth: String(front.width_mm),
-        tireAspect: String(front.aspect_pct),
-        rim: String(front.rim_in),
-      }
-    : current;
+  return {
+    ...current,
+    tireWidth: String(front.width_mm),
+    tireAspect: String(front.aspect_pct),
+    rim: String(front.rim_in),
+  };
 }
 
 export function ratioInputsFromGearbox(
@@ -415,14 +408,10 @@ export function editTarget(car: CarRecord): {
   };
   return {
     target: {
-      carId: car.id,
-      name: car.name,
+      car,
       original: inputs,
       provenance: savedCarReferences(car),
       staggeredTire: staggered ? formatSavedCarTireSummary(aspects, "") : null,
-      fuelType: car.fuel_type ?? null,
-      driveLayout: car.drive_layout ?? null,
-      engineProfile: car.engine_profile ?? null,
     },
     inputs,
   };
@@ -577,10 +566,6 @@ export function progressText(step: number): string {
   });
 }
 
-function rimText(rim: number): string {
-  return fmt(rim, Number.isInteger(rim) ? 0 : 1);
-}
-
 function tireSummary(state: WizardState, inputs: ManualInputs): string | null {
   const tire = specTire(inputs);
   if (!tire) {
@@ -589,14 +574,12 @@ function tireSummary(state: WizardState, inputs: ManualInputs): string | null {
   const kept = state.selectedTire;
   if (tireMatchesOption(kept, inputs)) {
     const size = formatCarLibraryTireOption(kept);
-    if (size) {
-      return kept.name ? `${kept.name} · ${size}` : size;
-    }
+    return kept.name ? `${kept.name} · ${size}` : size;
   }
   return t("settings.car.wizard_summary_manual_tire", {
     width: fmt(tire.width, 0),
     aspect: fmt(tire.aspect, 0),
-    rim: rimText(tire.rim),
+    rim: formatRim(tire.rim),
   });
 }
 
@@ -647,7 +630,7 @@ export function summary(
   ];
   if (state.editing) {
     return {
-      profileName: state.editing.name,
+      profileName: state.editing.car.name,
       rows: specRows.map(([labelKey, value]) => ({
         label: t(labelKey),
         value: value ?? pending,
@@ -770,7 +753,10 @@ export function variantDetail(variant: CarLibraryVariant): string | null {
  */
 export function wizardFuelType(state: WizardState): FuelType {
   return (
-    libraryFuelType(state) ?? state.fuelType ?? state.editing?.fuelType ?? null
+    libraryFuelType(state) ??
+    state.fuelType ??
+    state.editing?.car.fuel_type ??
+    null
   );
 }
 
@@ -800,7 +786,7 @@ export function wizardDriveLayout(state: WizardState): DriveLayout {
   return (
     state.selectedVariant?.drivetrain ??
     state.driveLayout ??
-    state.editing?.driveLayout ??
+    state.editing?.car.drive_layout ??
     null
   );
 }
@@ -818,8 +804,7 @@ export function wizardEngine(state: WizardState): EngineChoice {
   return (
     engineChoice(state.selectedVariant?.engine_profile) ??
     state.engine ??
-    engineChoice(state.editing?.engineProfile) ??
-    null
+    engineChoice(state.editing?.car.engine_profile)
   );
 }
 
@@ -834,48 +819,21 @@ function confidenceOrNull(provenance: ReferenceProvenance) {
   return provenance === "missing" ? null : provenance;
 }
 
-export type CarRequest =
-  | {
-      ok: true;
-      /** A `null` ratio is unknown: the car is saved without it. */
-      aspects: Record<string, number | string | null>;
-      status: CarOrderReferenceStatus;
-      /** The library row's or the user's powertrain; `null` when unknown. */
-      fuelType: FuelType;
-      /** The library variant's or the user's drive layout; `null` when unknown. */
-      driveLayout: DriveLayout;
-      /** The library gearbox's final-drive axle, while its final drive is kept. */
-      finalDriveAxle: FinalDriveAxle;
-      /** The library variant's or the user's engine; `null` when unknown or an EV. */
-      engineProfile: EngineProfile;
-    }
-  | { ok: false; focus: ManualField };
-
 /**
  * The car to create: library values the user kept carry their source
- * confidence; typed values are user-confirmed; empty ratios stay unknown.
+ * confidence; typed values are user-confirmed; empty ratios stay unknown. The
+ * inputs must be valid (`firstInvalidField`).
  */
 export function carRequest(
   state: WizardState,
   inputs: ManualInputs,
-): CarRequest {
-  const invalid = firstInvalidField(inputs);
-  if (invalid) {
-    return { ok: false, focus: invalid };
-  }
+): CarUpsertRequest {
   const refs = specProvenance(state, inputs);
+  const { selectedGearbox: gearbox, selectedVariant: variant } = state;
   const keptTire = tireMatchesOption(state.selectedTire, inputs)
     ? state.selectedTire
     : null;
-  const keptAspects = keptTire ? tireSetupAspectsFromOption(keptTire) : {};
-  const tireAspects = Object.keys(keptAspects).length
-    ? keptAspects
-    : {
-        rim_in: Number(inputs.rim),
-        tire_aspect_pct: Number(inputs.tireAspect),
-        tire_width_mm: Number(inputs.tireWidth),
-      };
-  const gearbox = state.selectedGearbox;
+  const fuelType = wizardFuelType(state);
   const fromLibrary =
     keptTire !== null &&
     gearbox !== null &&
@@ -885,8 +843,7 @@ export function carRequest(
     tire_dimensions_confidence: confidenceOrNull(refs.tire),
     final_drive_ratio_confidence: confidenceOrNull(refs.finalDrive),
     current_gear_ratio_confidence: confidenceOrNull(refs.topGear),
-    requires_manual_confirmation:
-      estimateNoteKey(refs, wizardFuelType(state)) !== null,
+    requires_manual_confirmation: estimateNoteKey(refs, fuelType) !== null,
     selection_source_status: fromLibrary ? "exact_row" : "manual_entry",
   };
   if (gearbox) {
@@ -895,89 +852,63 @@ export function carRequest(
       gearbox.transmission_confidence ?? "unverified";
   }
   return {
-    ok: true,
+    name: wizardCarName(state.brand, state.model, variant),
+    type: state.carType || "Custom",
+    variant: variant?.name,
     aspects: {
       current_gear_ratio: positive(inputs.topGear),
       final_drive_ratio: positive(inputs.finalDrive),
-      ...tireAspects,
+      ...(keptTire
+        ? tireSetupAspectsFromOption(keptTire)
+        : tireAspects(inputs)),
     },
-    status,
-    fuelType: wizardFuelType(state),
-    driveLayout: wizardDriveLayout(state),
+    order_reference_status: status,
+    fuel_type: fuelType ?? undefined,
+    drive_layout: wizardDriveLayout(state) ?? undefined,
     // The axle the gearbox's final drive is on (which axle the engine drives)
     // holds for a corrected ratio too.
-    finalDriveAxle: gearbox?.final_drive_axle ?? null,
-    engineProfile:
-      wizardFuelType(state) === "EV"
-        ? null
-        : (state.selectedVariant?.engine_profile ??
+    final_drive_axle: gearbox?.final_drive_axle ?? undefined,
+    engine_profile:
+      fuelType === "EV"
+        ? undefined
+        : (variant?.engine_profile ??
           engineProfileFromChoice(wizardEngine(state))),
   };
 }
 
-/** The aspects an edit changes; a `null` ratio clears it. */
-export interface EditedAspects {
-  tire_width_mm?: number;
-  tire_aspect_pct?: number;
-  rim_in?: number;
-  final_drive_ratio?: number | null;
-  current_gear_ratio?: number | null;
+function tireAspects(inputs: ManualInputs) {
+  return {
+    tire_width_mm: Number(inputs.tireWidth),
+    tire_aspect_pct: Number(inputs.tireAspect),
+    rim_in: Number(inputs.rim),
+  };
 }
 
-export type EditRequest =
-  | {
-      ok: true;
-      aspects: EditedAspects;
-      /** The powertrain the user set; `null` when it did not change. */
-      fuelType: FuelType;
-      /** The drive layout the user set; `null` when it did not change. */
-      driveLayout: DriveLayout;
-      /** The engine the user set; `null` when it did not change. */
-      engineProfile: EngineProfile;
-    }
-  | { ok: false; focus: ManualField };
-
 /**
- * The changes to save for an edited car: only the values that changed (a
- * cleared ratio is `null`). The server marks each changed value user-confirmed.
+ * The changes to save for an edited car: only what changed (a cleared ratio
+ * is `null`). The inputs must be valid (`firstInvalidField`).
  */
 export function editRequest(
-  state: WizardState & { editing: EditTarget },
+  state: WizardState,
+  { car, original }: EditTarget,
   inputs: ManualInputs,
-): EditRequest {
-  const { editing } = state;
-  const invalid = firstInvalidField(inputs);
-  if (invalid) {
-    return { ok: false, focus: invalid };
-  }
+): CarUpsertRequest {
+  const changed = <T>(pick: T | null, saved: T | null | undefined) =>
+    pick !== null && pick !== saved ? pick : undefined;
   return {
-    ok: true,
     aspects: {
-      ...(sameTire(inputs, editing.original)
-        ? {}
-        : {
-            tire_width_mm: Number(inputs.tireWidth),
-            tire_aspect_pct: Number(inputs.tireAspect),
-            rim_in: Number(inputs.rim),
-          }),
-      ...(sameRatio(inputs.finalDrive, editing.original.finalDrive)
+      ...(sameTire(inputs, original) ? {} : tireAspects(inputs)),
+      ...(sameRatio(inputs.finalDrive, original.finalDrive)
         ? {}
         : { final_drive_ratio: positive(inputs.finalDrive) }),
-      ...(sameRatio(inputs.topGear, editing.original.topGear)
+      ...(sameRatio(inputs.topGear, original.topGear)
         ? {}
         : { current_gear_ratio: positive(inputs.topGear) }),
     },
-    fuelType:
-      state.fuelType && state.fuelType !== editing.fuelType
-        ? state.fuelType
-        : null,
-    driveLayout:
-      state.driveLayout && state.driveLayout !== editing.driveLayout
-        ? state.driveLayout
-        : null,
-    engineProfile:
-      state.engine && state.engine !== engineChoice(editing.engineProfile)
-        ? engineProfileFromChoice(state.engine)
-        : null,
+    fuel_type: changed(state.fuelType, car.fuel_type),
+    drive_layout: changed(state.driveLayout, car.drive_layout),
+    engine_profile: engineProfileFromChoice(
+      changed(state.engine, engineChoice(car.engine_profile)) ?? null,
+    ),
   };
 }

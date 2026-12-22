@@ -1,6 +1,6 @@
 /** Tire-size formatting and library tire setup aspects. */
 
-import type { CarLibraryTireOption } from "../../api/types";
+import type { CarLibraryTireOption, CarUpsertRequest } from "../../api/types";
 import { fmt } from "../../format";
 
 interface TireDimensions {
@@ -11,61 +11,29 @@ interface TireDimensions {
 
 type AspectsRecord = Record<string, number | string | null | undefined>;
 
-interface TireSetupAspects {
-  rim_in: number;
-  tire_aspect_pct: number;
-  tire_width_mm: number;
-  front_tire_width_mm?: number;
-  front_tire_aspect_pct?: number;
-  front_rim_in?: number;
-  rear_tire_width_mm?: number;
-  rear_tire_aspect_pct?: number;
-  rear_rim_in?: number;
-  default_axle_for_speed?: string;
-}
-
 function isPositiveNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-function formatRim(rimIn: number): string {
+export function formatRim(rimIn: number): string {
   return fmt(rimIn, Number.isInteger(rimIn) ? 0 : 1);
 }
 
-export function tireOptionFront(
-  option: CarLibraryTireOption,
-): TireDimensions | null {
-  if (option.front) {
-    return option.front;
-  }
-  if (
-    isPositiveNumber(option.tire_width_mm) &&
-    isPositiveNumber(option.tire_aspect_pct) &&
-    isPositiveNumber(option.rim_in)
-  ) {
-    return {
+export function tireOptionFront(option: CarLibraryTireOption): TireDimensions {
+  return (
+    option.front ?? {
       width_mm: option.tire_width_mm,
       aspect_pct: option.tire_aspect_pct,
       rim_in: option.rim_in,
-    };
-  }
-  return null;
+    }
+  );
 }
 
-function tireOptionRear(option: CarLibraryTireOption): TireDimensions | null {
-  return option.rear ?? tireOptionFront(option);
-}
-
-function tireOptionIsStaggered(option: CarLibraryTireOption): boolean {
-  const front = tireOptionFront(option);
-  const rear = tireOptionRear(option);
-  if (!front || !rear) {
-    return false;
-  }
+function sameSize(a: TireDimensions, b: TireDimensions): boolean {
   return (
-    front.width_mm !== rear.width_mm ||
-    front.aspect_pct !== rear.aspect_pct ||
-    front.rim_in !== rear.rim_in
+    a.width_mm === b.width_mm &&
+    a.aspect_pct === b.aspect_pct &&
+    a.rim_in === b.rim_in
   );
 }
 
@@ -73,18 +41,18 @@ function formatTireSize(size: TireDimensions): string {
   return `${fmt(size.width_mm, 0)}/${fmt(size.aspect_pct, 0)}R${formatRim(size.rim_in)}`;
 }
 
+/** One size, or both when the car is staggered. */
+function formatTireSetup(front: TireDimensions, rear: TireDimensions): string {
+  return sameSize(front, rear)
+    ? formatTireSize(front)
+    : `Front ${formatTireSize(front)} · Rear ${formatTireSize(rear)}`;
+}
+
 export function formatCarLibraryTireOption(
   option: CarLibraryTireOption,
-): string | null {
+): string {
   const front = tireOptionFront(option);
-  const rear = tireOptionRear(option);
-  if (!front || !rear) {
-    return null;
-  }
-  if (!tireOptionIsStaggered(option)) {
-    return formatTireSize(front);
-  }
-  return `Front ${formatTireSize(front)} · Rear ${formatTireSize(rear)}`;
+  return formatTireSetup(front, option.rear ?? front);
 }
 
 function tireFromAspects(
@@ -94,67 +62,46 @@ function tireFromAspects(
   const width = aspects[`${prefix}tire_width_mm`];
   const aspect = aspects[`${prefix}tire_aspect_pct`];
   const rim = aspects[`${prefix}rim_in`];
-  if (
-    !isPositiveNumber(width) ||
-    !isPositiveNumber(aspect) ||
-    !isPositiveNumber(rim)
-  ) {
-    return null;
-  }
-  return {
-    width_mm: width,
-    aspect_pct: aspect,
-    rim_in: rim,
-  };
+  return isPositiveNumber(width) &&
+    isPositiveNumber(aspect) &&
+    isPositiveNumber(rim)
+    ? { width_mm: width, aspect_pct: aspect, rim_in: rim }
+    : null;
 }
 
 export function formatSavedCarTireSummary(
   aspects: AspectsRecord | null | undefined,
   missingText: string,
 ): string {
-  if (!aspects) {
-    return missingText;
-  }
   const front =
-    tireFromAspects(aspects, "front_") ?? tireFromAspects(aspects, "");
-  const rear = tireFromAspects(aspects, "rear_") ?? front;
-  if (!front || !rear) {
-    return missingText;
-  }
-  if (
-    front.width_mm === rear.width_mm &&
-    front.aspect_pct === rear.aspect_pct &&
-    front.rim_in === rear.rim_in
-  ) {
-    return formatTireSize(front);
-  }
-  return `Front ${formatTireSize(front)} · Rear ${formatTireSize(rear)}`;
+    aspects &&
+    (tireFromAspects(aspects, "front_") ?? tireFromAspects(aspects, ""));
+  return front
+    ? formatTireSetup(front, tireFromAspects(aspects, "rear_") ?? front)
+    : missingText;
 }
 
 export function tireSetupAspectsFromOption(
   option: CarLibraryTireOption,
-): TireSetupAspects | Record<string, never> {
+): NonNullable<CarUpsertRequest["aspects"]> {
   const front = tireOptionFront(option);
-  const rear = tireOptionRear(option);
-  if (!front || !rear) {
-    return {};
-  }
-  const payload: TireSetupAspects = {
+  const rear = option.rear ?? front;
+  const aspects = {
     rim_in: option.rim_in,
     tire_aspect_pct: option.tire_aspect_pct,
     tire_width_mm: option.tire_width_mm,
   };
-  if (
-    tireOptionIsStaggered(option) ||
-    option.default_axle_for_speed !== "rear"
-  ) {
-    payload.front_tire_width_mm = front.width_mm;
-    payload.front_tire_aspect_pct = front.aspect_pct;
-    payload.front_rim_in = front.rim_in;
-    payload.rear_tire_width_mm = rear.width_mm;
-    payload.rear_tire_aspect_pct = rear.aspect_pct;
-    payload.rear_rim_in = rear.rim_in;
-    payload.default_axle_for_speed = option.default_axle_for_speed;
+  if (sameSize(front, rear) && option.default_axle_for_speed === "rear") {
+    return aspects;
   }
-  return payload;
+  return {
+    ...aspects,
+    front_tire_width_mm: front.width_mm,
+    front_tire_aspect_pct: front.aspect_pct,
+    front_rim_in: front.rim_in,
+    rear_tire_width_mm: rear.width_mm,
+    rear_tire_aspect_pct: rear.aspect_pct,
+    rear_rim_in: rear.rim_in,
+    default_axle_for_speed: option.default_axle_for_speed,
+  };
 }

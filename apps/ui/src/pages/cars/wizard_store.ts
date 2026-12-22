@@ -21,6 +21,7 @@ import {
   type EngineChoice,
   editRequest,
   editTarget,
+  firstInvalidField,
   INITIAL_WIZARD_STATE,
   type ManualField,
   type ManualInputs,
@@ -34,7 +35,6 @@ import {
   tireOptionForInputs,
   tireSizeFromInputs,
   type WizardState,
-  wizardCarName,
 } from "./wizard_model";
 
 export type FocusTarget =
@@ -89,13 +89,12 @@ export const tireSizeUnreadable = computed(() => {
   const text = tireSizeText.value;
   return Boolean(text.trim()) && parseTireSize(text) === null;
 });
-export const focusRequest = signal<{ target: FocusTarget; seq: number } | null>(
-  null,
-);
+/** What to focus; each request is a new object, so a repeat focuses again. */
+export const focusRequest = signal<{ target: FocusTarget } | null>(null);
 export const step = computed(() => wizard.value.step);
 
 function focus(target: FocusTarget): void {
-  focusRequest.value = { target, seq: (focusRequest.peek()?.seq ?? 0) + 1 };
+  focusRequest.value = { target };
 }
 
 function update(patch: Partial<WizardState>): void {
@@ -496,49 +495,27 @@ export function editTireSize(text: string): void {
 
 export async function finishWizard(): Promise<void> {
   const state = wizard.value;
-  try {
-    if (state.editing) {
-      const request = editRequest(
-        { ...state, editing: state.editing },
-        manualInputs.value,
-      );
-      if (!request.ok) {
-        focus(request.focus);
-        return;
-      }
-      if (
-        Object.keys(request.aspects).length ||
-        request.fuelType ||
-        request.driveLayout ||
-        request.engineProfile
-      ) {
-        await saveCarEdits(state.editing.carId, request.aspects, {
-          fuelType: request.fuelType,
-          driveLayout: request.driveLayout,
-          engineProfile: request.engineProfile,
-        });
-      }
-    } else {
-      const request = carRequest(state, manualInputs.value);
-      if (!request.ok) {
-        focus(request.focus);
-        return;
-      }
-      await createAndActivateCar({
-        name: wizardCarName(state.brand, state.model, state.selectedVariant),
-        type: state.carType || "Custom",
-        variant: state.selectedVariant?.name,
-        aspects: request.aspects,
-        status: request.status,
-        fuelType: request.fuelType,
-        driveLayout: request.driveLayout,
-        finalDriveAxle: request.finalDriveAxle,
-        engineProfile: request.engineProfile,
-      });
-    }
-  } catch {
-    focus("finish");
+  const inputs = manualInputs.value;
+  const invalid = firstInvalidField(inputs);
+  if (invalid) {
+    focus(invalid);
     return;
   }
-  isOpen.value = false;
+  let saved = true;
+  if (!state.editing) {
+    saved = await createAndActivateCar(carRequest(state, inputs));
+  } else {
+    const { aspects, ...facts } = editRequest(state, state.editing, inputs);
+    if (
+      Object.keys(aspects ?? {}).length > 0 ||
+      Object.values(facts).some(Boolean)
+    ) {
+      saved = await saveCarEdits(state.editing.car.id, { aspects, ...facts });
+    }
+  }
+  if (saved) {
+    isOpen.value = false;
+  } else {
+    focus("finish");
+  }
 }

@@ -1,4 +1,5 @@
 import type { CarRecord } from "./api/types";
+import { hasTireSize } from "./car_selection";
 import { weakReferenceProvenances } from "./constants";
 import type { components } from "./generated/http_api_contracts";
 import { t } from "./i18n";
@@ -110,14 +111,9 @@ function referenceProvenance(
 export function savedCarReferences(car: CarRecord): CarReferences {
   const aspects = car.aspects ?? {};
   const status = car.order_reference_status;
-  const tireComplete = [
-    aspects.tire_width_mm,
-    aspects.tire_aspect_pct,
-    aspects.rim_in,
-  ].every((value) => typeof value === "number" && value > 0);
   return {
     tire: referenceProvenance(
-      tireComplete ? aspects.tire_width_mm : null,
+      hasTireSize(car) ? aspects.tire_width_mm : null,
       status?.tire_dimensions_confidence,
     ),
     finalDrive: referenceProvenance(

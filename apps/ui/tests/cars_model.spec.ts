@@ -12,7 +12,7 @@ import {
   carCapabilities,
 } from "../src/capabilities";
 import type { ReferenceProvenance } from "../src/car_references";
-import { getCarCompleteness } from "../src/car_selection";
+import { hasTireSize } from "../src/car_selection";
 import { carRows, guidance } from "../src/pages/cars/car_list_model";
 import {
   formatCarLibraryTireOption,
@@ -64,8 +64,6 @@ function makeCar(overrides: Partial<CarRecord> = {}): CarRecord {
   };
 }
 
-/** Echoes the key, plus its variables, so tests pin the catalog key used. */
-
 const complete = {
   tire_width_mm: 225,
   tire_aspect_pct: 45,
@@ -74,26 +72,13 @@ const complete = {
   current_gear_ratio: 0.64,
 };
 
-test("getCarCompleteness needs only the tire size; ratios are optional", () => {
-  expect(getCarCompleteness(makeCar({ aspects: complete }))).toEqual({
-    isComplete: true,
-    missingKeys: [],
-  });
-  expect(
-    getCarCompleteness(
-      makeCar({
-        aspects: {
-          ...complete,
-          final_drive_ratio: null,
-          current_gear_ratio: null,
-        },
-      }),
-    ).isComplete,
-  ).toBe(true);
-  expect(
-    getCarCompleteness(makeCar({ aspects: { tire_width_mm: 245, rim_in: 0 } }))
-      .missingKeys,
-  ).toEqual(["tire_aspect_pct", "rim_in"]);
+test("a car can record with only its tire size; ratios are optional", () => {
+  const { final_drive_ratio, current_gear_ratio, ...tires } = complete;
+  expect(hasTireSize(makeCar({ aspects: tires }))).toBe(true);
+  expect(hasTireSize(makeCar({ aspects: { ...tires, rim_in: 0 } }))).toBe(
+    false,
+  );
+  expect(hasTireSize(makeCar({ aspects: { tire_width_mm: 245 } }))).toBe(false);
 });
 
 test("car rows show each reference's source and what the car can test", () => {
@@ -134,9 +119,8 @@ test("car rows show each reference's source and what the car can test", () => {
   );
   expect(rows[0]).toMatchObject({
     isComplete: true,
+    isActive: true,
     detail: null,
-    activateLabel: null,
-    editLabel: "settings.car.edit",
     capabilities: {
       wheel: "ok",
       driveline: "ok",
@@ -163,7 +147,8 @@ test("car rows show each reference's source and what the car can test", () => {
   ]);
   // Library estimates are flagged on the row, with what they mean for a run.
   expect(rows[1]).toMatchObject({
-    activateLabel: "settings.car.activate",
+    isActive: false,
+    isComplete: true,
     detail: "settings.car.estimate.both settings.car.confidence.review_detail",
     capabilities: {
       driveline: "estimated_final_drive",
@@ -174,11 +159,8 @@ test("car rows show each reference's source and what the car can test", () => {
   expect(rows[1].metrics[0].tier).toBe("user");
   expect(rows[2]).toMatchObject({
     isHighlighted: true,
-    variant: "Project",
-    readinessText: "settings.car.incomplete_label",
+    isComplete: false,
     detail: "settings.car.incomplete_detail",
-    activateLabel: null,
-    editLabel: "settings.car.finish_setup",
     capabilities: {
       wheel: "missing_tire",
       driveline: "missing_tire",
@@ -454,7 +436,6 @@ test("the wizard refuses values outside the range the server accepts", () => {
     const inputs = { ...TYPED, [field]: value };
     expect(firstInvalidField(inputs)).toBe(field);
     expect(canFinish(specs(), inputs)).toBe(false);
-    expect(carRequest(specs(), inputs)).toEqual({ ok: false, focus: field });
   }
   // The bounds themselves are accepted.
   const edges = { tireWidth: "100", tireAspect: "90", rim: "30" };
@@ -531,14 +512,13 @@ test("each saved spec records where it came from", () => {
     topGear: "family_default",
   });
   expect(carRequest(library, kept)).toMatchObject({
-    ok: true,
     aspects: {
       final_drive_ratio: 3.94,
       current_gear_ratio: 0.79,
       front_tire_width_mm: 225,
       rear_tire_width_mm: 255,
     },
-    status: {
+    order_reference_status: {
       tire_dimensions_confidence: "official_exact",
       final_drive_ratio_confidence: "family_default",
       requires_manual_confirmation: true,
@@ -546,15 +526,14 @@ test("each saved spec records where it came from", () => {
       transmission_name: "6-speed manual",
       transmission_confidence: "unverified",
     },
-    fuelType: "PHEV",
+    fuel_type: "PHEV",
   });
 
   // Typing the exact figure over an estimate makes it the user's.
   const corrected = carRequest(library, { ...kept, finalDrive: "4.1" });
   expect(corrected).toMatchObject({
-    ok: true,
     aspects: { final_drive_ratio: 4.1 },
-    status: {
+    order_reference_status: {
       final_drive_ratio_confidence: "user_confirmed",
       current_gear_ratio_confidence: "family_default",
       requires_manual_confirmation: true,
@@ -565,9 +544,8 @@ test("each saved spec records where it came from", () => {
   // "I don't know" saves no value and no confidence, never a default.
   const unknown = carRequest(library, { ...kept, finalDrive: "", topGear: "" });
   expect(unknown).toMatchObject({
-    ok: true,
     aspects: { final_drive_ratio: null, current_gear_ratio: null },
-    status: {
+    order_reference_status: {
       final_drive_ratio_confidence: null,
       current_gear_ratio_confidence: null,
       requires_manual_confirmation: false,
@@ -577,7 +555,8 @@ test("each saved spec records where it came from", () => {
   // A custom car is all the user's; an unreadable ratio is refused.
   const custom = specs({ libraryMiss: "brand", selectedModel: null });
   expect(carRequest(custom, { ...TYPED, rim: "17" })).toEqual({
-    ok: true,
+    name: "VW Golf",
+    type: "Hatchback",
     aspects: {
       current_gear_ratio: null,
       final_drive_ratio: null,
@@ -585,22 +564,15 @@ test("each saved spec records where it came from", () => {
       tire_aspect_pct: 40,
       tire_width_mm: 225,
     },
-    status: {
+    order_reference_status: {
       tire_dimensions_confidence: "user_confirmed",
       final_drive_ratio_confidence: null,
       current_gear_ratio_confidence: null,
       requires_manual_confirmation: false,
       selection_source_status: "manual_entry",
     },
-    fuelType: null,
-    driveLayout: null,
-    finalDriveAxle: null,
-    engineProfile: null,
   });
-  expect(carRequest(custom, { ...TYPED, topGear: "x" })).toEqual({
-    ok: false,
-    focus: "topGear",
-  });
+  expect(firstInvalidField({ ...TYPED, topGear: "x" })).toBe("topGear");
 });
 
 test("the wizard asks the powertrain only where the library does not say", () => {
@@ -612,9 +584,9 @@ test("the wizard asks the powertrain only where the library does not say", () =>
   // A car entered by hand: the user's pick is saved; unpicked stays unknown.
   const custom = specs({ libraryMiss: "brand", selectedModel: null });
   expect(asksPowertrain(custom)).toBe(true);
-  expect(carRequest(custom, TYPED)).toMatchObject({ fuelType: null });
+  expect(carRequest(custom, TYPED)).toMatchObject({ fuel_type: undefined });
   const ev = { ...custom, fuelType: "EV" as const };
-  expect(carRequest(ev, TYPED)).toMatchObject({ ok: true, fuelType: "EV" });
+  expect(carRequest(ev, TYPED)).toMatchObject({ fuel_type: "EV" });
   // An EV has no top gear: the specs need only the tire size and reduction.
   expect(actionHint(ev, TYPED, 0)).toBe("settings.car.finish_ready");
   expect(summary(ev, { ...TYPED, finalDrive: "9.05" }).rows.at(-1)?.value).toBe(
@@ -635,10 +607,9 @@ test("the wizard asks the powertrain only where the library does not say", () =>
   expect(actionHint(evPick, evInputs, 1)).toBe("settings.car.finish_ready");
   // With an official reduction ratio there is nothing to confirm.
   expect(carRequest(evPick, evInputs)).toMatchObject({
-    ok: true,
-    fuelType: "EV",
+    fuel_type: "EV",
     aspects: { final_drive_ratio: 9.05, current_gear_ratio: null },
-    status: {
+    order_reference_status: {
       final_drive_ratio_confidence: "official_exact",
       current_gear_ratio_confidence: null,
       requires_manual_confirmation: false,
@@ -697,47 +668,24 @@ test("editing a car sends only what changed, and clearing a ratio unsets it", ()
     finalDrive: "family_default",
     topGear: "family_default",
   });
-  expect(editRequest(editing, inputs)).toEqual({
-    ok: true,
+  expect(editRequest(editing, target, inputs)).toEqual({
     aspects: {},
-    fuelType: null,
-
-    driveLayout: null,
-    engineProfile: null,
   });
   // The editor sets a powertrain the saved car lacks.
-  expect(editRequest({ ...editing, fuelType: "EV" }, inputs)).toEqual({
-    ok: true,
+  expect(editRequest({ ...editing, fuelType: "EV" }, target, inputs)).toEqual({
     aspects: {},
-    fuelType: "EV",
-
-    driveLayout: null,
-    engineProfile: null,
+    fuel_type: "EV",
   });
   const changed = { ...inputs, finalDrive: "3.15", topGear: "" };
   expect(specProvenance(editing, changed)).toMatchObject({
     finalDrive: "user_confirmed",
     topGear: "missing",
   });
-  expect(editRequest(editing, changed)).toEqual({
-    ok: true,
+  expect(editRequest(editing, target, changed)).toEqual({
     aspects: { final_drive_ratio: 3.15, current_gear_ratio: null },
-    fuelType: null,
-
-    driveLayout: null,
-    engineProfile: null,
   });
-  expect(editRequest(editing, { ...inputs, rim: "19" })).toEqual({
-    ok: true,
+  expect(editRequest(editing, target, { ...inputs, rim: "19" })).toEqual({
     aspects: { tire_width_mm: 225, tire_aspect_pct: 45, rim_in: 19 },
-    fuelType: null,
-
-    driveLayout: null,
-    engineProfile: null,
-  });
-  expect(editRequest(editing, { ...inputs, tireWidth: "" })).toEqual({
-    ok: false,
-    focus: "tireWidth",
   });
 
   const staggered = editTarget(
@@ -857,9 +805,8 @@ test("the wizard asks the drive layout only where the library does not say", () 
   expect(wizardDriveLayout({ ...library, driveLayout: "RWD" })).toBe("FWD");
   const kept = { ...TYPED, finalDrive: "3.94", topGear: "0.79" };
   expect(carRequest(library, kept)).toMatchObject({
-    ok: true,
-    driveLayout: "FWD",
-    finalDriveAxle: "front",
+    drive_layout: "FWD",
+    final_drive_axle: "front",
   });
   // The axle is the gearbox's, whatever final drive is typed: an e-AWD hybrid
   // (225xe: engine on the front axle) stays one when its ratio is corrected.
@@ -868,7 +815,7 @@ test("the wizard asks the drive layout only where the library does not say", () 
       { ...library, selectedVariant: { ...golf, drivetrain: "AWD" } },
       { ...kept, finalDrive: "4.1" },
     ),
-  ).toMatchObject({ ok: true, driveLayout: "AWD", finalDriveAxle: "front" });
+  ).toMatchObject({ drive_layout: "AWD", final_drive_axle: "front" });
   // A gearbox that doesn't say keeps the axle unknown.
   expect(
     carRequest(
@@ -879,19 +826,17 @@ test("the wizard asks the drive layout only where the library does not say", () 
       },
       kept,
     ),
-  ).toMatchObject({ ok: true, driveLayout: "AWD", finalDriveAxle: null });
+  ).toMatchObject({ drive_layout: "AWD", final_drive_axle: undefined });
 
   // A car entered by hand: the user's pick is saved; "don't know" stays unknown.
   const custom = specs({ libraryMiss: "brand", selectedModel: null });
   expect(asksDriveLayout(custom)).toBe(true);
   expect(carRequest(custom, TYPED)).toMatchObject({
-    ok: true,
-    driveLayout: null,
-    finalDriveAxle: null,
+    drive_layout: undefined,
+    final_drive_axle: undefined,
   });
   expect(carRequest({ ...custom, driveLayout: "RWD" }, TYPED)).toMatchObject({
-    ok: true,
-    driveLayout: "RWD",
+    drive_layout: "RWD",
   });
 });
 
@@ -899,7 +844,7 @@ test("the editor sets or changes a saved car's drive layout", () => {
   const { target, inputs } = editTarget(
     makeCar({ aspects: complete, drive_layout: "FWD" }),
   );
-  expect(target.driveLayout).toBe("FWD");
+  expect(target.car.drive_layout).toBe("FWD");
   const editing = {
     ...INITIAL_WIZARD_STATE,
     step: SPECS_STEP,
@@ -907,10 +852,10 @@ test("the editor sets or changes a saved car's drive layout", () => {
   };
   expect(asksDriveLayout(editing)).toBe(true);
   expect(wizardDriveLayout(editing)).toBe("FWD");
-  expect(editRequest(editing, inputs)).toMatchObject({ driveLayout: null });
-  expect(editRequest({ ...editing, driveLayout: "AWD" }, inputs)).toMatchObject(
-    { ok: true, aspects: {}, driveLayout: "AWD" },
-  );
+  expect(editRequest(editing, target, inputs)).toEqual({ aspects: {} });
+  expect(
+    editRequest({ ...editing, driveLayout: "AWD" }, target, inputs),
+  ).toMatchObject({ aspects: {}, drive_layout: "AWD" });
 });
 
 test("the wizard asks the engine only where the library does not say, never for an EV", () => {
@@ -929,27 +874,23 @@ test("the wizard asks the engine only where the library does not say, never for 
   expect(asksEngine(library)).toBe(false);
   expect(wizardEngine({ ...library, engine: "v-8" })).toBe("inline-6");
   expect(carRequest(library, TYPED)).toMatchObject({
-    ok: true,
-    engineProfile: { layout: "inline", cylinders: 6 },
+    engine_profile: { layout: "inline", cylinders: 6 },
   });
 
   // A car entered by hand: the user's pick is saved; "not sure" stays unknown.
   const custom = specs({ libraryMiss: "brand", selectedModel: null });
   expect(asksEngine(custom)).toBe(true);
   expect(carRequest(custom, TYPED)).toMatchObject({
-    ok: true,
-    engineProfile: null,
+    engine_profile: undefined,
   });
   expect(carRequest({ ...custom, engine: "flat-4" }, TYPED)).toMatchObject({
-    ok: true,
-    engineProfile: { layout: "flat", cylinders: 4 },
+    engine_profile: { layout: "flat", cylinders: 4 },
   });
   // An EV has no combustion engine: not asked, none saved.
   const ev = { ...custom, fuelType: "EV", engine: "inline-4" } as const;
   expect(asksEngine(ev)).toBe(false);
   expect(carRequest(ev, TYPED)).toMatchObject({
-    ok: true,
-    engineProfile: null,
+    engine_profile: undefined,
   });
 });
 
@@ -960,11 +901,6 @@ test("the editor sets or changes a saved car's engine", () => {
       engine_profile: { layout: "v", cylinders: 6, bank_angle_deg: 90 },
     }),
   );
-  expect(target.engineProfile).toEqual({
-    layout: "v",
-    cylinders: 6,
-    bank_angle_deg: 90,
-  });
   const editing = {
     ...INITIAL_WIZARD_STATE,
     step: SPECS_STEP,
@@ -973,16 +909,17 @@ test("the editor sets or changes a saved car's engine", () => {
   expect(asksEngine(editing)).toBe(true);
   expect(wizardEngine(editing)).toBe("v-6");
   // The same pick keeps the saved profile (and its bank angle) as it is.
-  expect(editRequest({ ...editing, engine: "v-6" }, inputs)).toMatchObject({
-    engineProfile: null,
+  expect(
+    editRequest({ ...editing, engine: "v-6" }, target, inputs),
+  ).toMatchObject({
+    engine_profile: undefined,
   });
-  expect(editRequest({ ...editing, engine: "inline-6" }, inputs)).toMatchObject(
-    {
-      ok: true,
-      aspects: {},
-      engineProfile: { layout: "inline", cylinders: 6 },
-    },
-  );
+  expect(
+    editRequest({ ...editing, engine: "inline-6" }, target, inputs),
+  ).toMatchObject({
+    aspects: {},
+    engine_profile: { layout: "inline", cylinders: 6 },
+  });
 });
 
 test("the model filter matches every typed word, ignoring case and accents", () => {

@@ -17,7 +17,6 @@ import {
   DRIVE_LAYOUTS,
   type DriveLayout,
   ENGINE_CHOICES,
-  type EngineChoice,
   FILTER_MIN_OPTIONS,
   fieldRange,
   fieldRangeMessage,
@@ -136,101 +135,75 @@ const EV_RATIO_FIELD = {
   helpKey: "settings.car.reduction_help",
 } as const;
 
-/** Asks the powertrain where the library does not say (or for a saved car). */
-function PowertrainField(props: { value: FuelType; canBeUnknown: boolean }) {
-  return (
-    <div class="field wizard-spec-field">
-      <label htmlFor="wizPowertrain" class="wizard-spec-label">
-        <span>{t("settings.car.powertrain")}</span>
-      </label>
-      <select
-        id="wizPowertrain"
-        value={props.value ?? ""}
-        aria-describedby="wizPowertrainHelp"
-        onChange={(event) =>
-          selectPowertrain((event.currentTarget.value || null) as FuelType)
-        }
-      >
-        {props.canBeUnknown ? (
-          <option value="">{t("settings.car.powertrain.unknown")}</option>
-        ) : null}
-        {POWERTRAINS.map((fuelType) => (
-          <option key={fuelType} value={fuelType}>
-            {t(`settings.car.powertrain.${fuelType.toLowerCase()}`)}
-          </option>
-        ))}
-      </select>
-      <div id="wizPowertrainHelp" class="subtle wizard-field-help">
-        {t("settings.car.powertrain_help")}
-      </div>
-    </div>
-  );
-}
-
-function DriveLayoutField(props: {
-  value: DriveLayout;
-  canBeUnknown: boolean;
+/**
+ * A fact about the car the library does not say (or a saved car's): a picked
+ * value, or "don't know" until one is saved.
+ */
+function ChoiceField(props: {
+  id: string;
+  /** The catalog key of the label; its help is `<labelKey>_help`. */
+  labelKey: string;
+  unknownKey: string;
+  options: Array<{ value: string; label: string }>;
+  value: string | null;
+  saved: unknown;
+  onChoose(value: string | null): void;
 }) {
+  const { id } = props;
   return (
     <div class="field wizard-spec-field">
-      <label htmlFor="wizDriveLayout" class="wizard-spec-label">
-        <span>{t("settings.car.drive_layout")}</span>
+      <label htmlFor={id} class="wizard-spec-label">
+        <span>{t(props.labelKey)}</span>
       </label>
       <select
-        id="wizDriveLayout"
+        id={id}
         value={props.value ?? ""}
-        aria-describedby="wizDriveLayoutHelp"
-        onChange={(event) =>
-          selectDriveLayout((event.currentTarget.value || null) as DriveLayout)
-        }
+        aria-describedby={`${id}Help`}
+        onChange={(event) => props.onChoose(event.currentTarget.value || null)}
       >
-        {props.canBeUnknown ? (
-          <option value="">
-            {t("settings.car.drive_layout.unknown_option")}
-          </option>
-        ) : null}
-        {DRIVE_LAYOUTS.map((layout) => (
-          <option key={layout} value={layout}>
-            {t(`settings.car.drive_layout.${layout}`)}
+        {props.saved ? null : <option value="">{t(props.unknownKey)}</option>}
+        {props.options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
           </option>
         ))}
       </select>
-      <div id="wizDriveLayoutHelp" class="subtle wizard-field-help">
-        {t("settings.car.drive_layout_help")}
+      <div id={`${id}Help`} class="subtle wizard-field-help">
+        {t(`${props.labelKey}_help`)}
       </div>
     </div>
   );
 }
 
-/** Asks the engine where the library does not say (or for a saved car); not for an EV. */
-function EngineField(props: { value: EngineChoice; canBeUnknown: boolean }) {
+function engineChoiceLabel(choice: string): string {
+  const [layout, cylinders] = choice.split("-");
+  return engineLabel({ layout, cylinders: Number(cylinders) });
+}
+
+function SpecInput(props: {
+  field: ManualField;
+  id: string;
+  placeholder: string;
+  step: string;
+  invalid: boolean;
+  describedBy?: string;
+}) {
+  const { field } = props;
+  const range = fieldRange(field);
   return (
-    <div class="field wizard-spec-field">
-      <label htmlFor="wizEngine" class="wizard-spec-label">
-        <span>{t("settings.car.engine")}</span>
-      </label>
-      <select
-        id="wizEngine"
-        value={props.value ?? ""}
-        aria-describedby="wizEngineHelp"
-        onChange={(event) => selectEngine(event.currentTarget.value || null)}
-      >
-        {props.canBeUnknown ? (
-          <option value="">{t("settings.car.engine.unknown_option")}</option>
-        ) : null}
-        {ENGINE_CHOICES.map((choice) => {
-          const [layout, cylinders] = choice.split("-");
-          return (
-            <option key={choice} value={choice}>
-              {engineLabel({ layout, cylinders: Number(cylinders) })}
-            </option>
-          );
-        })}
-      </select>
-      <div id="wizEngineHelp" class="subtle wizard-field-help">
-        {t("settings.car.engine_help")}
-      </div>
-    </div>
+    <input
+      id={props.id}
+      type="number"
+      inputMode="decimal"
+      placeholder={props.placeholder}
+      min={String(range.min)}
+      max={String(range.max)}
+      step={props.step}
+      value={manualInputs.value[field]}
+      aria-invalid={props.invalid ? "true" : undefined}
+      aria-describedby={props.describedBy}
+      onInput={(event) => editManualInput(field, event.currentTarget.value)}
+    />
   );
 }
 
@@ -469,18 +442,45 @@ function SpecsForm() {
         </div>
       </div>
       {asksPowertrain(state) ? (
-        <PowertrainField value={fuelType} canBeUnknown={!editing?.fuelType} />
+        <ChoiceField
+          id="wizPowertrain"
+          labelKey="settings.car.powertrain"
+          unknownKey="settings.car.powertrain.unknown"
+          options={POWERTRAINS.map((value) => ({
+            value,
+            label: t(`settings.car.powertrain.${value.toLowerCase()}`),
+          }))}
+          value={fuelType}
+          saved={editing?.car.fuel_type}
+          onChoose={(value) => selectPowertrain(value as FuelType)}
+        />
       ) : null}
       {asksDriveLayout(state) ? (
-        <DriveLayoutField
+        <ChoiceField
+          id="wizDriveLayout"
+          labelKey="settings.car.drive_layout"
+          unknownKey="settings.car.drive_layout.unknown_option"
+          options={DRIVE_LAYOUTS.map((value) => ({
+            value,
+            label: t(`settings.car.drive_layout.${value}`),
+          }))}
           value={wizardDriveLayout(state)}
-          canBeUnknown={!editing?.driveLayout}
+          saved={editing?.car.drive_layout}
+          onChoose={(value) => selectDriveLayout(value as DriveLayout)}
         />
       ) : null}
       {asksEngine(state) ? (
-        <EngineField
+        <ChoiceField
+          id="wizEngine"
+          labelKey="settings.car.engine"
+          unknownKey="settings.car.engine.unknown_option"
+          options={ENGINE_CHOICES.map((value) => ({
+            value,
+            label: engineChoiceLabel(value),
+          }))}
           value={wizardEngine(state)}
-          canBeUnknown={!editing?.engineProfile}
+          saved={editing?.car.engine_profile}
+          onChoose={selectEngine}
         />
       ) : null}
       <div class="field wizard-spec-field">
@@ -514,24 +514,16 @@ function SpecsForm() {
       <div class="settings-subgrid wizard-tire-grid">
         {TIRE_FIELDS.map((input) => {
           const rangeMessage = fieldRangeMessage(inputs, input.field);
-          const range = fieldRange(input.field);
           return (
             <div class="field" key={input.field}>
               <label htmlFor={input.id}>{t(input.labelKey)}</label>
-              <input
+              <SpecInput
+                field={input.field}
                 id={input.id}
-                type="number"
-                inputMode="decimal"
                 placeholder={input.placeholder}
-                min={String(range.min)}
-                max={String(range.max)}
                 step={input.step}
-                value={inputs[input.field]}
-                aria-invalid={rangeMessage ? "true" : undefined}
-                aria-describedby={rangeMessage ? `${input.id}Range` : undefined}
-                onInput={(event) =>
-                  editManualInput(input.field, event.currentTarget.value)
-                }
+                invalid={rangeMessage !== null}
+                describedBy={rangeMessage ? `${input.id}Range` : undefined}
               />
               {rangeMessage ? (
                 <div
@@ -548,7 +540,6 @@ function SpecsForm() {
       </div>
       {ratioFields.map((input) => {
         const rangeMessage = fieldRangeMessage(inputs, input.field);
-        const range = fieldRange(input.field);
         return (
           <div class="field wizard-spec-field" key={input.field}>
             <label htmlFor={input.id} class="wizard-spec-label">
@@ -556,20 +547,13 @@ function SpecsForm() {
               <ProvenanceChip tier={provenanceTier(refs[input.field])} />
             </label>
             <div class="wizard-ratio-row">
-              <input
+              <SpecInput
+                field={input.field}
                 id={input.id}
-                type="number"
-                inputMode="decimal"
                 placeholder={t("settings.car.ratio_placeholder")}
-                min={String(range.min)}
-                max={String(range.max)}
                 step="0.01"
-                value={inputs[input.field]}
-                aria-invalid={rangeMessage ? "true" : undefined}
-                aria-describedby={`${input.id}Help`}
-                onInput={(event) =>
-                  editManualInput(input.field, event.currentTarget.value)
-                }
+                invalid={rangeMessage !== null}
+                describedBy={`${input.id}Help`}
               />
               <button
                 type="button"
@@ -743,17 +727,17 @@ export function CarWizard() {
   }, [open, current]);
 
   // A request made while Settings is still opening waits until it is visible.
-  const appliedFocus = useRef(0);
+  const appliedFocus = useRef<typeof request>(null);
   const viewVisible = activeView.value === "settingsView";
   useLayoutEffect(() => {
-    if (!request || request.seq === appliedFocus.current || !card.current) {
+    if (!request || request === appliedFocus.current || !card.current) {
       return;
     }
     for (const selector of FOCUS_SELECTORS[request.target]) {
       const element = card.current.querySelector<HTMLElement>(selector);
       if (element?.offsetParent) {
         element.focus();
-        appliedFocus.current = request.seq;
+        appliedFocus.current = request;
         return;
       }
     }
@@ -797,7 +781,7 @@ export function CarWizard() {
           <div class="wizard-header__top">
             <strong id="wizardTitle">
               {editing
-                ? t("settings.car.edit_title", { name: editing.name })
+                ? t("settings.car.edit_title", { name: editing.car.name })
                 : t("settings.car.add_title")}
             </strong>
             <button

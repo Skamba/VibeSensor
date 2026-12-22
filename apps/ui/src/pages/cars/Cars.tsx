@@ -96,26 +96,26 @@ function CarTableBody() {
   );
   return (
     <>
-      {rows.map((row) => (
+      {rows.map(({ car, ...row }) => (
         <tr
-          key={row.carId}
+          key={car.id}
           class={row.isHighlighted ? "car-list-row--highlighted" : undefined}
-          data-car-id={row.carId}
+          data-car-id={car.id}
           data-car-complete={row.isComplete ? "true" : "false"}
           data-highlighted={row.isHighlighted ? "true" : "false"}
         >
           <td>
             <div class="car-row__identity">
               <div class="car-row__heading">
-                <strong>{row.name}</strong>
+                <strong>{car.name}</strong>
               </div>
-              {row.type || row.variant ? (
+              {car.type || car.variant ? (
                 <div class="car-row__meta">
-                  {row.type ? (
-                    <span class="car-row__type">{row.type}</span>
+                  {car.type ? (
+                    <span class="car-row__type">{car.type}</span>
                   ) : null}
-                  {row.variant ? (
-                    <span class="car-row__variant">{row.variant}</span>
+                  {car.variant ? (
+                    <span class="car-row__variant">{car.variant}</span>
                   ) : null}
                 </div>
               ) : null}
@@ -124,13 +124,21 @@ function CarTableBody() {
                   class="car-active-pill settings-entity-status"
                   data-state={row.isActive ? "active" : "inactive"}
                 >
-                  {row.activeText}
+                  {t(
+                    row.isActive
+                      ? "settings.car.active_label"
+                      : "settings.car.inactive_label",
+                  )}
                 </span>
                 <span
                   class="car-readiness-pill settings-entity-status"
                   data-state={row.isComplete ? "ready" : "incomplete"}
                 >
-                  {row.readinessText}
+                  {t(
+                    row.isComplete
+                      ? "settings.car.ready_label"
+                      : "settings.car.incomplete_label",
+                  )}
                 </span>
                 {row.isHighlighted ? (
                   <span class="car-created-pill settings-entity-status">
@@ -164,21 +172,21 @@ function CarTableBody() {
               <CapabilityList
                 compact
                 capabilities={row.capabilities}
-                fuelType={row.fuelType}
+                fuelType={car.fuel_type ?? null}
               />
             </div>
           </td>
           <td>
             <div class="car-list-actions">
-              {row.activateLabel ? (
+              {row.isComplete && !row.isActive ? (
                 <button
                   type="button"
                   class="btn car-activate-btn"
                   data-car-action="activate"
-                  data-car-id={row.carId}
-                  onClick={() => void activateCar(row.carId)}
+                  data-car-id={car.id}
+                  onClick={() => void activateCar(car.id)}
                 >
-                  {row.activateLabel}
+                  {t("settings.car.activate")}
                 </button>
               ) : null}
               <button
@@ -189,17 +197,21 @@ function CarTableBody() {
                     : "btn btn--primary car-edit-btn"
                 }
                 data-car-action="edit"
-                data-car-id={row.carId}
-                onClick={() => openEditor(row.carId)}
+                data-car-id={car.id}
+                onClick={() => openEditor(car.id)}
               >
-                {row.editLabel}
+                {t(
+                  row.isComplete
+                    ? "settings.car.edit"
+                    : "settings.car.finish_setup",
+                )}
               </button>
               <button
                 type="button"
                 class="btn btn--danger-quiet car-delete-btn"
                 data-car-action="delete"
-                data-car-id={row.carId}
-                onClick={() => void deleteCar(row.carId)}
+                data-car-id={car.id}
+                onClick={() => void deleteCar(car.id)}
               >
                 {t("settings.car.delete")}
               </button>
