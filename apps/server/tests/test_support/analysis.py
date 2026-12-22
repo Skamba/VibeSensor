@@ -198,7 +198,7 @@ def order_match(
     """An order matched in *matches*, with no speed, phase or tracked evidence but *evidence*'s."""
     fields: dict[str, Any] = {
         "possible": sum(possible_by_location.values()),
-        "ref_sources": {"speed+tire"},
+        "estimated_rpm_share": 0.0,
         "possible_by_speed_bin": {},
         "matched_by_speed_bin": {},
         "possible_by_phase": {},

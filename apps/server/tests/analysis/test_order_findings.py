@@ -15,7 +15,7 @@ from test_support.analysis import (
     sample_peaks_of,
     sensor_frames_from_mappings,
 )
-from test_support.core import standard_metadata, wheel_hz
+from test_support.core import canonicalize_run_context_metadata, standard_metadata, wheel_hz
 from test_support.findings import make_finding
 from test_support.synthetic_samples import make_sample
 
@@ -28,7 +28,8 @@ from vibesensor.analysis.orders.match_rate import (
     compute_effective_match_rate,
     order_min_match_rate,
 )
-from vibesensor.analysis.orders.physics import ReferenceColumns, reference_columns
+from vibesensor.analysis.orders.physics import reference_columns
+from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
@@ -414,38 +415,41 @@ def test_spread_engine_tone_loses_to_a_clearly_louder_wheel_at_its_corner(
     assert (diagnosis["source"], diagnosis["order_code"]) == (source, order_code)
 
 
-def _driveshaft(
-    sample: dict, overrides: dict | None, tire_circumference_m: float | None
-) -> ReferenceColumns:
+def _driveshaft_hz(sample: dict, **metadata: float) -> float:
     frames = sensor_frames_from_mappings([sample])
-    return reference_columns(
+    references = reference_columns(
         "driveshaft",
         build_drive_table(sample_columns_of(frames), sample_peaks_of(frames)),
-        run_metadata_from_mapping({"run_id": "test", **(overrides or {})}),
-        tire_circumference_m,
+        run_metadata_from_mapping(
+            canonicalize_run_context_metadata({"run_id": "test", **metadata})
+        ),
     )
+    return float(references.hz[0])
 
 
 @pytest.mark.parametrize(
-    ("sample", "overrides", "tire_m"),
+    ("sample", "metadata"),
     [
-        ({"speed_kmh": 80.0}, {"final_drive_ratio": 3.5}, None),
-        ({"speed_kmh": 80.0, "final_drive_ratio": 0.0}, {}, 2.0),
-        ({"speed_kmh": 80.0, "final_drive_ratio": -1.0}, {}, 2.0),
+        ({"speed_kmh": 80.0}, {"final_drive_ratio": 3.5}),
+        ({"speed_kmh": 80.0, "final_drive_ratio": 0.0}, {"tire_circumference_m": 2.0}),
+        ({"speed_kmh": 80.0, "final_drive_ratio": -1.0}, {"tire_circumference_m": 2.0}),
     ],
-    ids=["no-tire-circ", "zero-final-drive", "negative-final-drive"],
+    ids=["no-tire", "zero-final-drive", "negative-final-drive"],
 )
 def test_driveshaft_order_needs_tire_and_final_drive(
-    sample: dict, overrides: dict, tire_m: float | None
+    sample: dict, metadata: dict[str, float]
 ) -> None:
-    assert not _driveshaft(sample, overrides, tire_m).known[0]
+    assert np.isnan(_driveshaft_hz(sample, **metadata))
 
 
 def test_driveshaft_order_is_wheel_rate_times_final_drive() -> None:
     # 72 km/h = 20 m/s on a 2.0 m tire: 10 wheel turns/s, 35 shaft turns/s at 3.5:1.
-    result = _driveshaft({"speed_kmh": 72.0, "final_drive_ratio": 3.5}, None, 2.0)
-    assert result.known[0]
-    assert result.hz[0] == pytest.approx(35.0)
+    hz = _driveshaft_hz(
+        {"speed_kmh": 72.0, "final_drive_ratio": 3.5},
+        tire_circumference_m=2.0,
+        tire_deflection_factor=ANALYSIS_SETTINGS_DEFAULTS["tire_deflection_factor"],
+    )
+    assert hz == pytest.approx(35.0)
 
 
 def test_a_driving_phase_rescues_the_match_rate_of_an_order_there_alone() -> None:

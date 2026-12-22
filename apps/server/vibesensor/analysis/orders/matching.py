@@ -68,11 +68,6 @@ def match_samples_for_hypothesis(
     floor.
     """
     windows, verdicts, cells, heard_cells = _match(peaks, tones, hypothesis, references, drive)
-    sources, first = np.unique(references.source[windows.sample], return_index=True)
-    ref_sources = {
-        references.source_names[source]
-        for source in sources[np.argsort(first, kind="stable")].tolist()
-    }
     kept = verdicts.kept
     kept_location = windows.location[kept]
     matched = verdicts.matched
@@ -118,7 +113,9 @@ def match_samples_for_hypothesis(
             sample_t_s=drive.sample_t_s,
             sample_speed_kmh=drive.sample_speed_kmh,
         ),
-        ref_sources=ref_sources,
+        estimated_rpm_share=(
+            float(np.mean(references.rpm_estimated[windows.sample])) if len(windows.sample) else 0.0
+        ),
         possible_by_speed_bin=possible_by_speed_bin,
         matched_by_speed_bin=_nonzero(matched_by_speed_bin),
         possible_by_phase=possible_by_phase,
@@ -172,9 +169,7 @@ def _match(
     # window whose order lies there could never show it: it is not a chance
     # to hear the order (a wheel order at town speeds, the end of a stop).
     predicted_hz = references.hz * hypothesis.order
-    eligible = np.flatnonzero(
-        (peaks.any | drive.spectral) & references.known & ~(predicted_hz < MIN_ANALYSIS_FREQ_HZ)
-    )
+    eligible = np.flatnonzero((peaks.any | drive.spectral) & (predicted_hz >= MIN_ANALYSIS_FREQ_HZ))
     predicted = predicted_hz[eligible]
     within, matched_hz, amplitude_g, relative_error = _nearest_peaks(
         peaks, eligible, predicted, compliance

@@ -152,8 +152,7 @@ def drive_facts(
             for row in first[ordered].tolist()
         ],
         cell_of=cell_number[key_of.reshape(-1)],
-        # A speed of 0 or none is 0.
-        speed_kmh=np.where(table.has_speed & (speed != 0), speed, 0.0),
+        speed_kmh=np.nan_to_num(speed, nan=0.0),
         speed_rate=speed_rates_kmh_per_s(table),
         spectral=np.array([spectrum is not None for spectrum in table.spectra], dtype=np.bool_),
         spectra=spectra_by_rows(table.spectra),
@@ -182,7 +181,7 @@ def _cell_phases(
     for step in context.guided_phases:
         if step.phase == "coast_down":
             end_t_s = step.end_t_s if step.end_t_s is not None else float("inf")
-            cell_phase_of[table.timed & (step.start_t_s <= table.t_s) & (table.t_s < end_t_s)] = 2
+            cell_phase_of[(step.start_t_s <= table.t_s) & (table.t_s < end_t_s)] = 2
     return cell_phase_of, (DRIVING_PHASE, BRAKING_PHASE, GUIDED_COAST_PHASE)
 
 

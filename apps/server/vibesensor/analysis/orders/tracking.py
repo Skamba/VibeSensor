@@ -71,7 +71,7 @@ def speed_rates_kmh_per_s(table: DriveTable) -> npt.NDArray[np.float64]:
     a time or speed has none.
     """
     rates = np.zeros(table.size)
-    rated = table.timed & table.has_speed
+    rated = ~np.isnan(table.t_s) & ~np.isnan(table.speed_kmh)
     # A speed of 0 is 0, whatever its sign.
     speed_kmh = np.where(table.speed_kmh != 0, table.speed_kmh, 0.0)
     for sensor_index in range(len(table.sensor_ids)):

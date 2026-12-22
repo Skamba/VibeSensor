@@ -126,7 +126,9 @@ class OrderMatchAccumulator:
 
     possible: int
     matches: MatchedWindows
-    ref_sources: set[str]
+    # The share of the windows it was placed in by an RPM estimated from the
+    # speed; 0 for a road-speed order.
+    estimated_rpm_share: float
     possible_by_speed_bin: dict[str, int]
     matched_by_speed_bin: dict[str, int]
     possible_by_phase: dict[str, int]

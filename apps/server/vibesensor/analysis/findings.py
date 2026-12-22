@@ -8,7 +8,6 @@ from dataclasses import replace
 import numpy as np
 
 from vibesensor.analysis._reference_findings import build_reference_findings
-from vibesensor.analysis._reference_resolution import tire_reference_from_context
 from vibesensor.analysis.orders.pipeline import OrderAnalysisSession
 from vibesensor.analysis.peaks.findings import (
     build_persistent_peak_findings,
@@ -66,12 +65,10 @@ def build_findings(
     reference / diagnostic / informational buckets and sorted so the most
     confident diagnostic finding appears first.
     """
-    tire_circumference_m, _ = tire_reference_from_context(context)
     reference_findings, engine_ref_sufficient = build_reference_findings(
         context=context,
         table=prepared.drive_table,
         speed_sufficient=prepared.speed_sufficient,
-        tire_circumference_m=tire_circumference_m,
     )
     # Orders and peaks are looked for while driving; the whole run where hardly
     # any of it was.
@@ -92,7 +89,6 @@ def build_findings(
         table=table,
         per_sample_phases=phases,
         prepared=prepared,
-        tire_circumference_m=tire_circumference_m,
         engine_ref_sufficient=engine_ref_sufficient,
     ).analyze()
     peak_findings = build_persistent_peak_findings(

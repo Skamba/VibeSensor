@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from vibesensor.analysis.constants import MEMS_NOISE_FLOOR_G
 from vibesensor.dsp.vibration_strength import percentile, vibration_strength_db_scalar
 
@@ -23,7 +25,7 @@ def floor_from_peaks(peak_amps: Sequence[float]) -> float | None:
 
 def run_noise_baseline_g_from_table(table: DriveTable) -> float | None:
     """Estimate run-level noise baseline as median of per-sample floor estimates."""
-    floors = table.floor_amp_g[table.has_floor]
+    floors = table.floor_amp_g[~np.isnan(table.floor_amp_g)]
     if not floors.size:
         return None
     return float(percentile(sorted(floors.tolist()), 0.50))

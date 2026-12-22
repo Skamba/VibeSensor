@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from test_support.analysis import sample_columns_of, sample_peaks_of, sensor_frames_from_mappings
 from test_support.report_record_builders import analysis_sample_with_peaks as sample
@@ -115,7 +116,7 @@ def _floor(peaks: list[tuple[float, float]], *, floor_amp: float | None = None) 
     if floor_amp is not None:
         row["strength_floor_amp_g"] = floor_amp
     table = _table([row])
-    return float(table.floor_amp_g[0]) if table.has_floor[0] else None
+    return float(table.floor_amp_g[0]) if not np.isnan(table.floor_amp_g[0]) else None
 
 
 def test_noise_floor_falls_back_to_the_quiet_end_of_the_peaks() -> None:

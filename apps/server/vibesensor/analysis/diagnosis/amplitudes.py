@@ -80,12 +80,10 @@ def tone_mg(level_g: float, bin_hz: float) -> float:
 def location_floors(located: LocatedSamples, table: DriveTable) -> dict[str, float]:
     """Each location's median sample floor (``DriveTable.floor_amp_g``)."""
     floors: dict[str, list[float]] = defaultdict(list)
-    for location, has_floor, floor_amp in zip(
-        located.locations(), table.has_floor.tolist(), table.floor_amp_g.tolist(), strict=True
-    ):
-        if has_floor:
+    for location, floor_amp in zip(located.locations(), table.floor_amp_g.tolist(), strict=True):
+        if not isnan(floor_amp):
             floors[location].append(floor_amp)
-    return {location: median(values) for location, values in floors.items() if values}
+    return {location: median(values) for location, values in floors.items()}
 
 
 def _with_ratios(
