@@ -11,10 +11,35 @@ import numpy as np
 from vibesensor.analysis.constants import ORDER_MIN_CONFIDENCE, ORDER_MIN_MATCH_POINTS
 from vibesensor.analysis.math_utils import mean_or_zero, ramp
 from vibesensor.analysis.orders.match_accumulator import MatchedWindows
-from vibesensor.analysis.orders.settings import ORDER_HEURISTIC_SETTINGS
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.locations import is_wheel_location
+
+_DIFFUSE_AMPLITUDE_DOMINANCE_RATIO = 2.0
+_DIFFUSE_MATCH_RATE_RANGE_THRESHOLD = 0.15
+_DIFFUSE_MIN_MEAN_RATE = 0.15
+# Past each edge the penalty eases out instead of vanishing: amplitude
+# ratio 2.0-3.0, match-rate range 0.15-0.30, mean match rate 0.15-0.05.
+_DIFFUSE_AMPLITUDE_RAMP = 1.0
+_DIFFUSE_MATCH_RATE_RANGE_RAMP = 0.15
+_DIFFUSE_MEAN_RATE_RAMP = 0.10
+_DIFFUSE_PENALTY_BASE = 0.85
+_DIFFUSE_PENALTY_PER_SENSOR = 0.04
+_DIFFUSE_PENALTY_FLOOR = 0.65
+_HARMONIC_ALIAS_RATIO = 1.15
+_ENGINE_ALIAS_SUPPRESSION = 0.60
+# An engine order locked to a wheel order (estimated RPM, shared peaks) is
+# that wheel's harmonic when a wheel order is at least twice as strong.
+_WHEEL_LOCKED_ALIAS_MARGIN_DB = 6.0
+# An engine order with no dominant location is demoted next to a wheel
+# order about three times as strong at its corner. Peak levels from a
+# speed sweep favour the slower-moving (lower) order by a few dB, so this
+# margin is wider than the one for a locked engine order.
+_SPREAD_ENGINE_ALIAS_MARGIN_DB = 9.0
+_DOMINANT_SINGLE_LOCATION_BASE = 0.50
+_DOMINANT_SINGLE_LOCATION_STEP = 0.15
+_FALLBACK_SINGLE_LOCATION_BASE = 0.40
+_FALLBACK_SINGLE_LOCATION_STEP = 0.10
 
 
 def detect_diffuse_excitation(
@@ -33,7 +58,6 @@ def detect_diffuse_excitation(
     penalty eases out over a ramp rather than vanishing, so the flag is the
     full-penalty region and the factor can sit just under 1 outside it.
     """
-    settings = ORDER_HEURISTIC_SETTINGS
     if len(connected_locations) < 2 or not possible_by_location:
         return False, 1.0
     loc_rates: list[float] = []
@@ -59,25 +83,22 @@ def detect_diffuse_excitation(
         max_amp = max(loc_mean_amps.values())
         min_amp = min(loc_mean_amps.values())
         if min_amp > 0:
-            amp_ratio = settings.diffuse_amplitude_dominance_ratio
+            amp_ratio = _DIFFUSE_AMPLITUDE_DOMINANCE_RATIO
             amp_uniformity = 1.0 - ramp(
-                max_amp / min_amp, amp_ratio, amp_ratio + settings.diffuse_amplitude_ramp
+                max_amp / min_amp, amp_ratio, amp_ratio + _DIFFUSE_AMPLITUDE_RAMP
             )
-    range_limit = settings.diffuse_match_rate_range_threshold
-    min_mean_rate = settings.diffuse_min_mean_rate
+    range_limit = _DIFFUSE_MATCH_RATE_RANGE_THRESHOLD
+    min_mean_rate = _DIFFUSE_MIN_MEAN_RATE
     diffuseness = (
         amp_uniformity
-        * (
-            1.0
-            - ramp(rate_range, range_limit, range_limit + settings.diffuse_match_rate_range_ramp)
-        )
-        * ramp(mean_rate, min_mean_rate - settings.diffuse_mean_rate_ramp, min_mean_rate)
+        * (1.0 - ramp(rate_range, range_limit, range_limit + _DIFFUSE_MATCH_RATE_RANGE_RAMP))
+        * ramp(mean_rate, min_mean_rate - _DIFFUSE_MEAN_RATE_RAMP, min_mean_rate)
     )
     if diffuseness <= 0.0:
         return False, 1.0
     penalty = max(
-        settings.diffuse_penalty_floor,
-        settings.diffuse_penalty_base - settings.diffuse_penalty_per_sensor * len(loc_rates),
+        _DIFFUSE_PENALTY_FLOOR,
+        _DIFFUSE_PENALTY_BASE - _DIFFUSE_PENALTY_PER_SENSOR * len(loc_rates),
     )
     return diffuseness >= 1.0, 1.0 - diffuseness * (1.0 - penalty)
 
@@ -122,28 +143,27 @@ def suppress_engine_aliases(
     best_wheel_conf = max((finding.effective_confidence for finding in wheels), default=0.0)
     best_wheel_ranking = max((finding.ranking_score for finding in wheels), default=0.0)
     located_wheels = [finding for finding in wheels if not finding.weak_spatial_separation]
-    settings = ORDER_HEURISTIC_SETTINGS
 
     def is_alias(finding: Finding) -> bool:
         if finding.suspected_source is not VibrationSource.ENGINE or best_wheel_conf <= 0:
             return False
         if finding.finding_key in wheel_locked_engine_keys and any(
-            _level_at_wheel_corner_db(wheel, finding) >= settings.wheel_locked_alias_margin_db
+            _level_at_wheel_corner_db(wheel, finding) >= _WHEEL_LOCKED_ALIAS_MARGIN_DB
             for wheel in wheels
         ):
             return True
         if finding.weak_spatial_separation and any(
-            _level_at_wheel_corner_db(wheel, finding) >= settings.spread_engine_alias_margin_db
+            _level_at_wheel_corner_db(wheel, finding) >= _SPREAD_ENGINE_ALIAS_MARGIN_DB
             for wheel in located_wheels
         ):
             return True
         return (
             finding.ranking_score < best_wheel_ranking
-            and finding.effective_confidence <= best_wheel_conf * settings.harmonic_alias_ratio
+            and finding.effective_confidence <= best_wheel_conf * _HARMONIC_ALIAS_RATIO
         )
 
     kept = [
-        _scaled(finding, settings.engine_alias_suppression) if is_alias(finding) else finding
+        _scaled(finding, _ENGINE_ALIAS_SUPPRESSION) if is_alias(finding) else finding
         for finding in findings
     ]
     kept.sort(key=lambda finding: finding.ranking_score, reverse=True)
@@ -189,7 +209,6 @@ def apply_localization_override(
     scoring must not ease the hotspot's own weak-separation penalty back in
     past its dominance edge.
     """
-    settings = ORDER_HEURISTIC_SETTINGS
     wheel_sensor_count = sum(1 for location in connected_locations if is_wheel_location(location))
     if (
         suspected_source == VibrationSource.WHEEL_TIRE
@@ -199,8 +218,8 @@ def apply_localization_override(
     ):
         localization_confidence = min(
             1.0,
-            settings.dominant_single_location_base
-            + settings.dominant_single_location_step * (wheel_sensor_count - 1),
+            _DOMINANT_SINGLE_LOCATION_BASE
+            + _DOMINANT_SINGLE_LOCATION_STEP * (wheel_sensor_count - 1),
         )
         return localization_confidence, False, True
     if (
@@ -219,8 +238,8 @@ def apply_localization_override(
     ):
         localization_confidence = min(
             1.0,
-            settings.dominant_single_location_base
-            + settings.dominant_single_location_step * (len(connected_locations) - 1),
+            _DOMINANT_SINGLE_LOCATION_BASE
+            + _DOMINANT_SINGLE_LOCATION_STEP * (len(connected_locations) - 1),
         )
         return localization_confidence, False, True
     if (
@@ -234,8 +253,8 @@ def apply_localization_override(
             localization_confidence,
             min(
                 1.0,
-                settings.fallback_single_location_base
-                + settings.fallback_single_location_step * (len(connected_locations) - 1),
+                _FALLBACK_SINGLE_LOCATION_BASE
+                + _FALLBACK_SINGLE_LOCATION_STEP * (len(connected_locations) - 1),
             ),
         )
         return localization_confidence, False, True

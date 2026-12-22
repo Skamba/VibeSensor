@@ -21,7 +21,6 @@ from vibesensor.analysis.orders.order_line import (
     read_order_line,
 )
 from vibesensor.analysis.orders.physics import OrderHypothesis, ReferenceColumns
-from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.orders.tracking import (
     CellKey,
     TrackedCells,
@@ -38,11 +37,18 @@ from vibesensor.analysis.orders.windows import (
 )
 from vibesensor.domain.order_match import SensorOrderLevel
 from vibesensor.dsp.fixed_tones import RingingTone
+from vibesensor.dsp.line_significance import HEARD_OVER_FLOOR
 from vibesensor.dsp.order_bands import order_peak_tolerances_hz
 from vibesensor.dsp.window_spectrum import (
     peak_scale_g,
 )
 from vibesensor.recording.run_schema import RunMetadata
+
+_HEARD_LOCATION_MIN_SHARE = 0.5
+# A sensor counts towards corroboration (the zone credit's second sensor,
+# the corroboration bonus) in full only from 0.10 over the heard bar
+# (half the clearest sensor's clear rate), and a little just over it.
+_CORROBORATION_RAMP = 0.10
 
 
 def match_samples_for_hypothesis(
@@ -56,7 +62,7 @@ def match_samples_for_hypothesis(
 ) -> OrderMatchAccumulator:
     """Match one hypothesis against all samples, then classify each match as heard or not.
 
-    A match is heard when its peak stands at least ``heard_peak_over_floor``
+    A match is heard when its peak stands at least ``HEARD_OVER_FLOOR``
     (6 dB) over its own window's floor at a sensor that hears the order (see
     ``_sensors_that_hear``). The matcher takes the nearest peak in the tolerance
     band whatever its level, so it also lands on floor-level road noise near
@@ -189,7 +195,6 @@ def _match(
     location = drive.location_of[eligible]
     floor = drive.floor[eligible]
     located = np.array([bool(name) for name in drive.locations], dtype=np.bool_)
-    heard_over_floor = ORDER_CONFIDENCE_SETTINGS.heard_peak_over_floor
     windows = HypothesisWindows(
         sample=eligible,
         predicted_hz=predicted,
@@ -201,7 +206,7 @@ def _match(
         matched_hz=matched_hz,
         amp=amplitude_g,
         rel_error=relative_error,
-        clear=within & located[location] & (amplitude_g >= heard_over_floor * floor),
+        clear=within & located[location] & (amplitude_g >= HEARD_OVER_FLOOR * floor),
     )
 
     bin_hz = fft_bin_hz(context)
@@ -359,21 +364,21 @@ def _sensors_that_hear(shares: dict[str, float]) -> frozenset[str]:
     A vibration fades with distance from its source, so the far sensors see it
     rarely or never.
     """
-    min_share = ORDER_CONFIDENCE_SETTINGS.heard_location_min_share
-    return frozenset(location for location, share in shares.items() if share >= min_share)
+    return frozenset(
+        location for location, share in shares.items() if share >= _HEARD_LOCATION_MIN_SHARE
+    )
 
 
 def _corroboration(shares: dict[str, float]) -> float:
     """How many sensors hear the order, graded by how clearly (0 when none does).
 
     The clearest sensor counts 1. Another counts in full from
-    ``corroboration_ramp`` over the heard bar (``_sensors_that_hear``) and a
+    ``_CORROBORATION_RAMP`` over the heard bar (``_sensors_that_hear``) and a
     little just over it, so a share a hair either side of the bar moves the
     count, and the scores built on it, only a little.
     """
-    settings = ORDER_CONFIDENCE_SETTINGS
-    low = settings.heard_location_min_share
-    return sum(ramp(share, low, low + settings.corroboration_ramp) for share in shares.values())
+    low = _HEARD_LOCATION_MIN_SHARE
+    return sum(ramp(share, low, low + _CORROBORATION_RAMP) for share in shares.values())
 
 
 def _tally(

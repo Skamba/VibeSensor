@@ -11,8 +11,11 @@ from test_support.core import ALL_WHEEL_SENSORS, wheel_hz
 from test_support.synthetic_samples import make_sample
 
 from vibesensor.analysis.orders.heuristics import detect_diffuse_excitation
-from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.orders.statistics import (
+    PHASES_THREE_BONUS,
+    PRESENCE_RAMP,
+    WEAK_CONFIDENCE_CAP,
+    ZONE_LOCALIZATION_CONFIDENCE,
     compute_matched_speed_phase_evidence,
     compute_phase_stats,
 )
@@ -65,7 +68,7 @@ class TestComputeOrderConfidence:
 
     def test_bonuses_do_not_lift_a_negligible_order_over_the_cap(self) -> None:
         """Road noise matched on every sensor in every phase stays at the cap."""
-        cap = ORDER_CONFIDENCE_SETTINGS.weak_confidence_cap
+        cap = WEAK_CONFIDENCE_CAP
         noise = self._call(
             absolute_strength_db=6.4,
             effective_match_rate=0.9,
@@ -149,7 +152,7 @@ class TestComputeOrderConfidence:
 
     def test_an_established_zone_scores_like_a_clearly_dominant_corner(self) -> None:
         located = {**self._ZONE, "zone_source": False, "weak_spatial_separation": False}
-        located["localization_confidence"] = ORDER_CONFIDENCE_SETTINGS.zone_localization_confidence
+        located["localization_confidence"] = ZONE_LOCALIZATION_CONFIDENCE
         assert self._call(**self._ZONE, absolute_strength_db=19.0) == pytest.approx(
             self._call(**located, absolute_strength_db=19.0)
         )
@@ -207,7 +210,7 @@ class TestComputeOrderConfidence:
         # through its best speed band or location (rescued to 0.80 here): at
         # most Weak, as an order heard just often enough. At the minimum the
         # two agree, so a hair more of the run no longer turns Strong into Weak.
-        cap = ORDER_CONFIDENCE_SETTINGS.weak_confidence_cap
+        cap = WEAK_CONFIDENCE_CAP
         clean = {"error_score": 1.0, "corr_val": 1.0}
         assert self._call(**clean, effective_match_rate=0.80) >= 0.70
         rescued = [
@@ -223,13 +226,13 @@ class TestComputeOrderConfidence:
         scores = [self._call(phase_evidence=count) for count in _grid(0.0, 3.0, 0.05)]
         assert min(_steps(scores)) >= -1e-12
         assert max(_steps(scores)) <= 0.002
-        assert scores[-1] / scores[0] == pytest.approx(ORDER_CONFIDENCE_SETTINGS.phases_three_bonus)
+        assert scores[-1] / scores[0] == pytest.approx(PHASES_THREE_BONUS)
 
     def test_an_order_heard_just_often_enough_is_at_most_weak(self) -> None:
-        cap = ORDER_CONFIDENCE_SETTINGS.weak_confidence_cap
+        cap = WEAK_CONFIDENCE_CAP
         assert self._call(effective_match_rate=0.25, error_score=1.0, corr_val=1.0) <= cap
         # Once heard often enough, the minimum no longer limits the score.
-        settled = 0.25 + ORDER_CONFIDENCE_SETTINGS.presence_ramp
+        settled = 0.25 + PRESENCE_RAMP
         assert self._call(effective_match_rate=settled) == self._call(
             effective_match_rate=settled, min_match_rate=0.0
         )

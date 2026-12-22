@@ -8,16 +8,84 @@ from dataclasses import dataclass
 import numpy as np
 
 from vibesensor.analysis.constants import (
+    CONFIDENCE_CEILING,
+    CONFIDENCE_FLOOR,
     LIGHT_STRENGTH_MAX_DB,
     NEGLIGIBLE_STRENGTH_MAX_DB,
     ORDER_MIN_MATCH_POINTS,
+    WHEEL_ALIAS_SHARED_PEAK_FRACTION,
 )
 from vibesensor.analysis.math_utils import corr_abs_clamped, mean_or_zero, ramp
 from vibesensor.analysis.orders.match_accumulator import MatchedWindows
-from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.speed_profile_helpers import strongest_speed_band
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import moving_speed_range
+
+SINGLE_SENSOR_CONFIDENCE_SCALE = 0.85
+DUAL_SENSOR_CONFIDENCE_SCALE = 0.92
+CONFIDENCE_BASE = 0.10
+MATCH_WEIGHT = 0.35
+ERROR_WEIGHT = 0.20
+CORRELATION_WEIGHT = 0.10
+SNR_WEIGHT = 0.20
+CORRELATION_MAX_SHIFT = 0.05
+CORRELATION_COMPLIANCE_FACTOR = 0.10
+# Just below Moderate (0.40): an order at road-noise level, or one heard in
+# barely enough windows to count, is at most Weak.
+WEAK_CONFIDENCE_CAP = 0.39
+# Ramps over the band edges (docs/metrics.md, "Confidence levels"): the cap
+# lifts over 8–12 dB, the light penalty eases out over 16–19 dB.
+NEGLIGIBLE_STRENGTH_RAMP_DB = 4.0
+LIGHT_STRENGTH_PENALTY = 0.80
+LIGHT_STRENGTH_RAMP_DB = 3.0
+LOCALIZATION_BASE = 0.70
+LOCALIZATION_SPREAD = 0.30
+WEAK_SEPARATION_DOMINANCE_THRESHOLD = 1.5
+WEAK_SEPARATION_STRONG_PENALTY = 0.90
+WEAK_SEPARATION_UNIFORM_DOMINANCE = 1.05
+WEAK_SEPARATION_UNIFORM_PENALTY = 0.70
+WEAK_SEPARATION_MILD_PENALTY = 0.80
+# The spread penalties ease out over the next 0.10 / 0.15 of dominance past
+# each edge (uniform -> mild from 1.05, mild -> none from the location
+# count's weak-separation threshold, mild -> strong from 1.5 without wheel
+# sensors), so a dominance a hair over an edge moves the score a little.
+WEAK_SEPARATION_UNIFORM_RAMP = 0.10
+WEAK_SEPARATION_EDGE_RAMP = 0.15
+# What a wheel order at a clearly dominant corner earns with four sensors.
+ZONE_LOCALIZATION_CONFIDENCE = 0.69
+# Share of windows with the order heard, at the sensors that hear it. Road
+# noise sitting on the order's frequency by chance does not count, so a
+# tone heard for under 40 % of the drive is not established evidence
+# however exactly a measured speed tracks it.
+ZONE_MIN_MATCH_RATE = 0.40
+# The zone credit's evidence terms ramp in over the step above each
+# minimum: heard rate 0.40-0.50, error score 0.50-0.60.
+ZONE_MATCH_RATE_RAMP = 0.10
+# Half-width of the zone credit's ramp around 16 dB (13–19 dB).
+ZONE_STRENGTH_RAMP_DB = 3.0
+ZONE_MIN_ERROR_SCORE = 0.50
+ZONE_ERROR_SCORE_RAMP = 0.10
+# The credit fades out over the 0.10 of shared peaks below a wheel order's alias.
+ZONE_WHEEL_ALIAS_RAMP = 0.10
+# An order heard in just enough windows to count is at most Weak; the cap
+# lifts over the next 0.15 of effective match rate.
+PRESENCE_RAMP = 0.15
+CONSTANT_SPEED_PENALTY = 0.75
+STEADY_SPEED_PENALTY = 0.82
+SAMPLE_SATURATION_COUNT = 20
+SAMPLE_WEIGHT_BASE = 0.70
+SAMPLE_WEIGHT_RANGE = 0.30
+CORROBORATING_THREE_BONUS = 1.08
+CORROBORATING_TWO_BONUS = 1.04
+PHASES_THREE_BONUS = 1.06
+PHASES_TWO_BONUS = 1.03
+# A phase counts for the phase bonus in full from 0.10 over the minimum
+# match rate, and a little just over it.
+PHASE_RATE_RAMP = 0.10
+# With one or two sensors a localisation claim is discounted, fully from
+# localisation 0.30 and easing in from the 0.05 floor.
+FEW_SENSOR_SCALE_FROM_LOCALIZATION = 0.05
+FEW_SENSOR_SCALE_FULL_LOCALIZATION = 0.30
 
 
 def compute_order_confidence(
@@ -71,7 +139,6 @@ def compute_order_confidence(
     the score a little ("Confidence levels" in docs/metrics.md). Only the
     number of connected sensors stays a step.
     """
-    settings = ORDER_CONFIDENCE_SETTINGS
     weakness = _spatial_weakness(weak_spatial_separation, dominance_ratio, weak_separation_edge)
     zone_credit = _zone_credit(
         zone_source=zone_source,
@@ -82,58 +149,50 @@ def compute_order_confidence(
         corroboration=corroboration,
     )
     localization_confidence += (
-        weakness
-        * zone_credit
-        * max(0.0, settings.zone_localization_confidence - localization_confidence)
+        weakness * zone_credit * max(0.0, ZONE_LOCALIZATION_CONFIDENCE - localization_confidence)
     )
     corr_shift = max(
         0.0,
         min(
-            settings.correlation_max_shift,
-            settings.correlation_compliance_factor * (path_compliance - 1.0),
+            CORRELATION_MAX_SHIFT,
+            CORRELATION_COMPLIANCE_FACTOR * (path_compliance - 1.0),
         ),
     )
-    match_weight = settings.match_weight + corr_shift
+    match_weight = MATCH_WEIGHT + corr_shift
     # At one speed the predicted frequency barely moves, so correlating it with
     # the matched one measures noise.
-    corr_weight = (settings.correlation_weight - corr_shift) * (1.0 - constancy)
+    corr_weight = (CORRELATION_WEIGHT - corr_shift) * (1.0 - constancy)
     confidence = (
-        settings.confidence_base
+        CONFIDENCE_BASE
         + (match_weight * effective_match_rate)
-        + (settings.error_weight * error_score)
+        + (ERROR_WEIGHT * error_score)
         + (corr_weight * corr_val)
-        + (settings.snr_weight * snr_score)
+        + (SNR_WEIGHT * snr_score)
     )
     strength_cap = _strength_cap(absolute_strength_db)
     confidence = min(confidence * _light_strength_factor(absolute_strength_db), strength_cap)
-    confidence *= settings.localization_base + (
-        settings.localization_spread * max(0.0, min(1.0, localization_confidence))
+    confidence *= LOCALIZATION_BASE + (
+        LOCALIZATION_SPREAD * max(0.0, min(1.0, localization_confidence))
     )
     spread = _spread_penalty(dominance_ratio, no_wheel_sensors=no_wheel_sensors)
     # An established zone needs no dominant corner: its credit lifts the penalty.
     spread += zone_credit * (1.0 - spread)
     confidence *= 1.0 - weakness * (1.0 - spread)
     confidence *= min(
-        1.0 - (1.0 - settings.steady_speed_penalty) * steadiness,
-        1.0 - (1.0 - settings.constant_speed_penalty) * constancy,
+        1.0 - (1.0 - STEADY_SPEED_PENALTY) * steadiness,
+        1.0 - (1.0 - CONSTANT_SPEED_PENALTY) * constancy,
     )
-    sample_factor = min(1.0, matched / settings.sample_saturation_count)
-    confidence = confidence * (
-        settings.sample_weight_base + settings.sample_weight_range * sample_factor
-    )
-    confidence *= _count_bonus(
-        corroboration, settings.corroborating_two_bonus, settings.corroborating_three_bonus
-    )
-    confidence *= _count_bonus(
-        phase_evidence, settings.phases_two_bonus, settings.phases_three_bonus
-    )
+    sample_factor = min(1.0, matched / SAMPLE_SATURATION_COUNT)
+    confidence = confidence * (SAMPLE_WEIGHT_BASE + SAMPLE_WEIGHT_RANGE * sample_factor)
+    confidence *= _count_bonus(corroboration, CORROBORATING_TWO_BONUS, CORROBORATING_THREE_BONUS)
+    confidence *= _count_bonus(phase_evidence, PHASES_TWO_BONUS, PHASES_THREE_BONUS)
     confidence *= diffuse_penalty
     confidence *= _few_sensor_scale(n_connected_locations, localization_confidence)
     # Again after the bonuses, so corroboration/phase bonuses cannot lift a
     # noise-level order over the cap and past a louder order of another source.
     presence_rate = effective_match_rate if run_match_rate is None else run_match_rate
     confidence = min(confidence, strength_cap, _presence_cap(presence_rate, min_match_rate))
-    return max(settings.confidence_floor, min(settings.confidence_ceiling, confidence))
+    return max(CONFIDENCE_FLOOR, min(CONFIDENCE_CEILING, confidence))
 
 
 def _count_bonus(count: float, two_bonus: float, three_bonus: float) -> float:
@@ -148,20 +207,19 @@ def _count_bonus(count: float, two_bonus: float, three_bonus: float) -> float:
 
 def _strength_cap(absolute_strength_db: float) -> float:
     """The most a finding this strong may score: at most Weak under 8 dB, lifting above."""
-    settings = ORDER_CONFIDENCE_SETTINGS
-    cap = settings.weak_confidence_cap
+    cap = WEAK_CONFIDENCE_CAP
     lifted = ramp(
         absolute_strength_db,
         NEGLIGIBLE_STRENGTH_MAX_DB,
-        NEGLIGIBLE_STRENGTH_MAX_DB + settings.negligible_strength_ramp_db,
+        NEGLIGIBLE_STRENGTH_MAX_DB + NEGLIGIBLE_STRENGTH_RAMP_DB,
     )
-    return cap + lifted * (settings.confidence_ceiling - cap)
+    return cap + lifted * (CONFIDENCE_CEILING - cap)
 
 
 def _presence_cap(match_rate: float, min_match_rate: float) -> float:
     """The most an order heard this often over the run may score: at most Weak up to the minimum.
 
-    The cap lifts over the next ``presence_ramp`` of match rate, so passing the
+    The cap lifts over the next ``PRESENCE_RAMP`` of match rate, so passing the
     minimum adds a Weak finding rather than a Strong one. An order under the
     minimum exists only when rescued by its best speed band or location
     (``compute_effective_match_rate``); it is heard less often than "just
@@ -169,20 +227,18 @@ def _presence_cap(match_rate: float, min_match_rate: float) -> float:
     instead, the score fell from Strong to Weak as the run-wide rate rose past
     the minimum.
     """
-    settings = ORDER_CONFIDENCE_SETTINGS
-    cap = settings.weak_confidence_cap
-    lifted = ramp(match_rate, min_match_rate, min_match_rate + settings.presence_ramp)
-    return cap + lifted * (settings.confidence_ceiling - cap)
+    cap = WEAK_CONFIDENCE_CAP
+    lifted = ramp(match_rate, min_match_rate, min_match_rate + PRESENCE_RAMP)
+    return cap + lifted * (CONFIDENCE_CEILING - cap)
 
 
 def _light_strength_factor(absolute_strength_db: float) -> float:
     """Penalty for a light vibration (under 16 dB), easing out over the next few dB."""
-    settings = ORDER_CONFIDENCE_SETTINGS
-    penalty = settings.light_strength_penalty
+    penalty = LIGHT_STRENGTH_PENALTY
     return penalty + (1.0 - penalty) * ramp(
         absolute_strength_db,
         LIGHT_STRENGTH_MAX_DB,
-        LIGHT_STRENGTH_MAX_DB + settings.light_strength_ramp_db,
+        LIGHT_STRENGTH_MAX_DB + LIGHT_STRENGTH_RAMP_DB,
     )
 
 
@@ -194,7 +250,7 @@ def _spatial_weakness(
     """How fully the weak-separation terms apply, 0 to 1.
 
     1 for a weakly separated hotspot; past the dominance edge where it stops
-    counting as weak, fading to 0 over ``weak_separation_edge_ramp``. A hotspot
+    counting as weak, fading to 0 over ``WEAK_SEPARATION_EDGE_RAMP``. A hotspot
     declared separated by other evidence has no edge and takes none.
     """
     if weak_spatial_separation:
@@ -204,7 +260,7 @@ def _spatial_weakness(
     return 1.0 - ramp(
         dominance_ratio,
         weak_separation_edge,
-        weak_separation_edge + ORDER_CONFIDENCE_SETTINGS.weak_separation_edge_ramp,
+        weak_separation_edge + WEAK_SEPARATION_EDGE_RAMP,
     )
 
 
@@ -214,42 +270,38 @@ def _spread_penalty(dominance_ratio: float | None, *, no_wheel_sensors: bool) ->
     Without wheel sensors a clear cabin hotspot (dominance 1.5 and up) takes
     0.90. Each step eases in over the dominance just past its edge.
     """
-    settings = ORDER_CONFIDENCE_SETTINGS
     if dominance_ratio is None:
-        return settings.weak_separation_mild_penalty
-    uniform_dominance = settings.weak_separation_uniform_dominance
-    penalty = settings.weak_separation_uniform_penalty + (
-        settings.weak_separation_mild_penalty - settings.weak_separation_uniform_penalty
+        return WEAK_SEPARATION_MILD_PENALTY
+    uniform_dominance = WEAK_SEPARATION_UNIFORM_DOMINANCE
+    penalty = WEAK_SEPARATION_UNIFORM_PENALTY + (
+        WEAK_SEPARATION_MILD_PENALTY - WEAK_SEPARATION_UNIFORM_PENALTY
     ) * ramp(
         dominance_ratio,
         uniform_dominance,
-        uniform_dominance + settings.weak_separation_uniform_ramp,
+        uniform_dominance + WEAK_SEPARATION_UNIFORM_RAMP,
     )
     if no_wheel_sensors:
-        threshold = settings.weak_separation_dominance_threshold
-        penalty += (
-            settings.weak_separation_strong_penalty - settings.weak_separation_mild_penalty
-        ) * ramp(
+        threshold = WEAK_SEPARATION_DOMINANCE_THRESHOLD
+        penalty += (WEAK_SEPARATION_STRONG_PENALTY - WEAK_SEPARATION_MILD_PENALTY) * ramp(
             dominance_ratio,
             threshold,
-            threshold + settings.weak_separation_edge_ramp,
+            threshold + WEAK_SEPARATION_EDGE_RAMP,
         )
     return penalty
 
 
 def _few_sensor_scale(n_connected_locations: int, localization_confidence: float) -> float:
     """Discount a localisation claim made with one or two sensors."""
-    settings = ORDER_CONFIDENCE_SETTINGS
     if n_connected_locations <= 1:
-        scale = settings.single_sensor_confidence_scale
+        scale = SINGLE_SENSOR_CONFIDENCE_SCALE
     elif n_connected_locations == 2:
-        scale = settings.dual_sensor_confidence_scale
+        scale = DUAL_SENSOR_CONFIDENCE_SCALE
     else:
         return 1.0
     return 1.0 - (1.0 - scale) * ramp(
         localization_confidence,
-        settings.few_sensor_scale_from_localization,
-        settings.few_sensor_scale_full_localization,
+        FEW_SENSOR_SCALE_FROM_LOCALIZATION,
+        FEW_SENSOR_SCALE_FULL_LOCALIZATION,
     )
 
 
@@ -273,34 +325,32 @@ def _zone_credit(
     and patchy, so it fails this and keeps the corner-dominance penalties
     ("Confidence levels" in docs/metrics.md).
     """
-    settings = ORDER_CONFIDENCE_SETTINGS
     if not zone_source:
         return 0.0
-    alias_fraction = settings.wheel_alias_shared_peak_fraction
     return (
         max(0.0, min(1.0, corroboration - 1.0))
         * ramp(
             zone_match_rate,
-            settings.zone_min_match_rate,
-            settings.zone_min_match_rate + settings.zone_match_rate_ramp,
+            ZONE_MIN_MATCH_RATE,
+            ZONE_MIN_MATCH_RATE + ZONE_MATCH_RATE_RAMP,
         )
         * ramp(
             error_score,
-            settings.zone_min_error_score,
-            settings.zone_min_error_score + settings.zone_error_score_ramp,
+            ZONE_MIN_ERROR_SCORE,
+            ZONE_MIN_ERROR_SCORE + ZONE_ERROR_SCORE_RAMP,
         )
         * (
             1.0
             - ramp(
                 wheel_shared_fraction,
-                alias_fraction - settings.zone_wheel_alias_ramp,
-                alias_fraction,
+                WHEEL_ALIAS_SHARED_PEAK_FRACTION - ZONE_WHEEL_ALIAS_RAMP,
+                WHEEL_ALIAS_SHARED_PEAK_FRACTION,
             )
         )
         * ramp(
             absolute_strength_db,
-            LIGHT_STRENGTH_MAX_DB - settings.zone_strength_ramp_db,
-            LIGHT_STRENGTH_MAX_DB + settings.zone_strength_ramp_db,
+            LIGHT_STRENGTH_MAX_DB - ZONE_STRENGTH_RAMP_DB,
+            LIGHT_STRENGTH_MAX_DB + ZONE_STRENGTH_RAMP_DB,
         )
     )
 
@@ -416,7 +466,7 @@ def compute_phase_stats(
 
     A phase has evidence with at least *min_match_points* matches at
     *min_match_rate* or more. The graded count (for the phase bonus) counts a
-    phase in full only from ``phase_rate_ramp`` over the minimum rate, and a
+    phase in full only from ``PHASE_RATE_RAMP`` over the minimum rate, and a
     little just over it. Braking counts as one phase with deceleration: both
     are slowing down, and splitting the spectra by how the car slowed may not
     add a phase bonus.
@@ -441,11 +491,10 @@ def compute_phase_stats(
         for group, possible in possible_by_group.items()
         if matched_by_group[group] >= min_match_points
     ]
-    rate_ramp = ORDER_CONFIDENCE_SETTINGS.phase_rate_ramp
     return (
         per_phase_confidence,
         sum(1 for rate in rates if rate >= min_match_rate),
-        sum(ramp(rate, min_match_rate, min_match_rate + rate_ramp) for rate in rates),
+        sum(ramp(rate, min_match_rate, min_match_rate + PHASE_RATE_RAMP) for rate in rates),
     )
 
 

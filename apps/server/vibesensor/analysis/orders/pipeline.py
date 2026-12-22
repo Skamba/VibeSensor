@@ -16,6 +16,7 @@ from vibesensor.analysis._sensor_locations import locations_connected_throughout
 from vibesensor.analysis.constants import (
     MIN_ORDER_TRACKING_SLOPE,
     ORDER_MIN_CONFIDENCE,
+    WHEEL_ALIAS_SHARED_PEAK_FRACTION,
 )
 from vibesensor.analysis.drive_table import DriveTable
 from vibesensor.analysis.orders.brake_attribution import as_brake_finding, only_while_braking
@@ -46,7 +47,6 @@ from vibesensor.analysis.orders.scoring import (
     OrderScoringContext,
     score_order_finding,
 )
-from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.orders.tracking import frequency_tracking_slope, window_duration_s
 from vibesensor.analysis.orders.windows import drive_facts, peak_table
 from vibesensor.analysis.run_data_preparation import PreparedRunData
@@ -124,10 +124,9 @@ def _rides_on(match: OrderMatchAccumulator, others: Sequence[OrderMatchAccumulat
         on_others[shared] = True
         others_on_match += int(shared.size)
         others_points += len(other.matches)
-    fraction = ORDER_CONFIDENCE_SETTINGS.wheel_alias_shared_peak_fraction
     return (
-        int(np.count_nonzero(on_others)) / len(windows) >= fraction
-        and others_on_match / others_points < fraction
+        int(np.count_nonzero(on_others)) / len(windows) >= WHEEL_ALIAS_SHARED_PEAK_FRACTION
+        and others_on_match / others_points < WHEEL_ALIAS_SHARED_PEAK_FRACTION
     )
 
 
@@ -161,9 +160,7 @@ class _Candidate:
 
     @property
     def on_wheel_peaks(self) -> bool:
-        return (
-            self.wheel_shared_fraction >= ORDER_CONFIDENCE_SETTINGS.wheel_alias_shared_peak_fraction
-        )
+        return self.wheel_shared_fraction >= WHEEL_ALIAS_SHARED_PEAK_FRACTION
 
 
 def _split_multi_location_findings(findings: Sequence[Finding]) -> list[Finding]:
