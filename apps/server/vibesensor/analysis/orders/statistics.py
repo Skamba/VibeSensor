@@ -106,13 +106,13 @@ def compute_order_confidence(
     phase_evidence: float,
     diffuse_penalty: float,
     n_connected_locations: int,
-    weak_separation_edge: float | None = None,
-    no_wheel_sensors: bool = False,
-    path_compliance: float = 1.0,
-    zone_source: bool = False,
-    zone_match_rate: float = 0.0,
-    wheel_shared_fraction: float = 0.0,
-    run_match_rate: float | None = None,
+    weak_separation_edge: float | None,
+    no_wheel_sensors: bool,
+    path_compliance: float,
+    zone_source: bool,
+    zone_match_rate: float,
+    wheel_shared_fraction: float,
+    run_match_rate: float,
 ) -> float:
     """Compute calibrated confidence for an order-tracking finding.
 
@@ -132,8 +132,8 @@ def compute_order_confidence(
     graded counts (``OrderMatchAccumulator.corroboration``,
     ``compute_phase_stats``): a sensor or phase just over its bar counts a
     little, not fully. *run_match_rate* is the order's heard rate over the run,
-    before any rescue to its best speed band or location (default: the
-    effective rate); the presence cap reads it.
+    before any rescue to its best speed band or location; the presence cap
+    reads it.
 
     Every term ramps rather than steps, so a small change of any input moves
     the score a little ("Confidence levels" in docs/metrics.md). Only the
@@ -190,8 +190,7 @@ def compute_order_confidence(
     confidence *= _few_sensor_scale(n_connected_locations, localization_confidence)
     # Again after the bonuses, so corroboration/phase bonuses cannot lift a
     # noise-level order over the cap and past a louder order of another source.
-    presence_rate = effective_match_rate if run_match_rate is None else run_match_rate
-    confidence = min(confidence, strength_cap, _presence_cap(presence_rate, min_match_rate))
+    confidence = min(confidence, strength_cap, _presence_cap(run_match_rate, min_match_rate))
     return max(CONFIDENCE_FLOOR, min(CONFIDENCE_CEILING, confidence))
 
 
@@ -455,24 +454,20 @@ def compute_matched_speed_phase_evidence(
 
 
 def compute_phase_stats(
-    has_phases: bool,
     possible_by_phase: dict[str, int],
     matched_by_phase: dict[str, int],
     *,
     min_match_rate: float,
-    min_match_points: int = ORDER_MIN_MATCH_POINTS,
-) -> tuple[dict[str, float] | None, int, float]:
+) -> tuple[dict[str, float], int, float]:
     """Per-phase match rates, the phases with sufficient evidence, and that count graded.
 
-    A phase has evidence with at least *min_match_points* matches at
+    A phase has evidence with at least ``ORDER_MIN_MATCH_POINTS`` matches at
     *min_match_rate* or more. The graded count (for the phase bonus) counts a
     phase in full only from ``PHASE_RATE_RAMP`` over the minimum rate, and a
     little just over it. Braking counts as one phase with deceleration: both
     are slowing down, and splitting the spectra by how the car slowed may not
     add a phase bonus.
     """
-    if not has_phases or not possible_by_phase:
-        return None, 0, 0.0
     per_phase_confidence: dict[str, float] = {}
     possible_by_group: Counter[str] = Counter()
     matched_by_group: Counter[str] = Counter()
@@ -489,7 +484,7 @@ def compute_phase_stats(
     rates = [
         matched_by_group[group] / max(1, possible)
         for group, possible in possible_by_group.items()
-        if matched_by_group[group] >= min_match_points
+        if matched_by_group[group] >= ORDER_MIN_MATCH_POINTS
     ]
     return (
         per_phase_confidence,

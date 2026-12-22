@@ -47,8 +47,6 @@ def detect_diffuse_excitation(
     possible_by_location: dict[str, int],
     matched_by_location: dict[str, int],
     matches: MatchedWindows,
-    *,
-    min_match_points: int = ORDER_MIN_MATCH_POINTS,
 ) -> tuple[bool, float]:
     """Detect diffuse, non-localized excitation across multiple sensors.
 
@@ -62,11 +60,10 @@ def detect_diffuse_excitation(
         return False, 1.0
     loc_rates: list[float] = []
     loc_mean_amps: dict[str, float] = {}
-    min_loc_points = max(3, min_match_points)
     for location in connected_locations:
         loc_possible = possible_by_location.get(location, 0)
         loc_matched = matched_by_location.get(location, 0)
-        if loc_possible >= min_loc_points:
+        if loc_possible >= ORDER_MIN_MATCH_POINTS:
             loc_rates.append(loc_matched / max(1, loc_possible))
             at_location = np.array(
                 [(name or "").strip() == location for name in matches.locations], dtype=np.bool_
@@ -111,7 +108,6 @@ def suppress_engine_aliases(
     findings: Sequence[Finding],
     *,
     wheel_locked_engine_keys: frozenset[str] = frozenset(),
-    min_confidence: float = ORDER_MIN_CONFIDENCE,
 ) -> list[Finding]:
     """Suppress engine findings likely to be aliases of stronger wheel findings.
 
@@ -167,7 +163,7 @@ def suppress_engine_aliases(
         for finding in findings
     ]
     kept.sort(key=lambda finding: finding.ranking_score, reverse=True)
-    return [finding for finding in kept if finding.effective_confidence >= min_confidence][:5]
+    return [finding for finding in kept if finding.effective_confidence >= ORDER_MIN_CONFIDENCE][:5]
 
 
 def _scaled(finding: Finding, factor: float) -> Finding:
@@ -199,7 +195,6 @@ def apply_localization_override(
     no_wheel_override: bool,
     localization_confidence: float,
     weak_spatial_separation: bool,
-    min_match_points: int = ORDER_MIN_MATCH_POINTS,
 ) -> tuple[float, bool, bool]:
     """Adjust localization confidence when only one connected sensor matched.
 
@@ -210,52 +205,21 @@ def apply_localization_override(
     past its dominance edge.
     """
     wheel_sensor_count = sum(1 for location in connected_locations if is_wheel_location(location))
-    if (
-        suspected_source == VibrationSource.WHEEL_TIRE
-        and per_location_dominant
-        and wheel_sensor_count >= 4
-        and not no_wheel_override
-    ):
-        localization_confidence = min(
-            1.0,
-            _DOMINANT_SINGLE_LOCATION_BASE
-            + _DOMINANT_SINGLE_LOCATION_STEP * (wheel_sensor_count - 1),
-        )
-        return localization_confidence, False, True
-    if (
-        suspected_source == VibrationSource.DRIVELINE
-        and per_location_dominant
-        and wheel_sensor_count >= 4
-        and matched >= min_match_points
-    ):
-        return localization_confidence, True, True
-    if (
-        suspected_source == VibrationSource.WHEEL_TIRE
-        and per_location_dominant
-        and len(unique_match_locations) == 1
-        and len(connected_locations) >= 2
-        and not no_wheel_override
-    ):
-        localization_confidence = min(
-            1.0,
-            _DOMINANT_SINGLE_LOCATION_BASE
-            + _DOMINANT_SINGLE_LOCATION_STEP * (len(connected_locations) - 1),
-        )
-        return localization_confidence, False, True
-    if (
-        suspected_source == VibrationSource.WHEEL_TIRE
-        and len(unique_match_locations) == 1
-        and len(connected_locations) >= 2
-        and matched >= min_match_points
-        and not no_wheel_override
-    ):
-        localization_confidence = max(
-            localization_confidence,
-            min(
-                1.0,
-                _FALLBACK_SINGLE_LOCATION_BASE
-                + _FALLBACK_SINGLE_LOCATION_STEP * (len(connected_locations) - 1),
-            ),
-        )
-        return localization_confidence, False, True
+    established = matched >= ORDER_MIN_MATCH_POINTS
+    if suspected_source is VibrationSource.DRIVELINE:
+        if per_location_dominant and wheel_sensor_count >= 4 and established:
+            return localization_confidence, True, True
+    elif suspected_source is VibrationSource.WHEEL_TIRE and not no_wheel_override:
+        heard_at_one = len(unique_match_locations) == 1 and len(connected_locations) >= 2
+        if per_location_dominant and (wheel_sensor_count >= 4 or heard_at_one):
+            ruled_out = (
+                wheel_sensor_count if wheel_sensor_count >= 4 else len(connected_locations)
+            ) - 1
+            dominant = _DOMINANT_SINGLE_LOCATION_BASE + _DOMINANT_SINGLE_LOCATION_STEP * ruled_out
+            return min(1.0, dominant), False, True
+        if heard_at_one and established:
+            fallback = _FALLBACK_SINGLE_LOCATION_BASE + _FALLBACK_SINGLE_LOCATION_STEP * (
+                len(connected_locations) - 1
+            )
+            return max(localization_confidence, min(1.0, fallback)), False, True
     return localization_confidence, weak_spatial_separation, False

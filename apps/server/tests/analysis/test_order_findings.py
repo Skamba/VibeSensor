@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from test_support.analysis import (
     matched_windows,
+    order_match,
     run_analysis,
     sample_columns_of,
     sample_peaks_of,
@@ -185,19 +186,12 @@ def _make_accumulator(
         )
         for idx in range(matched)
     ]
-    speed_bins = matched_speed_bins or {"60-70": matched}
-    return OrderMatchAccumulator(
-        possible=possible,
-        matches=matched_windows(matched_points, [0.005] * matched, samples=sample_indices),
-        ref_sources={"speed+tire"},
+    return order_match(
+        matched_windows(matched_points, [0.005] * matched, samples=sample_indices),
         possible_by_speed_bin={"60-70": possible},
-        matched_by_speed_bin=speed_bins,
-        possible_by_phase={},
-        matched_by_phase={},
+        matched_by_speed_bin=matched_speed_bins or {"60-70": matched},
         possible_by_location={"front_left": possible},
         matched_by_location={"front_left": matched},
-        has_phases=False,
-        compliance=1.0,
     )
 
 
@@ -239,18 +233,10 @@ def _brake_check(*, front_left_clear_in_band: int, clear_amp: float) -> bool:
         for t_s, kmh, loc, phase, amp in rows
     ]
     matches = matched_windows(points, [0.001] * len(rows))
-    match = OrderMatchAccumulator(
-        possible=len(rows),
-        matches=matches,
-        ref_sources={"speed+tire"},
-        possible_by_speed_bin={},
-        matched_by_speed_bin={},
-        possible_by_phase={},
-        matched_by_phase={},
+    match = order_match(
+        matches,
         possible_by_location={},
         matched_by_location={},
-        has_phases=True,
-        compliance=1.0,
         heard_locations=frozenset({"front-left", "front-right"}),
         possible_sample=np.arange(len(rows), dtype=np.intp),
         possible_location=matches.location,

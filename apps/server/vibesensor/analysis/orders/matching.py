@@ -15,7 +15,6 @@ from vibesensor.analysis.math_utils import ramp
 from vibesensor.analysis.orders.match_accumulator import MatchedWindows, OrderMatchAccumulator
 from vibesensor.analysis.orders.order_line import (
     LineReads,
-    fft_bin_hz,
     line_width_hz,
     off_line_windows,
     read_order_line,
@@ -24,7 +23,6 @@ from vibesensor.analysis.orders.physics import OrderHypothesis, ReferenceColumns
 from vibesensor.analysis.orders.tracking import (
     CellKey,
     TrackedCells,
-    window_duration_s,
 )
 from vibesensor.analysis.orders.windows import (
     BRAKING_PHASE,
@@ -42,7 +40,6 @@ from vibesensor.dsp.order_bands import order_peak_tolerances_hz
 from vibesensor.dsp.window_spectrum import (
     peak_scale_g,
 )
-from vibesensor.recording.run_schema import RunMetadata
 
 _HEARD_LOCATION_MIN_SHARE = 0.5
 # A sensor counts towards corroboration (the zone credit's second sensor,
@@ -55,10 +52,8 @@ def match_samples_for_hypothesis(
     peaks: PeakTable,
     tones: Sequence[Sequence[RingingTone]],
     hypothesis: OrderHypothesis,
-    context: RunMetadata,
     references: ReferenceColumns,
     drive: DriveFacts,
-    has_phases: bool,
 ) -> OrderMatchAccumulator:
     """Match one hypothesis against all samples, then classify each match as heard or not.
 
@@ -72,9 +67,7 @@ def match_samples_for_hypothesis(
     chance to hear the order, like a window whose order lies under the analysis
     floor.
     """
-    windows, verdicts, cells, heard_cells = _match(
-        peaks, tones, hypothesis, context, references, drive
-    )
+    windows, verdicts, cells, heard_cells = _match(peaks, tones, hypothesis, references, drive)
     sources, first = np.unique(references.source[windows.sample], return_index=True)
     ref_sources = {
         references.source_names[source]
@@ -132,8 +125,6 @@ def match_samples_for_hypothesis(
         matched_by_phase=_nonzero(matched_by_phase),
         possible_by_location=possible_by_location,
         matched_by_location=_nonzero(matched_by_location),
-        has_phases=has_phases,
-        compliance=hypothesis.path_compliance,
         heard_locations=heard_locations,
         corroboration=_corroboration(shares),
         possible_sample=windows.sample[kept],
@@ -154,7 +145,6 @@ def matched_peaks_for_hypothesis(
     peaks: PeakTable,
     tones: Sequence[Sequence[RingingTone]],
     hypothesis: OrderHypothesis,
-    context: RunMetadata,
     references: ReferenceColumns,
     drive: DriveFacts,
 ) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.float64]]:
@@ -163,9 +153,7 @@ def matched_peaks_for_hypothesis(
     ``match_samples_for_hypothesis(...).matches``' ``sample`` and
     ``matched_hz``, without the rest of the accumulator.
     """
-    windows, verdicts, _cells, _heard_cells = _match(
-        peaks, tones, hypothesis, context, references, drive
-    )
+    windows, verdicts, _cells, _heard_cells = _match(peaks, tones, hypothesis, references, drive)
     matched = verdicts.matched
     return windows.sample[verdicts.kept][matched], verdicts.matched_hz[matched]
 
@@ -174,7 +162,6 @@ def _match(
     peaks: PeakTable,
     tones: Sequence[Sequence[RingingTone]],
     hypothesis: OrderHypothesis,
-    context: RunMetadata,
     references: ReferenceColumns,
     drive: DriveFacts,
 ) -> tuple[HypothesisWindows, _Verdicts, TrackedCells, dict[CellKey, SensorOrderLevel]]:
@@ -209,22 +196,19 @@ def _match(
         clear=within & located[location] & (amplitude_g >= HEARD_OVER_FLOOR * floor),
     )
 
-    bin_hz = fft_bin_hz(context)
-    masked = off_line_windows(windows, drive, bin_hz, compliance)
+    masked = off_line_windows(windows, drive, compliance)
     reads = read_order_line(
         windows,
         masked,
         drive,
         tones,
-        window_s=window_duration_s(context),
-        bin_hz=bin_hz,
         compliance=compliance,
         # Brake judder shakes at the wheel's order, only while braking.
         braking_alone=hypothesis.order_label_base == "wheel",
     )
     cells = reads.cells
     heard_cells = cells.heard_cells()
-    verdicts = _tracked(windows, drive, masked, reads, heard_cells, cells.heard_phases(), bin_hz)
+    verdicts = _tracked(windows, drive, masked, reads, heard_cells, cells.heard_phases())
     return windows, verdicts, cells, heard_cells
 
 
@@ -273,7 +257,6 @@ def _tracked(
     reads: LineReads,
     heard: dict[tuple[str, str, str], SensorOrderLevel],
     hearing: Collection[tuple[str, str]],
-    bin_hz: float,
 ) -> _Verdicts:
     """Each window's verdict on the order: from its tracked read where it has one.
 
@@ -322,7 +305,7 @@ def _tracked(
         peak_hz = windows.matched_hz[at]
         on_line = windows.matched[at] & (
             np.abs(peak_hz - line_hz)
-            <= line_width_hz(line_hz, bin_hz) + reads.line_half_width_hz[lines]
+            <= line_width_hz(line_hz, drive.bin_hz) + reads.line_half_width_hz[lines]
         )
         tracked_hz = np.where(on_line, peak_hz, line_hz)
         matched_hz[at] = tracked_hz

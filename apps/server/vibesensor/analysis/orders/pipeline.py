@@ -15,7 +15,6 @@ from vibesensor.analysis._reference_resolution import (
 from vibesensor.analysis._sensor_locations import locations_connected_throughout_run
 from vibesensor.analysis.constants import (
     MIN_ORDER_TRACKING_SLOPE,
-    ORDER_MIN_CONFIDENCE,
     WHEEL_ALIAS_SHARED_PEAK_FRACTION,
 )
 from vibesensor.analysis.drive_table import DriveTable
@@ -35,7 +34,7 @@ from vibesensor.analysis.orders.matching import (
     match_samples_for_hypothesis,
     matched_peaks_for_hypothesis,
 )
-from vibesensor.analysis.orders.order_line import fft_bin_hz, is_harmonic_of
+from vibesensor.analysis.orders.order_line import is_harmonic_of
 from vibesensor.analysis.orders.physics import (
     WHEEL_HARMONIC_HYPOTHESES,
     OrderHypothesis,
@@ -43,11 +42,8 @@ from vibesensor.analysis.orders.physics import (
     order_hypotheses,
     reference_columns,
 )
-from vibesensor.analysis.orders.scoring import (
-    OrderScoringContext,
-    score_order_finding,
-)
-from vibesensor.analysis.orders.tracking import frequency_tracking_slope, window_duration_s
+from vibesensor.analysis.orders.scoring import score_order_finding
+from vibesensor.analysis.orders.tracking import frequency_tracking_slope
 from vibesensor.analysis.orders.windows import drive_facts, peak_table
 from vibesensor.analysis.run_data_preparation import PreparedRunData
 from vibesensor.domain.driving_segment import DrivingPhase
@@ -238,7 +234,7 @@ class OrderAnalysisSession:
             "engine": peak_table(table, road_peaks | rpm_measured[table.peak_row]),
         }
         # The order-tracked reads skip only the tones that ring as a line.
-        ringing = ringing_tones(table, tones, window_duration_s(self._context))
+        ringing = ringing_tones(table, tones, self._facts.window_s)
         self._speed_following_tones: dict[str, list[tuple[RingingTone, ...]]] = {
             "road": ringing,
             "engine": [
@@ -286,7 +282,6 @@ class OrderAnalysisSession:
                 and candidate.on_wheel_peaks
                 and candidate.match.ref_sources == {ESTIMATED_RPM_SOURCE}
             ),
-            min_confidence=ORDER_MIN_CONFIDENCE,
         )
 
     def _candidates(
@@ -338,14 +333,12 @@ class OrderAnalysisSession:
         if fundamentals is None or not fundamentals.heard.any():
             return frozenset()
         fundamentals = fundamentals.take(fundamentals.heard)
-        bin_hz = fft_bin_hz(self._context)
         peaks: set[tuple[int, float]] = set()
         for hypothesis in WHEEL_HARMONIC_HYPOTHESES:
             sample, peak_hz = matched_peaks_for_hypothesis(
                 self._speed_following_peaks["road"],
                 self._speed_following_tones["road"],
                 hypothesis,
-                self._context,
                 self._reference_hz(hypothesis.order_label_base),
                 self._facts,
             )
@@ -356,7 +349,7 @@ class OrderAnalysisSession:
                 peak_hz[at],
                 fundamentals.matched_hz[fundamental_at],
                 int(hypothesis.order),
-                bin_hz,
+                self._facts.bin_hz,
             )
             peaks.update(
                 zip(common[harmonic].tolist(), peak_hz[at][harmonic].tolist(), strict=True)
@@ -384,10 +377,8 @@ class OrderAnalysisSession:
             self._speed_following_peaks["engine" if engine else "road"],
             self._speed_following_tones["engine" if engine else "road"],
             hypothesis,
-            self._context,
             self._reference_hz(hypothesis.order_label_base),
             self._facts,
-            has_phases=True,
         )
 
     def _reference_hz(self, order_label_base: str) -> ReferenceColumns:
@@ -452,16 +443,14 @@ class OrderAnalysisSession:
         finding = score_order_finding(
             hypothesis,
             match,
-            context=OrderScoringContext(
-                effective_match_rate=effective_match_rate,
-                focused_speed_band=focused_speed_band,
-                per_location_dominant=per_location_dominant,
-                min_match_rate=min_match_rate,
-                constancy=self._prepared.speed_constancy,
-                steadiness=self._prepared.speed_steadiness,
-                connected_locations=self._connected_locations,
-                wheel_shared_fraction=wheel_shared_fraction,
-            ),
+            effective_match_rate=effective_match_rate,
+            focused_speed_band=focused_speed_band,
+            per_location_dominant=per_location_dominant,
+            min_match_rate=min_match_rate,
+            constancy=self._prepared.speed_constancy,
+            steadiness=self._prepared.speed_steadiness,
+            connected_locations=self._connected_locations,
+            wheel_shared_fraction=wheel_shared_fraction,
         )
         if hypothesis.suspected_source is VibrationSource.WHEEL_TIRE and only_while_braking(
             match, self._samples, self._per_sample_phases

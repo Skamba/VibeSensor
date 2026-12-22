@@ -10,7 +10,7 @@ import numpy as np
 
 from test_support.core import standard_metadata
 from test_support.sensor_frames import sensor_frame_from_mapping
-from vibesensor.analysis.orders.match_accumulator import MatchedWindows
+from vibesensor.analysis.orders.match_accumulator import MatchedWindows, OrderMatchAccumulator
 from vibesensor.analysis.post_analysis_loader import StoredPeaksReader
 from vibesensor.analysis.run_analysis import analyze_run
 from vibesensor.analysis.summary_payload import analysis_result_to_summary
@@ -185,4 +185,37 @@ def matched_windows(
         speed_bins=speed_bins,
         sample_t_s=sample_t_s,
         sample_speed_kmh=sample_speed_kmh,
+    )
+
+
+def order_match(
+    matches: MatchedWindows,
+    *,
+    possible_by_location: dict[str, int],
+    matched_by_location: dict[str, int],
+    **evidence: Any,
+) -> OrderMatchAccumulator:
+    """An order matched in *matches*, with no speed, phase or tracked evidence but *evidence*'s."""
+    fields: dict[str, Any] = {
+        "possible": sum(possible_by_location.values()),
+        "ref_sources": {"speed+tire"},
+        "possible_by_speed_bin": {},
+        "matched_by_speed_bin": {},
+        "possible_by_phase": {},
+        "matched_by_phase": {},
+        "heard_locations": frozenset(),
+        "possible_sample": np.empty(0, dtype=np.intp),
+        "possible_location": np.empty(0, dtype=np.intp),
+        "sensor_levels": (),
+        "braking_sensor_levels": (),
+        "phase_heard_rate": None,
+        "rescue_phases": frozenset(),
+        **evidence,
+    }
+    fields.setdefault("corroboration", float(len(fields["heard_locations"])))
+    return OrderMatchAccumulator(
+        matches=matches,
+        possible_by_location=possible_by_location,
+        matched_by_location=matched_by_location,
+        **fields,
     )

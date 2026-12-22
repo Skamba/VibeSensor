@@ -17,10 +17,8 @@ from vibesensor.analysis.orders.statistics import (
     WEAK_CONFIDENCE_CAP,
     ZONE_LOCALIZATION_CONFIDENCE,
     compute_matched_speed_phase_evidence,
+    compute_order_confidence,
     compute_phase_stats,
-)
-from vibesensor.analysis.orders.statistics import (
-    compute_order_confidence as _compute_order_confidence,
 )
 from vibesensor.analysis.speed_profile_helpers import speed_constancy, speed_steadiness
 from vibesensor.domain.order_match import OrderMatchObservation
@@ -39,7 +37,7 @@ def _grid(low: float, high: float, step: float) -> list[float]:
 
 
 class TestComputeOrderConfidence:
-    """Direct unit tests for _compute_order_confidence."""
+    """Direct unit tests for compute_order_confidence."""
 
     _DEFAULTS: dict[str, Any] = {
         "effective_match_rate": 0.60,
@@ -60,11 +58,18 @@ class TestComputeOrderConfidence:
         "n_connected_locations": 3,
         "no_wheel_sensors": False,
         "path_compliance": 1.0,
+        "weak_separation_edge": None,
+        "zone_source": False,
+        "zone_match_rate": 0.0,
+        "wheel_shared_fraction": 0.0,
     }
 
     @classmethod
     def _call(cls, **overrides: Any) -> float:
-        return _compute_order_confidence(**{**cls._DEFAULTS, **overrides})
+        inputs = {**cls._DEFAULTS, **overrides}
+        # Unless given, nothing rescued the order: it was heard at that rate over the run.
+        inputs.setdefault("run_match_rate", inputs["effective_match_rate"])
+        return compute_order_confidence(**inputs)
 
     def test_bonuses_do_not_lift_a_negligible_order_over_the_cap(self) -> None:
         """Road noise matched on every sensor in every phase stays at the cap."""
@@ -404,7 +409,6 @@ def test_braking_is_slowing_down_not_one_more_phase_for_the_bonus() -> None:
     # Before braking had its own label, these spectra were all "deceleration":
     # splitting them may not turn two phases into three.
     _per_phase, phases, graded = compute_phase_stats(
-        True,
         {"cruise": 20, "deceleration": 10, "braking": 10},
         {"cruise": 10, "deceleration": 5, "braking": 5},
         min_match_rate=0.25,
@@ -420,7 +424,6 @@ def test_a_phase_just_over_the_minimum_rate_counts_a_little_for_the_bonus() -> N
     counts = []
     for matched in range(20, 41):
         _per_phase, phases, graded = compute_phase_stats(
-            True,
             {"cruise": 100, "deceleration": 100},
             {"cruise": matched, "deceleration": 80},
             min_match_rate=0.25,

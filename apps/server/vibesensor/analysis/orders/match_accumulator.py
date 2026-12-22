@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
@@ -18,8 +18,6 @@ from vibesensor.analysis.constants import (
 )
 from vibesensor.analysis.math_utils import corr_abs_clamped
 from vibesensor.domain.order_match import OrderMatchObservation, SensorOrderLevel
-
-NO_WINDOWS: npt.NDArray[np.intp] = np.empty(0, dtype=np.intp)
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,27 +133,25 @@ class OrderMatchAccumulator:
     matched_by_phase: dict[str, int]
     possible_by_location: dict[str, int]
     matched_by_location: dict[str, int]
-    has_phases: bool
-    compliance: float
-    heard_locations: frozenset[str] = frozenset()
+    heard_locations: frozenset[str]
     # How many sensors hear the order, graded (``_corroboration``).
-    corroboration: float = 0.0
+    corroboration: float
     # The windows the order could be looked for in: each one's sample and
     # sensor (an index into ``matches.locations``).
-    possible_sample: npt.NDArray[np.intp] = field(default_factory=lambda: NO_WINDOWS)
-    possible_location: npt.NDArray[np.intp] = field(default_factory=lambda: NO_WINDOWS)
+    possible_sample: npt.NDArray[np.intp]
+    possible_location: npt.NDArray[np.intp]
     # The order's own level at each sensor whose spectra were kept, at the
     # speeds it is heard (``TrackedCells.sensor_levels``).
-    sensor_levels: tuple[SensorOrderLevel, ...] = ()
+    sensor_levels: tuple[SensorOrderLevel, ...]
     # The same over the braking windows only, for a finding put down to the brakes.
-    braking_sensor_levels: tuple[SensorOrderLevel, ...] = ()
+    braking_sensor_levels: tuple[SensorOrderLevel, ...]
     # The heard sensors' match rate over the driving phases the order is
     # heard in, where it is not heard driving (``_phase_heard_rate``).
-    phase_heard_rate: float | None = None
+    phase_heard_rate: float | None
     # The phase labels whose match rate may rescue the order's
     # (``compute_effective_match_rate``): those of the driving phases its
     # tracked reads hear it in.
-    rescue_phases: frozenset[str] = frozenset()
+    rescue_phases: frozenset[str]
 
     @property
     def matched(self) -> int:
@@ -221,14 +217,7 @@ class OrderMatchAccumulator:
             if locations[code]
         }
 
-    def is_eligible(
-        self,
-        *,
-        feature_interval_s: float | None = None,
-        steady_speed: bool = False,
-        min_coverage: int = ORDER_MIN_COVERAGE_POINTS,
-        min_matched: int = ORDER_MIN_MATCH_POINTS,
-    ) -> bool:
+    def is_eligible(self, *, feature_interval_s: float | None, steady_speed: bool) -> bool:
         """Whether this match has enough data to produce a finding.
 
         Its matches count as its evidence does (``evidence``): an order heard
@@ -237,7 +226,7 @@ class OrderMatchAccumulator:
         """
         heard = int(np.count_nonzero(self.matches.heard))
         evidence = heard or self.matched
-        if self.possible < min_coverage or evidence < min_matched:
+        if self.possible < ORDER_MIN_COVERAGE_POINTS or evidence < ORDER_MIN_MATCH_POINTS:
             return False
         if feature_interval_s is None or feature_interval_s <= 0:
             return True

@@ -61,7 +61,7 @@ from vibesensor.analysis.diagnosis.verdict import (
     weak_reasons_for,
 )
 from vibesensor.analysis.diagnosis.zones import driveline_parts, fault_zone, wheel_sensors
-from vibesensor.analysis.orders.tracking import window_duration_s
+from vibesensor.analysis.orders.windows import window_duration_s
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import ConfidenceLevel, DiagnosisVerdict, VibrationSource
 from vibesensor.recording.sample_columns import SampleColumns

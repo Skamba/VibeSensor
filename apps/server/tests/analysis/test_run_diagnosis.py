@@ -14,7 +14,7 @@ from test_support.synthetic_samples import make_engine_order_samples, make_sampl
 
 from vibesensor.analysis.diagnosis.build import build_diagnosis
 from vibesensor.analysis.drive_table import build_drive_table
-from vibesensor.analysis.orders.tracking import window_duration_s
+from vibesensor.analysis.orders.windows import window_duration_s
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import VibrationSource

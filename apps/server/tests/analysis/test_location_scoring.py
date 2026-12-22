@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_support.analysis import matched_windows, summarize_mappings
+from test_support.analysis import matched_windows, order_match, summarize_mappings
 from test_support.core import (
     ALL_WHEEL_SENSORS,
     standard_metadata,
@@ -19,9 +19,8 @@ from test_support.core import (
 from test_support.synthetic_samples import make_sample
 
 from vibesensor.analysis.location_analysis import OrderLocation, locate_order
-from vibesensor.analysis.orders.match_accumulator import OrderMatchAccumulator
 from vibesensor.analysis.orders.physics import order_hypotheses
-from vibesensor.analysis.orders.scoring import OrderScoringContext, score_order_finding
+from vibesensor.analysis.orders.scoring import score_order_finding
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.order_match import OrderMatchObservation, SensorOrderLevel
@@ -216,36 +215,28 @@ def _tracked_score(
         for location in matched_at
         for window in range(20)
     ]
-    match = OrderMatchAccumulator(
-        possible=20 * len(levels),
-        matches=matched_windows(points, [0.004] * len(points)),
-        ref_sources={"speed+tire"},
-        possible_by_speed_bin={},
-        matched_by_speed_bin={},
-        possible_by_phase={},
-        matched_by_phase={},
+    match = order_match(
+        matched_windows(points, [0.004] * len(points)),
         possible_by_location=dict.fromkeys(levels, 20),
         matched_by_location=dict.fromkeys(matched_at, 20),
-        has_phases=False,
-        compliance=1.0,
         heard_locations=frozenset(heard_locations),
-        corroboration=float(len(heard_locations)),
         sensor_levels=tuple(
             SensorOrderLevel(location, level, 0.03, windows=20, read_g=read)
             for location, (level, read) in levels.items()
         ),
     )
-    context = OrderScoringContext(
+    return score_order_finding(
+        next(h for h in order_hypotheses() if h.key == hypothesis_key),
+        match,
         effective_match_rate=1.0,
         focused_speed_band=None,
         per_location_dominant=False,
         min_match_rate=0.25,
         constancy=0.0,
         steadiness=0.0,
-        connected_locations=frozenset(levels),
+        connected_locations=set(levels),
+        wheel_shared_fraction=0.0,
     )
-    hypothesis = next(h for h in order_hypotheses() if h.key == hypothesis_key)
-    return score_order_finding(hypothesis, match, context=context)
 
 
 def test_a_wheel_order_no_wheel_sensor_hears_is_not_put_at_a_wheel_by_its_floor_reads() -> None:
