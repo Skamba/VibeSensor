@@ -11,8 +11,7 @@ from pathlib import Path
 from typing import Annotated
 
 import yaml
-from annotated_types import MinLen
-from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
+from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
 
 from vibesensor.common.data_files import resolve_static_data_file
 from vibesensor.common.units import KMH_TO_MPS
@@ -61,7 +60,7 @@ class ScenarioPhase:
     duration_s: float
     speed_start_kmh: float
     speed_end_kmh: float
-    overrides: Annotated[tuple[PhaseOverride, ...], MinLen(1)]
+    overrides: Annotated[tuple[PhaseOverride, ...], Field(min_length=1)]
     pulses: tuple[PhasePulse, ...] = ()
     # The guided test-drive step the driver would mark when this phase starts.
     guided_phase: GuidedPhaseName | None = None
@@ -92,7 +91,7 @@ class ScenarioPhase:
 class ScriptedScenario:
     name: str
     description: str
-    phases: Annotated[tuple[ScenarioPhase, ...], MinLen(1)]
+    phases: Annotated[tuple[ScenarioPhase, ...], Field(min_length=1)]
 
 
 def phase_speed_kmh(phase: ScenarioPhase, elapsed_s: float) -> float:

@@ -596,7 +596,7 @@ but over the last few seconds instead of the whole drive:
 
 - **mg.** Each sensor's spectrum carries `peak_mg`, its dominant peak's band
   RMS on the report's scale (`peak_amp_g / tone_line_level_g(1, bin_hz) *
-  1000`, `build_spectrum_payload` in `apps/server/vibesensor/live/payload.py`):
+  1000`, `_sensor_payload` in `apps/server/vibesensor/live/payload.py`):
   a steady tone reads its vector peak live as in the report (checked in
   `tests/live/test_processing_extended.py`). The chart draws each bin's
   amplitude times `sqrt(3)` (`AXES_AS_VECTOR` in `apps/ui/src/spectrum.ts`), so
@@ -675,7 +675,7 @@ once a second.
 
 ## WebSocket / API Payloads
 
-Each sensor's spectrum in the live WebSocket payload (`build_spectrum_payload`) includes:
+Each sensor's spectrum in the live WebSocket payload (`live/payload.py`) includes:
 
 ```json
 {
