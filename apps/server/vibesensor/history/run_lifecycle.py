@@ -18,17 +18,16 @@ __all__ = [
     "derive_run_artifact_lifecycle",
 ]
 
-# The HTTP API's states. A stored run is never "running": the database does not
-# record when its analysis starts working.
+# The HTTP API's states. There is no "running": the database does not record when
+# the analysis of a pending run starts working.
 type RunLifecycleStage = Literal[
     "recording",
     "post_analysis_pending",
-    "post_analysis_running",
     "post_analysis_ready",
     "post_analysis_degraded",
 ]
 type ArtifactLifecycleState = Literal["not_recorded", "pending", "ready", "degraded", "missing"]
-type PostAnalysisLifecycleState = Literal["pending", "running", "ready", "degraded"]
+type PostAnalysisLifecycleState = Literal["pending", "ready", "degraded"]
 type ReportLifecycleState = Literal["pending", "ready", "degraded"]
 
 
@@ -60,7 +59,7 @@ def derive_run_artifact_lifecycle(
     analysis_corrupt: bool,
 ) -> RunArtifactLifecycle:
     """Derive the lifecycle of a stored run from its row and its files."""
-    analysis: Literal["pending", "ready", "degraded"]
+    analysis: PostAnalysisLifecycleState
     stage: RunLifecycleStage
     if has_analysis and not analysis_corrupt:
         analysis, stage = "ready", "post_analysis_ready"

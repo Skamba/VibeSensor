@@ -1199,7 +1199,7 @@ export interface components {
             speed_min_kmh: number | null;
             start_t_s: number | null;
         };
-        PostAnalysisLifecycleState: "pending" | "running" | "ready" | "degraded";
+        PostAnalysisLifecycleState: "pending" | "ready" | "degraded";
         /** The Pi's supply voltage and SoC temperature, as ``/api/health`` reports them. */
         PowerSnapshot: {
             hottest_state_seen: "unknown" | "normal" | "warm" | "hot";
@@ -1276,7 +1276,7 @@ export interface components {
         ResolvedSpeedSource: "gps" | "obd2" | "manual" | "fallback_manual" | "none";
         RpmSourceValue: "measured" | "estimated_top_gear" | "none";
         RunFinalizationStageStatus: "ok" | "skipped" | "degraded" | "failed";
-        RunLifecycleStage: "recording" | "post_analysis_pending" | "post_analysis_running" | "post_analysis_ready" | "post_analysis_degraded";
+        RunLifecycleStage: "recording" | "post_analysis_pending" | "post_analysis_ready" | "post_analysis_degraded";
         /** Health snapshot dict returned by ``RunRecorder.health_snapshot()``. */
         RunRecorderHealthSnapshot: {
             analysis_active_run_id: string | null;
