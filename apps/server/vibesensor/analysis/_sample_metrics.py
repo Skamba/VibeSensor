@@ -31,25 +31,11 @@ def run_noise_baseline_g_from_table(table: DriveTable) -> float | None:
     return float(percentile(sorted(floors.tolist()), 0.50))
 
 
-def effective_baseline_floor(
-    run_noise_baseline_g: float | None,
-    *,
-    extra_fallback: float | None = None,
-) -> float:
-    """Return a safe noise-floor value for SNR computations."""
-    val = (
-        run_noise_baseline_g
-        if run_noise_baseline_g is not None
-        else (extra_fallback if extra_fallback is not None else 0.0)
-    )
-    return float(max(float(MEMS_NOISE_FLOOR_G), float(val)))
-
-
 def noise_baseline_db(run_noise_baseline_g: float | None) -> float | None:
     """The run's noise baseline in dB above the sensor's own noise floor, or None."""
     if run_noise_baseline_g is None:
         return None
     return vibration_strength_db_scalar(
-        peak_band_rms_amp_g=effective_baseline_floor(run_noise_baseline_g),
+        peak_band_rms_amp_g=max(MEMS_NOISE_FLOOR_G, run_noise_baseline_g),
         floor_amp_g=MEMS_NOISE_FLOOR_G,
     )

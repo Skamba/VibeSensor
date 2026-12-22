@@ -8,8 +8,11 @@ from math import log1p, sqrt
 
 import numpy as np
 
-from vibesensor.analysis._sample_metrics import effective_baseline_floor
-from vibesensor.analysis.constants import NEGLIGIBLE_STRENGTH_MAX_DB, SNR_LOG_DIVISOR
+from vibesensor.analysis.constants import (
+    MEMS_NOISE_FLOOR_G,
+    NEGLIGIBLE_STRENGTH_MAX_DB,
+    SNR_LOG_DIVISOR,
+)
 from vibesensor.analysis.drive_table import DriveTable
 from vibesensor.analysis.math_utils import ramp
 from vibesensor.analysis.peaks.accumulation import PeakBin
@@ -86,9 +89,10 @@ def peak_finding(peaks: PeakBin, drive: DriveTotals) -> Finding:
     median_amp = _percentile(amps, 0.50)
     p95_amp = _percentile(amps, 0.95)
     burstiness = amps[-1] / median_amp if median_amp > 1e-9 else 0.0
-    noise_floor_g = effective_baseline_floor(
-        drive.noise_baseline_g, extra_fallback=sum(sorted(peaks.floors)) / len(peaks.floors)
-    )
+    noise_floor_g = drive.noise_baseline_g
+    if noise_floor_g is None:
+        noise_floor_g = sum(sorted(peaks.floors)) / len(peaks.floors)
+    noise_floor_g = max(MEMS_NOISE_FLOOR_G, noise_floor_g)
     snr = p95_amp / noise_floor_g
     strength_db = vibration_strength_db_scalar(
         peak_band_rms_amp_g=p95_amp, floor_amp_g=noise_floor_g

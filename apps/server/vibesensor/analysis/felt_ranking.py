@@ -14,7 +14,7 @@ driver feels" in docs/metrics.md.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import sqrt
 from typing import Literal
 
@@ -223,7 +223,7 @@ def _with_shares(causes: Sequence[FeltCause], line_of: Mapping[str, str]) -> lis
                     line = line_of.get(code, code)
                     lines[line] = max(lines.get(line, 0.0), level * level)
         share = min(1.0, cause.level_g**2 / sum(lines.values()))
-        shared.append(FeltCause(cause.finding, cause.order_levels_g, cause.speed_range_kmh, share))
+        shared.append(replace(cause, share=share))
     return shared
 
 
@@ -243,7 +243,7 @@ def _attributed(causes: Sequence[FeltCause], attribution: FeltAttribution) -> li
             if owners[attribution.line_of.get(code, code)] is source
         )
         if own:
-            kept.append(FeltCause(cause.finding, own, cause.speed_range_kmh))
+            kept.append(replace(cause, order_levels_g=own))
     return kept
 
 

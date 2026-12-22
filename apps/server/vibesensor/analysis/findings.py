@@ -24,33 +24,24 @@ __all__ = ["build_findings", "finalize_findings"]
 _MIN_DIAGNOSTIC_SAMPLES = 5
 
 
-def finalize_findings(
-    findings: Sequence[Finding],
-) -> tuple[Finding, ...]:
-    """Partition, rank by confidence, and assign stable ``F###`` IDs.
+def finalize_findings(findings: Sequence[Finding]) -> tuple[Finding, ...]:
+    """*findings* in report order, all but the missing references numbered ``F###``.
 
-    Returns domain ``Finding`` objects in canonical order: references first,
-    then diagnostics sorted by confidence/score, then informational.
+    The missing references come first, then the diagnostic findings and then the
+    informational ones, each most confident first.
     """
-    refs = [finding for finding in findings if finding.is_reference]
-    diags = sorted(
-        [finding for finding in findings if finding.is_diagnostic],
-        key=lambda finding: finding.rank_key,
+    ranked = sorted(
+        [finding for finding in findings if not finding.is_reference],
+        key=lambda finding: (finding.is_diagnostic, finding.rank_key),
         reverse=True,
     )
-    infos = sorted(
-        [finding for finding in findings if finding.is_informational],
-        key=lambda finding: finding.rank_key,
-        reverse=True,
+    return (
+        *[finding for finding in findings if finding.is_reference],
+        *[
+            replace(finding, finding_id=f"F{number:03d}")
+            for number, finding in enumerate(ranked, start=1)
+        ],
     )
-    counter = 0
-    result: list[Finding] = []
-    for finding in refs + diags + infos:
-        if not finding.is_reference:
-            counter += 1
-            finding = replace(finding, finding_id=f"F{counter:03d}")
-        result.append(finding)
-    return tuple(result)
 
 
 def build_findings(
