@@ -67,7 +67,7 @@ from vibesensor.simulator.sim_runtime import SensorProtocol
 from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 from vibesensor.simulator.wheel_kinematics import DrivenAxle, DriveState, SimCar, SimTire
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
-from vibesensor.speed.obd.polling import ObdPidPollResult, ObdPollResult
+from vibesensor.speed.obd.polling import ObdPidRead, ObdPollResult
 from vibesensor.speed.obd.service import ObdService
 from vibesensor.summary.persisted_analysis import PersistedAnalysis
 
@@ -661,8 +661,8 @@ def _record(
             web.speed_source_settings.update_speed_source(
                 {"speedSource": "gps", "manualSpeedKph": fallback_speed_kmh}
             )
-            lifecycle.gps_monitor.gps_enabled = True
-            lifecycle.gps_monitor.connection_state = "connected"
+            lifecycle.gps_monitor.enabled = True
+            lifecycle.gps_monitor.mark_connected()
         assert obd_rpm is False or speed_source == "obd2", "engine RPM comes from the OBD adapter"
         report_speed = _speed_reporter(
             lifecycle.gps_monitor,
@@ -876,16 +876,9 @@ def _flush_tick(recorder: RunRecorder) -> None:
     recorder.stop_recording(_only_if_run_id=run_id, reason=auto_stop_reason)
 
 
-def _pid_read(value: float) -> ObdPidPollResult:
-    """One completed PID read, as ``ObdConnectionExecutor`` polls it."""
-    return ObdPidPollResult(
-        value=value,
-        raw_response=None,
-        error=None,
-        duration_s=0.0,
-        executed=True,
-        started_at_s=time.monotonic(),
-    )
+def _pid_read(value: float) -> ObdPidRead:
+    """One completed PID read."""
+    return ObdPidRead(value=value, started_at_s=time.monotonic(), duration_s=0.0)
 
 
 def _set_true_speed(devices: Sequence[SimSensor], speed_kmh: float) -> None:
@@ -918,13 +911,13 @@ def _speed_reporter(
                     else float(round(rpm_car.engine_hz(state, phase.gear_ratio) * 60.0))
                 )
                 if rpm_car is not None
-                else ObdPidPollResult.skipped()
+                else None
             )
             speed = _pid_read(float(round(speed_kmh * (1.0 + obd_speed_over_read))))
-            obd.apply_poll_cycle(ObdPollResult(rpm=rpm, speed=speed))
+            obd.apply_poll_result(ObdPollResult(rpm=rpm, speed=speed))
             return
-        # One gpsd TPV report with a 3D fix, as ``GPSTransportRunner`` reads it.
-        gps._transport.ingest_message({"class": "TPV", "mode": 3, "speed": speed_kmh / 3.6})
+        # One gpsd TPV report with a 3D fix, as the gpsd connection reads it.
+        gps.handle_message({"class": "TPV", "mode": 3, "speed": speed_kmh / 3.6})
 
     return report_speed
 

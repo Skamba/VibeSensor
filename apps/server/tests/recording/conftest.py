@@ -15,21 +15,24 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_support.obd_runtime import build_connected_obd_runtime_parts
+from test_support.obd_runtime import OBD_CONFIG, build_obd_runtime_parts, pid_read
+from test_support.speed import manual_speed, set_gps
 from test_support.synthetic_samples import axis_spectrum
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.sensor_timing import SensorTimingGuard
+from vibesensor.live.analysis_time_range import AnalysisTimeRange
 from vibesensor.live.payload_types import SensorMetrics
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
-from vibesensor.speed.obd.polling import ObdPidPollResult, ObdPollResult
+from vibesensor.speed.obd.polling import ObdPollResult
 from vibesensor.speed.obd.service import ObdService
 from vibesensor.speed.source_coordinator import SpeedSourceService
+from vibesensor.speed.speed_source_config import SpeedSourceConfig
 
 # ---------------------------------------------------------------------------
 # Fake collaborators
@@ -161,65 +164,38 @@ class _NoActiveRegistry(_FakeRegistry):
 
 @dataclass(slots=True)
 class SpeedRig:
-    """Real GPS + OBD speed-source services, driven only through public APIs."""
+    """Real GPS + OBD speed-source services."""
 
     gps: GPSSpeedMonitor
     obd: ObdService
     service: SpeedSourceService
 
     def gps_speed(self, speed_mps: float | None) -> None:
-        self.gps.speed_mps = speed_mps
+        set_gps(self.gps, speed_mps, connection_state="connected")
 
     def manual(self, speed_kmh: float) -> None:
-        self.service.apply_speed_source_settings(
-            effective_speed_kmh=speed_kmh,
-            manual_source_selected=True,
-            selected_source="gps",
-        )
+        self.service.apply_settings(manual_speed(speed_kmh))
 
     def manual_fallback(self, speed_kmh: float) -> None:
         """GPS selected but silent, so the configured manual speed takes over."""
-        self.service.apply_speed_source_settings(
-            effective_speed_kmh=speed_kmh,
-            manual_source_selected=False,
-            selected_source="gps",
-        )
-        self.gps.speed_mps = None
+        self.service.apply_settings(SpeedSourceConfig(manual_speed_kph=speed_kmh))
+        set_gps(self.gps, None, connection_state="disconnected")
 
     def obd_reading(self, *, speed_kmh: float, rpm: float | None) -> None:
-        self.service.apply_speed_source_settings(
-            effective_speed_kmh=None,
-            manual_source_selected=False,
-            selected_source="obd2",
-            obd_device_mac=_OBD_MAC,
-            obd_device_name="OBDLink MX+",
-        )
+        self.service.apply_settings(OBD_CONFIG)
         now = time.monotonic()
-        self.obd.apply_poll_cycle(
+        self.obd.apply_poll_result(
             ObdPollResult(
-                rpm=_pid_result(rpm, now) if rpm is not None else ObdPidPollResult.skipped(),
-                speed=_pid_result(speed_kmh, now),
+                rpm=None if rpm is None else pid_read(rpm, started_at_s=now),
+                speed=pid_read(speed_kmh, started_at_s=now),
             )
         )
 
 
-_OBD_MAC = "02000000004d"
-
-
-def _pid_result(value: float, started_at_s: float) -> ObdPidPollResult:
-    return ObdPidPollResult(
-        value=value,
-        raw_response=None,
-        error=None,
-        duration_s=0.01,
-        executed=True,
-        started_at_s=started_at_s,
-    )
-
-
 def build_speed_rig() -> SpeedRig:
     gps = GPSSpeedMonitor(gps_enabled=True)
-    obd = build_connected_obd_runtime_parts(clock=time.monotonic).obd
+    obd = build_obd_runtime_parts(clock=time.monotonic).obd
+    obd.mark_connected()
     return SpeedRig(
         gps=gps,
         obd=obd,
@@ -246,8 +222,9 @@ class _FakeProcessor:
     def latest_sample_rate_hz(self, sensor_id: str):
         return 800
 
-    def latest_analysis_time_range(self, sensor_id: str):
-        return None
+    def latest_analysis_time_range(self, sensor_id: str) -> AnalysisTimeRange:
+        now = time.monotonic()
+        return AnalysisTimeRange(start_s=now - 1.0, end_s=now, synced=False, centre_s=now - 0.5)
 
     def compute_metrics(self, sensor_id: str, sample_rate_hz: int | None = None) -> SensorMetrics:
         return self.latest_metrics(sensor_id)

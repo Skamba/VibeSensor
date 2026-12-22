@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from threading import RLock
@@ -30,10 +30,9 @@ from vibesensor.recording.run_sensor_snapshot import (
     build_run_sensor_snapshot,
     capture_run_sensor_snapshots,
 )
-from vibesensor.settings.sensor_config import SensorConfigPayload
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import SensorRegistry
+    from vibesensor.ingest.registry import SensorRecord, SensorRegistry
     from vibesensor.live.processor import SignalProcessor
     from vibesensor.settings.car_settings import CarSettingsService
     from vibesensor.settings.sensor_settings import SensorSettingsService
@@ -212,26 +211,19 @@ class RunRecordingSessionService:
                 return ()
             return tuple(self._guided_phases)
 
-    def resolve_run_sensor_presentation(
-        self,
-        *,
-        sensor_id: str,
-        fallback_name: str,
-        sample_rate_hz: int | None,
-        firmware_version: str | None,
-        sensors_by_mac: Mapping[str, SensorConfigPayload],
+    def sensor_presentation(
+        self, record: SensorRecord, *, sample_rate_hz: int | None
     ) -> tuple[str, str]:
+        """The sensor's name and location in this run, fixed when it is first seen."""
         with self._lock:
-            snapshot = self._run_sensor_snapshots.get(sensor_id)
+            snapshot = self._run_sensor_snapshots.get(record.sensor_id)
             if snapshot is None:
                 snapshot = build_run_sensor_snapshot(
-                    sensor_id=sensor_id,
-                    fallback_name=fallback_name,
+                    record,
                     sample_rate_hz=sample_rate_hz,
-                    firmware_version=firmware_version,
-                    sensors_by_mac=sensors_by_mac,
+                    sensor_metadata_reader=self._sensor_metadata_reader,
                 )
-                self._run_sensor_snapshots[sensor_id] = snapshot
+                self._run_sensor_snapshots[record.sensor_id] = snapshot
             return snapshot.display_name, snapshot.location_code
 
     def start_new_run(self) -> ActiveRunSnapshot:

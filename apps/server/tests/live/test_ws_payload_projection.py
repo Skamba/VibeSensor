@@ -81,7 +81,7 @@ class _FakeSettingsReader:
 
 class _FakeSpeedSourceReader:
     def speed_source_config(self) -> SpeedSourceConfig:
-        return SpeedSourceConfig.default()
+        return SpeedSourceConfig()
 
 
 def _analysis_settings() -> AnalysisSettingsSnapshot:

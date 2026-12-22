@@ -14,7 +14,6 @@ from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
 from vibesensor.speed.speed_source_config import (
     SpeedSourceConfig,
     SpeedSourceUpdatePayload,
-    _parse_manual_speed,
 )
 
 _MANUAL_80 = {"speedSource": "manual", "manualSpeedKph": 80}
@@ -64,15 +63,6 @@ def test_speed_source_settings_update(
     assert {key: result[key] for key in expected} == expected
 
 
-def test_speed_source_settings_exposes_canonical_config_copy() -> None:
-    services = build_settings_services()
-    snapshot = services.speed_source_settings.speed_source_config()
-
-    snapshot.speed_source = "manual"
-
-    assert services.speed_source_settings.get_speed_source()["speedSource"] == "gps"
-
-
 def test_speed_source_settings_update_replaces_runtime_config() -> None:
     services = build_settings_services()
     services.speed_source_settings.update_speed_source(
@@ -105,14 +95,6 @@ def test_speed_source_settings_update_keeps_boundary_payload_shape() -> None:
     assert result["manualSpeedKph"] == pytest.approx(61.0)
     assert result["obdDeviceMac"] == "02000000004d"
     assert result["obdDeviceName"] == "OBDLink MX+"
-
-
-def test_parse_manual_speed_returns_none_for_invalid() -> None:
-    assert _parse_manual_speed(None) is None
-    assert _parse_manual_speed("not_a_number") is None
-    assert _parse_manual_speed(-5) is None
-    assert _parse_manual_speed(0) is None
-    assert _parse_manual_speed(60) == 60.0
 
 
 class _ContentionLock:

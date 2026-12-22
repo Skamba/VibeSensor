@@ -1,36 +1,53 @@
-"""Pure functions for building canonical typed sensor frames from live sensor metrics."""
+"""Building one tick's sample records from the live sensor metrics."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.order_reference import order_reference_spec_from_snapshot
 from vibesensor.dsp.strength_bands import bucket_for_strength
-from vibesensor.live.analysis_time_range import AnalysisTimeRange
-from vibesensor.recording.sample_speed_context import (
-    SpeedContext,
-    resolve_speed_context_snapshot,
-)
+from vibesensor.recording.sample_speed_context import resolve_speed_context
 from vibesensor.recording.sample_strength_metrics import (
     dominant_axis_from_metrics,
-    dominant_hz_from_strength,
     extract_strength_data,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import SensorRegistry
+    from vibesensor.ingest.registry import SensorRecord, SensorRegistry
     from vibesensor.live.processor import SignalProcessor
-    from vibesensor.settings.sensor_settings import SensorSettingsService
     from vibesensor.speed.source_coordinator import SpeedSourceService
-
-    pass
 
 
 LIVE_SAMPLE_WINDOW_S = 2.0
+_MAX_RECORDED_PEAKS = 8
+
+
+class SensorPresentation(Protocol):
+    """Gives a sensor's display name and location code in the run."""
+
+    def __call__(self, record: SensorRecord, *, sample_rate_hz: int | None) -> tuple[str, str]: ...
+
+
+def recent_sensor_ids(
+    registry: SensorRegistry, processor: SignalProcessor, *, max_age_s: float | None
+) -> list[str]:
+    """The active sensors with data at most *max_age_s* old (``None``: all active ones)."""
+    sensor_ids = registry.active_sensor_ids()
+    if max_age_s is not None:
+        sensor_ids = processor.sensors_with_recent_data(sensor_ids, max_age_s=max_age_s)
+    return sorted(set(sensor_ids))
+
+
+def sensor_sample_rate_hz(
+    record: SensorRecord, processor: SignalProcessor, *, default_hz: int
+) -> int | None:
+    """The sample rate measured, else the one the sensor announced, else the default."""
+    rate_hz = (
+        processor.latest_sample_rate_hz(record.sensor_id) or record.sample_rate_hz or default_hz
+    )
+    return int(rate_hz) if rate_hz else None
 
 
 def build_sample_records(
@@ -38,192 +55,88 @@ def build_sample_records(
     run_id: str,
     t_s: float,
     timestamp_utc: str,
+    run_start_mono_s: float,
     registry: SensorRegistry,
     processor: SignalProcessor,
-    speed_context: SpeedContext,
-    speed_provider: SpeedSourceService | None = None,
+    speed_provider: SpeedSourceService,
     analysis_settings_snapshot: AnalysisSettingsSnapshot,
     default_sample_rate_hz: int,
-    sensor_metadata_reader: SensorSettingsService | None = None,
-    run_sensor_presentation_resolver: Callable[..., tuple[str, str]] | None = None,
+    sensor_presentation: SensorPresentation,
     live_sample_window_s: float | None = LIVE_SAMPLE_WINDOW_S,
-    run_start_mono_s: float | None = None,
 ) -> list[SensorFrame]:
     """Build one batch of typed sample records from all active sensors."""
 
-    order_reference_spec = order_reference_spec_from_snapshot(analysis_settings_snapshot)
-    # Unknown ratios are 0.0 in the snapshot; samples record them as missing.
-    final_drive_ratio = (
-        order_reference_spec.final_drive_ratio
-        if order_reference_spec is not None and order_reference_spec.final_drive_ratio > 0
-        else None
-    )
-    gear_ratio = (
-        order_reference_spec.current_gear_ratio
-        if order_reference_spec is not None and order_reference_spec.current_gear_ratio > 0
-        else None
-    )
-    sensors_by_mac = sensor_metadata_reader.get_sensors() if sensor_metadata_reader else {}
-
+    order_reference = order_reference_spec_from_snapshot(analysis_settings_snapshot)
     records: list[SensorFrame] = []
-    registry_sensor_ids = registry.active_sensor_ids()
-    if live_sample_window_s is None:
-        active_sensor_ids = sorted(set(registry_sensor_ids))
-    else:
-        active_sensor_ids = sorted(
-            set(
-                processor.sensors_with_recent_data(
-                    registry_sensor_ids,
-                    max_age_s=live_sample_window_s,
-                ),
-            ),
-        )
-    for sensor_id in active_sensor_ids:
+    for sensor_id in recent_sensor_ids(registry, processor, max_age_s=live_sample_window_s):
         record = registry.get(sensor_id)
         if record is None:
             continue
         metrics = processor.latest_metrics(sensor_id)
         if not metrics:
             continue
-        (
-            analysis_window_start_us,
-            analysis_window_end_us,
-            analysis_window_synced,
-            analysis_time_range,
-        ) = _analysis_window_fields(
-            processor=processor,
-            sensor_id=record.sensor_id,
-            run_start_mono_s=run_start_mono_s,
-        )
-        if analysis_window_synced and (analysis_window_start_us or 0) < 0:
-            # The spectrum still reaches back before the recording started: that
-            # vibration is not part of this recording (nor of its raw capture).
-            # Only a clock-synced window has an exact start to tell.
-            continue
+        window = processor.latest_analysis_time_range(sensor_id)
+        window_start_us = window_end_us = window_centre_s = None
+        if window is not None:
+            window_start_us = round((window.start_s - run_start_mono_s) * 1_000_000.0)
+            window_end_us = round((window.end_s - run_start_mono_s) * 1_000_000.0)
+            window_centre_s = window.centre_s
+            if window.synced and window_start_us < 0:
+                # The spectrum still reaches back before the recording started: that
+                # vibration is not part of this recording (nor of its raw capture).
+                # Only a clock-synced window has an exact start to tell.
+                continue
 
-        latest_xyz = processor.latest_sample_xyz(record.sensor_id)
-        accel_x_g = latest_xyz[0] if latest_xyz else None
-        accel_y_g = latest_xyz[1] if latest_xyz else None
-        accel_z_g = latest_xyz[2] if latest_xyz else None
-
-        strength_metrics = extract_strength_data(metrics)
-        dominant_hz = dominant_hz_from_strength(strength_metrics)
-        dominant_axis = dominant_axis_from_metrics(metrics, dominant_hz=dominant_hz)
-        vibration_strength_db = strength_metrics.vibration_strength_db
-        strength_peak_amp_g = strength_metrics.peak_amp_g
-        strength_floor_amp_g = strength_metrics.noise_floor_amp_g
-        strength_bucket = (
-            bucket_for_strength(vibration_strength_db)
-            if vibration_strength_db is not None
-            else None
+        accel_x_g, accel_y_g, accel_z_g = processor.latest_sample_xyz(sensor_id) or (
+            None,
+            None,
+            None,
         )
-
-        sample_rate_hz = (
-            processor.latest_sample_rate_hz(record.sensor_id)
-            or int(record.sample_rate_hz or 0)
-            or default_sample_rate_hz
-            or None
+        strength = extract_strength_data(metrics)
+        strength_db = strength.vibration_strength_db
+        speed = resolve_speed_context(
+            speed_provider.speed_context_at(window_centre_s), analysis_settings_snapshot
         )
-        fallback_name = str(record.name or "")
-        if run_sensor_presentation_resolver is None:
-            resolved_name, resolved_location = resolve_sensor_presentation(
-                sensor_id=record.sensor_id,
-                sensors_by_mac=sensors_by_mac,
-                fallback_name=fallback_name,
-            )
-        else:
-            resolved_name, resolved_location = run_sensor_presentation_resolver(
-                sensor_id=record.sensor_id,
-                fallback_name=fallback_name,
-                sample_rate_hz=int(sample_rate_hz) if sample_rate_hz else None,
-                firmware_version=record.firmware_version or None,
-                sensors_by_mac=sensors_by_mac,
-            )
-        (
-            speed_kmh,
-            gps_speed_kmh,
-            speed_source,
-            engine_rpm,
-            engine_rpm_source,
-        ) = _speed_context_for_record(
-            fallback_speed_context=speed_context,
-            speed_provider=speed_provider,
-            analysis_settings_snapshot=analysis_settings_snapshot,
-            analysis_time_range=analysis_time_range,
-            run_start_mono_s=run_start_mono_s,
-        )
+        sample_rate_hz = sensor_sample_rate_hz(record, processor, default_hz=default_sample_rate_hz)
+        sensor_name, location = sensor_presentation(record, sample_rate_hz=sample_rate_hz)
         records.append(
             SensorFrame(
                 run_id=run_id,
                 timestamp_utc=timestamp_utc,
                 t_s=t_s,
                 sensor_id=sensor_id,
-                sensor_name=resolved_name,
-                location=resolved_location,
-                sample_rate_hz=int(sample_rate_hz) if sample_rate_hz else None,
-                speed_kmh=speed_kmh,
-                gps_speed_kmh=gps_speed_kmh,
-                speed_source=speed_source,
-                engine_rpm=engine_rpm,
-                engine_rpm_source=engine_rpm_source,
-                gear=gear_ratio,
-                final_drive_ratio=final_drive_ratio,
+                sensor_name=sensor_name,
+                location=location,
+                sample_rate_hz=sample_rate_hz,
+                speed_kmh=speed.speed_kmh,
+                gps_speed_kmh=speed.gps_speed_kmh,
+                speed_source=speed.speed_source,
+                engine_rpm=speed.engine_rpm,
+                engine_rpm_source=speed.engine_rpm_source,
+                # Unknown ratios are 0.0 in the settings; samples record them as missing.
+                gear=(order_reference and order_reference.current_gear_ratio) or None,
+                final_drive_ratio=(order_reference and order_reference.final_drive_ratio) or None,
                 accel_x_g=accel_x_g,
                 accel_y_g=accel_y_g,
                 accel_z_g=accel_z_g,
-                dominant_freq_hz=dominant_hz,
-                dominant_axis=dominant_axis,
-                top_peaks=tuple(peak for peak in strength_metrics.top_peaks[:8] if peak.is_valid),
-                vibration_strength_db=vibration_strength_db,
-                strength_bucket=strength_bucket,
-                strength_peak_amp_g=strength_peak_amp_g,
-                strength_floor_amp_g=strength_floor_amp_g,
-                frames_dropped_total=int(record.frames_dropped),
+                dominant_freq_hz=strength.dominant_hz,
+                dominant_axis=dominant_axis_from_metrics(metrics, dominant_hz=strength.dominant_hz),
+                top_peaks=tuple(
+                    peak for peak in strength.top_peaks[:_MAX_RECORDED_PEAKS] if peak.is_valid
+                ),
+                vibration_strength_db=strength_db,
+                strength_bucket=None if strength_db is None else bucket_for_strength(strength_db),
+                strength_peak_amp_g=strength.peak_amp_g,
+                strength_floor_amp_g=strength.noise_floor_amp_g,
+                frames_dropped_total=record.frames_dropped,
                 # Expected drops (queued while the server restarted, a Bluetooth
                 # scan) are not run loss; frames lost in the run show as dropped.
                 queue_overflow_drops=(
                     record.queue_overflow_drops - record.expected_queue_overflow_drops
                 ),
-                analysis_window_start_us=analysis_window_start_us,
-                analysis_window_end_us=analysis_window_end_us,
-                analysis_window_synced=analysis_window_synced,
+                analysis_window_start_us=window_start_us,
+                analysis_window_end_us=window_end_us,
+                analysis_window_synced=None if window is None else window.synced,
             )
         )
-
     return records
-
-
-def _analysis_window_fields(
-    *,
-    processor: SignalProcessor,
-    sensor_id: str,
-    run_start_mono_s: float | None,
-) -> tuple[int | None, int | None, bool | None, AnalysisTimeRange | None]:
-    if run_start_mono_s is None:
-        return None, None, None, None
-    time_range = processor.latest_analysis_time_range(sensor_id)
-    if time_range is None:
-        return None, None, None, None
-    return (
-        int(round((time_range.start_s - run_start_mono_s) * 1_000_000.0)),
-        int(round((time_range.end_s - run_start_mono_s) * 1_000_000.0)),
-        bool(time_range.synced),
-        time_range,
-    )
-
-
-def _speed_context_for_record(
-    *,
-    fallback_speed_context: SpeedContext,
-    speed_provider: SpeedSourceService | None,
-    analysis_settings_snapshot: AnalysisSettingsSnapshot,
-    analysis_time_range: AnalysisTimeRange | None,
-    run_start_mono_s: float | None,
-) -> SpeedContext:
-    if speed_provider is None or run_start_mono_s is None:
-        return fallback_speed_context
-    target_mono_s = analysis_time_range.centre_s if analysis_time_range is not None else None
-    return resolve_speed_context_snapshot(
-        snapshot=speed_provider.resolve_speed_context_at(target_mono_s),
-        analysis_settings_snapshot=analysis_settings_snapshot,
-    )

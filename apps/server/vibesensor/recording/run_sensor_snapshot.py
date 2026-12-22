@@ -1,46 +1,41 @@
-"""Helpers for stable per-run sensor metadata snapshots."""
+"""What a run stores about each of its sensors, fixed when the run first sees it."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from vibesensor.domain.sensor import normalize_sensor_id
 from vibesensor.recording.run_schema import RunSensorMetadata
-from vibesensor.settings.sensor_config import SensorConfigPayload
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
-    from vibesensor.ingest.registry import SensorRegistry
+    from vibesensor.ingest.registry import SensorRecord, SensorRegistry
     from vibesensor.settings.sensor_settings import SensorSettingsService
 
 
 def build_run_sensor_snapshot(
+    record: SensorRecord,
     *,
-    sensor_id: str,
-    fallback_name: str,
     sample_rate_hz: int | None,
-    firmware_version: str | None,
-    sensors_by_mac: Mapping[str, SensorConfigPayload],
+    sensor_metadata_reader: SensorSettingsService | None,
 ) -> RunSensorMetadata:
-    """Build one stable run-scoped sensor snapshot from live metadata inputs."""
-
+    """Join what a sensor announced with its stored name, location and mounting."""
+    sensors_by_mac = {} if sensor_metadata_reader is None else sensor_metadata_reader.get_sensors()
     display_name, location_code = resolve_sensor_presentation(
-        sensor_id=sensor_id,
+        sensor_id=record.sensor_id,
         sensors_by_mac=sensors_by_mac,
-        fallback_name=fallback_name,
+        fallback_name=record.name,
     )
-    mount_orientation = _mount_orientation_or_none(
-        sensor_id=sensor_id,
-        sensors_by_mac=sensors_by_mac,
-    )
+    stored = sensors_by_mac.get(normalize_sensor_id(record.sensor_id))
+    mount_orientation = stored.get("mount_orientation") if stored is not None else None
     return RunSensorMetadata(
-        sensor_id=sensor_id,
+        sensor_id=record.sensor_id,
         display_name=display_name,
         location_code=location_code,
-        mount_orientation=mount_orientation,
+        mount_orientation=str(mount_orientation or "").strip() or None,
         sample_rate_hz=sample_rate_hz,
-        firmware_version=firmware_version,
+        firmware_version=record.firmware_version.strip() or None,
     )
 
 
@@ -50,38 +45,14 @@ def capture_run_sensor_snapshots(
     registry: SensorRegistry,
     sensor_metadata_reader: SensorSettingsService | None,
 ) -> dict[str, RunSensorMetadata]:
-    """Capture deterministic run-start snapshots for the supplied sensor ids."""
-
-    sensors_by_mac = sensor_metadata_reader.get_sensors() if sensor_metadata_reader else {}
-    snapshots: dict[str, RunSensorMetadata] = {}
-    normalized_sensor_ids = {
-        str(sensor_id).strip() for sensor_id in sensor_ids if str(sensor_id).strip()
-    }
-    for sensor_id in sorted(normalized_sensor_ids):
-        record = registry.get(sensor_id)
-        if record is None:
-            continue
-        snapshots[sensor_id] = build_run_sensor_snapshot(
-            sensor_id=record.sensor_id or sensor_id,
-            fallback_name=record.name,
+    """The snapshots of the sensors connected when a run starts."""
+    records = (registry.get(sensor_id) for sensor_id in sorted(sensor_ids))
+    return {
+        record.sensor_id: build_run_sensor_snapshot(
+            record,
             sample_rate_hz=record.sample_rate_hz if record.sample_rate_hz > 0 else None,
-            firmware_version=record.firmware_version.strip() or None,
-            sensors_by_mac=sensors_by_mac,
+            sensor_metadata_reader=sensor_metadata_reader,
         )
-    return snapshots
-
-
-def _mount_orientation_or_none(
-    *,
-    sensor_id: str,
-    sensors_by_mac: Mapping[str, SensorConfigPayload],
-) -> str | None:
-    try:
-        normalized_sensor_id = normalize_sensor_id(sensor_id)
-    except ValueError:
-        return None
-    sensor = sensors_by_mac.get(normalized_sensor_id)
-    if sensor is None:
-        return None
-    text = str(sensor.get("mount_orientation") or "").strip()
-    return text or None
+        for record in records
+        if record is not None
+    }

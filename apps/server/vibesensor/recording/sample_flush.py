@@ -15,14 +15,18 @@ from vibesensor.recording.lifecycle_state import (
     RunLifecycleState,
 )
 from vibesensor.recording.persistence_writer import RunPersistenceWriter
-from vibesensor.recording.sample_builder import LIVE_SAMPLE_WINDOW_S, build_sample_records
-from vibesensor.recording.sample_speed_context import resolve_speed_context
+from vibesensor.recording.sample_builder import (
+    LIVE_SAMPLE_WINDOW_S,
+    SensorPresentation,
+    build_sample_records,
+    recent_sensor_ids,
+    sensor_sample_rate_hz,
+)
 from vibesensor.recording.sensor_frame import SensorFrame
 
 if TYPE_CHECKING:
     from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.live.processor import SignalProcessor
-    from vibesensor.settings.sensor_settings import SensorSettingsService
     from vibesensor.speed.source_coordinator import SpeedSourceService
 
 AnalysisSettingsProvider = Callable[[], AnalysisSettingsSnapshot]
@@ -45,8 +49,7 @@ class SampleFlushOrchestrator:
         processor: SignalProcessor,
         analysis_settings_snapshot: AnalysisSettingsProvider,
         default_sample_rate_hz: int,
-        sensor_metadata_reader: SensorSettingsService | None = None,
-        run_sensor_presentation_resolver: Callable[..., tuple[str, str]] | None = None,
+        sensor_presentation: SensorPresentation,
         lifecycle: RunLifecycleState,
         persistence: RunPersistenceWriter,
         active_frames_total: CurrentTotalProvider,
@@ -59,8 +62,7 @@ class SampleFlushOrchestrator:
         self._processor = processor
         self._analysis_settings_snapshot = analysis_settings_snapshot
         self._default_sample_rate_hz = default_sample_rate_hz
-        self._sensor_metadata_reader = sensor_metadata_reader
-        self._run_sensor_presentation_resolver = run_sensor_presentation_resolver
+        self._sensor_presentation = sensor_presentation
         self._lifecycle = lifecycle
         self._persistence = persistence
         self._active_frames_total = active_frames_total
@@ -74,31 +76,15 @@ class SampleFlushOrchestrator:
         max_age_s: float | None = LIVE_SAMPLE_WINDOW_S,
     ) -> None:
         """Refresh metrics only for sensors that still have recent live samples."""
-        active_sensor_ids = self._registry.active_sensor_ids()
-        if max_age_s is None:
-            recent_sensor_ids = sorted(set(active_sensor_ids))
-        else:
-            recent_sensor_ids = sorted(
-                set(
-                    self._processor.sensors_with_recent_data(
-                        active_sensor_ids,
-                        max_age_s=max_age_s,
-                    ),
-                ),
-            )
-        for sensor_id in recent_sensor_ids:
+        for sensor_id in recent_sensor_ids(self._registry, self._processor, max_age_s=max_age_s):
             record = self._registry.get(sensor_id)
-            record_rate_hz = int(record.sample_rate_hz or 0) if record is not None else 0
-            sample_rate_hz = (
-                self._processor.latest_sample_rate_hz(sensor_id)
-                or record_rate_hz
-                or self._default_sample_rate_hz
-                or None
-            )
-            self._processor.compute_metrics(
-                sensor_id,
-                sample_rate_hz=int(sample_rate_hz) if sample_rate_hz else None,
-            )
+            if record is not None:
+                self._processor.compute_metrics(
+                    sensor_id,
+                    sample_rate_hz=sensor_sample_rate_hz(
+                        record, self._processor, default_hz=self._default_sample_rate_hz
+                    ),
+                )
 
     def build_sample_records(
         self,
@@ -107,29 +93,18 @@ class SampleFlushOrchestrator:
         t_s: float,
         timestamp_utc: str,
         live_sample_window_s: float | None = LIVE_SAMPLE_WINDOW_S,
-        run_start_mono_s: float | None = None,
+        run_start_mono_s: float,
     ) -> list[SensorFrame]:
-        analysis_settings_snapshot = self._analysis_settings_snapshot()
-        speed_resolution = self._gps_monitor.resolve_speed()
         return build_sample_records(
             run_id=run_id,
             t_s=t_s,
             timestamp_utc=timestamp_utc,
             registry=self._registry,
             processor=self._processor,
-            speed_context=resolve_speed_context(
-                gps_speed_mps=self._gps_monitor.gps_speed_mps,
-                resolved_speed_mps=speed_resolution.speed_mps,
-                resolved_speed_source=speed_resolution.source,
-                analysis_settings_snapshot=analysis_settings_snapshot,
-                measured_engine_rpm=self._gps_monitor.engine_rpm,
-                measured_engine_rpm_source=self._gps_monitor.engine_rpm_source,
-            ),
             speed_provider=self._gps_monitor,
-            analysis_settings_snapshot=analysis_settings_snapshot,
+            analysis_settings_snapshot=self._analysis_settings_snapshot(),
             default_sample_rate_hz=self._default_sample_rate_hz,
-            sensor_metadata_reader=self._sensor_metadata_reader,
-            run_sensor_presentation_resolver=self._run_sensor_presentation_resolver,
+            sensor_presentation=self._sensor_presentation,
             live_sample_window_s=live_sample_window_s,
             run_start_mono_s=run_start_mono_s,
         )

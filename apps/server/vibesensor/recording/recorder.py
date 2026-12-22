@@ -193,10 +193,7 @@ class RunRecorder:
             processor=self.processor,
             analysis_settings_snapshot=self._recording_session.recording_analysis_settings_snapshot,
             default_sample_rate_hz=self.default_sample_rate_hz,
-            sensor_metadata_reader=sensor_metadata_reader,
-            run_sensor_presentation_resolver=(
-                self._recording_session.resolve_run_sensor_presentation
-            ),
+            sensor_presentation=self._recording_session.sensor_presentation,
             lifecycle=self._lifecycle,
             persistence=self._persistence,
             active_frames_total=lambda: _active_frames_total(self.registry),

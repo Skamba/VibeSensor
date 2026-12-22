@@ -27,6 +27,7 @@ from test_support.ingest_pipeline import (
 )
 from test_support.polling import async_wait_until
 from test_support.power import unknown_power
+from test_support.speed import manual_speed, observed_speed
 from test_support.udp_transports import DiscardTransport
 from test_support.ws_hub import build_broadcaster, sent_json
 
@@ -42,6 +43,7 @@ from vibesensor.live.processing_loop import ProcessingLoopState
 from vibesensor.live.processor import SignalProcessor
 from vibesensor.recording.recorder import RunRecorder
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
+from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.web.health_snapshot import build_system_health_snapshot
 
 # Product-risk ceilings: high enough to avoid normal CI scheduler noise, low
@@ -68,7 +70,7 @@ class _IngestSmokeContext:
     ingest_diagnostics: IngestDiagnosticsCollector
     registry: SensorRegistry
     processor: SignalProcessor
-    gps_monitor: GPSSpeedMonitor
+    speed_source: SpeedSourceService
     recorder: RunRecorder
     proto: DataDatagramProtocol
     ws_broadcaster: LiveBroadcaster
@@ -129,11 +131,11 @@ def _build_smoke_context(history_db: HistoryDB) -> _IngestSmokeContext:
     ingest_diagnostics = IngestDiagnosticsCollector()
     registry = SensorRegistry()
     processor = build_processor()
-    gps_monitor = GPSSpeedMonitor(gps_enabled=False)
+    speed_source = observed_speed(GPSSpeedMonitor(gps_enabled=False))
     recorder = build_recorder(
         registry=registry,
         processor=processor,
-        gps_monitor=gps_monitor,
+        speed_source=speed_source,
         history_db=history_db,
         ingest_diagnostics=ingest_diagnostics,
     )
@@ -159,7 +161,7 @@ def _build_smoke_context(history_db: HistoryDB) -> _IngestSmokeContext:
         ingest_diagnostics=ingest_diagnostics,
         registry=registry,
         processor=processor,
-        gps_monitor=gps_monitor,
+        speed_source=speed_source,
         recorder=recorder,
         proto=proto,
         ws_broadcaster=ws_broadcaster,
@@ -211,9 +213,7 @@ async def _drive_bounded_sensor_burst(ctx: _IngestSmokeContext, start_mono: floa
     expected_processed_datagrams = 0
     for step in range(_STEPS):
         speed_kmh = 35.0 + (step % 9) * 4.0
-        ctx.gps_monitor.apply_speed_source_settings(
-            effective_speed_kmh=speed_kmh, manual_source_selected=True
-        )
+        ctx.speed_source.apply_settings(manual_speed(speed_kmh))
         for index, sensor in enumerate(ctx.sensors):
             sensor_id = sensor.sensor_id.hex()
             if index == 0 and step == _LATE_STEP:

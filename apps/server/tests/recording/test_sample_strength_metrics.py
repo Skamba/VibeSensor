@@ -7,7 +7,6 @@ from vibesensor.domain.strength_metrics import StrengthMetrics
 from vibesensor.live.payload_types import SensorMetrics
 from vibesensor.recording.sample_strength_metrics import (
     dominant_axis_from_metrics,
-    dominant_hz_from_strength,
     extract_strength_data,
 )
 from vibesensor.recording.strength_metrics_codec import (
@@ -133,10 +132,10 @@ class TestExtractStrengthData:
 class TestDominantHzFromStrength:
     def test_returns_first_peak_hz(self) -> None:
         sm = strength_metrics_from_mapping({"top_peaks": [{"hz": 42.0, "amp": 0.5}]})
-        assert dominant_hz_from_strength(sm) == 42.0
+        assert sm.dominant_hz == 42.0
 
     def test_empty(self) -> None:
-        assert dominant_hz_from_strength(StrengthMetrics()) is None
+        assert StrengthMetrics().dominant_hz is None
 
     def test_invalid_first_peak_does_not_scan_ahead(self) -> None:
         sm = strength_metrics_from_mapping(
@@ -147,7 +146,7 @@ class TestDominantHzFromStrength:
                 ],
             },
         )
-        assert dominant_hz_from_strength(sm) is None
+        assert sm.dominant_hz is None
 
 
 class TestDominantAxisFromMetrics:

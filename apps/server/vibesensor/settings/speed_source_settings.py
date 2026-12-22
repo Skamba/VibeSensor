@@ -26,7 +26,7 @@ LOGGER = logging.getLogger(__name__)
 class SpeedSourceSettingsState:
     """Mutable speed-source settings shared by the focused persisted services."""
 
-    config: SpeedSourceConfig = field(default_factory=SpeedSourceConfig.default)
+    config: SpeedSourceConfig = field(default_factory=SpeedSourceConfig)
 
 
 class SpeedSourceSettingsService:
@@ -46,7 +46,7 @@ class SpeedSourceSettingsService:
 
     def speed_source_config(self) -> SpeedSourceConfig:
         with self._lock:
-            return self._state.config.copy()
+            return self._state.config
 
     def get_speed_source(self) -> SpeedSourcePayload:
         return self.speed_source_config().to_dict()
@@ -62,29 +62,21 @@ class SpeedSourceSettingsService:
 
     def sync_all(self) -> None:
         with self._lock:
-            self._apply(self._state.config.copy())
+            self._apply(self._state.config)
 
     def _apply(self, config: SpeedSourceConfig) -> None:
         """Push *config* into the live speed source (none in settings-only tests)."""
-        if self._speed_control is None:
-            return
-        self._speed_control.apply_speed_source_settings(
-            effective_speed_kmh=config.manual_speed_kph,
-            manual_source_selected=config.manual_source_selected,
-            stale_timeout_s=config.stale_timeout_s,
-            selected_source=config.speed_source,
-            obd_device_mac=config.obd_device_mac,
-            obd_device_name=config.obd_device_name,
-        )
+        if self._speed_control is not None:
+            self._speed_control.apply_settings(config)
 
     def _persist(self, data: SpeedSourceUpdatePayload) -> SpeedSourceConfig:
-        next_config = SpeedSourceConfig.default()
+        next_config = SpeedSourceConfig()
 
         def _apply(_previous: SpeedSourcePayload) -> bool:
             nonlocal next_config
             # Built from the stored config under the settings lock.
             next_config = self._state.config.updated(data)
-            self._state.config = next_config.copy()
+            self._state.config = next_config
             return True
 
         return self._update_with_rollback(

@@ -40,6 +40,7 @@ def test_build_sample_records_uses_only_active_sensors(make_logger) -> None:
     rows = logger._sample_flush.build_sample_records(
         run_id="run-1",
         t_s=1.0,
+        run_start_mono_s=0.0,
         timestamp_utc="2026-02-16T12:00:00+00:00",
     )
 
@@ -71,6 +72,7 @@ def test_build_sample_records_caps_combined_top_peak_list(make_logger, fake_regi
     rows = logger._sample_flush.build_sample_records(
         run_id="run-1",
         t_s=1.0,
+        run_start_mono_s=0.0,
         timestamp_utc="2026-02-16T12:00:00+00:00",
     )
 
@@ -84,8 +86,10 @@ def test_build_sample_records_caps_combined_top_peak_list(make_logger, fake_regi
             lambda rig: (rig.gps_speed(10.0), rig.manual(72.0)), "manual", 72.0, id="manual"
         ),
         pytest.param(lambda rig: rig.gps_speed(10.0), "gps", 36.0, id="gps"),
-        pytest.param(lambda rig: rig.manual_fallback(36.0), "fallback_manual", 36.0, id="fallback"),
-        pytest.param(lambda rig: setattr(rig.gps, "gps_enabled", False), "none", None, id="none"),
+        pytest.param(lambda rig: rig.manual_fallback(36.0), "gps_unaligned", None, id="fallback"),
+        pytest.param(
+            lambda rig: setattr(rig.gps, "enabled", False), "gps_unaligned", None, id="none"
+        ),
     ],
 )
 def test_speed_source_reports(
@@ -95,13 +99,14 @@ def test_speed_source_reports(
     expected_source: str,
     expected_speed_kmh: float | None,
 ) -> None:
-    """speed_source should reflect manual override, GPS, fallback, or missing speed."""
+    """A sample gets the speed of its own window; the fallback speed measured nothing."""
     configure(speed_rig)
     logger = make_logger(gps_monitor=speed_rig.service)
 
     rows = logger._sample_flush.build_sample_records(
         run_id="run-1",
         t_s=1.0,
+        run_start_mono_s=0.0,
         timestamp_utc="2026-02-16T12:00:00+00:00",
     )
 
@@ -146,6 +151,7 @@ def test_append_records_ignores_stale_recent_metrics_without_new_frames(
     stale_rows = logger._sample_flush.build_sample_records(
         run_id=run_id,
         t_s=0.25,
+        run_start_mono_s=0.0,
         timestamp_utc="2026-02-16T12:00:00+00:00",
     )
 

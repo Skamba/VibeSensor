@@ -10,7 +10,7 @@ from vibesensor.dsp.fft_analysis import AXES, AxisPeak, axis_peaks_from_spectrum
 from vibesensor.live.payload_types import SensorMetrics
 from vibesensor.recording.strength_metrics_codec import strength_metrics_from_mapping
 
-__all__ = ["dominant_axis_from_metrics", "dominant_hz_from_strength", "extract_strength_data"]
+__all__ = ["dominant_axis_from_metrics", "extract_strength_data"]
 
 _AXIS_DOMINANCE_REL_TOL = 0.05
 
@@ -23,12 +23,6 @@ def extract_strength_data(metrics: SensorMetrics) -> StrengthMetrics:
         combined_metrics.get("strength_metrics") if combined_metrics is not None else None
     )
     return strength_metrics_from_mapping(raw_strength_metrics)
-
-
-def dominant_hz_from_strength(strength_metrics: StrengthMetrics) -> float | None:
-    """Return the frequency of the strongest peak, or ``None``."""
-
-    return strength_metrics.dominant_hz
 
 
 def dominant_axis_from_metrics(

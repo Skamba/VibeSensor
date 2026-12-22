@@ -275,7 +275,7 @@ def test_capture_readiness_blocks_without_resolved_speed_source(
     tracker = CaptureReadinessTracker()
     mutable_fake_settings.active_car = _active_car_snapshot()
     # GPS disabled in the config and no manual speed: nothing resolves a speed.
-    speed_rig.gps.gps_enabled = False
+    speed_rig.gps.enabled = False
 
     readiness = tracker.evaluate(
         _observation(
@@ -328,11 +328,6 @@ def test_gps_without_fix_or_manual_speed_waits_for_a_reading_without_claiming_fa
     tracker = CaptureReadinessTracker()
     mutable_fake_settings.active_car = _active_car_snapshot()
     # GPS selected and enabled but it has no fix; no manual speed is configured.
-    speed_rig.service.apply_speed_source_settings(
-        effective_speed_kmh=None,
-        manual_source_selected=False,
-        selected_source="gps",
-    )
     speed_rig.gps_speed(None)
 
     status = speed_rig.service.status_snapshot()
