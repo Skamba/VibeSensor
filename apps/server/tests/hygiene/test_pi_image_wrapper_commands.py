@@ -6,9 +6,11 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
 from _paths import REPO_ROOT
 
 _BUILD_SCRIPT = REPO_ROOT / "infra" / "pi-image" / "pi-gen" / "build.sh"
+_PI_GEN_REPO_LIB = REPO_ROOT / "infra" / "pi-image" / "pi-gen" / "lib" / "pi_gen_repo.sh"
 _VALIDATE_SCRIPT = REPO_ROOT / "infra" / "pi-image" / "pi-gen" / "validate-image.sh"
 
 
@@ -241,3 +243,53 @@ def test_validate_image_wrapper_uses_selected_artifact_and_reports_completion(
     assert (paths["out"] / "validated-artifact.txt").read_text(encoding="utf-8").strip() == str(
         artifact
     )
+
+
+@pytest.mark.parametrize(
+    ("setarch", "setarch_calls"),
+    [
+        pytest.param('shift; echo "setarch $*" >&2; exec "$@"', 2, id="32-bit-arm"),
+        pytest.param("exit 1", 0, id="64-bit-only-arm"),
+    ],
+)
+def test_pi_gen_leaves_setarch_out_where_the_cpu_runs_no_32bit_code(
+    tmp_path: Path, setarch: str, setarch_calls: int
+) -> None:
+    common = tmp_path / "pi-gen" / "scripts" / "common"
+    common.parent.mkdir(parents=True)
+    # The two calls as pi-gen has them.
+    common.write_text(
+        'bootstrap(){\n\tsetarch linux32 capsh $CAPSH_ARG -- -c "$1"\n}\n'
+        'on_chroot() {\n\tsetarch linux32 capsh $CAPSH_ARG "--chroot=/r/" -- -e "$@"\n}\n',
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_executable(bin_dir / "setarch", f"#!/bin/bash\n{setarch}\n")
+    _write_executable(bin_dir / "capsh", '#!/bin/bash\necho "capsh $*"\n')
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            f'. "{_PI_GEN_REPO_LIB}"; patch_setarch_without_32bit_support; '
+            f'. "{common}"; bootstrap one; on_chroot two',
+        ],
+        env={
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "PI_GEN_DIR": str(tmp_path / "pi-gen"),
+            "CAPSH_ARG": "--drop=x",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "capsh --drop=x -- -c one",
+        "capsh --drop=x --chroot=/r/ -- -e two",
+    ]
+    assert result.stderr.count("setarch capsh") == setarch_calls

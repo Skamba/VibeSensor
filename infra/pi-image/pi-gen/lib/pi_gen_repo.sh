@@ -77,6 +77,23 @@ path.write_text(text.replace(stock, patched), encoding="utf-8")
 PY
 }
 
+patch_setarch_without_32bit_support() {
+  local common_script="${PI_GEN_DIR}/scripts/common"
+
+  if [ "$(grep -c '^[[:space:]]setarch linux32 capsh ' "${common_script}")" != "2" ]; then
+    echo "Unexpected setarch layout in ${common_script}"
+    exit 1
+  fi
+
+  # Some hosted ARM runners have CPUs that cannot run 32-bit code. pi-gen then
+  # runs armhf programs under qemu-arm, but its own setarch call still fails
+  # there ("failed to set personality to linux32"). qemu-arm reports a 32-bit
+  # machine by itself, so leave setarch out on such a host.
+  sed -i \
+    's/^\([[:space:]]\)setarch linux32 capsh /\1$(setarch linux32 true 2>\/dev\/null \&\& echo setarch linux32) capsh /' \
+    "${common_script}"
+}
+
 refresh_stage0_bootstrap_keyring() {
   local vendored_keyring="${TEMPLATE_ROOT}/stage0-bootstrap-raspberrypi.gpg"
   local upstream_keyring="${PI_GEN_DIR}/stage0/files/raspberrypi.gpg"
@@ -124,6 +141,7 @@ prepare_pi_gen_repo() {
   rewrite_pi_gen_mirror_sources
   patch_export_image_boot_size
   patch_build_docker_base_image
+  patch_setarch_without_32bit_support
   refresh_stage0_bootstrap_keyring
 }
 
