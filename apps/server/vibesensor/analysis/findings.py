@@ -8,7 +8,6 @@ from dataclasses import replace
 import numpy as np
 
 from vibesensor.analysis._reference_findings import build_reference_findings
-from vibesensor.analysis._reference_resolution import tire_reference_from_context
 from vibesensor.analysis.orders.pipeline import OrderAnalysisSession
 from vibesensor.analysis.peaks.findings import (
     build_persistent_peak_findings,
@@ -25,33 +24,24 @@ __all__ = ["build_findings", "finalize_findings"]
 _MIN_DIAGNOSTIC_SAMPLES = 5
 
 
-def finalize_findings(
-    findings: Sequence[Finding],
-) -> tuple[Finding, ...]:
-    """Partition, rank by confidence, and assign stable ``F###`` IDs.
+def finalize_findings(findings: Sequence[Finding]) -> tuple[Finding, ...]:
+    """*findings* in report order, all but the missing references numbered ``F###``.
 
-    Returns domain ``Finding`` objects in canonical order: references first,
-    then diagnostics sorted by confidence/score, then informational.
+    The missing references come first, then the diagnostic findings and then the
+    informational ones, each most confident first.
     """
-    refs = [finding for finding in findings if finding.is_reference]
-    diags = sorted(
-        [finding for finding in findings if finding.is_diagnostic],
-        key=lambda finding: finding.rank_key,
+    ranked = sorted(
+        [finding for finding in findings if not finding.is_reference],
+        key=lambda finding: (finding.is_diagnostic, finding.rank_key),
         reverse=True,
     )
-    infos = sorted(
-        [finding for finding in findings if finding.is_informational],
-        key=lambda finding: finding.rank_key,
-        reverse=True,
+    return (
+        *[finding for finding in findings if finding.is_reference],
+        *[
+            replace(finding, finding_id=f"F{number:03d}")
+            for number, finding in enumerate(ranked, start=1)
+        ],
     )
-    counter = 0
-    result: list[Finding] = []
-    for finding in refs + diags + infos:
-        if not finding.is_reference:
-            counter += 1
-            finding = replace(finding, finding_id=f"F{counter:03d}")
-        result.append(finding)
-    return tuple(result)
 
 
 def build_findings(
@@ -66,12 +56,10 @@ def build_findings(
     reference / diagnostic / informational buckets and sorted so the most
     confident diagnostic finding appears first.
     """
-    tire_circumference_m, _ = tire_reference_from_context(context)
     reference_findings, engine_ref_sufficient = build_reference_findings(
         context=context,
         table=prepared.drive_table,
         speed_sufficient=prepared.speed_sufficient,
-        tire_circumference_m=tire_circumference_m,
     )
     # Orders and peaks are looked for while driving; the whole run where hardly
     # any of it was.
@@ -92,7 +80,6 @@ def build_findings(
         table=table,
         per_sample_phases=phases,
         prepared=prepared,
-        tire_circumference_m=tire_circumference_m,
         engine_ref_sufficient=engine_ref_sufficient,
     ).analyze()
     peak_findings = build_persistent_peak_findings(

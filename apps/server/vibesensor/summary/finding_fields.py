@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from vibesensor.common.json_utils import i18n_ref, payload_value_from_json
+from vibesensor.common.json_utils import i18n_ref
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.summary.contracts import (
@@ -118,7 +118,7 @@ def finding_payload_from_domain(finding: Finding) -> FindingPayload:
         "name": "vibration_strength_db",
         "value": finding.vibration_strength_db,
         "units": "dB",
-        "definition": payload_value_from_json(i18n_ref("METRIC_VIBRATION_STRENGTH_DB")),
+        "definition": i18n_ref("METRIC_VIBRATION_STRENGTH_DB"),
     }
     payload["confidence_level"] = finding.confidence_level.value
     return cast(FindingPayload, payload)

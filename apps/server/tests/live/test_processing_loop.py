@@ -253,7 +253,7 @@ class TestProcessingLoopFailureTracking:
 
     @pytest.mark.asyncio
     async def test_failure_message_is_truncated_at_limit(self) -> None:
-        """Long exception messages are truncated to _MAX_FAILURE_MESSAGE_LEN."""
+        """Long exception messages are cut off to fit a status line."""
         long_msg = "x" * 300
         mock_proc = create_autospec(SignalProcessor, instance=True)
         mock_proc.sensors_with_recent_data.return_value = []
@@ -266,7 +266,7 @@ class TestProcessingLoopFailureTracking:
         await _run_loop(loop, max_ticks=1)
 
         assert state.last_failure_message is not None
-        # Cut to _MAX_FAILURE_MESSAGE_LEN (240) with the ellipsis included.
+        # Cut to 240 characters with the ellipsis included.
         assert state.last_failure_message == "x" * 237 + "..."
 
 

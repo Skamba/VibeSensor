@@ -9,9 +9,14 @@ from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.sensor import normalize_sensor_id
 from vibesensor.domain.speed_source import SpeedSourceKind
 
-__all__ = ["ResolvedSpeedSource", "SpeedSourceChanges", "SpeedSourceConfig"]
+__all__ = ["ResolvedSpeedSource", "SpeedSourceChanges", "SpeedSourceConfig", "speed_typed_in"]
 
 type ResolvedSpeedSource = Literal["gps", "obd2", "manual", "fallback_manual", "none"]
+
+
+def speed_typed_in(source: str | None) -> bool:
+    """The speed was entered by hand, not measured live: every sample carries the set value."""
+    return source in ("manual", "fallback_manual")
 
 
 class SpeedSourceChanges(TypedDict, total=False):

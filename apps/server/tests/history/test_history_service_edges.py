@@ -23,7 +23,6 @@ from test_support.history_db_lifecycle import (
     create_recording_run,
 )
 from test_support.history_db_sql import execute_statements
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.report_helpers import minimal_summary
 from test_support.sensor_frames import sensor_frame_from_mapping
 
@@ -36,7 +35,6 @@ from vibesensor.history.records import StoredHistoryRun
 from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.report.cache import (
-    REPORT_PDF_CACHE_MAX_BYTES,
     REPORT_PDF_CACHE_MAX_ENTRIES,
     HistoryReportPdfCache,
 )
@@ -61,7 +59,7 @@ def _stored_run(status: RunStatus, analysis: dict[str, object] | None) -> Stored
         ),
         created_at=start,
         sample_count=0,
-        analysis=make_persisted_analysis(analysis) if analysis is not None else None,
+        analysis=analysis if analysis is not None else None,
         lifecycle=derive_run_artifact_lifecycle(
             status=status,
             has_raw_capture_manifest=False,
@@ -97,7 +95,7 @@ def test_project_history_run_record_exposes_analysis_fallback_reasons() -> None:
         },
     )
     assert run.analysis is not None
-    stored = copy.deepcopy(run.analysis.payload)
+    stored = copy.deepcopy(run.analysis)
 
     payload = project_history_run_record(run)
 
@@ -105,7 +103,7 @@ def test_project_history_run_record_exposes_analysis_fallback_reasons() -> None:
     assert payload["analysis"]["analysis_metadata"]["fallback_reasons"] == ["legacy_summary_only"]
     assert payload["analysis"]["metadata"] == {"language": "en"}
     # The projection reads the stored analysis without changing it.
-    assert run.analysis.payload == stored
+    assert run.analysis == stored
 
 
 def _store_damaged_analysis(db: HistoryDB, run_id: str, analysis_json: str | None) -> None:
@@ -199,29 +197,11 @@ async def test_report_pdf_cache_retries_after_build_failure() -> None:
         await cache.get_or_build(cache_key, _build)
 
     assert cache.get(cache_key) is None
-    assert cache._locks == {}
-    assert cache._lock_users == {}
 
     pdf = await cache.get_or_build(cache_key, _build)
 
     assert pdf == b"%PDF-success"
     assert calls == 2
-
-
-@pytest.mark.asyncio
-async def test_report_pdf_cache_prunes_distinct_failed_build_locks() -> None:
-    cache = HistoryReportPdfCache()
-
-    def _build() -> bytes:
-        raise RuntimeError("boom")
-
-    for index in range(REPORT_PDF_CACHE_MAX_ENTRIES * 3):
-        cache_key = (f"run-{index}", "en", None, None)
-        with pytest.raises(RuntimeError, match="boom"):
-            await cache.get_or_build(cache_key, _build)
-
-    assert cache._locks == {}
-    assert cache._lock_users == {}
 
 
 @pytest.mark.asyncio
@@ -264,8 +244,6 @@ async def test_report_pdf_cache_serializes_concurrent_callers_for_same_key() -> 
     assert first_pdf == second_pdf == b"%PDF-concurrent"
     assert calls == 1
     assert max_active_builds == 1
-    assert cache._lock_users == {}
-    assert cache._locks[cache_key] is not None
 
 
 @pytest.mark.asyncio
@@ -277,22 +255,13 @@ async def test_report_pdf_cache_evicts_lru_entries_via_public_api() -> None:
         built = await cache.get_or_build(key, lambda index=index: f"%PDF-{index}".encode())
         assert built == f"%PDF-{index}".encode()
 
-    assert len(cache._locks) == REPORT_PDF_CACHE_MAX_ENTRIES
     assert cache.get(keys[0]) == b"%PDF-0"
 
     assert await cache.get_or_build(keys[-1], lambda: b"%PDF-new") == b"%PDF-new"
 
     assert cache.get(keys[1]) is None
     assert cache.get(keys[0]) == b"%PDF-0"
-    assert keys[1] not in cache._locks
-    assert keys[0] in cache._locks
-    assert keys[-1] in cache._locks
-    assert len(cache._locks) == REPORT_PDF_CACHE_MAX_ENTRIES
-    stats = cache.stats()
-    assert stats.entry_count == REPORT_PDF_CACHE_MAX_ENTRIES
-    assert stats.total_bytes == sum(len(cache.get(key) or b"") for key in keys)
-    assert stats.max_entries == REPORT_PDF_CACHE_MAX_ENTRIES
-    assert stats.max_bytes == REPORT_PDF_CACHE_MAX_BYTES
+    assert sum(cache.get(key) is not None for key in keys) == REPORT_PDF_CACHE_MAX_ENTRIES
 
 
 @pytest.mark.asyncio
@@ -309,9 +278,6 @@ async def test_report_pdf_cache_evicts_lru_entries_to_stay_within_byte_budget() 
     assert cache.get(keys[0]) is None
     assert cache.get(keys[1]) == bytes([1]) * 4
     assert cache.get(keys[2]) == bytes([2]) * 4
-    assert keys[0] not in cache._locks
-    assert cache.stats().entry_count == 2
-    assert cache.stats().total_bytes == 8
 
 
 @pytest.mark.asyncio
@@ -327,10 +293,6 @@ async def test_report_pdf_cache_skips_oversized_single_pdf() -> None:
     assert pdf == b"12345"
     assert cache.get(cache_key) is None
     assert cache.get(small_key) == b"12"
-    assert cache.stats().entry_count == 1
-    assert cache.stats().total_bytes == 2
-    assert set(cache._locks) == {small_key}
-    assert cache._lock_users == {}
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import cast
 
 from test_support.core import canonicalize_run_context_metadata
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.sensor_frames import sensor_frame_from_mapping
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.history_db import HistoryDB
@@ -165,7 +164,7 @@ def create_completed_run(
         **(metadata_overrides or {}),
     )
     analysis_obj = analysis or make_analysis_summary(run_id, **(analysis_overrides or {}))
-    db.store_analysis(run_id, make_persisted_analysis(analysis_obj))
+    db.store_analysis(run_id, analysis_obj)
     return analysis_obj
 
 

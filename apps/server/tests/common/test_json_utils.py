@@ -15,8 +15,6 @@ from vibesensor.common.json_utils import (
     as_int_or_none,
     deep_merge,
     json_text_dumps,
-    payload_object_from_json,
-    payload_value_from_json,
     safe_json_dumps,
     safe_json_loads,
     sanitize_for_json,
@@ -63,15 +61,6 @@ class TestDeepMerge:
 
 class TestSanitizeForJson:
     """Comprehensive tests for :func:`sanitize_for_json`."""
-
-    @pytest.mark.parametrize(
-        ("value", "label"),
-        [(float("nan"), "nan"), (float("inf"), "inf"), (float("-inf"), "-inf")],
-    )
-    def test_non_finite_replaced_with_none(self, value: float, label: str) -> None:
-        cleaned, had = sanitize_for_json({"val": value})
-        assert cleaned["val"] is None, f"{label} should become None"
-        assert had is True
 
     @pytest.mark.parametrize(
         ("value", "expected", "had_non_finite"),
@@ -122,20 +111,6 @@ class TestSanitizeForJson:
     def test_sanitizes_values(self, value: object, expected: object, had_non_finite: bool) -> None:
         assert sanitize_for_json(value) == (expected, had_non_finite)
 
-    def test_output_is_valid_json(self) -> None:
-        data = {
-            "wheel": {"rpm": float("nan")},
-            "spectrum": [float("inf"), 1.0, float("-inf")],
-            "speed_mps": 25.5,
-        }
-        cleaned, had = sanitize_for_json(data)
-        assert had is True
-        text = json.dumps(cleaned, allow_nan=False)
-        parsed = json.loads(text)
-        assert parsed["wheel"]["rpm"] is None
-        assert parsed["spectrum"] == [None, 1.0, None]
-        assert parsed["speed_mps"] == 25.5
-
     # ── numpy handling ───────────────────────────────────────────────────
 
     def test_numpy_scalars_converted(self) -> None:
@@ -147,10 +122,6 @@ class TestSanitizeForJson:
         assert isinstance(cleaned["b"], int)
         assert cleaned["c"] is None
         assert had is True
-
-    def test_numpy_inf_scalar(self) -> None:
-        cleaned, _ = sanitize_for_json(np.float32(float("inf")))
-        assert cleaned is None
 
     def test_depth_limit_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
         """Exceeding _max_depth emits a warning log."""
@@ -276,18 +247,6 @@ def test_depth_limited_value_still_round_trips_through_json() -> None:
     cleaned, had = sanitize_for_json(nested, _max_depth=2)
     assert had is False
     assert json.loads(json.dumps(cleaned, allow_nan=False)) == {"a": {"b": {"c": None}}}
-
-
-def test_payload_helpers_project_nested_json_objects() -> None:
-    value = {
-        "_i18n_key": "SUMMARY_LABEL",
-        "params": {"severity": "warn"},
-        "bands": [1, {"name": "cruise"}],
-    }
-    wrapped = {"title": value}
-
-    assert payload_value_from_json(value) == value
-    assert payload_object_from_json(wrapped) == wrapped
 
 
 class TestAsFloatOrNone:

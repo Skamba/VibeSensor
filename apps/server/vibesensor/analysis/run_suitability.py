@@ -10,8 +10,8 @@ from collections.abc import Sequence
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.common.json_types import JsonObject
-from vibesensor.common.json_utils import i18n_ref, payload_value_from_json
+from vibesensor.common.json_types import JsonSchemaLeafObject
+from vibesensor.common.json_utils import i18n_ref
 from vibesensor.recording.sample_columns import SampleColumns, rows_of_groups
 from vibesensor.summary.contracts import RunSuitabilityCheck
 
@@ -24,13 +24,13 @@ _ADXL345_LIMIT_G = 16.0
 
 
 def suitability_check(
-    check_key: str, explanation: JsonObject, *, passed: bool = False
+    check_key: str, explanation: JsonSchemaLeafObject, *, passed: bool = False
 ) -> RunSuitabilityCheck:
     """One stored check: a passed one or a warning."""
     return {
         "check_key": check_key,
         "state": "pass" if passed else "warn",
-        "explanation": payload_value_from_json(explanation),
+        "explanation": explanation,
     }
 
 

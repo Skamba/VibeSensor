@@ -55,7 +55,7 @@ def _store_run(
 def test_long_runs_keep_loud_events_when_thinned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(post_analysis_loader, "_MAX_POST_ANALYSIS_SAMPLES", 2)
+    monkeypatch.setattr(post_analysis_loader, "_MAX_POST_ANALYSIS_SAMPLES", 3)
     db = build_history_db(tmp_path)
     _store_run(
         db,
@@ -75,7 +75,7 @@ def test_long_runs_keep_loud_events_when_thinned(
     assert result.sampling.stride == 2
     assert result.sampling.method == "event_preserving"
     assert result.sampling.event_count == 1
-    assert result.samples.t_s.tolist() == [1.0, 3.0]
+    assert result.samples.t_s.tolist() == [1.0, 3.0, 4.0]
 
 
 def _varied_row(index: int) -> dict[str, object]:

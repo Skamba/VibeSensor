@@ -31,7 +31,7 @@ from vibesensor.analysis.post_analysis_input import (
 from vibesensor.analysis.post_analysis_loader import load_post_analysis_run
 from vibesensor.common.json_types import JsonObject
 from vibesensor.common.structured_logging import log_extra
-from vibesensor.summary.persisted_analysis import PersistedAnalysis
+from vibesensor.summary.contracts import AnalysisSummary
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 # Builds the stored analysis of one run; the worker tests inject their own.
-PostAnalysisRunner = Callable[[PostAnalysisRunInput], PersistedAnalysis]
+PostAnalysisRunner = Callable[[PostAnalysisRunInput], AnalysisSummary]
 
 
 def analyze_stored_run(run_id: str, db: HistoryDB, analysis_runner: PostAnalysisRunner) -> None:

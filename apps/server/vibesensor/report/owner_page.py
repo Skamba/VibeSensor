@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from vibesensor.domain.locations import location_code_for_label
+from vibesensor.domain.locations import WHEEL_LOCATION_CODES, location_code_for_label
 from vibesensor.report.coverage import found_nothing, no_fault_coverage, unexplained_vibration
 from vibesensor.report.felt import felt_sentence
 from vibesensor.report.i18n import resolve_i18n
@@ -28,11 +28,8 @@ __all__ = [
     "owner_page",
 ]
 
-_WHEEL_CORNERS = frozenset(
-    {"front_left_wheel", "front_right_wheel", "rear_left_wheel", "rear_right_wheel"}
-)
 _AXLES = frozenset({"front_axle", "rear_axle"})
-_WHEEL_ZONES = _WHEEL_CORNERS | _AXLES | {"all_wheels"}
+_WHEEL_ZONES = WHEEL_LOCATION_CODES | _AXLES | {"all_wheels"}
 _WEAK_REASON_KEYS = {
     "spread_across_locations": "WEAK_SPREAD",
     "narrow_speed_range": "WEAK_NARROW_SPEED",
@@ -288,7 +285,7 @@ def _fault_page(words: Wording, diagnosis: DiagnosisPayload, page: OwnerPage) ->
 def _owner_tone(diagnosis: DiagnosisPayload) -> OwnerTone:
     """The verdict's color: green only for a clean run that checked something.
 
-    A no-fault run with a loose sensor is amber instead (``_owner_page``).
+    A no-fault run with a loose sensor is amber instead (``_no_fault_page``).
     """
     if diagnosis["verdict"] == "no_fault":
         clear = checked_anything(diagnosis) and unexplained_vibration(diagnosis) is None
@@ -348,7 +345,7 @@ def _unlocated_wheel(diagnosis: DiagnosisPayload) -> bool:
 
 
 def _corner(label: str | None) -> bool:
-    return label is not None and location_code_for_label(label) in _WHEEL_CORNERS
+    return label is not None and location_code_for_label(label) in WHEEL_LOCATION_CODES
 
 
 def _cause(words: Wording, diagnosis: DiagnosisPayload) -> str:
@@ -377,7 +374,7 @@ def _fault_result(words: Wording, diagnosis: DiagnosisPayload) -> str:
     """The cause in a few words: the wheel, axle, or part to look at."""
     source, zone = diagnosis["source"], diagnosis["zone"] or ""
     key = words.source_key(source)
-    if source == "wheel/tire" and zone in _WHEEL_CORNERS:
+    if source == "wheel/tire" and zone in WHEEL_LOCATION_CODES:
         text = words.t(f"LOC_{zone.upper()}")
     elif source in {"wheel/tire", "brakes"} and zone in _AXLES:
         text = words.t(f"RESULT_{key}_{zone.upper()}")
@@ -453,7 +450,7 @@ def _confirm_check(words: Wording, diagnosis: DiagnosisPayload) -> str | None:
     if diagnosis["source"] == "brakes":
         return words.t("CONFIRM_BRAKES", **words.test_speeds())
     if diagnosis["source"] == "wheel/tire":
-        if diagnosis["zone"] in _WHEEL_CORNERS:
+        if diagnosis["zone"] in WHEEL_LOCATION_CODES:
             return words.t("CONFIRM_WHEEL", zone=words.zone(diagnosis))
         if diagnosis["zone"] in _AXLES:
             return words.t("CONFIRM_AXLE")

@@ -11,9 +11,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_support.analysis import run_analysis
+from test_support.analysis import run_analysis, source_check_results
 from test_support.core import ALL_WHEEL_SENSORS, standard_metadata
-from test_support.report_rendering import report_view_for
+from test_support.report_rendering import report_conditions, report_view_for
 from test_support.synthetic_samples import (
     make_engine_order_samples,
     make_fault_samples,
@@ -49,13 +49,6 @@ def _library_car(final_drive: str, top_gear: str, **car: Any) -> dict[str, Any]:
     )
 
 
-def _checks(summary: dict[str, Any]) -> dict[str, tuple[str, str | None]]:
-    return {
-        check["source"]: (check["status"], check["reason"])
-        for check in summary["diagnosis"]["source_checks"]
-    }
-
-
 @pytest.mark.parametrize(
     ("final_drive", "top_gear", "driveline", "engine"),
     [
@@ -89,7 +82,7 @@ def test_a_no_match_resting_on_an_estimate_is_hedged(
 ) -> None:
     samples = _driven(make_noise_samples(sensors=ALL_WHEEL_SENSORS, n_samples=30))
     summary = run_analysis(samples, _library_car(final_drive, top_gear, fuel_type="ICE"))
-    checks = _checks(summary)
+    checks = source_check_results(summary["diagnosis"])
     conditions = summary["diagnosis"]["conditions"]
 
     assert summary["diagnosis"]["verdict"] == "no_fault"
@@ -128,7 +121,7 @@ def test_report_names_the_estimate_behind_each_hedged_line() -> None:
 def test_report_prints_each_library_ratio_with_its_provenance_and_hedges_page_one() -> None:
     samples = _driven(make_noise_samples(sensors=ALL_WHEEL_SENSORS, n_samples=30))
     view = report_view_for(run_analysis(samples, _library_car("family_default", "official_exact")))
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
 
     assert conditions["Tire size"].endswith("(car library, official)")
     assert conditions["Final drive"] == "3.08 (car library, model-family estimate)"
@@ -148,7 +141,10 @@ def test_measured_rpm_rules_the_engine_out_whatever_the_library_ratios() -> None
     samples = _driven(make_noise_samples(sensors=ALL_WHEEL_SENSORS, n_samples=30), rpm="obd")
     summary = run_analysis(samples, _library_car("unverified", "family_default"))
 
-    assert _checks(summary)["engine"] == ("ruled_out", "no_matching_order")
+    assert source_check_results(summary["diagnosis"])["engine"] == (
+        "ruled_out",
+        "no_matching_order",
+    )
     assert summary["diagnosis"]["conditions"]["rpm_source"] == "measured"
 
 
@@ -175,7 +171,9 @@ def test_a_typed_in_speed_rules_nothing_out(speed_source: str) -> None:
     ruled_out = report_view_for(summary).mechanic.ruled_out
 
     assert summary["diagnosis"]["verdict"] == "no_fault"
-    assert set(_checks(summary).values()) == {("not_testable", "manual_speed")}
+    assert set(source_check_results(summary["diagnosis"]).values()) == {
+        ("not_testable", "manual_speed")
+    }
     assert ruled_out[0] == (
         "Wheels/tires: not testable: the speed was entered by hand, so order matching only"
         " holds at exactly that speed"
@@ -191,7 +189,7 @@ def test_a_typed_in_speed_still_names_a_found_cause_but_says_why_it_is_hedged() 
 
     assert (diagnosis["source"], diagnosis["zone"]) == ("wheel/tire", "front_left_wheel")
     assert diagnosis["weak_reasons"][0] == "manual_speed"
-    assert _checks({"diagnosis": diagnosis})["driveline"] == ("not_testable", "manual_speed")
+    assert source_check_results(diagnosis)["driveline"] == ("not_testable", "manual_speed")
 
 
 _COAST_START_S = 28.0
@@ -217,7 +215,7 @@ def test_a_typed_in_speed_cannot_judge_the_neutral_coast_down() -> None:
 
     assert diagnosis["source"] == "engine"
     assert diagnosis["speed_dependence"] is None
-    assert _checks({"diagnosis": diagnosis})["wheel/tire"] == ("not_testable", "manual_speed")
+    assert source_check_results(diagnosis)["wheel/tire"] == ("not_testable", "manual_speed")
 
 
 def _speed_steps(*speeds_kmh: float) -> list[dict[str, Any]]:

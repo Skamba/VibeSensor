@@ -21,14 +21,11 @@ from vibesensor.analysis.constants import (
 from vibesensor.analysis.math_utils import ramp
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.finding import speed_band_sort_key, speed_bin_label
-from vibesensor.dsp.statistics_utils import mean_variance
 from vibesensor.recording.sample_columns import SampleColumns, coded, first_seen
 from vibesensor.summary.contracts import SpeedStatsResponse
 
 # Fewer matched points than this in a speed bin say little about how hard it shakes there.
 _MIN_POINTS_PER_BAND = 3
-# A speed typed in by hand is not a measurement: every sample carries the set value.
-_MANUAL_SPEED_SOURCES = frozenset({"manual", "fallback_manual"})
 
 
 def speed_steadiness(stddev_kmh: float | None, range_kmh: float | None) -> float:
@@ -91,11 +88,6 @@ def _most_common(codes: npt.NDArray[np.intp], names: Sequence[str]) -> str | Non
     return ordered_names[int(np.argmax(np.bincount(ordered)))]
 
 
-def speed_typed_in(speed_source: str | None) -> bool:
-    """The run speed was entered by hand, not measured live (GPS/OBD-II)."""
-    return speed_source in _MANUAL_SPEED_SOURCES
-
-
 def speed_stats(speeds: Sequence[float], *, sample_count: int = 0) -> SpeedStatsResponse:
     """The stored statistics of *speeds*, the moving ones among *sample_count* samples."""
     if not speeds:
@@ -109,8 +101,11 @@ def speed_stats(speeds: Sequence[float], *, sample_count: int = 0) -> SpeedStats
             "sample_count": sample_count,
         }
     low, high = min(speeds), max(speeds)
-    mean, variance = mean_variance(list(speeds))
-    stddev = sqrt(variance) if variance is not None else 0.0
+    count = len(speeds)
+    mean = sum(speeds) / count
+    # The sample variance; one speed has none.
+    variance = sum((speed - mean) ** 2 for speed in speeds) / (count - 1) if count > 1 else 0.0
+    stddev = sqrt(variance)
     return {
         "min_kmh": low,
         "max_kmh": high,

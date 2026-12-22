@@ -25,7 +25,6 @@ import numpy.typing as npt
 
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import SensorOrderLevel
-from vibesensor.dsp.constants import FFT_N, SAMPLE_RATE_HZ
 from vibesensor.dsp.line_significance import (
     MIN_INDEPENDENT_READS,
     SENSOR_STANDARD_ERRORS,
@@ -37,7 +36,6 @@ from vibesensor.dsp.line_significance import (
     read_scatter,
     stands_out,
 )
-from vibesensor.recording.run_schema import RunMetadata
 
 if TYPE_CHECKING:
     from vibesensor.analysis.drive_table import DriveTable
@@ -48,7 +46,6 @@ __all__ = [
     "TrackedCells",
     "frequency_tracking_slope",
     "speed_rates_kmh_per_s",
-    "window_duration_s",
 ]
 
 # Speeds read further apart than this do not place the speed's rate of change.
@@ -67,11 +64,6 @@ _MAX_TRACKING_POINTS = 200
 type CellKey = tuple[str, str, str]
 
 
-def window_duration_s(context: RunMetadata) -> float:
-    sample_rate_hz = context.raw_sample_rate_hz or SAMPLE_RATE_HZ
-    return (context.fft_window_size_samples or FFT_N) / sample_rate_hz
-
-
 def speed_rates_kmh_per_s(table: DriveTable) -> npt.NDArray[np.float64]:
     """Each sample's rate of speed change (km/h per s) from its sensor's neighbouring samples.
 
@@ -79,7 +71,7 @@ def speed_rates_kmh_per_s(table: DriveTable) -> npt.NDArray[np.float64]:
     a time or speed has none.
     """
     rates = np.zeros(table.size)
-    rated = table.timed & table.has_speed
+    rated = ~np.isnan(table.t_s) & ~np.isnan(table.speed_kmh)
     # A speed of 0 is 0, whatever its sign.
     speed_kmh = np.where(table.speed_kmh != 0, table.speed_kmh, 0.0)
     for sensor_index in range(len(table.sensor_ids)):

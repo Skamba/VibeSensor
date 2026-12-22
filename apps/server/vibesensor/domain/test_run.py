@@ -59,11 +59,6 @@ class TestRun:
         candidate = self.diagnosis_candidate
         if candidate is None or candidate.order_code is None:
             return candidate
-        location = (
-            candidate.location.strongest_location
-            if candidate.location is not None
-            else candidate.strongest_location
-        )
         others = [
             finding
             for finding in self.findings
@@ -82,7 +77,7 @@ class TestRun:
             ),
         )
         lower, higher = sorted((candidate, other), key=_order_multiple)
-        excess_db = higher.level_over_db(lower, location=location)
+        excess_db = higher.level_over_db(lower, location=candidate.strongest_sensor)
         if excess_db is None:
             excess_db = higher.level_over_db(lower)
         if excess_db is None:

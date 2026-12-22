@@ -22,7 +22,7 @@ import math
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from itertools import accumulate, repeat
+from itertools import accumulate, groupby, repeat
 from operator import mul
 
 from vibesensor.common.units import MPS_TO_KMH, STANDARD_GRAVITY_MPS2
@@ -91,11 +91,7 @@ def _speed_series(
     return [(t_s, sum(speeds) / len(speeds)) for t_s, speeds in sorted(by_time.items())]
 
 
-def speed_slopes_kmh_s(
-    series: Sequence[tuple[float, float]],
-    *,
-    half_window_s: float = _SLOPE_HALF_WINDOW_S,
-) -> list[float | None]:
+def speed_slopes_kmh_s(series: Sequence[tuple[float, float]]) -> list[float | None]:
     """Least-squares speed slope (km/h per second) around each reading of *series*.
 
     *series* is sorted by time. A reading with fewer than three readings, or
@@ -105,15 +101,15 @@ def speed_slopes_kmh_s(
     # per-reading Python overhead is cut (slices of flat lists instead of tuples).
     times = [t_s for t_s, _speed in series]
     speeds = [speed for _t_s, speed in series]
-    min_span_s = half_window_s * (2.0 / 3.0)
+    min_span_s = _SLOPE_HALF_WINDOW_S * (2.0 / 3.0)
     slopes: list[float | None] = []
     lo = 0
     hi = 0
     n = len(times)
     for t_s in times:
-        while times[lo] < t_s - half_window_s:
+        while times[lo] < t_s - _SLOPE_HALF_WINDOW_S:
             lo += 1
-        while hi < n and times[hi] <= t_s + half_window_s:
+        while hi < n and times[hi] <= t_s + _SLOPE_HALF_WINDOW_S:
             hi += 1
         count = hi - lo
         if count < _SLOPE_MIN_POINTS or times[hi - 1] - times[lo] < min_span_s:
@@ -235,58 +231,23 @@ _MOVING_PHASES = frozenset(
 
 
 def _interpolate_speed_unknown(phases: list[DrivingPhase]) -> None:
-    """In-place interpolation of SPEED_UNKNOWN gaps.
+    """Fill each gap of SPEED_UNKNOWN samples from the moving phases beside it, in place.
 
-    For each contiguous run of SPEED_UNKNOWN samples, look at the nearest
-    non-SPEED_UNKNOWN neighbour on each side:
-      * Both neighbours are the same moving phase → assign the gap that
-        phase (a dropout inside an acceleration is still acceleration).
-      * Both neighbours are different moving phases → assign the gap to
-        CRUISE (we know the vehicle was moving but lack derivative info).
-      * Exactly one neighbour is a moving phase (gap at run start/end) →
-        assign the gap to that neighbour's phase.
-      * Neither side is a moving phase (run boundary, IDLE, or another
-        SPEED_UNKNOWN block) → leave as SPEED_UNKNOWN so that
-        ``diagnostic_sample_mask`` still *includes* these samples
-        (IDLE is excluded; SPEED_UNKNOWN is kept per issue #287).
+    One moving phase beside the gap, or the same one on both sides, fills it (a
+    dropout inside an acceleration is still acceleration). Two different ones
+    make it CRUISE: the car moved, but how its speed changed is not known.
+    Without a moving neighbour the gap stays SPEED_UNKNOWN, which
+    ``diagnostic_sample_mask`` keeps, unlike IDLE (issue #287).
     """
-    n = len(phases)
-    i = 0
-    while i < n:
-        if phases[i] != DrivingPhase.SPEED_UNKNOWN:
-            i += 1
+    end = 0
+    for phase, group in groupby(tuple(phases)):
+        start, end = end, end + sum(1 for _ in group)
+        if phase is not DrivingPhase.SPEED_UNKNOWN:
             continue
-        # Find extent of SPEED_UNKNOWN run
-        j = i
-        while j < n and phases[j] == DrivingPhase.SPEED_UNKNOWN:
-            j += 1
-        # j is now one past the end of the gap [i, j)
-
-        left: DrivingPhase | None = phases[i - 1] if i > 0 else None
-        right: DrivingPhase | None = phases[j] if j < n else None
-
-        left_moving = left in _MOVING_PHASES
-        right_moving = right in _MOVING_PHASES
-
-        fill: DrivingPhase | None
-        if left_moving and right_moving:
-            fill = left if left == right else DrivingPhase.CRUISE
-        elif left_moving:
-            fill = left
-        elif right_moving:
-            fill = right
-        else:
-            # Neither side is a moving phase (run boundary, IDLE, or nested
-            # SPEED_UNKNOWN) — leave as SPEED_UNKNOWN.
-            i = j
-            continue
-
-        if fill is None:
-            i = j
-            continue
-
-        phases[i:j] = [fill] * (j - i)
-        i = j
+        beside = _MOVING_PHASES & set(phases[max(start - 1, 0) : start] + phases[end : end + 1])
+        if beside:
+            fill = next(iter(beside)) if len(beside) == 1 else DrivingPhase.CRUISE
+            phases[start:end] = [fill] * (end - start)
 
 
 def segment_run_phases(
@@ -319,8 +280,6 @@ def segment_run_phases(
         slope = slope_at.get(t_s) if t_s is not None else None
         per_sample.append(classify_sample_phase(speed, slope, braking=in_braking(t_s)))
 
-    # Fill SPEED_UNKNOWN gaps that border a moving phase (rules in
-    # ``_interpolate_speed_unknown``).
     _interpolate_speed_unknown(per_sample)
 
     # Build contiguous segments
@@ -342,8 +301,8 @@ def segment_run_phases(
                 end_idx=seg_end,
                 start_t_s=min(seg_times, default=untimed_at),
                 end_t_s=max(seg_times, default=untimed_at),
-                speed_min_kmh=min(seg_speeds) if seg_speeds else None,
-                speed_max_kmh=max(seg_speeds) if seg_speeds else None,
+                speed_min_kmh=min(seg_speeds, default=None),
+                speed_max_kmh=max(seg_speeds, default=None),
                 sample_count=seg_end - seg_start + 1,
             ),
         )

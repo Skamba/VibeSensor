@@ -76,11 +76,8 @@ def load_post_analysis_run(
     if stored_run is None:
         raise RunNotAnalysableError("Metadata not found or corrupt; cannot analyse")
     metadata = stored_run.metadata
-    total_summary_row_count = max(0, int(stored_run.sample_count))
-
     columns = db.run_sample_selection_columns(run_id)
-    if total_summary_row_count <= 0:
-        total_summary_row_count = len(columns)
+    total_summary_row_count = stored_run.sample_count or len(columns)
     selection = _select_post_analysis_rows(columns)
     samples, row_ids = db.load_run_sample_columns(
         run_id, columns.row_id[selection.indices].tolist()
@@ -119,31 +116,24 @@ def _summary_duration_s(
     total_summary_row_count: int,
     feature_interval_s: float | None,
 ) -> float | None:
-    observed_timestamps = t_s[np.isfinite(t_s) & (t_s >= 0.0)]
-    if observed_timestamps.size:
-        if observed_timestamps.size == 1:
-            observed_duration_s = float(observed_timestamps[0])
-            if feature_interval_s is not None and feature_interval_s > 0:
-                observed_duration_s = max(observed_duration_s, feature_interval_s)
-            if observed_duration_s > 0:
-                return observed_duration_s
-        else:
-            observed_duration_s = max(
-                0.0, float(observed_timestamps.max()) - float(observed_timestamps.min())
-            )
-            if observed_duration_s > 0:
-                return observed_duration_s
-    if feature_interval_s is not None and feature_interval_s > 0 and total_summary_row_count > 0:
-        return float(total_summary_row_count) * float(feature_interval_s)
-    return None
+    """The time the rows span; without that, one row's time or the interval the rows stand for."""
+    interval_s = max(0.0, feature_interval_s or 0.0)
+    times = t_s[np.isfinite(t_s) & (t_s >= 0.0)]
+    if times.size > 1:
+        spanned_s = float(times.max()) - float(times.min())
+    elif times.size:
+        spanned_s = max(float(times[0]), interval_s)
+    else:
+        spanned_s = 0.0
+    return spanned_s or total_summary_row_count * interval_s or None
 
 
 def _select_post_analysis_rows(columns: SampleSelectionColumns) -> SampleSelection:
     total_sample_count = len(columns)
     if total_sample_count <= _MAX_POST_ANALYSIS_SAMPLES:
         return SampleSelection(indices=list(range(total_sample_count)))
-    event_budget = max(1, _MAX_POST_ANALYSIS_SAMPLES // 3)
-    evenly_spaced_budget = max(1, _MAX_POST_ANALYSIS_SAMPLES - event_budget)
+    event_budget = _MAX_POST_ANALYSIS_SAMPLES // 3
+    evenly_spaced_budget = _MAX_POST_ANALYSIS_SAMPLES - event_budget
     evenly_spaced_indices = set(_evenly_spaced_tick_indices(columns.t_s, evenly_spaced_budget))
     event_indices = _event_preserving_indices(
         _event_scores(columns),
@@ -187,8 +177,6 @@ def _evenly_spaced_tick_indices(t_s: npt.NDArray[np.float64], budget: int) -> li
     the sensor count; whole ticks keep every sensor at the same moments.
     """
     total = int(t_s.shape[0])
-    if total == 0 or budget <= 0:
-        return []
     # NaN differs from itself, so rows without a time are each their own tick.
     starts = np.flatnonzero(np.concatenate(([True], t_s[1:] != t_s[:-1])))
     ends = np.append(starts[1:], total)
@@ -237,22 +225,12 @@ def _event_preserving_indices(
     bucket_count: int,
     exclude: set[int],
 ) -> list[int]:
-    if bucket_count <= 0:
-        return []
     total_sample_count = len(scores)
     selected: list[int] = []
     for bucket_index in range(bucket_count):
         start = (bucket_index * total_sample_count) // bucket_count
         end = ((bucket_index + 1) * total_sample_count) // bucket_count
-        best_index: int | None = None
-        best_score: tuple[float, float, float] | None = None
-        for sample_index in range(start, end):
-            if sample_index in exclude:
-                continue
-            score = scores[sample_index]
-            if best_score is None or score > best_score:
-                best_index = sample_index
-                best_score = score
-        if best_index is not None:
-            selected.append(best_index)
+        candidates = [index for index in range(start, end) if index not in exclude]
+        if candidates:
+            selected.append(max(candidates, key=scores.__getitem__))
     return selected

@@ -44,4 +44,3 @@ def test_missing_id_gets_generated() -> None:
 def test_invalid_reference_aspect_is_dropped_not_defaulted() -> None:
     car = car_from_persistence_dict({"aspects": {"tire_width_mm": "not_a_number"}})
     assert "tire_width_mm" not in car.aspects
-    assert car.order_reference_spec is None

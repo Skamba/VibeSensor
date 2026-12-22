@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 from test_support.analysis import (
     matched_windows,
+    order_match,
     run_analysis,
     sample_columns_of,
     sample_peaks_of,
@@ -32,7 +33,6 @@ from vibesensor.analysis.orders.matching import _clear_shares, _corroboration, _
 from vibesensor.analysis.orders.order_line import _off_the_line
 from vibesensor.analysis.orders.physics import order_hypotheses
 from vibesensor.analysis.orders.scoring import (
-    OrderScoringContext,
     score_order_finding,
 )
 from vibesensor.domain.finding import Finding
@@ -460,20 +460,11 @@ def _accumulator(
         if heard_locations is None
         else heard_locations
     )
-    return OrderMatchAccumulator(
-        possible=_WINDOWS * len(_LOCATIONS),
-        matches=matched_windows(points, [_FLOOR_G] * len(points)),
-        ref_sources={"speed+tire"},
-        possible_by_speed_bin={},
-        matched_by_speed_bin={},
-        possible_by_phase={},
-        matched_by_phase={},
+    return order_match(
+        matched_windows(points, [_FLOOR_G] * len(points)),
         possible_by_location=dict.fromkeys(_LOCATIONS, _WINDOWS),
         matched_by_location=matched,
-        has_phases=False,
-        compliance=1.0,
         heard_locations=heard_at,
-        corroboration=float(len(heard_at)),
     )
 
 
@@ -513,17 +504,19 @@ def test_an_order_heard_in_its_braking_cells_alone_is_rated_there_where_more_oft
 
 
 def _wheel_score(match: OrderMatchAccumulator, *, match_rate: float = 1.0) -> Finding:
-    context = OrderScoringContext(
+    wheel_1x = next(h for h in order_hypotheses() if h.key == "wheel_1x")
+    return score_order_finding(
+        wheel_1x,
+        match,
         effective_match_rate=match_rate,
         focused_speed_band=None,
         per_location_dominant=False,
         min_match_rate=0.25,
         constancy=0.0,
         steadiness=0.0,
-        connected_locations=frozenset(_LOCATIONS),
+        connected_locations=set(_LOCATIONS),
+        wheel_shared_fraction=0.0,
     )
-    wheel_1x = next(h for h in order_hypotheses() if h.key == "wheel_1x")
-    return score_order_finding(wheel_1x, match, context=context)
 
 
 def test_only_sensors_that_hear_an_order_corroborate_it() -> None:
@@ -563,20 +556,11 @@ def _heard_half_the_drive(*, floor_matches: bool) -> OrderMatchAccumulator:
                 heard=heard,
             )
         )
-    return OrderMatchAccumulator(
-        possible=_WINDOWS * len(_LOCATIONS),
-        matches=matched_windows(points, [_FLOOR_G if point.heard else 0.003 for point in points]),
-        ref_sources={"speed+tire"},
-        possible_by_speed_bin={},
-        matched_by_speed_bin={},
-        possible_by_phase={},
-        matched_by_phase={},
+    return order_match(
+        matched_windows(points, [_FLOOR_G if point.heard else 0.003 for point in points]),
         possible_by_location=dict.fromkeys(_LOCATIONS, _WINDOWS),
         matched_by_location={_LOCATIONS[0]: len(points)},
-        has_phases=False,
-        compliance=1.0,
         heard_locations=frozenset({_LOCATIONS[0]}),
-        corroboration=1.0,
     )
 
 

@@ -64,7 +64,7 @@ def engine_alias_gear(candidate: Finding | None, refs: RunReferences) -> float |
     Of the engine orders that fit, the gear closest to direct drive (1:1) is
     returned; ``None`` when no gear puts an engine order there.
     """
-    if candidate is None or refs.rpm_source != "estimated_top_gear" or refs.electric:
+    if candidate is None or refs.rpm_source != "estimated_top_gear":
         return None
     turns = _turns_per_wheel_turn(candidate.order_code, refs)
     final_drive, top_gear = refs.final_drive_ratio, refs.gear_ratio
@@ -91,27 +91,30 @@ def in_gear(finding: Finding, refs: RunReferences, gear: float) -> Finding:
     return finding
 
 
-def road_alike(finding: Finding | None, refs: RunReferences) -> str | None:
-    """The road-speed order an engine order turns with in top gear, without measured RPM.
-
-    RPM estimated from speed puts the engine's ``m``-th order at ``m * top gear
-    * final drive`` turns per wheel turn. Within the order tolerance of a wheel
-    or propshaft order the two are the same peaks (a six's E3 is 1.5 x top
-    gear x P2), and only measured RPM through gear changes or a neutral coast-down tells
-    them apart. Returns the closest such order's code, or ``None``.
-    """
+def _engine_turns_in_top_gear(refs: RunReferences) -> float | None:
+    """Engine turns per wheel turn, where the RPM was estimated from the speed in top gear."""
     if (
-        finding is None
-        or finding.suspected_source is not VibrationSource.ENGINE
-        or refs.rpm_source != "estimated_top_gear"
-        or refs.final_drive_ratio is None
+        refs.rpm_source != "estimated_top_gear"
         or refs.gear_ratio is None
+        or refs.final_drive_ratio is None
     ):
         return None
+    return refs.gear_ratio * refs.final_drive_ratio
+
+
+def road_alike(finding: Finding, refs: RunReferences) -> str | None:
+    """The road-speed order an engine order turns with in top gear, without measured RPM.
+
+    Within the order tolerance of a wheel or propshaft order the two are the
+    same peaks (a six's E3 is 1.5 x top gear x P2), and only measured RPM
+    through gear changes or a neutral coast-down tells them apart. Returns the
+    closest such order's code, or ``None``.
+    """
+    top_gear_turns = _engine_turns_in_top_gear(refs)
     order = next((order for order in refs.engine_orders if order.code == finding.order_code), None)
-    if order is None:
+    if order is None or top_gear_turns is None:
         return None
-    engine_turns = order.multiple * refs.gear_ratio * refs.final_drive_ratio
+    engine_turns = order.multiple * top_gear_turns
     alike = [
         (abs(turns - engine_turns), code)
         for code in _ROAD_ORDERS
@@ -159,17 +162,16 @@ def road_felt_away_from_engine(
     )
 
 
-def _engine_alike_in_top_gear(finding: Finding, refs: RunReferences) -> EngineOrder | None:
-    """The engine order a road-speed order turns with in top gear (estimated RPM)."""
-    if refs.rpm_source != "estimated_top_gear" or refs.electric:
-        return None
+def _engine_alike(finding: Finding, refs: RunReferences) -> EngineOrder | None:
+    """The engine order a road-speed order turns with in top gear: ``road_alike`` reversed."""
+    top_gear_turns = _engine_turns_in_top_gear(refs)
     turns = _turns_per_wheel_turn(finding.order_code, refs)
-    if turns is None or refs.final_drive_ratio is None or refs.gear_ratio is None:
+    if turns is None or top_gear_turns is None:
         return None
     alike = [
         (abs(engine_turns - turns), order.multiple, order)
         for order in refs.engine_orders
-        if abs((engine_turns := order.multiple * refs.gear_ratio * refs.final_drive_ratio) - turns)
+        if abs((engine_turns := order.multiple * top_gear_turns) - turns)
         <= turns * ORDER_TOLERANCE_REL
     ]
     return min(alike)[2] if alike else None
@@ -189,7 +191,7 @@ def alternative_for(candidate: Finding | None, refs: RunReferences) -> Diagnosis
             "source": str(_ROAD_ORDERS[road][0]),
             "order_code": cast(OrderCodeValue, road),
         }
-    engine = _engine_alike_in_top_gear(candidate, refs)
+    engine = _engine_alike(candidate, refs)
     if engine is not None:
         return {
             "source": str(VibrationSource.ENGINE),

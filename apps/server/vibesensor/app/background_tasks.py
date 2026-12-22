@@ -45,7 +45,7 @@ _TASK_RESTART_MAX_EXPONENT = 32
 def task_failure_message(exc: BaseException) -> str:
     """Normalize a task failure into a bounded health-state message."""
 
-    return bounded_failure_message(exc, max_length=240)
+    return bounded_failure_message(exc)
 
 
 class TaskSupervisor:

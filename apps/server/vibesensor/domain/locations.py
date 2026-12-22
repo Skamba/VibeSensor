@@ -46,6 +46,15 @@ WHEEL_LOCATION_CODES: frozenset[str] = frozenset(
     },
 )
 
+# Where the occupants sit, the driver first.
+SEAT_LOCATION_CODES: tuple[str, ...] = (
+    "driver_seat",
+    "front_passenger_seat",
+    "rear_left_seat",
+    "rear_center_seat",
+    "rear_right_seat",
+)
+
 # Human-readable label substrings that identify a wheel/corner sensor.
 # Used for fuzzy matching when the sample carries a display label rather
 # than a canonical location code.  Pre-normalised (hyphens → spaces) so

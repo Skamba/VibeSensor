@@ -23,7 +23,6 @@ from test_support.history_db_lifecycle import (
 )
 from test_support.history_db_sql import execute_statements as _execute_statements
 from test_support.history_db_sql import fetch_one as _fetch_one
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.history.history_db import HistoryDB
@@ -198,7 +197,7 @@ def test_run_status_transitions(db: HistoryDB) -> None:
     db.finalize_run("run-st", "2026-01-01T00:10:00Z")
     assert db.get_run("run-st").status.value == "analyzing"
 
-    db.store_analysis("run-st", make_persisted_analysis(_analysis("run-st", score=42)))
+    db.store_analysis("run-st", _analysis("run-st", score=42))
     assert db.get_run("run-st").status.value == "complete"
 
     create_recording_run(db, "run-err")
@@ -211,7 +210,7 @@ def test_store_analysis_allows_direct_recording_to_complete(db: HistoryDB) -> No
     create_recording_run(db, "run-recording")
 
     analysis = _analysis("run-recording", score=42)
-    stored = db.store_analysis("run-recording", make_persisted_analysis(analysis))
+    stored = db.store_analysis("run-recording", analysis)
 
     assert stored is True
     run = db.get_run("run-recording")

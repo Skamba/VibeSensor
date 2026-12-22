@@ -20,7 +20,6 @@ from vibesensor.analysis.constants import (
     ORDER_LINE_WIDTH_MIN_BINS,
     ORDER_LINE_WIDTH_REL,
 )
-from vibesensor.analysis.orders.match_accumulator import NO_WINDOWS
 from vibesensor.analysis.orders.tracking import (
     CellKey,
     CellReads,
@@ -33,7 +32,6 @@ from vibesensor.analysis.orders.windows import (
     HypothesisWindows,
     names_in,
 )
-from vibesensor.dsp.constants import FFT_N, SAMPLE_RATE_HZ
 from vibesensor.dsp.fixed_tones import RingingTone
 from vibesensor.dsp.line_significance import CONTROL_REACHES
 from vibesensor.dsp.order_bands import order_peak_tolerances_hz
@@ -41,15 +39,8 @@ from vibesensor.dsp.window_spectrum import (
     line_reach_hz,
     line_reads,
 )
-from vibesensor.recording.run_schema import RunMetadata
 
-_NO_READS = CellReads(NO_WINDOWS, np.empty(0), np.empty(0), np.empty(0))
-
-
-def fft_bin_hz(context: RunMetadata) -> float:
-    sample_rate_hz = context.raw_sample_rate_hz or SAMPLE_RATE_HZ
-    fft_n = context.fft_window_size_samples or FFT_N
-    return sample_rate_hz / fft_n
+_NO_READS = CellReads(np.empty(0, dtype=np.intp), np.empty(0), np.empty(0), np.empty(0))
 
 
 def line_width_hz(hz: npt.NDArray[np.float64], bin_hz: float) -> npt.NDArray[np.float64]:
@@ -74,7 +65,7 @@ def is_harmonic_of(
 
 
 def off_line_windows(
-    windows: HypothesisWindows, drive: DriveFacts, bin_hz: float, compliance: float
+    windows: HypothesisWindows, drive: DriveFacts, compliance: float
 ) -> npt.NDArray[np.bool_]:
     """The windows whose clear match is off the order's line (see ``_off_the_line``).
 
@@ -96,7 +87,11 @@ def off_line_windows(
         members = group == code
         at = clear[members]
         masked[at] = _off_the_line(
-            windows.predicted_hz[at], windows.matched_hz[at], pulling[members], bin_hz, compliance
+            windows.predicted_hz[at],
+            windows.matched_hz[at],
+            pulling[members],
+            drive.bin_hz,
+            compliance,
         )
     return masked
 
@@ -188,8 +183,6 @@ def read_order_line(
     drive: DriveFacts,
     tones: Sequence[Sequence[RingingTone]],
     *,
-    window_s: float,
-    bin_hz: float,
     compliance: float,
     braking_alone: bool,
 ) -> LineReads:
@@ -212,6 +205,7 @@ def read_order_line(
     (``line_reads``), then filed in window order: the same values as one
     window at a time, at a fraction of the cost.
     """
+    window_s, bin_hz = drive.window_s, drive.bin_hz
     window_samples = windows.sample
     predicted_hz = windows.predicted_hz
     reads = LineReads(

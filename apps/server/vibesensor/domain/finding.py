@@ -140,6 +140,12 @@ class Finding:
         return location not in self._UNKNOWN_LOCATIONS
 
     @property
+    def strongest_sensor(self) -> str | None:
+        """The one location it is strongest at; ``strongest_location`` names both of a near tie."""
+        hotspot = self.location
+        return (hotspot.strongest_location if hotspot else None) or self.strongest_location
+
+    @property
     def should_surface(self) -> bool:
         """Whether this finding should appear in user-facing report output."""
         return self.is_diagnostic and self.effective_confidence >= self._MIN_SURFACING_CONFIDENCE

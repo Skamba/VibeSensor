@@ -26,13 +26,12 @@ from test_support.core import (
 )
 from test_support.report_rendering import (
     propshaft_mentions,
+    report_conditions,
     report_view_for,
     report_view_texts,
     wheel_speed_part_mentions,
 )
 from test_support.synthetic_samples import make_noise_samples, make_sample
-
-from vibesensor.report.view_model import ReportView
 
 _RWD_P1_STEP = (
     "Have the propshaft checked for runout and balance, and the joints (U-joints or flex discs)"
@@ -83,10 +82,6 @@ def _car(**snapshot: Any) -> dict[str, Any]:
     )
 
 
-def _conditions(view: ReportView) -> dict[str, str]:
-    return {fact.label: fact.value for fact in view.mechanic.conditions}
-
-
 def test_a_fwd_car_is_never_told_to_check_a_propshaft() -> None:
     summary = run_analysis(_p1_samples(front=0.05, rear=0.015), _car(drive_layout="FWD"))
     diagnosis = summary["diagnosis"]
@@ -111,9 +106,9 @@ def test_a_fwd_car_is_never_told_to_check_a_propshaft() -> None:
     assert "pignon van de eindoverbrenging" in view_nl.owner.next_step
     assert any("final-drive pinion" in line for line in view.mechanic.shop)
     assert view.mechanic.worksheet[0].order == "P1 - once per gearbox output-shaft turn"
-    assert _conditions(view)["Drive layout"].startswith("front-wheel drive")
-    assert "front axle" in _conditions(view)["Final drive"]
-    assert _conditions(view_nl)["Aangedreven wielen"].startswith("voorwielaandrijving")
+    assert report_conditions(view)["Drive layout"].startswith("front-wheel drive")
+    assert "front axle" in report_conditions(view)["Final drive"]
+    assert report_conditions(view_nl)["Aangedreven wielen"].startswith("voorwielaandrijving")
 
 
 def test_a_fwd_driveline_shake_no_axle_dominates_points_at_the_driven_axle() -> None:
@@ -160,7 +155,7 @@ def test_a_rwd_car_keeps_the_propshaft_advice_and_adds_the_rear_differential() -
     assert view.owner.next_step == _RWD_P1_STEP
     assert "propshaft or its joints" in view.owner.headline
     assert any("rear differential" in line for line in view.mechanic.shop)
-    assert _conditions(view)["Drive layout"].startswith("rear-wheel drive")
+    assert report_conditions(view)["Drive layout"].startswith("rear-wheel drive")
 
 
 def test_a_fwd_twice_per_turn_shake_is_not_blamed_on_cv_joint_angles() -> None:
@@ -218,8 +213,8 @@ def test_without_a_drive_layout_the_propshaft_advice_stays_and_the_report_says_s
     assert "aandrijving" not in view_nl.owner.next_step.lower()[:20]
     assert "pignon van de eindoverbrenging" in view_nl.owner.next_step
     assert wheel_speed_part_mentions([view.owner.next_step, view_nl.owner.next_step]) == []
-    assert _conditions(view)["Drive layout"].startswith("not provided")
-    assert _conditions(view_nl)["Aangedreven wielen"].startswith("niet opgegeven")
+    assert report_conditions(view)["Drive layout"].startswith("not provided")
+    assert report_conditions(view_nl)["Aangedreven wielen"].startswith("niet opgegeven")
 
 
 def test_a_healthy_fwd_drive_rules_the_driveline_out_without_a_propshaft() -> None:

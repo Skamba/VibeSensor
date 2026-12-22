@@ -42,8 +42,7 @@ class DriveTable:
 
     A sample's sensor, label and speed bin are an index into the drive's own
     (``sensors``, ``locations``, ``speed_bins``), in the order they first come;
-    a value a sample does not have is NaN in a float column, with a mask
-    saying which samples have one.
+    a value a sample does not have is NaN in a float column.
     """
 
     # Each sample's sensor: its (location code, name, sensor id).
@@ -55,24 +54,18 @@ class DriveTable:
     sensor_id_of: npt.NDArray[np.intp]
     sensor_ids: Sequence[str]
     t_s: npt.NDArray[np.float64]
-    timed: npt.NDArray[np.bool_]
     speed_kmh: npt.NDArray[np.float64]
-    has_speed: npt.NDArray[np.bool_]
     # The speed bin (``speed_bin_label``) of each moving sample; -1 where it is not moving.
     speed_bin_of: npt.NDArray[np.intp]
     speed_bins: Sequence[str]
     # Each sample's floor: its own where over 0, else from its analysed peaks
     # (``_sample_metrics.floor_from_peaks``).
     floor_amp_g: npt.NDArray[np.float64]
-    has_floor: npt.NDArray[np.bool_]
     engine_rpm: npt.NDArray[np.float64]
-    has_engine_rpm: npt.NDArray[np.bool_]
     engine_rpm_source_of: npt.NDArray[np.intp]
     engine_rpm_sources: Sequence[str]
     gear: npt.NDArray[np.float64]
-    has_gear: npt.NDArray[np.bool_]
     final_drive_ratio: npt.NDArray[np.float64]
-    has_final_drive_ratio: npt.NDArray[np.bool_]
     spectra: Sequence[WindowSpectrum | None]
     # The analysed peaks (``_analysed_peaks``), sample by sample in rank
     # order: each one's sample, frequency, amplitude and local floor (NaN where
@@ -96,7 +89,7 @@ class DriveTable:
     @property
     def floor_or_zero(self) -> npt.NDArray[np.float64]:
         """Each sample's floor, 0 where it has none."""
-        return np.where(self.has_floor, self.floor_amp_g, 0.0)
+        return np.where(np.isnan(self.floor_amp_g), 0.0, self.floor_amp_g)
 
     @property
     def located(self) -> npt.NDArray[np.bool_]:
@@ -128,21 +121,15 @@ class DriveTable:
             sensor_id_of=sensor_id_of,
             sensor_ids=sensor_ids,
             t_s=self.t_s[rows],
-            timed=self.timed[rows],
             speed_kmh=self.speed_kmh[rows],
-            has_speed=self.has_speed[rows],
             speed_bin_of=speed_bin_of,
             speed_bins=speed_bins,
             floor_amp_g=self.floor_amp_g[rows],
-            has_floor=self.has_floor[rows],
             engine_rpm=self.engine_rpm[rows],
-            has_engine_rpm=self.has_engine_rpm[rows],
             engine_rpm_source_of=source_of,
             engine_rpm_sources=sources,
             gear=self.gear[rows],
-            has_gear=self.has_gear[rows],
             final_drive_ratio=self.final_drive_ratio[rows],
-            has_final_drive_ratio=self.has_final_drive_ratio[rows],
             spectra=[self.spectra[row] for row in rows.tolist()],
             peak_row=peak_row,
             peak_hz=self.peak_hz[peaks],
@@ -197,8 +184,7 @@ def build_drive_table(samples: SampleColumns, peaks: SamplePeaks) -> DriveTable:
     sensor_of, sensors = first_seen(samples.sensor_of, samples.sensors)
     location_of, locations = location_labels(samples)
     sensor_id_of, sensor_ids = samples.sensor_ids()
-    has_speed = ~np.isnan(samples.speed_kmh)
-    speed_bin_of, speed_bins = _speed_bins(samples.speed_kmh, has_speed)
+    speed_bin_of, speed_bins = _speed_bins(samples.speed_kmh)
     engine_rpm_source_of, engine_rpm_sources = first_seen(
         samples.engine_rpm_source_of, samples.engine_rpm_sources
     )
@@ -206,7 +192,7 @@ def build_drive_table(samples: SampleColumns, peaks: SamplePeaks) -> DriveTable:
     peak_row = peaks.row[analysed]
     peak_amp = peaks.amp[analysed]
     peak_start = _starts(peak_row, len(samples))
-    floor_amp_g, has_floor = _floors(samples.strength_floor_amp_g, peak_amp, peak_start)
+    floor_amp_g = _floors(samples.strength_floor_amp_g, peak_amp, peak_start)
     return DriveTable(
         sensor_of=sensor_of,
         sensors=sensors,
@@ -215,21 +201,15 @@ def build_drive_table(samples: SampleColumns, peaks: SamplePeaks) -> DriveTable:
         sensor_id_of=sensor_id_of,
         sensor_ids=sensor_ids,
         t_s=samples.t_s,
-        timed=~np.isnan(samples.t_s),
         speed_kmh=samples.speed_kmh,
-        has_speed=has_speed,
         speed_bin_of=speed_bin_of,
         speed_bins=speed_bins,
         floor_amp_g=floor_amp_g,
-        has_floor=has_floor,
         engine_rpm=samples.engine_rpm,
-        has_engine_rpm=~np.isnan(samples.engine_rpm),
         engine_rpm_source_of=engine_rpm_source_of,
         engine_rpm_sources=engine_rpm_sources,
         gear=samples.gear,
-        has_gear=~np.isnan(samples.gear),
         final_drive_ratio=samples.final_drive_ratio,
-        has_final_drive_ratio=~np.isnan(samples.final_drive_ratio),
         spectra=samples.spectra,
         peak_row=peak_row,
         peak_hz=peaks.hz[analysed],
@@ -240,10 +220,11 @@ def build_drive_table(samples: SampleColumns, peaks: SamplePeaks) -> DriveTable:
 
 
 def _speed_bins(
-    speed_kmh: npt.NDArray[np.float64], has_speed: npt.NDArray[np.bool_]
+    speed_kmh: npt.NDArray[np.float64],
 ) -> tuple[npt.NDArray[np.intp], list[str]]:
     """Each moving sample's speed bin (``speed_bin_label``), -1 where it is not moving."""
-    moving = has_speed & (speed_kmh > 0)
+    # A NaN (no) speed is not over 0.
+    moving = speed_kmh > 0
     speeds, speed_of = np.unique(speed_kmh[moving], return_inverse=True)
     label_of, labels = coded([speed_bin_label(speed) for speed in speeds.tolist()])
     codes = np.full(speed_kmh.size, -1, dtype=np.intp)
@@ -265,14 +246,11 @@ def _floors(
     strength_floors: npt.NDArray[np.float64],
     peak_amp: npt.NDArray[np.float64],
     peak_start: npt.NDArray[np.intp],
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
+) -> npt.NDArray[np.float64]:
     """Each sample's floor: its own where over 0, else from its peaks (``floor_from_peaks``)."""
-    floors = strength_floors.copy()
-    has_floor = floors > 0
-    floors[~has_floor] = np.nan
-    for row in np.flatnonzero(~has_floor).tolist():
+    floors = np.where(strength_floors > 0, strength_floors, np.nan)
+    for row in np.flatnonzero(np.isnan(floors)).tolist():
         estimate = floor_from_peaks(peak_amp[peak_start[row] : peak_start[row + 1]].tolist())
         if estimate is not None:
             floors[row] = estimate
-            has_floor[row] = True
-    return floors, has_floor
+    return floors

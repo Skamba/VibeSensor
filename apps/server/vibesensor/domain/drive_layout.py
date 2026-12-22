@@ -4,7 +4,6 @@ The owner gives one input, the layout (front-, rear- or all-wheel drive, or
 not given). Everything the analysis needs is derived from it, so there is no
 second input to contradict the first:
 
-* the driven axles;
 * which axle the saved final drive belongs to (always the driven one for FWD
   and RWD; for AWD only the car library knows, see
   ``VehicleConfiguration.driven_final_drive_axle``);
@@ -27,24 +26,11 @@ from vibesensor.domain.vehicle_configuration import VehicleDrivetrain, VehicleFu
 
 __all__ = [
     "Axle",
-    "driven_axles",
     "final_drive_axle_for",
     "has_propshaft",
 ]
 
 Axle = Literal["front", "rear"]
-
-
-def driven_axles(drive_layout: VehicleDrivetrain | None) -> tuple[Axle, ...]:
-    """The axles the layout drives; empty when the layout was not given."""
-
-    if drive_layout == "FWD":
-        return ("front",)
-    if drive_layout == "RWD":
-        return ("rear",)
-    if drive_layout == "AWD":
-        return ("front", "rear")
-    return ()
 
 
 def final_drive_axle_for(

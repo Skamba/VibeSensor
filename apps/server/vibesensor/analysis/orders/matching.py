@@ -15,17 +15,14 @@ from vibesensor.analysis.math_utils import ramp
 from vibesensor.analysis.orders.match_accumulator import MatchedWindows, OrderMatchAccumulator
 from vibesensor.analysis.orders.order_line import (
     LineReads,
-    fft_bin_hz,
     line_width_hz,
     off_line_windows,
     read_order_line,
 )
 from vibesensor.analysis.orders.physics import OrderHypothesis, ReferenceColumns
-from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.orders.tracking import (
     CellKey,
     TrackedCells,
-    window_duration_s,
 )
 from vibesensor.analysis.orders.windows import (
     BRAKING_PHASE,
@@ -38,25 +35,29 @@ from vibesensor.analysis.orders.windows import (
 )
 from vibesensor.domain.order_match import SensorOrderLevel
 from vibesensor.dsp.fixed_tones import RingingTone
+from vibesensor.dsp.line_significance import HEARD_OVER_FLOOR
 from vibesensor.dsp.order_bands import order_peak_tolerances_hz
 from vibesensor.dsp.window_spectrum import (
     peak_scale_g,
 )
-from vibesensor.recording.run_schema import RunMetadata
+
+_HEARD_LOCATION_MIN_SHARE = 0.5
+# A sensor counts towards corroboration (the zone credit's second sensor,
+# the corroboration bonus) in full only from 0.10 over the heard bar
+# (half the clearest sensor's clear rate), and a little just over it.
+_CORROBORATION_RAMP = 0.10
 
 
 def match_samples_for_hypothesis(
     peaks: PeakTable,
     tones: Sequence[Sequence[RingingTone]],
     hypothesis: OrderHypothesis,
-    context: RunMetadata,
     references: ReferenceColumns,
     drive: DriveFacts,
-    has_phases: bool,
 ) -> OrderMatchAccumulator:
     """Match one hypothesis against all samples, then classify each match as heard or not.
 
-    A match is heard when its peak stands at least ``heard_peak_over_floor``
+    A match is heard when its peak stands at least ``HEARD_OVER_FLOOR``
     (6 dB) over its own window's floor at a sensor that hears the order (see
     ``_sensors_that_hear``). The matcher takes the nearest peak in the tolerance
     band whatever its level, so it also lands on floor-level road noise near
@@ -66,14 +67,7 @@ def match_samples_for_hypothesis(
     chance to hear the order, like a window whose order lies under the analysis
     floor.
     """
-    windows, verdicts, cells, heard_cells = _match(
-        peaks, tones, hypothesis, context, references, drive
-    )
-    sources, first = np.unique(references.source[windows.sample], return_index=True)
-    ref_sources = {
-        references.source_names[source]
-        for source in sources[np.argsort(first, kind="stable")].tolist()
-    }
+    windows, verdicts, cells, heard_cells = _match(peaks, tones, hypothesis, references, drive)
     kept = verdicts.kept
     kept_location = windows.location[kept]
     matched = verdicts.matched
@@ -119,15 +113,15 @@ def match_samples_for_hypothesis(
             sample_t_s=drive.sample_t_s,
             sample_speed_kmh=drive.sample_speed_kmh,
         ),
-        ref_sources=ref_sources,
+        estimated_rpm_share=(
+            float(np.mean(references.rpm_estimated[windows.sample])) if len(windows.sample) else 0.0
+        ),
         possible_by_speed_bin=possible_by_speed_bin,
         matched_by_speed_bin=_nonzero(matched_by_speed_bin),
         possible_by_phase=possible_by_phase,
         matched_by_phase=_nonzero(matched_by_phase),
         possible_by_location=possible_by_location,
         matched_by_location=_nonzero(matched_by_location),
-        has_phases=has_phases,
-        compliance=hypothesis.path_compliance,
         heard_locations=heard_locations,
         corroboration=_corroboration(shares),
         possible_sample=windows.sample[kept],
@@ -148,7 +142,6 @@ def matched_peaks_for_hypothesis(
     peaks: PeakTable,
     tones: Sequence[Sequence[RingingTone]],
     hypothesis: OrderHypothesis,
-    context: RunMetadata,
     references: ReferenceColumns,
     drive: DriveFacts,
 ) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.float64]]:
@@ -157,9 +150,7 @@ def matched_peaks_for_hypothesis(
     ``match_samples_for_hypothesis(...).matches``' ``sample`` and
     ``matched_hz``, without the rest of the accumulator.
     """
-    windows, verdicts, _cells, _heard_cells = _match(
-        peaks, tones, hypothesis, context, references, drive
-    )
+    windows, verdicts, _cells, _heard_cells = _match(peaks, tones, hypothesis, references, drive)
     matched = verdicts.matched
     return windows.sample[verdicts.kept][matched], verdicts.matched_hz[matched]
 
@@ -168,7 +159,6 @@ def _match(
     peaks: PeakTable,
     tones: Sequence[Sequence[RingingTone]],
     hypothesis: OrderHypothesis,
-    context: RunMetadata,
     references: ReferenceColumns,
     drive: DriveFacts,
 ) -> tuple[HypothesisWindows, _Verdicts, TrackedCells, dict[CellKey, SensorOrderLevel]]:
@@ -179,9 +169,7 @@ def _match(
     # window whose order lies there could never show it: it is not a chance
     # to hear the order (a wheel order at town speeds, the end of a stop).
     predicted_hz = references.hz * hypothesis.order
-    eligible = np.flatnonzero(
-        (peaks.any | drive.spectral) & references.known & ~(predicted_hz < MIN_ANALYSIS_FREQ_HZ)
-    )
+    eligible = np.flatnonzero((peaks.any | drive.spectral) & (predicted_hz >= MIN_ANALYSIS_FREQ_HZ))
     predicted = predicted_hz[eligible]
     within, matched_hz, amplitude_g, relative_error = _nearest_peaks(
         peaks, eligible, predicted, compliance
@@ -189,7 +177,6 @@ def _match(
     location = drive.location_of[eligible]
     floor = drive.floor[eligible]
     located = np.array([bool(name) for name in drive.locations], dtype=np.bool_)
-    heard_over_floor = ORDER_CONFIDENCE_SETTINGS.heard_peak_over_floor
     windows = HypothesisWindows(
         sample=eligible,
         predicted_hz=predicted,
@@ -201,25 +188,22 @@ def _match(
         matched_hz=matched_hz,
         amp=amplitude_g,
         rel_error=relative_error,
-        clear=within & located[location] & (amplitude_g >= heard_over_floor * floor),
+        clear=within & located[location] & (amplitude_g >= HEARD_OVER_FLOOR * floor),
     )
 
-    bin_hz = fft_bin_hz(context)
-    masked = off_line_windows(windows, drive, bin_hz, compliance)
+    masked = off_line_windows(windows, drive, compliance)
     reads = read_order_line(
         windows,
         masked,
         drive,
         tones,
-        window_s=window_duration_s(context),
-        bin_hz=bin_hz,
         compliance=compliance,
         # Brake judder shakes at the wheel's order, only while braking.
         braking_alone=hypothesis.order_label_base == "wheel",
     )
     cells = reads.cells
     heard_cells = cells.heard_cells()
-    verdicts = _tracked(windows, drive, masked, reads, heard_cells, cells.heard_phases(), bin_hz)
+    verdicts = _tracked(windows, drive, masked, reads, heard_cells, cells.heard_phases())
     return windows, verdicts, cells, heard_cells
 
 
@@ -268,7 +252,6 @@ def _tracked(
     reads: LineReads,
     heard: dict[tuple[str, str, str], SensorOrderLevel],
     hearing: Collection[tuple[str, str]],
-    bin_hz: float,
 ) -> _Verdicts:
     """Each window's verdict on the order: from its tracked read where it has one.
 
@@ -317,7 +300,7 @@ def _tracked(
         peak_hz = windows.matched_hz[at]
         on_line = windows.matched[at] & (
             np.abs(peak_hz - line_hz)
-            <= line_width_hz(line_hz, bin_hz) + reads.line_half_width_hz[lines]
+            <= line_width_hz(line_hz, drive.bin_hz) + reads.line_half_width_hz[lines]
         )
         tracked_hz = np.where(on_line, peak_hz, line_hz)
         matched_hz[at] = tracked_hz
@@ -359,21 +342,21 @@ def _sensors_that_hear(shares: dict[str, float]) -> frozenset[str]:
     A vibration fades with distance from its source, so the far sensors see it
     rarely or never.
     """
-    min_share = ORDER_CONFIDENCE_SETTINGS.heard_location_min_share
-    return frozenset(location for location, share in shares.items() if share >= min_share)
+    return frozenset(
+        location for location, share in shares.items() if share >= _HEARD_LOCATION_MIN_SHARE
+    )
 
 
 def _corroboration(shares: dict[str, float]) -> float:
     """How many sensors hear the order, graded by how clearly (0 when none does).
 
     The clearest sensor counts 1. Another counts in full from
-    ``corroboration_ramp`` over the heard bar (``_sensors_that_hear``) and a
+    ``_CORROBORATION_RAMP`` over the heard bar (``_sensors_that_hear``) and a
     little just over it, so a share a hair either side of the bar moves the
     count, and the scores built on it, only a little.
     """
-    settings = ORDER_CONFIDENCE_SETTINGS
-    low = settings.heard_location_min_share
-    return sum(ramp(share, low, low + settings.corroboration_ramp) for share in shares.values())
+    low = _HEARD_LOCATION_MIN_SHARE
+    return sum(ramp(share, low, low + _CORROBORATION_RAMP) for share in shares.values())
 
 
 def _tally(

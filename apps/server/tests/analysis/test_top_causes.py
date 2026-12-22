@@ -16,7 +16,7 @@ class TestSelectTopCauses:
     """Direct unit tests for select_top_causes grouping and drop-off."""
 
     @pytest.mark.parametrize(
-        ("findings", "max_causes", "expected_ids", "expected_first_signatures"),
+        ("findings", "expected_ids", "expected_first_signatures"),
         [
             pytest.param(
                 (
@@ -41,8 +41,7 @@ class TestSelectTopCauses:
                         confidence=0.75,
                     ),
                 ),
-                2,
-                ("F_WHEEL", "F_DRIVELINE"),
+                ("F_WHEEL", "F_DRIVELINE", "F_ENGINE"),
                 None,
                 id="max-causes-limit",
             ),
@@ -66,7 +65,6 @@ class TestSelectTopCauses:
                         confidence=0.80,
                     ),
                 ),
-                3,
                 ("F_WHEEL_BEST", "F_ENGINE"),
                 ("2x wheel order", "1x wheel order"),
                 id="best-per-source-group",
@@ -89,7 +87,6 @@ class TestSelectTopCauses:
                         confidence=0.60,
                     ),
                 ),
-                3,
                 ("F_TOP", "F_CLOSE"),
                 None,
                 id="drop-off-threshold",
@@ -113,7 +110,6 @@ class TestSelectTopCauses:
                         confidence=0.50,
                     ),
                 ),
-                2,
                 ("F_WHEEL", "F_ENGINE"),
                 None,
                 id="equal-score-keeps-source-order",
@@ -123,11 +119,10 @@ class TestSelectTopCauses:
     def test_select_top_causes_selection_cases(
         self,
         findings: tuple[Finding, ...],
-        max_causes: int,
         expected_ids: tuple[str, ...],
         expected_first_signatures: tuple[str, ...] | None,
     ) -> None:
-        domain_findings = select_top_causes(findings, max_causes=max_causes)
+        domain_findings = select_top_causes(findings)
         assert tuple(finding.finding_id for finding in domain_findings) == expected_ids
         if expected_first_signatures is not None:
             assert domain_findings[0].signatures == expected_first_signatures
@@ -160,7 +155,7 @@ def test_group_findings_by_source_keeps_tied_wheel_locations_separate_in_input_o
 
     grouped = group_findings_by_source(findings)
 
-    assert [rep.finding_id for _score, rep in grouped] == [
+    assert [rep.finding_id for rep in grouped] == [
         "F_FRONT_LEFT",
         "F_FRONT_RIGHT",
         "F_ENGINE",

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from math import inf, nan
 
 import pytest
 from test_support.core import TEST_CAR_ASPECTS
 
 from vibesensor.common.units import KMH_TO_MPS
-from vibesensor.domain.car import Car
 from vibesensor.domain.order_reference import OrderReferenceSpec, order_reference_spec_from_mapping
-from vibesensor.domain.tire_spec import AxleTireSetup, TireSpec
+from vibesensor.domain.tire_spec import TireSpec
 
 _D = {"tire_width_mm": 285.0, "tire_aspect_pct": 30.0, "rim_in": 21.0}
 
@@ -33,12 +33,6 @@ def test_tire_spec_from_aspects_rejects_invalid_inputs(aspects: dict[str, float]
     assert TireSpec.from_aspects(aspects) is None
 
 
-def test_car_tire_circumference_no_aspects_returns_none() -> None:
-    """Car.tire_circumference_m returns None when car has no tire aspects."""
-    car = Car(name="No Tires")
-    assert car.tire_circumference_m is None
-
-
 def _default_spec() -> OrderReferenceSpec:
     spec = order_reference_spec_from_mapping(TEST_CAR_ASPECTS)
     assert spec is not None
@@ -52,19 +46,10 @@ def test_engine_rpm_from_speed_kmh_non_finite_inputs_return_none() -> None:
     assert spec.engine_rpm_from_speed_kmh(float("inf")) is None
 
 
-def test_engine_hz_returns_none_without_gear() -> None:
-    """engine_hz returns None when gear ratio is zero."""
-    tire = TireSpec(width_mm=285.0, aspect_pct=30.0, rim_in=21.0)
-    spec = OrderReferenceSpec(
-        tire_setup=AxleTireSetup.square(tire),
-        final_drive_ratio=3.08,
-        current_gear_ratio=0.0,
-        speed_uncertainty_pct=1.0,
-        tire_diameter_uncertainty_pct=1.0,
-        final_drive_uncertainty_pct=0.1,
-        gear_uncertainty_pct=0.2,
-    )
-    assert spec.engine_hz(10.0) is None
+def test_engine_rpm_needs_a_gear_ratio() -> None:
+    spec = replace(_default_spec(), current_gear_ratio=0.0)
+
+    assert spec.engine_rpm_from_speed_kmh(36.0) is None
 
 
 def test_wheel_hz_is_speed_over_the_tire_circumference() -> None:

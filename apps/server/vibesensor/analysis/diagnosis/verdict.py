@@ -95,8 +95,7 @@ def weak_reasons_for(
         reasons.append("narrow_speed_range")
     if presence is not None and presence < _INTERMITTENT_PRESENCE:
         reasons.append("intermittent")
-    strength = candidate.vibration_strength_db
-    if strength is not None and strength < LIGHT_STRENGTH_MAX_DB:
+    if is_faint(candidate):
         reasons.append("faint")
     return reasons
 

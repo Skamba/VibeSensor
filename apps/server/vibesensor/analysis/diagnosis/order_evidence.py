@@ -28,20 +28,19 @@ _PRESENCE_SLOT_S = 0.5
 _PRESENT_LEVEL_RATIO = 0.5
 
 
-def order_hz_per_kmh(candidate: Finding | None) -> float | None:
-    """The finding's Hz per km/h where its speed is stated (``_reference_points``).
+def order_frequency_hz(finding: Finding) -> float | None:
+    """The order's frequency at the speed the report states (``reference_speed_kmh``).
 
     Over its strongest speed band alone: an engine order heard through the
     gears runs at another Hz per km/h in each.
     """
-    if candidate is None:
-        return None
-    ratios = [
-        point.matched_hz / cast(float, point.speed_kmh)
-        for point in _reference_points(candidate)
-        if point.matched_hz > 0
+    points = _reference_points(finding)
+    hz_per_kmh = [
+        point.matched_hz / cast(float, point.speed_kmh) for point in points if point.matched_hz > 0
     ]
-    return median(ratios) if ratios else None
+    if not hz_per_kmh:
+        return None
+    return median(hz_per_kmh) * median(cast(float, point.speed_kmh) for point in points)
 
 
 def _speed_band_bounds(band: str | None) -> tuple[float, float] | None:
@@ -107,9 +106,7 @@ def _heard_points(finding: Finding) -> Sequence[OrderMatchObservation]:
     return [point for point in finding.matched_points if point.heard] or finding.matched_points
 
 
-def peak_frequency_hz(candidate: Finding | None) -> float | None:
-    if candidate is None:
-        return None
+def peak_frequency_hz(candidate: Finding) -> float | None:
     if candidate.frequency_hz is not None:
         return candidate.frequency_hz
     head = candidate.order.split(" ", 1)[0]

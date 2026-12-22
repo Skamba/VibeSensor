@@ -61,9 +61,6 @@ prediction sweeps past stays put, giving a slope near 0 (see
 really changed (``domain.order_match.trend_moves``): order hypotheses over the
 whole run, the guided coast-down test inside the coast-down."""
 
-SPEED_BIN_WIDTH_KMH: Final[int] = 10
-"""Width of each speed bin in km/h for speed-breakdown tables."""
-
 SPEED_COVERAGE_MIN_PCT: Final[float] = 35.0
 """Minimum percentage of non-null speed samples required for speed-based
 analysis to be considered valid."""
@@ -135,6 +132,10 @@ ORDER_LINE_MIN_TOLERANCE_WIDTHS: Final[float] = 4.0
 """The line test places the line only on matches whose tolerance window is at
 least this many line widths wide; a narrower window holds too little scatter to
 tell a line from it, though a match there is still held against the line."""
+
+WHEEL_ALIAS_SHARED_PEAK_FRACTION: Final[float] = 0.50
+"""An engine/driveline order is an alias of a wheel order when at least this share
+of its matched peaks are peaks a wheel order matched too."""
 
 ORDER_MIN_CONFIDENCE: Final[float] = 0.25
 """Minimum confidence score for an order-tracking finding to be retained."""

@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Final
+
 __all__ = ["bounded_failure_message"]
 
+_MAX_LENGTH: Final[int] = 240
 
-def bounded_failure_message(exc: BaseException, *, max_length: int = 240) -> str:
-    """Normalize an exception into a bounded, non-empty operator-facing message."""
 
+def bounded_failure_message(exc: BaseException) -> str:
+    """What *exc* says (its class name when it says nothing), cut off to fit a status line."""
     message = str(exc).strip() or exc.__class__.__name__
-    if max_length <= 0 or len(message) <= max_length:
-        return message
-    if max_length <= 3:
-        return message[:max_length]
-    return f"{message[: max_length - 3]}..."
+    return message if len(message) <= _MAX_LENGTH else f"{message[: _MAX_LENGTH - 3]}..."

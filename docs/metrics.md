@@ -222,8 +222,7 @@ what to do; no percentage is shown anywhere.
 
 An order's score adds how often it is heard, how closely it is on frequency, how
 well it tracks the speed and how far it stands over the noise. The factors below
-then lower it, or limit it (`analysis/orders/statistics.py`, with the values in
-`analysis/orders/settings.py`).
+then lower it, or limit it (`analysis/orders/statistics.py`).
 
 **The inputs ramp.** Each penalty eases out over a short stretch past its limit,
 so a small change in a drive moves the score a few hundredths and not a whole

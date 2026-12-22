@@ -10,7 +10,7 @@ from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.run_lifecycle import RunArtifactLifecycle
 from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_schema import RunMetadata, RunRawCaptureFinalize
-from vibesensor.summary.persisted_analysis import PersistedAnalysis
+from vibesensor.summary.contracts import AnalysisSummary
 
 __all__ = [
     "ArtifactAvailabilityState",
@@ -83,7 +83,7 @@ class StoredHistoryRun:
     created_at: str
     sample_count: int
     lifecycle: RunArtifactLifecycle
-    analysis: PersistedAnalysis | None = None
+    analysis: AnalysisSummary | None = None
     raw_capture_manifest: RawCaptureManifest | None = None
     analysis_corrupt: bool = False
     error_message: str | None = None

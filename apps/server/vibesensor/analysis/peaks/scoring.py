@@ -8,18 +8,47 @@ from math import log1p, sqrt
 
 import numpy as np
 
-from vibesensor.analysis._sample_metrics import effective_baseline_floor
-from vibesensor.analysis.constants import NEGLIGIBLE_STRENGTH_MAX_DB, SNR_LOG_DIVISOR
+from vibesensor.analysis.constants import (
+    MEMS_NOISE_FLOOR_G,
+    NEGLIGIBLE_STRENGTH_MAX_DB,
+    SNR_LOG_DIVISOR,
+)
 from vibesensor.analysis.drive_table import DriveTable
 from vibesensor.analysis.math_utils import ramp
 from vibesensor.analysis.peaks.accumulation import PeakBin
 from vibesensor.analysis.peaks.classification import classify_peak_type
-from vibesensor.analysis.peaks.settings import PEAK_CONFIDENCE_SETTINGS
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import FindingKind, VibrationSource
 from vibesensor.dsp.vibration_strength import percentile, vibration_strength_db_scalar
+
+_LOCATION_RESCUE_MIN_SAMPLES = 3
+_BASELINE_NOISE_CONFIDENCE_MIN = 0.02
+_BASELINE_NOISE_CONFIDENCE_MAX = 0.12
+_BASELINE_NOISE_CONFIDENCE_BASE = 0.02
+_BASELINE_NOISE_PRESENCE_WEIGHT = 0.05
+_TRANSIENT_CONFIDENCE_MIN = 0.05
+_TRANSIENT_CONFIDENCE_MAX = 0.22
+_TRANSIENT_CONFIDENCE_BASE = 0.05
+_TRANSIENT_PRESENCE_WEIGHT = 0.10
+_TRANSIENT_SNR_WEIGHT = 0.07
+_CONFIDENCE_MIN = 0.10
+_CONFIDENCE_MAX = 0.75
+_CONFIDENCE_BASE = 0.10
+_PRESENCE_WEIGHT = 0.35
+_SNR_WEIGHT = 0.15
+_BURSTINESS_WEIGHT = 0.15
+_SPATIAL_PENALTY_BASE = 0.35
+_SPATIAL_PENALTY_RANGE = 0.65
+_LOW_SPATIAL_CONCENTRATION_THRESHOLD = 0.35
+_LOW_SPATIAL_CONCENTRATION_CAP = 0.35
+# The caps lift over a ramp past their edge, as the order caps do
+# (docs/metrics.md, "Confidence levels"): spatial concentration 0.35-0.45,
+# strength 8-12 dB.
+_LOW_SPATIAL_CONCENTRATION_RAMP = 0.10
+_NEGLIGIBLE_STRENGTH_CAP = 0.40
+_NEGLIGIBLE_STRENGTH_RAMP_DB = 4.0
 
 _SOURCE_OF_PEAK_TYPE = {
     "baseline_noise": VibrationSource.BASELINE_NOISE,
@@ -60,9 +89,10 @@ def peak_finding(peaks: PeakBin, drive: DriveTotals) -> Finding:
     median_amp = _percentile(amps, 0.50)
     p95_amp = _percentile(amps, 0.95)
     burstiness = amps[-1] / median_amp if median_amp > 1e-9 else 0.0
-    noise_floor_g = effective_baseline_floor(
-        drive.noise_baseline_g, extra_fallback=sum(sorted(peaks.floors)) / len(peaks.floors)
-    )
+    noise_floor_g = drive.noise_baseline_g
+    if noise_floor_g is None:
+        noise_floor_g = sum(sorted(peaks.floors)) / len(peaks.floors)
+    noise_floor_g = max(MEMS_NOISE_FLOOR_G, noise_floor_g)
     snr = p95_amp / noise_floor_g
     strength_db = vibration_strength_db_scalar(
         peak_band_rms_amp_g=p95_amp, floor_amp_g=noise_floor_g
@@ -130,7 +160,7 @@ def _presence_ratio(peaks: PeakBin, drive: DriveTotals) -> float:
     """The share of the drive's windows with a peak here, or a well-sampled sensor's if higher."""
     presence = len(peaks.amps) / max(1, drive.n_samples)
     for location, total in drive.samples_by_location.items():
-        if total >= PEAK_CONFIDENCE_SETTINGS.location_rescue_min_samples:
+        if total >= _LOCATION_RESCUE_MIN_SAMPLES:
             presence = max(presence, peaks.location_counts.get(location, 0) / total)
     return presence
 
@@ -164,63 +194,61 @@ def _compute_peak_confidence(
     peak_strength_db: float,
 ) -> float:
     """Apply the shared confidence policy for classified peak bins."""
-    settings = PEAK_CONFIDENCE_SETTINGS
     snr_score = min(1.0, log1p(raw_snr) / SNR_LOG_DIVISOR)
     spatial_penalty = (
-        (settings.spatial_penalty_base + settings.spatial_penalty_range * spatial_concentration)
+        (_SPATIAL_PENALTY_BASE + _SPATIAL_PENALTY_RANGE * spatial_concentration)
         if has_location_counts
         else 1.0
     )
 
     if peak_type == "baseline_noise":
         return max(
-            settings.baseline_noise_confidence_min,
+            _BASELINE_NOISE_CONFIDENCE_MIN,
             min(
-                settings.baseline_noise_confidence_max,
-                settings.baseline_noise_confidence_base
-                + settings.baseline_noise_presence_weight * presence_ratio,
+                _BASELINE_NOISE_CONFIDENCE_MAX,
+                _BASELINE_NOISE_CONFIDENCE_BASE + _BASELINE_NOISE_PRESENCE_WEIGHT * presence_ratio,
             ),
         )
     if peak_type == "transient":
         return max(
-            settings.transient_confidence_min,
+            _TRANSIENT_CONFIDENCE_MIN,
             min(
-                settings.transient_confidence_max,
-                settings.transient_confidence_base
-                + settings.transient_presence_weight * presence_ratio
-                + settings.transient_snr_weight * snr_score,
+                _TRANSIENT_CONFIDENCE_MAX,
+                _TRANSIENT_CONFIDENCE_BASE
+                + _TRANSIENT_PRESENCE_WEIGHT * presence_ratio
+                + _TRANSIENT_SNR_WEIGHT * snr_score,
             ),
         )
 
     base_confidence = max(
-        settings.confidence_min,
+        _CONFIDENCE_MIN,
         min(
-            settings.confidence_max,
-            settings.confidence_base
-            + settings.presence_weight * presence_ratio
-            + settings.snr_weight * snr_score
-            + settings.burstiness_weight * min(1.0, 1.0 - burstiness / 10.0),
+            _CONFIDENCE_MAX,
+            _CONFIDENCE_BASE
+            + _PRESENCE_WEIGHT * presence_ratio
+            + _SNR_WEIGHT * snr_score
+            + _BURSTINESS_WEIGHT * min(1.0, 1.0 - burstiness / 10.0),
         ),
     )
     confidence = base_confidence * spatial_penalty
     # Each cap lifts over a short ramp past its edge rather than vanishing there.
     if has_location_counts:
-        low = settings.low_spatial_concentration_threshold
+        low = _LOW_SPATIAL_CONCENTRATION_THRESHOLD
         confidence = min(
             confidence,
             _lifting_cap(
-                settings.low_spatial_concentration_cap,
-                ramp(spatial_concentration, low, low + settings.low_spatial_concentration_ramp),
+                _LOW_SPATIAL_CONCENTRATION_CAP,
+                ramp(spatial_concentration, low, low + _LOW_SPATIAL_CONCENTRATION_RAMP),
             ),
         )
     lifted = ramp(
         peak_strength_db,
         NEGLIGIBLE_STRENGTH_MAX_DB,
-        NEGLIGIBLE_STRENGTH_MAX_DB + settings.negligible_strength_ramp_db,
+        NEGLIGIBLE_STRENGTH_MAX_DB + _NEGLIGIBLE_STRENGTH_RAMP_DB,
     )
-    return min(confidence, _lifting_cap(settings.negligible_strength_cap, lifted))
+    return min(confidence, _lifting_cap(_NEGLIGIBLE_STRENGTH_CAP, lifted))
 
 
 def _lifting_cap(cap: float, lifted: float) -> float:
     """*cap* at *lifted* 0, rising to the peak confidence maximum at 1."""
-    return cap + lifted * (PEAK_CONFIDENCE_SETTINGS.confidence_max - cap)
+    return cap + lifted * (_CONFIDENCE_MAX - cap)

@@ -18,7 +18,7 @@ from vibesensor.common.exceptions import (
 from vibesensor.common.json_types import JsonObject
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.records import StoredHistoryRun
-from vibesensor.summary.persisted_analysis import PersistedAnalysis
+from vibesensor.summary.contracts import AnalysisSummary
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
@@ -40,7 +40,7 @@ def strip_internal_fields(analysis: Mapping[str, object]) -> JsonObject:
     )
 
 
-def require_analysis_ready(run: StoredHistoryRun) -> PersistedAnalysis:
+def require_analysis_ready(run: StoredHistoryRun) -> AnalysisSummary:
     """The run's analysis, or a domain exception that says why it has none."""
     if run.status == RunStatus.RECORDING:
         raise AnalysisNotReadyError(

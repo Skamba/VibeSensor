@@ -16,6 +16,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from vibesensor.domain.locations import WHEEL_LOCATION_CODES
+
 if TYPE_CHECKING:
     from vibesensor.report.owner_page import CarDiagram
 
@@ -75,7 +77,6 @@ DIAGRAM_POSITIONS: dict[str, tuple[float, float]] = {
     "rear_subframe": (0.50, 0.76),
     "trunk": (0.50, 0.90),
 }
-_WHEEL_CODES = ("front_left_wheel", "front_right_wheel", "rear_left_wheel", "rear_right_wheel")
 # Zone rectangles (x0, y0, x1, y1) in the same normalized space.
 _ZONE_RECTS: dict[str, tuple[float, float, float, float]] = {
     "engine_bay": (0.14, 0.04, 0.86, 0.27),
@@ -87,7 +88,7 @@ _ZONE_RECTS: dict[str, tuple[float, float, float, float]] = {
 _ZONE_WHEELS: dict[str, frozenset[str]] = {
     "front_axle": frozenset({"front_left_wheel", "front_right_wheel"}),
     "rear_axle": frozenset({"rear_left_wheel", "rear_right_wheel"}),
-    "all_wheels": frozenset(_WHEEL_CODES),
+    "all_wheels": WHEEL_LOCATION_CODES,
 }
 
 type _Side = Literal["left", "right"]
@@ -240,8 +241,10 @@ def car_diagram_layout(diagram: CarDiagram, *, label_font_mm: float) -> CarDiagr
             )
         )
     wheels = []
-    for code in _WHEEL_CODES:
-        cx, cy = _point(*DIAGRAM_POSITIONS[code])
+    for code, position in DIAGRAM_POSITIONS.items():
+        if code not in WHEEL_LOCATION_CODES:
+            continue
+        cx, cy = _point(*position)
         wheels.append(
             DiagramWheel(
                 code=code,
