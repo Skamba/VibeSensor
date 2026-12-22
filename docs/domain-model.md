@@ -77,7 +77,6 @@ orchestration built around `Run`.
 | `VibrationSource`, `FindingKind`, `ConfidenceLevel`, `DiagnosisVerdict` | `domain/finding_types.py` |
 | `VibrationOrigin` | `domain/vibration_origin.py` |
 | `LocationHotspot`, `LocationIntensitySummary` | `domain/location_hotspot.py` |
-| `Run` | `domain/run.py` |
 | `RunStatus` | `domain/run_status.py` |
 | `RunCapture`, `RunSetup`, `ConfigurationSnapshot` | `domain/run_capture.py` |
 | `RunContextSnapshot` | `domain/run_context.py` |

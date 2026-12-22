@@ -1,19 +1,14 @@
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import create_autospec
 
-import pytest
 from test_support.history_db_lifecycle import run_samples
+from test_support.recorder import record_tick
 
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.settings.sensor_settings import SensorSettingsService
-
-
-class _StopLoop(Exception):
-    pass
 
 
 def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
@@ -50,25 +45,14 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
     assert run_id is not None
     active_record = fake_registry.get(sensor_id)
     assert active_record is not None
-    active_record.frames_total = 1
+    record_tick(logger)
 
-    sleep_calls = 0
-
-    async def fake_sleep(_seconds: float) -> None:
-        nonlocal sleep_calls
-        sleep_calls += 1
-        if sleep_calls == 1:
-            active_record.frames_total = 2
-            active_record.name = "Renamed live sensor"
-            sensors_by_mac["aabbccddee01"] = {
-                "name": "Configured rear right",
-                "location_code": "rear_right_wheel",
-            }
-            return
-        raise _StopLoop
-
-    with pytest.raises(_StopLoop):
-        asyncio.run(logger.run(sleep=fake_sleep))
+    active_record.name = "Renamed live sensor"
+    sensors_by_mac["aabbccddee01"] = {
+        "name": "Configured rear right",
+        "location_code": "rear_right_wheel",
+    }
+    record_tick(logger)
 
     logger.stop_recording()
     assert logger.post_analysis.wait(timeout_s=3.0)
@@ -122,7 +106,7 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
     assert run_id is not None
     active_record = fake_registry.get(active_sensor_id)
     assert active_record is not None
-    active_record.frames_total = 1
+    record_tick(logger)
 
     late_record = replace(
         fake_registry._records[active_sensor_id],
@@ -131,36 +115,22 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
         firmware_version="2.0.0",
         frames_total=0,
     )
-    sleep_calls = 0
+    fake_registry._records[late_sensor_id] = late_record
+    active_ids.append(late_sensor_id)
+    sensors_by_mac["aabbccddee02"] = {
+        "name": "Configured rear left",
+        "location_code": "rear_left_wheel",
+        "mount_orientation": "axial",
+    }
+    record_tick(logger)
 
-    async def fake_sleep(_seconds: float) -> None:
-        nonlocal sleep_calls
-        sleep_calls += 1
-        if sleep_calls == 1:
-            fake_registry._records[late_sensor_id] = late_record
-            active_ids.append(late_sensor_id)
-            sensors_by_mac["aabbccddee02"] = {
-                "name": "Configured rear left",
-                "location_code": "rear_left_wheel",
-                "mount_orientation": "axial",
-            }
-            active_record.frames_total = 2
-            late_record.frames_total = 1
-            return
-        if sleep_calls == 2:
-            sensors_by_mac["aabbccddee02"] = {
-                "name": "Configured moved later",
-                "location_code": "front_right_wheel",
-                "mount_orientation": "rearward",
-            }
-            fake_registry._records[late_sensor_id].name = "Late joiner renamed live"
-            active_record.frames_total = 3
-            fake_registry._records[late_sensor_id].frames_total = 2
-            return
-        raise _StopLoop
-
-    with pytest.raises(_StopLoop):
-        asyncio.run(logger.run(sleep=fake_sleep))
+    sensors_by_mac["aabbccddee02"] = {
+        "name": "Configured moved later",
+        "location_code": "front_right_wheel",
+        "mount_orientation": "rearward",
+    }
+    late_record.name = "Late joiner renamed live"
+    record_tick(logger)
 
     logger.stop_recording()
     assert logger.post_analysis.wait(timeout_s=3.0)

@@ -52,6 +52,9 @@ class _FakeRecord:
     expected_queue_overflow_drops: int = 0
     server_queue_drops: int = 0
     parse_errors: int = 0
+    sync_offset_us: int | None = None
+    sync_rtt_us: int | None = None
+    last_sync_monotonic_us: int | None = None
     timing_guard: SensorTimingGuard = field(default_factory=SensorTimingGuard)
 
 
@@ -285,22 +288,17 @@ def _make_logger(
             "default_sample_rate_hz",
             "fft_window_size_samples",
             "accel_scale_g_per_lsb",
-            "persist_history_db",
             "no_data_timeout_s",
         )
     }
     config = RunRecorderConfig(
-        metrics_log_hz=config_fields.get("metrics_log_hz", 2),
-        sensor_model=config_fields.get("sensor_model", "ADXL345"),
-        default_sample_rate_hz=config_fields.get("default_sample_rate_hz", 800),
-        fft_window_size_samples=config_fields.get("fft_window_size_samples", 1024),
-        accel_scale_g_per_lsb=config_fields.get("accel_scale_g_per_lsb"),
-        persist_history_db=config_fields.get("persist_history_db", True),
-        **(
-            {"no_data_timeout_s": config_fields["no_data_timeout_s"]}
-            if "no_data_timeout_s" in config_fields
-            else {}
-        ),
+        **{
+            "metrics_log_hz": 2,
+            "sensor_model": "ADXL345",
+            "default_sample_rate_hz": 800,
+            "fft_window_size_samples": 1024,
+            **config_fields,
+        }
     )
     reg = registry or _FakeRegistry()
     extra.setdefault("sensor_metadata_reader", _FakeSensorSettings())

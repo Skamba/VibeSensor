@@ -47,7 +47,6 @@ def build_recorder(
             sensor_model="ADXL345",
             default_sample_rate_hz=SAMPLE_RATE_HZ,
             fft_window_size_samples=FRAME_N,
-            persist_history_db=True,
         ),
         registry=registry,
         gps_monitor=speed_source,

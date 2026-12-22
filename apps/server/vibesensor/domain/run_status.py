@@ -5,8 +5,7 @@ strings (``RunStatus.COMPLETE == "complete"``), enabling direct use as
 SQLite column values and in dict-based code paths.
 
 This tracks the *persisted* run lifecycle in the database.  The
-in-memory run lifecycle is tracked by ``Run`` in ``domain/run.py``
-(with ``start()``/``stop()`` guards and an ``is_recording`` property).
+run being recorded lives in ``recording/active_run.py``.
 """
 
 from __future__ import annotations

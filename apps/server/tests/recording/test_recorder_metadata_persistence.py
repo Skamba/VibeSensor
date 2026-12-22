@@ -1,21 +1,21 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_support.history_db_lifecycle import run_samples
 from test_support.power import FakePiSysfs
+from test_support.recorder import started_run, started_run_with_sample
 
-from tests.recording.test_metrics_log_helpers import _started_snapshot_with_sample
 from vibesensor.clock.boot import current_boot_id
 from vibesensor.common.time_utils import parse_iso8601
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.power.monitor import PowerMonitor
-from vibesensor.recording import finalize_stages
+from vibesensor.recording import active_run
 from vibesensor.recording.run_schema import RunStartClock
 
 
@@ -47,7 +47,7 @@ def test_run_metadata_captures_active_car_snapshot(make_logger) -> None:
     )()
     logger = make_logger(settings_reader=settings_reader)
 
-    metadata = logger._run_metadata("run-1", "2026-01-01T00:00:00Z")
+    metadata = logger._run_metadata(started_run(logger))
 
     assert metadata.incomplete_for_order_analysis is False
     assert metadata.car is not None
@@ -75,21 +75,9 @@ def test_run_metadata_records_the_users_time_zone_offset_not_the_servers(
         ui_preferences=SimpleNamespace(language="en", time_zone=time_zone),
     )
 
-    metadata = logger._run_metadata("run-1", start_time_utc)
+    metadata = logger._run_metadata(replace(started_run(logger), start_time_utc=start_time_utc))
 
     assert metadata.recorded_utc_offset_seconds == expected_offset_s
-
-
-def test_db_persists_when_jsonl_disabled(make_logger, tmp_path: Path) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
-    logger = make_logger(history_db=history_db, persist_history_db=True)
-
-    snapshot = _started_snapshot_with_sample(logger)
-    run_id = snapshot.run_id
-    logger.stop_recording()
-
-    assert history_db.get_run(run_id) is not None
-    assert run_samples(history_db, run_id)
 
 
 def test_a_run_started_before_the_pi_clock_was_set_is_marked_unverified(
@@ -105,13 +93,13 @@ def test_a_run_started_before_the_pi_clock_was_set_is_marked_unverified(
     clock = {"trusted": False}
     logger = make_logger(history_db=history_db, clock_trusted=lambda: clock["trusted"])
 
-    started = _started_snapshot_with_sample(logger)
+    started = started_run_with_sample(logger)
     # NTP sets the clock three days forward mid-run.
     stepped_now = (parse_iso8601(started.start_time_utc) + timedelta(days=3)).isoformat()
-    monkeypatch.setattr(finalize_stages, "utc_now_iso", lambda: stepped_now)
+    monkeypatch.setattr(active_run, "utc_now_iso", lambda: stepped_now)
     clock["trusted"] = True
     logger.stop_recording()
-    verified = _started_snapshot_with_sample(logger).run_id
+    verified = started_run_with_sample(logger).run_id
     logger.stop_recording()
 
     def stored(run_id: str) -> tuple[bool, bool, RunStartClock | None]:
@@ -149,13 +137,13 @@ def test_a_run_during_which_the_supply_dipped_stores_it_and_the_next_run_does_no
     history_db = HistoryDB(tmp_path / "history.db")
     logger = make_logger(history_db=history_db, power_issues_since=monitor.issues_since)
 
-    dipped = _started_snapshot_with_sample(logger).run_id
+    dipped = started_run_with_sample(logger).run_id
     sysfs.set(undervoltage=True, celsius=82.0)
     monitor.poll()
     sysfs.set(undervoltage=False, celsius=50.0)
     monitor.poll()
     logger.stop_recording()
-    clean = _started_snapshot_with_sample(logger).run_id
+    clean = started_run_with_sample(logger).run_id
     monitor.poll()
     logger.stop_recording()
 
@@ -172,7 +160,7 @@ def test_a_run_stopped_after_its_sensors_went_quiet_keeps_their_firmware_version
     make_logger, history_db, fake_registry, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     logger = make_logger(history_db=history_db, registry=fake_registry)
-    run_id = _started_snapshot_with_sample(logger).run_id
+    run_id = started_run_with_sample(logger).run_id
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
     # The no-data auto stop comes after the sensors left the live set.
     monkeypatch.setattr(fake_registry, "active_sensor_ids", lambda *args, **kwargs: [])

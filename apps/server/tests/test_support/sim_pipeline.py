@@ -49,7 +49,7 @@ from vibesensor.live.processing_loop import (
     ProcessingLoop,
     ProcessingLoopState,
 )
-from vibesensor.recording.lifecycle_state import RecordingStopReason
+from vibesensor.recording.active_run import RecordingStopReason
 from vibesensor.recording.recorder import RunRecorder
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.report.view_model import ReportView, build_report_view

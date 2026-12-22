@@ -1,19 +1,16 @@
-"""History-persistence coordination extracted from ``RunRecorder``.
-
-``RunPersistenceWriter`` owns history-run creation, sample appends,
-finalization, retry/backoff handling, and persistence health counters above
-the injected ``HistoryDB`` boundary.
-"""
+"""Stores the active run in the history DB, with retries, and counts what was stored."""
 
 from __future__ import annotations
 
 import logging
 import sqlite3
+import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from threading import RLock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
+from vibesensor.recording.active_run import ActiveRun
 from vibesensor.recording.run_schema import (
     RunFinalizationStageResult,
     RunMetadata,
@@ -25,406 +22,216 @@ if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
 
 __all__ = [
-    "AppendRowsResult",
-    "PersistenceStatusSnapshot",
-    "RunPersistenceWriter",
     "APPEND_RETRY_DELAYS_S",
     "MAX_APPEND_RETRIES",
     "MAX_HISTORY_CREATE_RETRIES",
     "RETRY_COOLDOWN_BASE_S",
+    "RunPersistenceWriter",
 ]
 
+LOGGER = logging.getLogger(__name__)
+
 MAX_HISTORY_CREATE_RETRIES = 5
+"""Failed attempts to create a run before a cooldown."""
 RETRY_COOLDOWN_BASE_S = 2.0
-"""Base seconds for exponential backoff between retry cycles."""
-MAX_APPEND_RETRIES = 3
+"""The first cooldown; it doubles with each further one, up to ``_MAX_COOLDOWN_S``."""
+_MAX_COOLDOWN_S = 10.0
 APPEND_RETRY_DELAYS_S = (0.1, 0.3)
-
-MetadataBuilder = Callable[[str, str], RunMetadata]
-RunIdMatcher = Callable[[str], bool]
-LoggerProvider = Callable[[], logging.Logger]
-MonotonicFn = Callable[[], float]
-SleepFn = Callable[[float], None]
-
-
-@dataclass(frozen=True, slots=True)
-class PersistenceStatusSnapshot:
-    """Bulk snapshot of persistence status fields (single lock acquisition)."""
-
-    write_error: str | None
-    written_sample_count: int
-    dropped_sample_count: int
-
-
-@dataclass(frozen=True, slots=True)
-class AppendRowsResult:
-    history_created: bool
-    rows_written: int
+MAX_APPEND_RETRIES = len(APPEND_RETRY_DELAYS_S) + 1
 
 
 class RunPersistenceWriter:
-    """Coordinate history persistence for the active run."""
+    """Create, fill and finalize the active run's history record.
+
+    The flush thread writes without the recorder's *lock*, so Stop can finish a run
+    during a write; what that write did is then neither counted nor reported.
+    Without a *history_db* rows only count as written.
+    """
 
     def __init__(
         self,
         *,
         lock: RLock,
         history_db: HistoryDB | None,
-        persist_history_db_enabled: bool,
-        run_id_matches: RunIdMatcher,
-        metadata_builder: MetadataBuilder,
-        monotonic: MonotonicFn,
-        sleep: SleepFn,
-        logger_provider: LoggerProvider,
+        metadata_builder: Callable[[ActiveRun], RunMetadata],
     ) -> None:
         self._lock = lock
         self._history_db = history_db
-        self._history_db_enabled = bool(persist_history_db_enabled)
-        self._run_id_matches = run_id_matches
         self._metadata_builder = metadata_builder
-        self._monotonic = monotonic
-        self._sleep = sleep
-        self._logger_provider = logger_provider
-        self._last_write_duration_s = 0.0
-        self._max_write_duration_s = 0.0
-        self.reset()
-
-    @property
-    def history_run_created(self) -> bool:
-        with self._lock:
-            return self._history_run_created
-
-    @property
-    def written_sample_count(self) -> int:
-        with self._lock:
-            return self._written_sample_count
-
-    @property
-    def last_write_error(self) -> str | None:
-        with self._lock:
-            return self._last_write_error
-
-    @property
-    def last_write_duration_s(self) -> float:
-        with self._lock:
-            return self._last_write_duration_s
-
-    @property
-    def max_write_duration_s(self) -> float:
-        with self._lock:
-            return self._max_write_duration_s
+        self.last_write_error: str | None = None
+        self.last_write_duration_s = 0.0
+        self.max_write_duration_s = 0.0
 
     def set_last_write_error(self, message: str | None) -> None:
-        with self._lock:
-            self._last_write_error = message
+        self.last_write_error = message
 
-    def clear_last_write_error(self) -> None:
-        with self._lock:
-            self._last_write_error = None
-
-    def status_snapshot(self) -> PersistenceStatusSnapshot:
-        with self._lock:
-            return PersistenceStatusSnapshot(
-                write_error=self._last_write_error,
-                written_sample_count=self._written_sample_count,
-                dropped_sample_count=self._dropped_sample_count,
+    def ensure_history_run(self, run: ActiveRun) -> None:
+        """Create the run's history record unless it exists or a cooldown is on."""
+        history_db, writes = self._history_db, run.writes
+        if history_db is None or writes.created:
+            return
+        if writes.create_failures >= MAX_HISTORY_CREATE_RETRIES:
+            if time.monotonic() < writes.retry_after_mono_s:
+                return
+            writes.retry_cycles += 1
+            writes.create_failures = 0
+            LOGGER.info(
+                "Retry cooldown expired for run %s; retrying (cycle %d)",
+                run.run_id,
+                writes.retry_cycles,
             )
-
-    def reset(self) -> None:
-        """Clear all per-run state, sample counts included (a new run starts)."""
-        with self._lock:
-            self._clear_write_state_locked()
-            self._written_sample_count = 0
-            self._dropped_sample_count = 0
-
-    def end_run(self) -> None:
-        """Clear per-run write state but keep the stopped run's sample counts for the status."""
-        with self._lock:
-            self._clear_write_state_locked()
-
-    def _clear_write_state_locked(self) -> None:
-        self._history_run_created = False
-        self._history_create_fail_count = 0
-        self._retry_cycle_count = 0
-        self._last_write_error = None
-        self._retry_after_mono_s = 0.0
-
-    def ready_for_analysis(self, run_id: str | None) -> str | None:
-        # A run without samples is analysed too: post-analysis records it in
-        # History with the error "No samples collected during run", so a run that
-        # captured nothing is visible instead of silently discarded.
-        with self._lock:
-            if run_id and self._history_run_created:
-                return run_id
-            return None
-
-    def ensure_history_run(
-        self,
-        run_id: str,
-        start_time_utc: str,
-    ) -> None:
-        history_db = self._history_db
-        with self._lock:
-            if not self._run_id_matches(run_id):
-                return
-            if history_db is None or self._history_run_created:
-                return
-            if self._history_create_fail_count >= MAX_HISTORY_CREATE_RETRIES:
-                if self._monotonic() < self._retry_after_mono_s:
-                    return
-                self._retry_cycle_count += 1
-                self._logger_provider().info(
-                    "Retry cooldown expired for run %s; resetting failure counter "
-                    "and retrying (cycle %d)",
-                    run_id,
-                    self._retry_cycle_count,
-                )
-                self._history_create_fail_count = 0
-        metadata = self._metadata_builder(run_id, start_time_utc)
         try:
             try:
-                history_db.create_run(run_id, start_time_utc, metadata)
+                history_db.create_run(run.run_id, run.start_time_utc, self._metadata_builder(run))
             except sqlite3.IntegrityError:
                 # create_run runs outside the lock, so the flush thread and Stop
                 # can both try it; the loser finds the winner's row. Run ids are
                 # unique per run, so that row is this run's.
-                if history_db.get_run_metadata(run_id) is None:
+                if history_db.get_run_metadata(run.run_id) is None:
                     raise
-            with self._lock:
-                if not self._run_id_matches(run_id):
-                    return
-                self._history_run_created = True
-                self._history_create_fail_count = 0
-                self._retry_cycle_count = 0
-                self._retry_after_mono_s = 0.0
-            self.clear_last_write_error()
         except (sqlite3.Error, OSError) as exc:
-            with self._lock:
-                if not self._run_id_matches(run_id):
-                    return
-                self._history_create_fail_count += 1
-                fail_count = self._history_create_fail_count
-                if fail_count >= MAX_HISTORY_CREATE_RETRIES:
-                    cooldown = min(
-                        10.0,
-                        RETRY_COOLDOWN_BASE_S * (2**self._retry_cycle_count),
-                    )
-                    self._retry_after_mono_s = self._monotonic() + cooldown
-                else:
-                    cooldown = None
-            msg = (
-                f"history create_run failed"
-                f" (attempt {fail_count}"
-                f"/{MAX_HISTORY_CREATE_RETRIES}): {exc}"
-            )
-            self.set_last_write_error(msg)
-            if cooldown is not None:
-                self._logger_provider().error(
-                    "Persistent DB failure after %d attempts for run %s — "
-                    "samples will be dropped until retry in %.1fs. Error: %s",
-                    fail_count,
-                    run_id,
-                    cooldown,
-                    exc,
-                    exc_info=True,
-                )
-            else:
-                self._logger_provider().warning(
-                    "Failed to create history run in DB (attempt %d)",
-                    fail_count,
-                    exc_info=True,
-                )
+            if run.recording:
+                self._note_create_failure(run, exc)
+            return
+        writes.created = True
+        if run.recording:
+            self.last_write_error = None
 
-    def append_rows(
-        self,
-        *,
-        run_id: str,
-        start_time_utc: str,
-        rows: list[SensorFrame],
-    ) -> AppendRowsResult:
-        history_db = self._history_db
-        if not rows:
-            return AppendRowsResult(
-                history_created=self.history_run_created,
-                rows_written=0,
+    def _note_create_failure(self, run: ActiveRun, exc: Exception) -> None:
+        writes = run.writes
+        writes.create_failures += 1
+        self.last_write_error = (
+            f"history create_run failed (attempt {writes.create_failures}"
+            f"/{MAX_HISTORY_CREATE_RETRIES}): {exc}"
+        )
+        if writes.create_failures < MAX_HISTORY_CREATE_RETRIES:
+            LOGGER.warning(
+                "Failed to create history run in DB (attempt %d)",
+                writes.create_failures,
+                exc_info=exc,
             )
-        if history_db is not None and self._history_db_enabled:
-            self.ensure_history_run(run_id, start_time_utc)
-            with self._lock:
-                if not self._run_id_matches(run_id):
-                    return AppendRowsResult(history_created=False, rows_written=0)
-                history_created = self._history_run_created
-            if history_created:
-                last_exc: Exception | None = None
-                for attempt in range(MAX_APPEND_RETRIES):
-                    try:
-                        write_start = self._monotonic()
-                        rows_written = history_db.append_samples(run_id, rows)
-                        write_dur = self._monotonic() - write_start
-                        with self._lock:
-                            if not self._run_id_matches(run_id):
-                                return AppendRowsResult(history_created=True, rows_written=0)
-                            self._last_write_duration_s = write_dur
-                            if write_dur > self._max_write_duration_s:
-                                self._max_write_duration_s = write_dur
-                            if rows_written > 0:
-                                self._written_sample_count += rows_written
-                            else:
-                                self._dropped_sample_count += len(rows)
-                        if rows_written <= 0:
-                            self._logger_provider().warning(
-                                "History DB rejected %d sample(s) for run %s because the run "
-                                "is no longer recording",
-                                len(rows),
-                                run_id,
-                            )
-                            return AppendRowsResult(history_created=True, rows_written=0)
-                        self.clear_last_write_error()
-                        return AppendRowsResult(history_created=True, rows_written=rows_written)
-                    except (sqlite3.Error, OSError) as exc:
-                        last_exc = exc
-                        if attempt < MAX_APPEND_RETRIES - 1:
-                            self._sleep(APPEND_RETRY_DELAYS_S[attempt])
-                with self._lock:
-                    self._dropped_sample_count += len(rows)
-                self.set_last_write_error(f"history append_samples failed: {last_exc}")
-                self._logger_provider().warning(
-                    "Failed to append %d samples to history DB after %d attempts",
+            return
+        cooldown_s = min(_MAX_COOLDOWN_S, RETRY_COOLDOWN_BASE_S * 2**writes.retry_cycles)
+        writes.retry_after_mono_s = time.monotonic() + cooldown_s
+        LOGGER.error(
+            "Persistent DB failure after %d attempts for run %s — "
+            "samples will be dropped until retry in %.1fs",
+            writes.create_failures,
+            run.run_id,
+            cooldown_s,
+            exc_info=exc,
+        )
+
+    def append_rows(self, run: ActiveRun, rows: list[SensorFrame]) -> None:
+        """Store one tick's rows, creating the run first; rows that fail count as dropped."""
+        if self._history_db is None:
+            self._count(run, written=len(rows))
+            return
+        self.ensure_history_run(run)
+        if not run.writes.created:
+            if self._count(run, dropped=len(rows)):
+                LOGGER.warning(
+                    "Dropping %d sample(s) for run %s: history run not created (fail count %d/%d)",
                     len(rows),
-                    MAX_APPEND_RETRIES,
-                    exc_info=True,
+                    run.run_id,
+                    run.writes.create_failures,
+                    MAX_HISTORY_CREATE_RETRIES,
                 )
-                return AppendRowsResult(history_created=True, rows_written=0)
-            with self._lock:
-                self._dropped_sample_count += len(rows)
-                fail_count = self._history_create_fail_count
-            self._logger_provider().warning(
-                "Dropping %d sample(s) for run %s: history run not created (fail count %d/%d)",
-                len(rows),
-                run_id,
-                fail_count,
-                MAX_HISTORY_CREATE_RETRIES,
-            )
-            return AppendRowsResult(history_created=False, rows_written=0)
-        with self._lock:
-            if not self._run_id_matches(run_id):
-                return AppendRowsResult(history_created=False, rows_written=0)
-            self._written_sample_count += len(rows)
-        return AppendRowsResult(history_created=False, rows_written=len(rows))
+            return
+        for retry_delay_s in (*APPEND_RETRY_DELAYS_S, None):
+            write_start_s = time.monotonic()
+            try:
+                written = self._history_db.append_samples(run.run_id, rows)
+                break
+            except (sqlite3.Error, OSError) as exc:
+                if retry_delay_s is not None:
+                    time.sleep(retry_delay_s)
+                elif self._count(run, dropped=len(rows)):
+                    self._report(f"history append_samples failed: {exc}", run.run_id, exc)
+        else:
+            return
+        write_duration_s = time.monotonic() - write_start_s
+        if written <= 0:
+            if self._count(run, dropped=len(rows)):
+                LOGGER.warning(
+                    "History DB rejected %d sample(s) for run %s: it is no longer recording",
+                    len(rows),
+                    run.run_id,
+                )
+        elif self._count(run, written=written):
+            self.last_write_error = None
+        self.last_write_duration_s = write_duration_s
+        self.max_write_duration_s = max(self.max_write_duration_s, write_duration_s)
 
-    def finalize_run(self, run_id: str, start_time_utc: str, end_utc: str) -> bool:
-        history_db = self._history_db
-        if history_db is not None and self._history_db_enabled:
-            # The history run is created lazily with the first rows; a run that
-            # wrote none still gets its History entry.
-            self.ensure_history_run(run_id, start_time_utc)
+    def _count(self, run: ActiveRun, *, written: int = 0, dropped: int = 0) -> bool:
+        """Count rows of a run still recording; whether it was."""
         with self._lock:
-            if not self._history_run_created:
-                return True
-        if history_db is None:
+            if run.recording:
+                run.writes.samples_written += written
+                run.writes.samples_dropped += dropped
+            return run.recording
+
+    def finalize_run(self, run: ActiveRun, end_time_utc: str) -> bool:
+        """Mark the run finished, with its final metadata; False when that failed."""
+        # The record is created with the first rows; a run that wrote none still
+        # gets its History entry.
+        self.ensure_history_run(run)
+        if self._history_db is None or not run.writes.created:
             return True
+        metadata = self._metadata_builder(run)
+        metadata.end_time_utc = end_time_utc
         try:
-            latest_metadata = self._metadata_builder(run_id, start_time_utc)
-            latest_metadata.end_time_utc = end_utc
-            finalized = history_db.finalize_run(run_id, end_utc, metadata=latest_metadata)
-            if finalized is False:
-                self.set_last_write_error("history finalize_run skipped due to invalid state")
-                self._logger_provider().warning(
-                    "History DB finalize_run skipped for run %s",
-                    run_id,
-                )
-                return False
-            self.clear_last_write_error()
-            return True
+            finalized = self._history_db.finalize_run(run.run_id, end_time_utc, metadata=metadata)
         except (sqlite3.Error, OSError) as exc:
-            self.set_last_write_error(f"history finalize_run failed: {exc}")
-            self._logger_provider().warning(
-                "Failed to finalize run in history DB",
-                exc_info=True,
-            )
-            return False
+            return self._report(f"history finalize_run failed: {exc}", run.run_id, exc)
+        if not finalized:
+            return self._report("history finalize_run skipped due to invalid state", run.run_id)
+        self.last_write_error = None
+        return True
 
-    def update_raw_capture_finalize(
-        self,
-        run_id: str,
-        raw_capture_finalize: RunRawCaptureFinalize,
+    def update_raw_capture_finalize(self, run_id: str, finalize: RunRawCaptureFinalize) -> bool:
+        """Store the outcome of a raw capture finished after its run was stopped."""
+        return self._update_metadata(
+            run_id,
+            "history metadata update",
+            lambda stored: replace(stored, raw_capture_finalize=finalize),
+        )
+
+    def update_finalization_stages(
+        self, run: ActiveRun, stages: tuple[RunFinalizationStageResult, ...]
     ) -> bool:
-        history_db = self._history_db
-        if history_db is None:
+        """Store how each finalize step went, whether or not the run could be finalized."""
+        if not run.writes.created:
             return False
-        try:
-            metadata = history_db.get_run_metadata(run_id)
-            if metadata is None:
-                self.set_last_write_error(
-                    f"history metadata update failed: run {run_id} metadata not found"
-                )
-                self._logger_provider().warning(
-                    "History DB raw capture finalize metadata update skipped for missing run %s",
-                    run_id,
-                )
-                return False
-            updated = replace(metadata, raw_capture_finalize=raw_capture_finalize)
-            persisted = history_db.update_run_metadata(run_id, updated)
-            if not persisted:
-                self.set_last_write_error(
-                    f"history metadata update skipped for missing run {run_id}"
-                )
-                self._logger_provider().warning(
-                    "History DB raw capture finalize metadata update skipped for run %s",
-                    run_id,
-                )
-                return False
-            self.clear_last_write_error()
-            return True
-        except (sqlite3.Error, OSError) as exc:
-            self.set_last_write_error(f"history metadata update failed: {exc}")
-            self._logger_provider().warning(
-                "Failed to update raw capture finalize metadata for run %s",
-                run_id,
-                exc_info=True,
-            )
-            return False
+        # The builder knows no end time; keep the one finalize_run stored.
+        return self._update_metadata(
+            run.run_id,
+            "history finalization stage update",
+            lambda stored: replace(
+                self._metadata_builder(run),
+                end_time_utc=stored.end_time_utc,
+                finalization_stages=stages,
+            ),
+        )
 
-    def update_finalization_stage_results(
-        self,
-        run_id: str,
-        start_time_utc: str,
-        stage_results: tuple[RunFinalizationStageResult, ...],
+    def _update_metadata(
+        self, run_id: str, action: str, change: Callable[[RunMetadata], RunMetadata]
     ) -> bool:
-        history_db = self._history_db
-        if history_db is None:
+        if self._history_db is None:
             return False
-        with self._lock:
-            if not self._history_run_created:
-                return False
         try:
-            metadata = self._metadata_builder(run_id, start_time_utc)
-            # The builder knows no end time; keep the one finalize_run stored,
-            # or this rewrite would erase it and post-analysis would date the
-            # run by its last sample and the report by the analysis time.
-            stored = history_db.get_run_metadata(run_id)
-            updated = replace(
-                metadata,
-                end_time_utc=stored.end_time_utc if stored is not None else None,
-                finalization_stages=tuple(stage_results),
-            )
-            persisted = history_db.update_run_metadata(run_id, updated)
-            if not persisted:
-                self.set_last_write_error(
-                    f"history finalization stage update skipped for missing run {run_id}"
-                )
-                self._logger_provider().warning(
-                    "History DB finalization stage metadata update skipped for run %s",
-                    run_id,
-                )
-                return False
-            self.clear_last_write_error()
-            return True
+            stored = self._history_db.get_run_metadata(run_id)
+            if stored is None:
+                return self._report(f"{action} failed: run {run_id} metadata not found", run_id)
+            if not self._history_db.update_run_metadata(run_id, change(stored)):
+                return self._report(f"{action} skipped for missing run {run_id}", run_id)
         except (sqlite3.Error, OSError) as exc:
-            self.set_last_write_error(f"history finalization stage update failed: {exc}")
-            self._logger_provider().warning(
-                "Failed to update finalization stage metadata for run %s",
-                run_id,
-                exc_info=True,
-            )
-            return False
+            return self._report(f"{action} failed: {exc}", run_id, exc)
+        self.last_write_error = None
+        return True
+
+    def _report(self, message: str, run_id: str, exc: Exception | None = None) -> Literal[False]:
+        """Show *message* as the write error, in the status and the log."""
+        self.last_write_error = message
+        LOGGER.warning("%s (run %s)", message, run_id, exc_info=exc)
+        return False

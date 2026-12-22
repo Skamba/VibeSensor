@@ -516,7 +516,7 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
 
 - **Free drive:** Press Start and drive.
   - Recording auto-stops after 30 minutes
-    (`apps/server/vibesensor/recording/lifecycle_state.py`), with the notice
+    (`apps/server/vibesensor/recording/active_run.py`), with the notice
     `dashboard.logging.auto_stopped_max_duration`.
   - It also auto-stops with `no_data_timeout` when the sensors stay silent for
     a minute ([run_lifecycle.md](run_lifecycle.md)). From 5 s of silence Live

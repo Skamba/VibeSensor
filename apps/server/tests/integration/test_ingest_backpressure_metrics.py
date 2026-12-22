@@ -27,6 +27,7 @@ from test_support.ingest_pipeline import (
 )
 from test_support.polling import async_wait_until
 from test_support.power import unknown_power
+from test_support.recorder import started_run
 from test_support.speed import manual_speed, observed_speed
 from test_support.udp_transports import DiscardTransport
 from test_support.ws_hub import build_broadcaster, sent_json
@@ -365,12 +366,8 @@ async def test_ingest_metrics_report_backpressure_contracts_under_bounded_load(
     consumer_task = asyncio.create_task(ctx.proto.process_queue())
     ws_task = asyncio.create_task(ctx.ws_broadcaster.run())
     try:
-        started = ctx.recorder.start_recording()
-        run_id = started.run_id
-        assert run_id is not None
-        snapshot = ctx.recorder._lifecycle.snapshot()
-        assert snapshot is not None
-        expected_processed_datagrams = await _drive_bounded_sensor_burst(ctx, snapshot.start_mono_s)
+        run = started_run(ctx.recorder)
+        expected_processed_datagrams = await _drive_bounded_sensor_burst(ctx, run.start_mono_s)
         await _finish_smoke_load(ctx, expected_processed_datagrams)
         _assert_smoke_health_contracts(
             await _build_smoke_health(ctx),
@@ -381,7 +378,7 @@ async def test_ingest_metrics_report_backpressure_contracts_under_bounded_load(
         ctx.websocket.on_drop.assert_not_called()
         await asyncio.to_thread(ctx.recorder.stop_recording)
         assert await asyncio.to_thread(ctx.recorder.post_analysis.wait, timeout_s=30.0)
-        stored = await asyncio.to_thread(history_db.get_run, run_id)
+        stored = await asyncio.to_thread(history_db.get_run, run.run_id)
         assert stored is not None
         manifest = stored.raw_capture_manifest
         assert manifest is not None

@@ -10,6 +10,7 @@ import threading
 import time
 
 import pytest
+from test_support.recorder import record_tick, started_run_with_sample
 
 from vibesensor.analysis.post_analysis import _WARN_QUEUE_DEPTH, PostAnalysisWorker
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
@@ -32,16 +33,6 @@ def _run_metadata(run_id: str, *, language: str = "en") -> RunMetadata:
             "language": language,
         }
     )
-
-
-# ---------------------------------------------------------------------------
-# Persistence coordination drop tracking
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Retry cooldown
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -147,21 +138,10 @@ class TestHealthSnapshotEnrichment:
     ) -> None:
         """A failed append counts its dropped row in health and status; a good retry clears it."""
         # The recorder waits between append retries; skip the real delays.
-        monkeypatch.setattr("vibesensor.recording.recorder.time.sleep", lambda _s: None)
+        monkeypatch.setattr("vibesensor.recording.persistence_writer.time.sleep", lambda _s: None)
         logger = make_logger(history_db=failing_append_once_db)
 
-        logger.start_recording()
-        snapshot = logger._lifecycle.snapshot()
-        assert snapshot is not None
-
-        def append() -> None:
-            logger._sample_flush.append_records(
-                snapshot.run_id,
-                snapshot.start_time_utc,
-                snapshot.start_mono_s,
-            )
-
-        append()
+        started_run_with_sample(logger)
 
         health = logger.health_snapshot()
         status = logger.status()
@@ -170,6 +150,6 @@ class TestHealthSnapshotEnrichment:
         assert status.samples_dropped == 1
         assert "history append_samples failed" in str(status.write_error)
 
-        append()
+        record_tick(logger)
 
         assert logger.status().write_error is None
