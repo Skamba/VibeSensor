@@ -68,8 +68,6 @@ def _numpy_as_python(value: object) -> object:
     """``enc_hook`` for :func:`safe_json_dumps`: numpy arrays and scalars as Python values."""
     if hasattr(value, "tolist") and hasattr(value, "ndim"):
         return value.tolist()
-    if hasattr(value, "item"):
-        return value.item()
     raise NotImplementedError
 
 
@@ -126,13 +124,9 @@ def sanitize_for_json(obj: object, *, _max_depth: int = 128) -> tuple[object, bo
         t = type(v)
         if t is int or t is str or t is bool or v is None:
             return v
-        # Numpy array -> Python list (check ndim to distinguish from scalars).
+        # Numpy array -> Python list, numpy scalar -> native Python type.
         if hasattr(v, "tolist") and hasattr(v, "ndim"):
             v = v.tolist()
-            t = type(v)
-        # Numpy scalar -> native Python type via .item().
-        elif hasattr(v, "item"):
-            v = v.item()
             t = type(v)
         if t is float:
             if _isfinite(cast(float, v)):
