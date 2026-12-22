@@ -87,7 +87,6 @@ INTERRUPTED_WITHOUT_DATA_ERROR = (
     "before any data was saved."
 )
 
-_APPEND_CHUNK_SIZE = 256
 # Address space only: pages map in as they are read and stay reclaimable page cache.
 _READ_MMAP_BYTES = 256 * 1024 * 1024
 # A stored analysis that ``get_run`` cannot use: not JSON, not an object, or
@@ -291,10 +290,9 @@ class HistoryDB:
             )
 
     def append_samples(self, run_id: str, samples: list[SensorFrame]) -> int:
+        """Store a recording run's samples; returns how many, 0 when it is not recording."""
         if not samples:
             return 0
-        if not run_id or not run_id.strip():
-            raise ValueError("append_samples: run_id must be a non-empty string")
         with self._write(immediate=True) as cur:
             current_status = _run_status(cur, run_id)
             if current_status != RunStatus.RECORDING.value:
@@ -305,19 +303,12 @@ class HistoryDB:
                     current_status or "missing",
                 )
                 return 0
-            for start in range(0, len(samples), _APPEND_CHUNK_SIZE):
-                batch = samples[start : start + _APPEND_CHUNK_SIZE]
-                cur.executemany(V2_INSERT_SQL, [sample_to_v2_row(run_id, s) for s in batch])
+            cur.executemany(V2_INSERT_SQL, [sample_to_v2_row(run_id, s) for s in samples])
             cur.execute(
-                "UPDATE runs SET sample_count = sample_count + ? "
-                "WHERE run_id = ? AND status = 'recording'",
+                "UPDATE runs SET sample_count = sample_count + ? WHERE run_id = ?",
                 (len(samples), run_id),
             )
-            if int(cur.rowcount) <= 0:
-                raise sqlite3.IntegrityError(
-                    f"append_samples: run {run_id} left recording during append",
-                )
-            return len(samples)
+        return len(samples)
 
     def append_raw_capture_chunk(self, run_id: str, chunk: RawCaptureChunk) -> None:
         """Append one chunk to the run's raw capture; refused while writes are disabled.

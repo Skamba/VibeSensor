@@ -1,10 +1,4 @@
-"""Sample serialisation helpers for the ``samples_v2`` table.
-
-Pure functions and schema constants that convert between canonical
-:class:`~vibesensor.recording.sensor_frame.SensorFrame` objects and flat
-SQLite row tuples. Extracted from :mod:`vibesensor.history.history_db`
-to keep the schema-specific column definitions and conversion logic in one place.
-"""
+"""The ``samples_v2`` table's columns, and decoding its rows into the shapes readers use."""
 
 from __future__ import annotations
 

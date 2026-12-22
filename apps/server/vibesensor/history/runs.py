@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Never
+from typing import TYPE_CHECKING
 
 from vibesensor.common.exceptions import AnalysisNotReadyError, RunNotFoundError
 from vibesensor.common.json_types import JsonObject
@@ -13,7 +13,7 @@ from vibesensor.history.helpers import (
     require_analysis_ready,
     strip_internal_fields,
 )
-from vibesensor.history.records import HistoryRunListEntry, RunDeleteRefusal, StoredHistoryRun
+from vibesensor.history.records import HistoryRunListEntry, StoredHistoryRun
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
@@ -50,22 +50,16 @@ class HistoryRunService:
 
     async def delete_run(self, run_id: str) -> dict[str, str]:
         refusal = await asyncio.to_thread(self._history_db.delete_run_if_safe, run_id)
-        if refusal is not None:
-            raise_delete_run_error(refusal)
+        if refusal == "not_found":
+            raise RunNotFoundError("Run not found")
+        if refusal == "active":
+            raise AnalysisNotReadyError(
+                "Cannot delete the active run; stop recording first",
+                status="active",
+            )
+        if refusal == "analyzing":
+            raise AnalysisNotReadyError(
+                "Cannot delete run while analysis is in progress",
+                status="in_progress",
+            )
         return {"run_id": run_id, "status": "deleted"}
-
-
-def raise_delete_run_error(reason: RunDeleteRefusal) -> Never:
-    """Raise the domain error for a refused delete (see ``HistoryDB.delete_run_if_safe``)."""
-    if reason == "not_found":
-        raise RunNotFoundError("Run not found")
-    if reason == "active":
-        raise AnalysisNotReadyError(
-            "Cannot delete the active run; stop recording first",
-            status="active",
-        )
-    # "analyzing": the only other refusal.
-    raise AnalysisNotReadyError(
-        "Cannot delete run while analysis is in progress",
-        status="in_progress",
-    )

@@ -62,19 +62,6 @@ EXPORT_CSV_COLUMNS: tuple[str, ...] = (
     "queue_overflow_drops",
 )
 
-EXPORT_CSV_COLUMN_SET: frozenset[str] = frozenset(EXPORT_CSV_COLUMNS)
-CsvCell = str | int | float | None
-CsvRow = dict[str, CsvCell]
-
-
-def flatten_for_csv(row: JsonObject) -> CsvRow:
-    """Convert nested/complex values to JSON strings for CSV export."""
-    out: CsvRow = {}
-    for key, value in row.items():
-        if key in EXPORT_CSV_COLUMN_SET:
-            out[key] = json_text_dumps(value) if isinstance(value, (dict, list)) else value
-    return out
-
 
 @dataclass
 class HistoryExportDownload:
@@ -165,7 +152,7 @@ class HistoryExportService:
         sample_count = 0
         time_base = _sample_time_base(run)
         with io.TextIOWrapper(target, encoding="utf-8", newline="") as csv_text:
-            writer = csv.DictWriter(csv_text, fieldnames=EXPORT_CSV_COLUMNS, extrasaction="ignore")
+            writer = csv.DictWriter(csv_text, fieldnames=EXPORT_CSV_COLUMNS)
             writer.writeheader()
             for batch in self._history_db.iter_run_samples(
                 run.run_id, batch_size=EXPORT_BATCH_SIZE
@@ -190,8 +177,9 @@ def _sample_time_base(run: StoredHistoryRun) -> datetime | None:
     return parse_iso8601(run.start_time_utc)
 
 
-def _csv_row(frame: SensorFrame, time_base: datetime | None) -> CsvRow:
-    row = flatten_for_csv(sensor_frame_to_json_object(frame))
+def _csv_row(frame: SensorFrame, time_base: datetime | None) -> JsonObject:
+    row = sensor_frame_to_json_object(frame)
+    row["top_peaks"] = json_text_dumps(row["top_peaks"])
     if time_base is not None and frame.t_s is not None:
         row["timestamp_utc"] = (time_base + timedelta(seconds=frame.t_s)).isoformat()
     return row

@@ -9,7 +9,6 @@ import pytest
 from test_support.history_db_lifecycle import create_recording_run
 from test_support.history_db_lifecycle import make_analysis_summary as _analysis
 from test_support.persisted_analysis import make_persisted_analysis
-from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.history.history_db import HistoryDB
 
@@ -19,12 +18,6 @@ def test_create_run_sanitizes_non_finite_metadata(db: HistoryDB) -> None:
     run = db.get_run("run-nan")
     assert run is not None
     assert run.metadata.accel_scale_g_per_lsb is None
-
-
-@pytest.mark.parametrize("run_id", [pytest.param("", id="empty"), pytest.param("   ", id="blank")])
-def test_append_samples_rejects_missing_run_id(db: HistoryDB, run_id: str) -> None:
-    with pytest.raises(ValueError, match="run_id"):
-        db.append_samples(run_id, [sensor_frame_from_mapping({"i": 1})])
 
 
 # -- atomic state transition tests ---------------------------------------------
