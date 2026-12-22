@@ -143,7 +143,7 @@ evidence. It is built from the first top cause that is a possible fault.
 | `no_fault` | There is none, it is Weak and faint, or it is a faint wheel order that is about as strong at every corner: the imbalance every healthy car keeps after balancing |
 
 Faint means under 16 dB, the moderate band
-([metrics.md](metrics.md#severity-bands-l0l5)).
+([metrics.md](metrics.md#severity-bands-l0-l5)).
 
 Strong tells the owner to go and fix it, so these cap a cause at Moderate:
 
