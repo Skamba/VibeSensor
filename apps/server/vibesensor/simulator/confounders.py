@@ -311,4 +311,5 @@ class SensorConfounders:
         if self._ring_state is None:
             self._ring_state = np.zeros(2)
         ring, self._ring_state = lfilter(b, a, impulses, zi=self._ring_state)
-        return out + np.outer(ring, axis)
+        shaken: np.ndarray = out + np.outer(ring, axis)
+        return shaken

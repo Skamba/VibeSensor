@@ -1008,9 +1008,9 @@ def _line_reads(
         if any(tone.takes_in(float(line_hz[position]), reach) for tone in tones):
             planned[position] = False
             continue
-        for column, control_hz in ((1, lower_hz[position]), (2, upper_hz[position])):
+        for side, control_hz in ((1, lower_hz[position]), (2, upper_hz[position])):
             if any(tone.takes_in(float(control_hz), reach) for tone in tones):
-                with_controls[position, column] = False
+                with_controls[position, side] = False
     entries = np.flatnonzero(planned)
     if not entries.size:
         return reads

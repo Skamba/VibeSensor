@@ -195,13 +195,11 @@ def safe_json_loads(value: str | None, *, context: str) -> JsonValue | None:
     try:
         # msgspec reads strict JSON about 3x faster; stdlib json still reads the
         # rest (NaN/Infinity tokens) and reports malformed text.
-        result: JsonValue = msgspec.json.decode(value)
-        return result
+        return cast(JsonValue, msgspec.json.decode(value))
     except msgspec.DecodeError:
         pass
     try:
-        result = json.loads(value)
-        return result
+        return cast(JsonValue, json.loads(value))
     except json.JSONDecodeError:
         LOGGER.warning("Skipping invalid JSON payload while reading %s", context, exc_info=True)
         return None

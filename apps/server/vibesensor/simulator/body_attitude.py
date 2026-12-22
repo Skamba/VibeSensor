@@ -139,8 +139,8 @@ class SensorAttitude:
         start = end if self._last is None else self._last
         self._last = end
         ramp = (np.arange(1, samples + 1) / samples)[:, None]
-        reading: np.ndarray = start + (end - start) * ramp
-        return reading * ADXL345_COUNTS_PER_G
+        reading: np.ndarray = (start + (end - start) * ramp) * ADXL345_COUNTS_PER_G
+        return reading
 
     def _reading(self, curvature_1pm: float) -> np.ndarray:
         """The specific force (g) at the end of the frame, in the sensor's axes."""
