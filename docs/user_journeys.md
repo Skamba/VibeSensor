@@ -618,7 +618,7 @@ The UI renders it in `apps/ui/src/pages/dashboard/readiness.ts` and
     top gear)" / "(measured)"), and the spectrum's band status names what a
     blank family needs ("needs final drive", "needs top gear or OBD-II"). The
     report states it too (`RPM_ESTIMATED_TOP_GEAR`,
-    `RULED_OUT_ENGINE_TOP_GEAR`). For an EV the guided drive is the sweep, the
+    `RULED_OUT_ESTIMATED_ENGINE_TOP_GEAR`). For an EV the guided drive is the sweep, the
     hold and the firm stops, without the top-gear sentence; its firm-stops
     step asks to set regenerative braking to its lowest level first, so the
     discs do the braking (`guidedTestModel` in
