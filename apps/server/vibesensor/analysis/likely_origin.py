@@ -28,7 +28,7 @@ def most_likely_origin(findings: Sequence[Finding]) -> SuspectedVibrationOriginP
         }
     top = findings[0]
     hotspot = top.location or LocationHotspot(weak_spatial_separation=top.weak_spatial_separation)
-    primary = (hotspot.strongest_location or top.strongest_location or "unknown").strip()
+    primary = (top.strongest_sensor or "unknown").strip()
     dominance = (
         hotspot.dominance_ratio if hotspot.dominance_ratio is not None else top.dominance_ratio
     )
@@ -41,7 +41,7 @@ def most_likely_origin(findings: Sequence[Finding]) -> SuspectedVibrationOriginP
             and dominance < LocationHotspot.weak_spatial_threshold(hotspot.location_count)
         )
     )
-    contender = _location_of(findings[1]) if len(findings) > 1 else ""
+    contender = (findings[1].strongest_sensor or "").strip() if len(findings) > 1 else ""
     if (
         contender
         and contender != primary
@@ -66,11 +66,6 @@ def most_likely_origin(findings: Sequence[Finding]) -> SuspectedVibrationOriginP
         "dominant_phase": top.dominant_phase,
         "explanation": _explanation(top, source, location, dominance, weak=weak),
     }
-
-
-def _location_of(finding: Finding) -> str:
-    located = finding.location.strongest_location if finding.location else ""
-    return (located or finding.strongest_location or "").strip()
 
 
 def _explanation(

@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 
 # The first location leads the next by this amplitude ratio: "stronger at", not "similar".
-_DOMINANT_RATIO = 1.5
+DOMINANT_RATIO = 1.5
 
 # With no cause found, the run still felt a vibration when a sensor's peaks
 # (p95) stand out of the spectrum around them by the elevated strength band
@@ -295,7 +295,7 @@ def location_dominant(rows: Sequence[LocationAmplitudeRow]) -> bool:
     top = [row for row in rows if row["amplitude_mg"] is not None][:2]
     if len(top) != 2 or not top[1]["ratio_to_strongest"]:
         return False
-    return (top[0]["amplitude_mg"] or 0.0) / (top[1]["amplitude_mg"] or 1.0) >= _DOMINANT_RATIO
+    return (top[0]["amplitude_mg"] or 0.0) / (top[1]["amplitude_mg"] or 1.0) >= DOMINANT_RATIO
 
 
 def strongest_row_location(rows: Sequence[LocationAmplitudeRow]) -> str | None:

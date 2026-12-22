@@ -176,11 +176,7 @@ def _scaled(finding: Finding, factor: float) -> Finding:
 
 def _level_at_wheel_corner_db(wheel: Finding, other: Finding) -> float:
     """dB by which *wheel* exceeds *other* at the wheel's strongest corner (-inf if unknown)."""
-    location = (
-        wheel.location.strongest_location
-        if wheel.location is not None
-        else wheel.strongest_location
-    )
+    location = wheel.strongest_sensor
     excess_db = wheel.level_over_db(other, location=location) if location else None
     return -math.inf if excess_db is None else excess_db
 

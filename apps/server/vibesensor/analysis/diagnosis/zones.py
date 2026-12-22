@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from vibesensor.analysis.diagnosis.amplitudes import DOMINANT_RATIO
 from vibesensor.analysis.diagnosis.references import RunReferences
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
@@ -55,7 +56,7 @@ def fault_zone(
         code
         for row in rows
         if row["amplitude_mg"] is not None
-        and (row["ratio_to_strongest"] or 0.0) >= 1 / 1.5
+        and (row["ratio_to_strongest"] or 0.0) >= 1 / DOMINANT_RATIO
         and (code := location_code_for_label(row["location"])) is not None
     ]
     if source is VibrationSource.BRAKES:
@@ -87,10 +88,7 @@ def _wheel_zone(candidate: Finding, top_codes: list[str], wheels: frozenset[str]
         # A clearly dominant corner names the zone, as it names the location:
         # the per-location medians over the whole drive dilute a fault that was
         # only there for part of it.
-        location = (
-            candidate.location.strongest_location if candidate.location is not None else None
-        ) or candidate.strongest_location
-        code = location_code_for_label(location) if location else None
+        code = location_code_for_label(candidate.strongest_sensor or "")
         if code in WHEEL_LOCATION_CODES:
             return code
     top_wheels = [code for code in top_codes if code in WHEEL_LOCATION_CODES]
