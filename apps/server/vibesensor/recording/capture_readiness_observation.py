@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from vibesensor.domain.capture_readiness import CaptureReadinessPolicy
 from vibesensor.domain.run_context import RunContextSnapshot
 from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.settings.sensor_config import SensorConfigPayload
@@ -48,6 +50,17 @@ class CaptureReadinessSpeedObservation:
     """The user picked GPS or OBD-II and that source is enabled, so a missing
     speed means the source is not delivering yet rather than not chosen."""
 
+    def fresh_live_kmh(self, policy: CaptureReadinessPolicy) -> float | None:
+        """The speed, when a live source (not a typed-in or fallback speed) read it just now."""
+        if (
+            self.source not in policy.live_speed_sources
+            or self.fallback_active
+            or self.age_s is None
+            or self.age_s > policy.max_speed_age_s
+        ):
+            return None
+        return self.speed_kmh
+
 
 @dataclass(frozen=True, slots=True)
 class CaptureReadinessObdObservation:
@@ -60,8 +73,8 @@ class CaptureReadinessObservation:
     observed_at_mono_s: float
     active_sensors: tuple[CaptureReadinessSensorObservation, ...]
     run_context: RunContextSnapshot
-    speed: CaptureReadinessSpeedObservation | None
-    obd: CaptureReadinessObdObservation | None
+    speed: CaptureReadinessSpeedObservation
+    obd: CaptureReadinessObdObservation
 
 
 def observe_capture_readiness(
@@ -128,7 +141,7 @@ def _speed_observation(
     selected_source = speed_provider.selected_source
     return CaptureReadinessSpeedObservation(
         source=str(speed_status.speed_source),
-        speed_kmh=speed_status.effective_speed_kmh,
+        speed_kmh=_finite_or_none(speed_status.effective_speed_kmh),
         age_s=speed_status.last_update_age_s,
         fallback_active=speed_status.fallback_active,
         live_source_selected=selected_source is SpeedSourceKind.OBD2
@@ -141,6 +154,10 @@ def _obd_observation(
 ) -> CaptureReadinessObdObservation:
     obd_status = speed_provider.obd_status()
     return CaptureReadinessObdObservation(
-        rpm=obd_status.last_rpm,
+        rpm=_finite_or_none(obd_status.last_rpm),
         rpm_age_s=obd_status.rpm_sample_age_s,
     )
+
+
+def _finite_or_none(value: float | None) -> float | None:
+    return value if value is not None and math.isfinite(value) else None

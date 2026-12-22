@@ -4,6 +4,7 @@ from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.capture_readiness import CaptureReadinessPolicy
 from vibesensor.domain.run_context import RunContextSnapshot
 from vibesensor.recording.capture_readiness_observation import (
+    CaptureReadinessObdObservation,
     CaptureReadinessObservation,
     CaptureReadinessSensorObservation,
     CaptureReadinessSpeedObservation,
@@ -39,18 +40,14 @@ def _observation(
         observed_at_mono_s=at,
         active_sensors=(sensor,),
         run_context=RunContextSnapshot(analysis_settings=AnalysisSettingsSnapshot(), car=None),
-        speed=(
-            None
-            if speed_kmh is None
-            else CaptureReadinessSpeedObservation(
-                source=source,
-                speed_kmh=speed_kmh,
-                age_s=0.1,
-                fallback_active=False,
-                live_source_selected=source != "manual",
-            )
+        speed=CaptureReadinessSpeedObservation(
+            source=source,
+            speed_kmh=speed_kmh,
+            age_s=0.1,
+            fallback_active=False,
+            live_source_selected=source != "manual",
         ),
-        obd=None,
+        obd=CaptureReadinessObdObservation(rpm=None, rpm_age_s=None),
     )
 
 
@@ -64,17 +61,17 @@ def test_capture_readiness_state_sums_frame_counts_over_the_integrity_window() -
             _observation(at, _sensor(frames_received=received, frames_dropped=dropped))
         ).integrity
 
-    assert not observe(100.0, received=1000, dropped=5).any_events
+    assert not observe(100.0, received=1000, dropped=5).loss_events
     loss = observe(104.0, received=1038, dropped=7)
     assert (loss.frames_received, loss.frames_dropped) == (38, 2)
     assert loss.loss_ratio == 0.05
     later = observe(110.0, received=1098, dropped=7)
     assert (later.frames_received, later.frames_dropped) == (98, 2)
     expired = observe(114.5, received=1143, dropped=7)
-    assert (expired.frames_received, expired.frames_dropped, expired.any_events) == (
+    assert (expired.frames_received, expired.frames_dropped, expired.loss_events) == (
         105,
         0,
-        False,
+        {},
     )
 
 
