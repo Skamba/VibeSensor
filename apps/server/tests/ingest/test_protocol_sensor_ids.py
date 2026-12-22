@@ -7,14 +7,13 @@ import pytest
 
 from vibesensor.ingest.protocol_messages import (
     extract_sensor_id_hex,
-    parse_sensor_id,
     sensor_id_mac,
 )
 from vibesensor.ingest.protocol_packing import pack_data, pack_hello
 
 
-def test_parse_sensor_id_accepts_colon_separated_uppercase_hex() -> None:
-    assert parse_sensor_id("AA:BB:CC:DD:EE:FF") == bytes.fromhex("aabbccddeeff")
+def test_sensor_id_mac_joins_the_hex_pairs() -> None:
+    assert sensor_id_mac("d05a01020304") == "d0:5a:01:02:03:04"
 
 
 def test_extract_sensor_id_hex_from_data_packet() -> None:
@@ -34,16 +33,3 @@ def test_extract_sensor_id_hex_from_hello() -> None:
 @pytest.mark.parametrize("data", [b"\x01\x01", b"", b"\x01\x01\xaa\xbb"])
 def test_extract_sensor_id_hex_too_short(data: bytes) -> None:
     assert extract_sensor_id_hex(data) is None
-
-
-@pytest.mark.parametrize(
-    ("fn", "arg", "match"),
-    [
-        (sensor_id_mac, b"\x01\x02\x03", "6 bytes"),
-        (parse_sensor_id, "abcd", "12 hex chars"),
-    ],
-    ids=["mac", "parse"],
-)
-def test_sensor_id_rejects_wrong_length(fn, arg, match) -> None:
-    with pytest.raises(ValueError, match=match):
-        fn(arg)

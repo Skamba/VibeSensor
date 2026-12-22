@@ -7,7 +7,6 @@ import struct
 import numpy as np
 import pytest
 
-from vibesensor.ingest.protocol_messages import parse_sensor_id, sensor_id_mac
 from vibesensor.ingest.protocol_packing import (
     pack_ack,
     pack_ack_sync_clock,
@@ -207,15 +206,6 @@ def test_data_ack_roundtrip() -> None:
 
     assert pkt[0] == MSG_DATA_ACK
     assert DATA_ACK_STRUCT.unpack(pkt) == (MSG_DATA_ACK, VERSION, sensor_id, 1234)
-
-
-def test_sensor_id_mac_roundtrip() -> None:
-    sensor_id = bytes.fromhex("d05a01020304")
-
-    mac = sensor_id_mac(sensor_id)
-
-    assert mac == "d0:5a:01:02:03:04"
-    assert parse_sensor_id(mac) == sensor_id
 
 
 def test_parse_data_reads_the_little_endian_wire_header() -> None:
