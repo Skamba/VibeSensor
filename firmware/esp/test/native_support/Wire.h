@@ -55,17 +55,14 @@ class TwoWire {
   int sda_pin = -1;
   int scl_pin = -1;
   unsigned long clock_hz = 0;
-  int begin_calls = 0;
   // begin() calls that (re)started the driver; a begin() on a started bus does not.
   int bus_inits = 0;
-  int end_calls = 0;
   std::vector<RegisterWrite> register_writes;
   std::vector<Read> reads;
 
   bool started() const { return started_; }
 
   bool begin(int sda = -1, int scl = -1, uint32_t = 0) {
-    begin_calls++;
     if (started_) {
       return true;
     }
@@ -77,7 +74,6 @@ class TwoWire {
     return true;
   }
   bool end() {
-    end_calls++;
     started_ = false;
     non_stop_ = false;
     return true;
