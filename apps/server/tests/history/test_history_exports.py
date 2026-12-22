@@ -4,12 +4,7 @@ from __future__ import annotations
 
 import json
 
-from vibesensor.history.exports import (
-    flatten_for_csv as _flatten_for_csv,
-)
-from vibesensor.history.exports import (
-    serialize_run_details_json as _serialize_run_details_json,
-)
+from vibesensor.history.exports import flatten_for_csv as _flatten_for_csv
 
 
 class TestFlattenForCSV:
@@ -38,18 +33,3 @@ class TestFlattenForCSV:
 
     def test_empty_row(self) -> None:
         assert _flatten_for_csv({}) == {}
-
-
-def test_serialize_run_details_json_returns_pretty_sorted_text() -> None:
-    result = _serialize_run_details_json(
-        {"z": 2, "analysis": {"score": float("nan")}},
-        sample_count=3,
-        run_id="run-1",
-    )
-
-    assert result.splitlines()[1].strip() == '"analysis": {'
-    assert json.loads(result) == {
-        "analysis": {"score": None},
-        "sample_count": 3,
-        "z": 2,
-    }

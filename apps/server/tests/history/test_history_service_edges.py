@@ -12,6 +12,7 @@ import csv
 import io
 import json
 import threading
+import zipfile
 from collections.abc import Callable
 
 import pytest
@@ -333,7 +334,7 @@ async def test_report_pdf_cache_skips_oversized_single_pdf() -> None:
 
 
 @pytest.mark.asyncio
-async def test_export_service_build_export_context_shapes_windows_csv_and_safe_name(
+async def test_export_shapes_windows_csv_and_safe_names(
     db: HistoryDB,
 ) -> None:
     create_completed_run(
@@ -363,16 +364,15 @@ async def test_export_service_build_export_context_shapes_windows_csv_and_safe_n
         ],
     )
 
-    export = await HistoryExportService(db).build_export_context("run/1 sample")
-    try:
-        export.windows_csv_spool.seek(0)
-        reader = csv.DictReader(io.StringIO(export.windows_csv_spool.read().decode("utf-8")))
-        rows = list(reader)
-    finally:
-        export.windows_csv_spool.close()
+    export = await HistoryExportService(db).build_export("run/1 sample")
+    with zipfile.ZipFile(io.BytesIO(b"".join(export.iter_bytes()))) as archive:
+        windows_csv = archive.read("run_1_sample_analysis_windows.csv").decode("utf-8")
+        details = json.loads(archive.read("run_1_sample.json"))
+    reader = csv.DictReader(io.StringIO(windows_csv))
+    rows = list(reader)
 
-    assert export.safe_name == "run_1_sample"
-    assert export.sample_count == 2
+    assert export.filename == "run_1_sample.zip"
+    assert details["sample_count"] == 2
     assert tuple(reader.fieldnames or ()) == EXPORT_CSV_COLUMNS
     assert [row["t_s"] for row in rows] == ["1.0", "2.0"]
     assert json.loads(rows[0]["top_peaks"]) == [{"hz": 30.0, "amp": 0.1}]

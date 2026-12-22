@@ -1,31 +1,30 @@
-"""CSV/ZIP export shaping and streaming for history runs."""
+"""The ZIP export of a history run: its contents and its streaming."""
 
 from __future__ import annotations
 
 import asyncio
 import csv
 import io
-import logging
+import shutil
 import tempfile
-from collections.abc import Iterator
+import zipfile
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 from vibesensor.common.filenames import safe_filename
 from vibesensor.common.json_types import JsonObject
-from vibesensor.common.json_utils import json_text_dumps, sanitize_for_json
-from vibesensor.common.time_utils import parse_iso8601
+from vibesensor.common.json_utils import json_text_dumps
+from vibesensor.common.time_utils import now_in_time_zone, parse_iso8601
 from vibesensor.history.helpers import async_require_run
+from vibesensor.history.projection import run_details_json
 from vibesensor.history.records import StoredHistoryRun
 from vibesensor.recording.sensor_frame_fields import sensor_frame_to_json_object
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
     from vibesensor.recording.sensor_frame import SensorFrame
-
-LOGGER = logging.getLogger(__name__)
 
 EXPORT_BATCH_SIZE = 2048
 EXPORT_SPOOL_THRESHOLD = 4 * 1024 * 1024
@@ -97,84 +96,83 @@ class HistoryExportDownload:
             self.spool.close()
 
 
-@dataclass
-class HistoryExportContext:
-    """Export artifacts ready for adapter-level packaging.
+class HistoryExportService:
+    """Package a stored run as a ZIP: its analysis windows, raw capture and run document.
 
-    ``windows_csv_spool`` holds one row per stored analysis window (``sample_count``
-    rows); ``raw_capture_files`` are the run's raw accelerometer capture and its
-    manifest. Spools that outgrow memory go to ``spool_dir`` (the data directory,
-    not a RAM-backed ``/tmp``).
+    The ZIP is spooled; one that outgrows memory goes next to the database (the
+    data directory, not a RAM-backed ``/tmp``). ZIP entry times have no zone, so
+    they are the export time in the browser's zone (*time_zone*, else UTC), never
+    the Pi's local zone or a file's mtime (which an unset clock may have stamped).
     """
 
-    run_id: str
-    safe_name: str
-    run: StoredHistoryRun
-    sample_count: int
-    windows_csv_spool: tempfile.SpooledTemporaryFile[bytes]
-    raw_capture_files: tuple[Path, ...]
-    spool_dir: Path
+    __slots__ = ("_history_db", "_time_zone")
 
-
-class HistoryExportService:
-    """Load raw export artifacts for history runs without delivery-layer shaping."""
-
-    __slots__ = ("_history_db",)
-
-    def __init__(self, history_db: HistoryDB) -> None:
-        self._history_db = history_db
-
-    async def build_export_context(self, run_id: str) -> HistoryExportContext:
-        run = await async_require_run(self._history_db, run_id)
-        spool_dir = self._history_db.db_path.parent
-        windows_csv_spool, sample_count = await asyncio.to_thread(
-            self._build_windows_csv_spool, run, spool_dir
-        )
-        raw_capture_files = await asyncio.to_thread(self._history_db.raw_capture_files, run_id)
-        return HistoryExportContext(
-            run_id=run_id,
-            safe_name=safe_filename(run_id),
-            run=run,
-            sample_count=sample_count,
-            windows_csv_spool=windows_csv_spool,
-            raw_capture_files=raw_capture_files,
-            spool_dir=spool_dir,
-        )
-
-    def _build_windows_csv_spool(
+    def __init__(
         self,
-        run: StoredHistoryRun,
-        spool_dir: Path,
-    ) -> tuple[tempfile.SpooledTemporaryFile[bytes], int]:
-        sample_count = 0
-        time_base = _sample_time_base(run)
+        history_db: HistoryDB,
+        *,
+        time_zone: Callable[[], str | None] = lambda: None,
+    ) -> None:
+        self._history_db = history_db
+        self._time_zone = time_zone
+
+    async def build_export(self, run_id: str) -> HistoryExportDownload:
+        run = await async_require_run(self._history_db, run_id)
+        return await asyncio.to_thread(self._build_download, run)
+
+    def _build_download(self, run: StoredHistoryRun) -> HistoryExportDownload:
+        name = safe_filename(run.run_id)
         spool: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(
             max_size=EXPORT_SPOOL_THRESHOLD,
-            dir=str(spool_dir),
+            dir=str(self._history_db.db_path.parent),
         )
-        spool_built = False
         try:
-            csv_text = io.TextIOWrapper(spool, encoding="utf-8", newline="")
-            writer = csv.DictWriter(
-                csv_text,
-                fieldnames=EXPORT_CSV_COLUMNS,
-                extrasaction="ignore",
+            self._write_archive(spool, run, name)
+            file_size = spool.seek(0, io.SEEK_END)
+            spool.seek(0)
+        except BaseException:
+            spool.close()
+            raise
+        return HistoryExportDownload(filename=f"{name}.zip", file_size=file_size, spool=spool)
+
+    def _write_archive(self, target: IO[bytes], run: StoredHistoryRun, name: str) -> None:
+        date_time = now_in_time_zone(self._time_zone()).timetuple()[:6]
+
+        def entry(entry_name: str, file_size: int = 0) -> zipfile.ZipInfo:
+            info = zipfile.ZipInfo(entry_name, date_time=date_time)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            info.file_size = file_size
+            return info
+
+        with zipfile.ZipFile(target, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+            with archive.open(entry(f"{name}_analysis_windows.csv"), mode="w") as windows_csv:
+                sample_count = self._write_windows_csv(windows_csv, run)
+            for path in self._history_db.raw_capture_files(run.run_id):
+                with (
+                    path.open("rb") as source,
+                    archive.open(
+                        entry(f"raw-capture/{path.name}", path.stat().st_size), mode="w"
+                    ) as raw_capture,
+                ):
+                    shutil.copyfileobj(source, raw_capture)
+            archive.writestr(
+                entry(f"{name}.json"), run_details_json(run, sample_count=sample_count)
             )
+
+    def _write_windows_csv(self, target: IO[bytes], run: StoredHistoryRun) -> int:
+        """Write one row per stored analysis window; return how many."""
+        sample_count = 0
+        time_base = _sample_time_base(run)
+        with io.TextIOWrapper(target, encoding="utf-8", newline="") as csv_text:
+            writer = csv.DictWriter(csv_text, fieldnames=EXPORT_CSV_COLUMNS, extrasaction="ignore")
             writer.writeheader()
             for batch in self._history_db.iter_run_samples(
-                run.run_id,
-                batch_size=EXPORT_BATCH_SIZE,
+                run.run_id, batch_size=EXPORT_BATCH_SIZE
             ):
                 sample_count += len(batch)
                 writer.writerows(_csv_row(row, time_base) for row in batch)
-            csv_text.flush()
-            csv_text.detach()
-            spool.seek(0)
-            spool_built = True
-        finally:
-            if not spool_built:
-                spool.close()
-        return spool, sample_count
+        return sample_count
 
 
 def _sample_time_base(run: StoredHistoryRun) -> datetime | None:
@@ -197,15 +195,3 @@ def _csv_row(frame: SensorFrame, time_base: datetime | None) -> CsvRow:
     if time_base is not None and frame.t_s is not None:
         row["timestamp_utc"] = (time_base + timedelta(seconds=frame.t_s)).isoformat()
     return row
-
-
-def serialize_run_details_json(run_details: JsonObject, *, sample_count: int, run_id: str) -> str:
-    run_details["sample_count"] = sample_count
-    sanitized, had_non_finite = sanitize_for_json(run_details)
-    if had_non_finite:
-        LOGGER.warning("Export run %s: sanitized non-finite floats in analysis data", run_id)
-    return json_text_dumps(
-        sanitized,
-        indent=2,
-        sort_keys=True,
-    )

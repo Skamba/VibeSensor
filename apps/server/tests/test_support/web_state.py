@@ -33,10 +33,6 @@ from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.firmware.esp_flash_types import EspFlashStatus
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import UpdateJobStatus, UsbInternetStatus
-from vibesensor.web.history_services import (
-    ProjectedHistoryExportService,
-    ProjectedHistoryRunService,
-)
 
 
 def _update_manager_mock() -> UpdateManager:
@@ -211,20 +207,11 @@ class FakeState:
         # Keep router assembly tests focused on dependency wiring rather than
         # bespoke history/export service setup in each caller.
         if self.run_service is None:
-            self.run_service = ProjectedHistoryRunService(
-                HistoryRunService(
-                    self.history_db,
-                ),
-                current_car_reader=self.car_settings,
-            )
+            self.run_service = HistoryRunService(self.history_db)
         if self.report_service is None:
             self.report_service = HistoryReportService(
                 self.history_db,
                 pdf_renderer=lambda _prepared: b"%PDF-stub",
             )
         if self.export_service is None:
-            self.export_service = ProjectedHistoryExportService(
-                HistoryExportService(
-                    self.history_db,
-                )
-            )
+            self.export_service = HistoryExportService(self.history_db)

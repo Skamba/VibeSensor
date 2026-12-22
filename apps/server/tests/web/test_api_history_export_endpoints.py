@@ -24,7 +24,6 @@ from vibesensor.history import exports
 from vibesensor.history.exports import EXPORT_BATCH_SIZE, EXPORT_CSV_COLUMNS, EXPORT_STREAM_CHUNK
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.raw_capture import RawCaptureChunk
-from vibesensor.web import history_services
 
 _WINDOWS_CSV = "run-1_analysis_windows.csv"
 
@@ -78,7 +77,6 @@ def test_a_long_run_exports_every_window_and_its_whole_raw_capture(
     )
     history_db.finalize_raw_capture("run-1")
     monkeypatch.setattr(exports, "EXPORT_SPOOL_THRESHOLD", 64 * 1024)
-    monkeypatch.setattr(history_services, "EXPORT_SPOOL_THRESHOLD", 64 * 1024)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "no-system-temp"))
     app = make_app_from_state(history_state(history_db))
 

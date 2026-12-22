@@ -52,10 +52,6 @@ from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.firmware.firmware_cache import FirmwareCache
 from vibesensor.updates.runtime import build_update_manager
-from vibesensor.web.history_services import (
-    ProjectedHistoryExportService,
-    ProjectedHistoryRunService,
-)
 from vibesensor.web.router import WebServices
 
 LOGGER = logging.getLogger(__name__)
@@ -297,20 +293,15 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         speed_source_settings=settings.speed_source_settings,
         speed_source=speed_source,
         obd=obd,
-        run_service=ProjectedHistoryRunService(
-            HistoryRunService(history),
-            current_car_reader=settings.car_settings,
-            speed_unit=lambda: settings.ui_preferences.speed_unit,
-        ),
+        run_service=HistoryRunService(history),
         report_service=HistoryReportService(
             history,
             pdf_renderer=_render_report_pdf,
             time_zone=lambda: settings.ui_preferences.time_zone,
             speed_unit=lambda: settings.ui_preferences.speed_unit,
         ),
-        export_service=ProjectedHistoryExportService(
-            HistoryExportService(history),
-            time_zone=lambda: settings.ui_preferences.time_zone,
+        export_service=HistoryExportService(
+            history, time_zone=lambda: settings.ui_preferences.time_zone
         ),
         update_manager=update_manager,
         esp_flash_manager=esp_flash_manager,

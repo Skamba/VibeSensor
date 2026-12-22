@@ -17,12 +17,10 @@ from fastapi.testclient import TestClient
 from test_support.analysis import summarize_mappings
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.history.runs import HistoryRunService
 from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
 from vibesensor.report.owner_page import build_owner_page
 from vibesensor.report.source_checks import build_history_checks
 from vibesensor.summary.contracts import AnalysisSummary
-from vibesensor.web.history_services import ProjectedHistoryRunService
 
 
 @pytest.mark.parametrize(
@@ -307,9 +305,7 @@ def test_history_insights_name_the_speed_to_record_above_in_the_users_unit(
         }
     ]
     _, state = make_app_and_state(history_db, metadata=metadata, samples=samples, analysis=analysis)
-    state.run_service = ProjectedHistoryRunService(
-        HistoryRunService(history_db), speed_unit=lambda: speed_unit
-    )
+    state.ui_preferences.set_speed_unit(speed_unit)
 
     with TestClient(make_app_from_state(state)) as client:
         insights = client.get("/api/history/run-1/insights", params={"lang": lang}).json()
@@ -329,9 +325,7 @@ def test_history_insights_open_with_the_pdfs_page_one(
     samples = [sample(i) for i in range(5)]
     analysis = summarize_mappings(metadata, samples, lang="en")
     _, state = make_app_and_state(history_db, metadata=metadata, samples=samples, analysis=analysis)
-    state.run_service = ProjectedHistoryRunService(
-        HistoryRunService(history_db), speed_unit=lambda: speed_unit
-    )
+    state.ui_preferences.set_speed_unit(speed_unit)
 
     with TestClient(make_app_from_state(state)) as client:
         insights = client.get("/api/history/run-1/insights", params={"lang": lang}).json()

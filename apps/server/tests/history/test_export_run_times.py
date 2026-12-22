@@ -26,7 +26,6 @@ from vibesensor.common.time_utils import parse_iso8601
 from vibesensor.history.exports import HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.run_schema import RunStartClock
-from vibesensor.web.history_services import ProjectedHistoryExportService
 
 _BOOT = "boot-a"
 _WRONG_START = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
@@ -64,7 +63,7 @@ def _record(db: HistoryDB, run_id: str, start_clock: RunStartClock | None) -> No
 
 
 async def _export(db: HistoryDB, run_id: str) -> tuple[list[datetime | None], list[tuple]]:
-    service = ProjectedHistoryExportService(HistoryExportService(db), time_zone=lambda: _ZONE)
+    service = HistoryExportService(db, time_zone=lambda: _ZONE)
     export = await service.build_export(run_id)
     with zipfile.ZipFile(io.BytesIO(b"".join(export.iter_bytes()))) as archive:
         csv_text = archive.read(f"{run_id}_analysis_windows.csv").decode("utf-8")

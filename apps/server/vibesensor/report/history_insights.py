@@ -2,8 +2,8 @@
 
 History shows what the PDF shows: the owner page and checks are the
 report's own, and the run-suitability warnings are worded as on the
-PDF's quality page. The HTTP edge (``web.history_services``) only validates the
-result against its response model.
+PDF's quality page. The HTTP edge (``web.history``) only validates the result
+against its response model.
 """
 
 from __future__ import annotations
@@ -36,13 +36,13 @@ def build_history_insights(
     *,
     lang: str | None,
     speed_unit: str,
-    current_car_reader: CarSettingsService | None = None,
+    current_car_reader: CarSettingsService,
 ) -> JsonObject:
     """Return the insights payload for *analysis* in *lang* (else the run's language).
 
     *analysis* is the stored analysis as ``HistoryRunService.get_insights``
-    returns it. With *current_car_reader*, a warning is added when the active
-    car no longer matches the car the run was recorded with.
+    returns it. A warning is added when the active car no longer matches the car
+    the run was recorded with.
     """
     resolved_lang = str(lang or analysis.get("lang") or "en")
     summary = cast(AnalysisSummary, analysis)
@@ -62,7 +62,7 @@ def build_history_insights(
         ),
     )
     warnings: list[SummaryWarningResponse] = list(summary.get("warnings", ()))
-    if current_car_reader is not None and (stored_metadata := summary.get("metadata")):
+    if stored_metadata := summary.get("metadata"):
         changed = car_settings_changed_warning(
             run_metadata_from_mapping(stored_metadata), current_car_reader.active_car_snapshot()
         )
