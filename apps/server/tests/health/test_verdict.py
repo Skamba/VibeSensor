@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from test_support.power import unknown_power
 
 from vibesensor.health.state import RuntimeHealthState
@@ -111,6 +112,107 @@ def test_a_warning_alone_is_warn_and_an_error_makes_it_degraded() -> None:
     assert verdict.subsystems["runtime"] == SubsystemHealth(
         "unhealthy", ["background_task_failures", "startup_warnings"]
     )
+
+
+@pytest.mark.parametrize(
+    ("inputs", "status", "reason", "subsystem", "health", "code"),
+    [
+        (
+            {"health_state": {"startup_state": "failed", "startup_error": "boom"}},
+            "degraded",
+            "startup_error",
+            "runtime",
+            "unhealthy",
+            "startup_error",
+        ),
+        (
+            {"health_state": {"db_corruption_detected": True}},
+            "degraded",
+            "db_corruption_detected",
+            "database",
+            "unhealthy",
+            "db_corruption_detected",
+        ),
+        (
+            {"loop_state": {"processing_state": ProcessingHealth.FATAL}},
+            "degraded",
+            f"processing_state:{ProcessingHealth.FATAL}",
+            "processing",
+            "unhealthy",
+            "processing_state_not_ok",
+        ),
+        (
+            {"loop_state": {"processing_failure_count": 3}},
+            "warn",
+            "processing_failures",
+            "processing",
+            "degraded",
+            "processing_failures",
+        ),
+        (
+            {"loop_state": {"last_failure_category": "io_error"}},
+            "warn",
+            "processing_failure:io_error",
+            "processing",
+            "degraded",
+            "processing_failure_category",
+        ),
+        (
+            {"loop_state": {"sample_rate_mismatch_logged": {"sensor_a"}}},
+            "warn",
+            "sample_rate_mismatch",
+            "processing",
+            "degraded",
+            "sample_rate_mismatch",
+        ),
+        (
+            {"loop_state": {"frame_size_mismatch_logged": {"sensor_b"}}},
+            "warn",
+            "frame_size_mismatch",
+            "processing",
+            "degraded",
+            "frame_size_mismatch",
+        ),
+        (
+            {"persistence": {"samples_dropped": 10}},
+            "warn",
+            "persistence_samples_dropped",
+            "recorder",
+            "degraded",
+            "persistence_samples_dropped",
+        ),
+        (
+            {"persistence": {"last_completed_run_error": "boom"}},
+            "warn",
+            "last_analysis_failed",
+            "post_analysis",
+            "unhealthy",
+            "last_analysis_failed",
+        ),
+    ],
+)
+def test_single_condition(
+    inputs: dict[str, dict[str, object]],
+    status: str,
+    reason: str,
+    subsystem: str,
+    health: str,
+    code: str,
+) -> None:
+    health_state = _ready()
+    for name, value in inputs.get("health_state", {}).items():
+        setattr(health_state, name, value)
+
+    verdict = _evaluate(
+        health_state=health_state,
+        loop_state=ProcessingLoopState(**inputs.get("loop_state", {})),
+        persistence=_persistence(**inputs.get("persistence", {})),
+    )
+
+    assert verdict.status == status
+    assert reason in verdict.degradation_reasons
+    assert verdict.subsystems[subsystem].status == health
+    assert code in verdict.subsystems[subsystem].reason_codes
 
 
 def test_a_quarantined_history_db_degrades_only_the_database_subsystem() -> None:

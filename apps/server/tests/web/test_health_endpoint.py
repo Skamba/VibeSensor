@@ -94,6 +94,7 @@ def test_health_endpoint_serializes_representative_degraded_snapshot(_health_cli
     state.processing_loop_state.last_failure_message = "worker pool failed"
     state.health_state.mark_failed("gps-speed", "gpsd unavailable")
     state.health_state.record_task_failure("metrics-log", "disk write failed")
+    state.health_state.mark_db_corrupted("row 7 missing from index")
 
     response = client.get("/api/health")
 
@@ -102,6 +103,7 @@ def test_health_endpoint_serializes_representative_degraded_snapshot(_health_cli
     assert result["status"] == "degraded"
     assert "startup_error" in result["degradation_reasons"]
     assert "persistence_write_error" in result["degradation_reasons"]
+    assert result["db_corruption_detected"] is True
     assert result["startup_phase"] == "gps-speed"
     assert result["startup_error"] == "gpsd unavailable"
     assert result["background_task_failures"] == {"metrics-log": "disk write failed"}
