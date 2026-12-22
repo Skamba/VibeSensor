@@ -47,8 +47,9 @@ test("the sensor layout says what it can localise", () => {
   expect(kind(["", ""])).toBeNull();
   expect(kind(["front_left_wheel"])).toBe("single");
   expect(kind(["driver_seat", "trunk"])).toBe("no_wheels");
+  // One wheel sensor feels every wheel, so it names no corner.
   expect(kind(["front_left_wheel", "front_left_wheel", "trunk"])).toBe(
-    "some_wheels",
+    "one_wheel",
   );
   const four = sensorLayout([
     "front_left_wheel",

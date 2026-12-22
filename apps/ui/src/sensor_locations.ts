@@ -66,7 +66,12 @@ export function heardAtText(
   return names.length ? names.join(", ") : null;
 }
 
-type SensorLayoutKind = "single" | "no_wheels" | "some_wheels" | "four_wheels";
+type SensorLayoutKind =
+  | "single"
+  | "no_wheels"
+  | "one_wheel"
+  | "some_wheels"
+  | "four_wheels";
 
 const WHEEL_CODES: ReadonlySet<string> = new Set(
   defaultLocationCodes.filter((code) => code.endsWith("_wheel")),
@@ -93,9 +98,11 @@ export function sensorLayout(
       ? "single"
       : wheelCount === WHEEL_CODES.size
         ? "four_wheels"
-        : wheelCount > 0
+        : wheelCount > 1
           ? "some_wheels"
-          : "no_wheels";
+          : wheelCount === 1
+            ? "one_wheel"
+            : "no_wheels";
   return { kind, wheelCount };
 }
 
