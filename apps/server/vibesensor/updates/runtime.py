@@ -37,17 +37,17 @@ ESP_FIRMWARE_REFRESH_TIMEOUT_S = 240
 
 def build_update_manager(
     *,
+    ap_con_name: str,
+    wifi_ifname: str,
+    server_port: int,
+    history_db_path: Path,
+    db_corruption_detected: Callable[[], bool],
+    flash_running: Callable[[], bool],
     runner: CommandRunner | None = None,
     repo_path: str | None = None,
-    ap_con_name: str = "VibeSensor-AP",
-    wifi_ifname: str = "wlan0",
-    server_port: int = 80,
-    history_db_path: Path | None = None,
-    db_corruption_detected: Callable[[], bool] = lambda: False,
     state_store: UpdateStateStore | None = None,
     usb_internet_service: UsbInternetStatusService | None = None,
     server_release_fetcher: ServerReleaseFetcher | None = None,
-    flash_running: Callable[[], bool] = lambda: False,
 ) -> UpdateManager:
     active_runner = runner or CommandRunner()
     env_settings = load_update_env_settings()

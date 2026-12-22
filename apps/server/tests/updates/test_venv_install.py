@@ -107,7 +107,7 @@ def _installer(
         slots=slots,
         smoke_config=tmp_path / "config.yaml",
         health_url="http://127.0.0.1:80/api/health",
-        history_db_path=history_db_path,
+        history_db_path=history_db_path or tmp_path / "history.db",
         db_corruption_detected=lambda: db_corrupt,
     )
     return installer, slots, commands, tracker
@@ -179,9 +179,9 @@ async def test_activate_switches_to_the_installed_slot_with_a_pending_boot_check
     assert pending.deadline_s == HEALTH_DEADLINE_S
 
 
-def test_boot_deadline_outlasts_the_smoke_test() -> None:
+def test_boot_deadline_outlasts_the_smoke_test(tmp_path: Path) -> None:
     """A version the smoke test accepted must not be reverted for starting as slowly."""
-    assert boot_deadline_s(None) >= SMOKE_TIMEOUT_S + 30.0
+    assert boot_deadline_s(tmp_path / "missing.db") >= SMOKE_TIMEOUT_S + 30.0
 
 
 @pytest.mark.asyncio
@@ -271,6 +271,8 @@ async def test_install_reports_a_missing_server_venv_as_an_update_failure(
         slots=VenvSlots(tmp_path / "missing" / ".venv"),
         smoke_config=tmp_path / "config.yaml",
         health_url="http://127.0.0.1:80/api/health",
+        history_db_path=tmp_path / "history.db",
+        db_corruption_detected=lambda: False,
     )
 
     with pytest.raises(UpdateReleaseError, match="Could not move") as excinfo:

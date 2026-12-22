@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 from _update_manager_test_helpers import (
     FakeRunner,
-    OfflineReleaseFetcher,
+    build_test_update_manager,
 )
 
 from vibesensor.common.command_result import CommandResult
@@ -24,7 +24,6 @@ from vibesensor.updates.models import (
     UpdateState,
     UpdateTransport,
 )
-from vibesensor.updates.runtime import build_update_manager
 from vibesensor.updates.status.payload_codec import (
     UpdateStateStore,
 )
@@ -61,20 +60,15 @@ def update_env(
 ) -> tuple[Path, UpdateStateStore, FakeRunner, Callable[..., UpdateManager]]:
     """Provide ``(state_path, store, runner, make_mgr)`` for update-state tests.
 
-    ``make_mgr(**overrides)`` creates an ``UpdateManager`` wired to *store* and
+    ``make_mgr()`` creates an ``UpdateManager`` wired to *store* and
     *runner* (both reused across calls within the same test).
     """
     state_path = tmp_path / "state.json"
     store = UpdateStateStore(path=state_path)
     runner = FakeRunner()
 
-    def _make_mgr(**kw: object) -> UpdateManager:
-        return build_update_manager(
-            runner=kw.pop("runner", runner),
-            repo_path=kw.pop("repo_path", str(tmp_path / "repo")),
-            state_store=kw.pop("state_store", store),
-            server_release_fetcher=OfflineReleaseFetcher(),
-        )
+    def _make_mgr() -> UpdateManager:
+        return build_test_update_manager(tmp_path / "repo", runner=runner, state_store=store)
 
     return state_path, store, runner, _make_mgr
 

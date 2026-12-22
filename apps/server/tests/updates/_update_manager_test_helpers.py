@@ -9,6 +9,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from test_support.venv_slots import make_legacy_venv, simulate_slot_command
@@ -167,6 +168,21 @@ def patch_release_fetcher(current_version: str = "2025.6.15") -> Iterator[MagicM
         yield mock_fetcher
 
 
+def build_test_update_manager(repo: Path, **overrides: Any) -> UpdateManager:
+    """``build_update_manager`` wired as on a device, with a checkout at *repo*."""
+    wiring: dict[str, Any] = {
+        "ap_con_name": "VibeSensor-AP",
+        "wifi_ifname": "wlan0",
+        "server_port": 80,
+        "history_db_path": repo / "history.db",
+        "db_corruption_detected": lambda: False,
+        "flash_running": lambda: False,
+        "repo_path": str(repo),
+        "server_release_fetcher": OfflineReleaseFetcher(),
+    }
+    return build_update_manager(**(wiring | overrides))
+
+
 def setup_update_env(
     tmp_path: Path,
     *,
@@ -180,15 +196,13 @@ def setup_update_env(
         runner.set_response("python3 -c pass", 0)
     repo = tmp_path / "repo"
     make_legacy_venv(repo / "apps" / "server" / ".venv")
-    kwargs: dict[str, object] = {
-        "runner": runner,
-        "repo_path": str(repo),
-        "state_store": UpdateStateStore(tmp_path / "update_status.json"),
-        "server_release_fetcher": server_release_fetcher or OfflineReleaseFetcher(),
-    }
-    if usb_internet_service is not None:
-        kwargs["usb_internet_service"] = usb_internet_service
-    mgr = build_update_manager(**kwargs)
+    mgr = build_test_update_manager(
+        repo,
+        runner=runner,
+        state_store=UpdateStateStore(tmp_path / "update_status.json"),
+        server_release_fetcher=server_release_fetcher or OfflineReleaseFetcher(),
+        usb_internet_service=usb_internet_service,
+    )
     if seed_artifacts:
         seed_runtime_artifacts(repo, valid=True)
     return mgr, runner, repo

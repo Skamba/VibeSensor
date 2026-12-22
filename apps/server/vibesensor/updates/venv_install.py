@@ -36,14 +36,14 @@ history database before the server answers. An estimate for a slow SD card, not 
 measurement; it only has to be low enough that a healthy start is never reverted."""
 
 
-def boot_deadline_s(history_db_path: Path | None) -> float:
+def boot_deadline_s(history_db_path: Path) -> float:
     """How long the boot check waits for the new version: longer for a large history DB.
 
     The smoke test runs on an empty database, so its timeout says nothing about
     the startup check of the real one.
     """
     try:
-        db_bytes = history_db_path.stat().st_size if history_db_path is not None else 0
+        db_bytes = history_db_path.stat().st_size
     except OSError:
         db_bytes = 0
     return HEALTH_DEADLINE_S + db_bytes / QUICK_CHECK_BYTES_PER_S
@@ -73,8 +73,8 @@ class ReleaseVenvInstaller:
         slots: VenvSlots,
         smoke_config: Path,
         health_url: str,
-        history_db_path: Path | None = None,
-        db_corruption_detected: Callable[[], bool] = lambda: False,
+        history_db_path: Path,
+        db_corruption_detected: Callable[[], bool],
     ) -> None:
         self._history_db_path = history_db_path
         # The boot check tolerates corruption the running version already

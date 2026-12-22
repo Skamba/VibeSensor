@@ -13,7 +13,6 @@ import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 
 from vibesensor.app.config_schema import AppConfig
 from vibesensor.app.lifecycle import LifecycleRuntime
@@ -118,7 +117,7 @@ def create_history_db(
             len(recovered_runs),
             ", ".join(recovered_runs),
         )
-    data_dir = Path(config.storage.history_db_path).parent
+    data_dir = config.storage.history_db_path.parent
     try:
         pruned_runs = history.prune_oldest_runs_for_free_space(
             RUN_HISTORY_MIN_FREE_BYTES,
@@ -137,30 +136,16 @@ def create_history_db(
     return history
 
 
-def _boot_state_path(config: AppConfig, name: str) -> Path | None:
-    """Per-boot state lives next to the history DB (none for an in-memory DB)."""
-    db_path = config.storage.history_db_path
-    if str(db_path) == ":memory:":
-        return None
-    return Path(db_path).parent / name
-
-
-def _history_db_file(config: AppConfig) -> Path | None:
-    """The history DB's file (none for an in-memory DB)."""
-    db_path = config.storage.history_db_path
-    return None if str(db_path) == ":memory:" else Path(db_path)
-
-
 def build_runtime(config: AppConfig) -> AppRuntime:
     """Construct all services and return the lifecycle and route services."""
+    history_db_path = config.storage.history_db_path
+    data_dir = history_db_path.parent
     health_state = RuntimeHealthState()
     history = create_history_db(
         config,
         corruption_reporter=health_state.mark_db_corrupted,
     )
-    health_state.history_db_quarantined = list_quarantined_databases(
-        Path(config.storage.history_db_path)
-    )
+    health_state.history_db_quarantined = list_quarantined_databases(history_db_path)
 
     # Speed sources (GPS, OBD) and the selected-source coordination.
     gps_monitor = GPSSpeedMonitor(gps_enabled=config.gps.gps_enabled)
@@ -220,7 +205,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     )
     browser_clock = BrowserClockCorrector(
         recording=lambda: run_recorder.enabled,
-        state_path=_boot_state_path(config, "clock_state.json"),
+        state_path=data_dir / "clock_state.json",
         after_report=lambda: run_times.correct(),
     )
     run_times = RunTimeCorrector(
@@ -228,7 +213,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         clock_trusted=browser_clock.clock_trusted,
         time_zone=lambda: settings.ui_preferences.time_zone,
     )
-    power_monitor = PowerMonitor(state_path=_boot_state_path(config, "power_state.json"))
+    power_monitor = PowerMonitor(state_path=data_dir / "power_state.json")
     run_recorder = RunRecorder(
         RunRecorderConfig(
             sensor_model=SENSOR_MODEL,
@@ -272,13 +257,13 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         ap_con_name=HOTSPOT_CON_NAME,
         wifi_ifname=HOTSPOT_IFNAME,
         server_port=config.server.port,
-        history_db_path=_history_db_file(config),
+        history_db_path=history_db_path,
         db_corruption_detected=lambda: health_state.db_corruption_detected,
         flash_running=lambda: esp_flash_manager.running,
     )
     lifecycle = LifecycleRuntime(
         health_state=health_state,
-        history_db_path=config.storage.history_db_path,
+        history_db_path=history_db_path,
         udp_data_host=config.udp.data_host,
         udp_data_port=config.udp.data_port,
         registry=registry,
