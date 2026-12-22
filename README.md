@@ -106,7 +106,7 @@ vibesensor-sim --count 5 --server-host 127.0.0.1
 
 [docs/simulator_realism.md](docs/simulator_realism.md) describes its physics.
 
-## Deploying to a Raspberry Pi
+## Deploying to Raspberry Pi
 
 Both paths target a Raspberry Pi 3 A+ with Raspberry Pi OS Lite (Trixie).
 
