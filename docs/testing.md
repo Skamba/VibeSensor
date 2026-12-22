@@ -63,7 +63,7 @@ Direct pytest benchmark runs need `-o addopts=''` so default xdist addopts do no
 
 ## Diagnosis accuracy benchmark
 
-`apps/server/tests/integration/test_diagnosis_accuracy_benchmark.py` is the accuracy oracle. It replays every simulator scenario plus a few benchmark drives, for the default car and for a car whose engine orders do not coincide with wheel orders, through the real pipeline (`test_support/sim_pipeline.py`: simulator sensor model -> UDP ingest and clock sync -> DSP -> recording with raw capture -> post-analysis -> diagnosis -> report view), in-process on a virtual clock (about 5 s per drive).
+`apps/server/tests/integration/test_diagnosis_accuracy_benchmark.py` is the accuracy oracle (its drives are in `benchmark_drives.py`, what it checks on each in `benchmark_checks.py`). It replays every simulator scenario plus a few benchmark drives, for the default car and for a car whose engine orders do not coincide with wheel orders, through the real pipeline (`test_support/sim_pipeline.py`: simulator sensor model -> UDP ingest and clock sync -> DSP -> recording with raw capture -> post-analysis -> diagnosis -> report view), in-process on a virtual clock (about 5 s per drive).
 
 - Expectations come from what each scenario injects, never from analysis code: verdict, source, corner/zone, order label, confidence band, the order frequency and spectrum markers from the test's own tire/ratio math, MAC/name/location joins, the report's owner-page text, and the amplitude-vs-speed chart for swept faults. A few drives per report variant are also rendered to PDF in English and Dutch.
 - Sensor layouts are part of the cases: one sensor, sensors in the cabin only, and a sensor on every mounting point (`Case.layout`).

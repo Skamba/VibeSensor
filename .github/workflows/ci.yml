@@ -80,6 +80,7 @@ jobs:
               - 'apps/server/vibesensor/summary/**'
               - 'apps/server/pyproject.toml'
               - 'apps/server/constraints.txt'
+              - 'apps/server/tests/integration/benchmark_*.py'
               - 'apps/server/tests/integration/test_diagnosis_accuracy_benchmark.py'
               - 'apps/server/tests/test_support/**'
               - '.github/actions/**'

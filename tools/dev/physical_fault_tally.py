@@ -38,12 +38,13 @@ os.environ["VIBESENSOR_BENCH_FAULT_AMPLITUDES"] = "physical"
 _SERVER = Path(__file__).resolve().parents[2] / "apps" / "server"
 sys.path[:0] = [str(_SERVER / "tests"), str(_SERVER / "tests" / "integration")]
 
+import benchmark_drives as drives  # noqa: E402
 import test_diagnosis_accuracy_benchmark as bench  # noqa: E402
 
 from vibesensor.simulator.profiles import PROFILE_LIBRARY  # noqa: E402
 from vibesensor.simulator.road_surface import generated_road  # noqa: E402
 
-CI_SEEDS = (bench.CI_SEED, *bench.MATRIX_SEEDS)
+CI_SEEDS = (drives.CI_SEED, *bench.MATRIX_SEEDS)
 LIMIT_SEEDS = (1, 2, 3, 4, 5)
 LIMIT_SPEEDS_KMH = (50, 80, 100, 130)
 # Found on this many of the limit seeds counts as found.
@@ -58,16 +59,16 @@ class Source:
     name: str
     unit: str
     sizes: tuple[float, ...]
-    layout: tuple[bench.BenchSensor, ...]
-    fault: Callable[[float], tuple[bench.PhaseOverride, ...]]
+    layout: tuple[drives.BenchSensor, ...]
+    fault: Callable[[float], tuple[drives.PhaseOverride, ...]]
     # (diagnosed source, zone it must name; ``None``: any zone)
     expected: tuple[str, str | None]
 
 
 def _forces_at(
-    name: str, size: float, forces: Iterable[bench.OrderForce], reference: float
+    name: str, size: float, forces: Iterable[drives.OrderForce], reference: float
 ):
-    return bench._car(
+    return drives._car(
         f"limit_{name}_{size:g}", *(f.scaled(size / reference) for f in forces)
     )
 
@@ -79,25 +80,25 @@ SOURCES = {
             "wheel-at-its-knuckle",
             "g",
             (2, 5, 10, 15, 20, 30, 40, 60),
-            bench.SENSORS,
-            lambda g: bench._imbalance("front-left", g),
+            drives.SENSORS,
+            lambda g: drives._imbalance("front-left", g),
             ("wheel/tire", "front_left_wheel"),
         ),
         Source(
             "wheel-cabin-only",
             "g",
             (10, 20, 40, 60, 100, 200),
-            bench.CABIN_ONLY,
-            lambda g: bench._imbalance("front-left", g),
+            drives.CABIN_ONLY,
+            lambda g: drives._imbalance("front-left", g),
             ("wheel/tire", None),
         ),
         Source(
             "propshaft",
             "g",
             (5, 15, 30, 60, 120, 240),
-            bench.SENSORS,
+            drives.SENSORS,
             lambda g: _forces_at(
-                "propshaft", g, bench._PROPSHAFT_IMBALANCE_FORCES, 15.0
+                "propshaft", g, drives._PROPSHAFT_IMBALANCE_FORCES, 15.0
             ),
             ("driveline", None),
         ),
@@ -105,16 +106,16 @@ SOURCES = {
             "inline-4-e2",
             "g",
             (20, 50, 100, 150, 300),
-            bench.SENSORS,
-            lambda g: _forces_at("i4", g, bench._I4_SECOND_ORDER_FORCES, 150.0),
+            drives.SENSORS,
+            lambda g: _forces_at("i4", g, drives._I4_SECOND_ORDER_FORCES, 150.0),
             ("engine", None),
         ),
         Source(
             "inline-4-e2-engine-bay-sensor",
             "g",
             (20, 50, 100, 150, 300),
-            bench.WITH_ENGINE_BAY,
-            lambda g: _forces_at("i4", g, bench._I4_SECOND_ORDER_FORCES, 150.0),
+            drives.WITH_ENGINE_BAY,
+            lambda g: _forces_at("i4", g, drives._I4_SECOND_ORDER_FORCES, 150.0),
             ("engine", None),
         ),
     )
@@ -126,16 +127,16 @@ def _register_profiles() -> None:
     for source in SOURCES.values():
         for size in source.sizes:
             source.fault(size)
-    PROFILE_LIBRARY.update(bench.bench_profiles())
+    PROFILE_LIBRARY.update(drives.bench_profiles())
 
 
-def _area(case: bench.Case, car: str) -> str:
+def _area(case: drives.Case, car: str) -> str:
     return case.by_car.get(car, case.expected).source or "healthy"
 
 
 def _run_case(job: tuple[str, str, int]) -> dict[str, object]:
     case_id, car, seed = job
-    case = next(case for case in bench.CASES if case.case_id == case_id)
+    case = next(case for case in drives.CASES if case.case_id == case_id)
     error = None
     with tempfile.TemporaryDirectory() as tmp:
         try:
@@ -157,10 +158,10 @@ def _run_case(job: tuple[str, str, int]) -> dict[str, object]:
     }
 
 
-def _limit_phases(kmh: float, fault: tuple[bench.PhaseOverride, ...]):
+def _limit_phases(kmh: float, fault: tuple[drives.PhaseOverride, ...]):
     return (
-        bench._phase("ramp", 14.0, kmh - 8.0, kmh + 8.0, *fault),
-        *bench._wobbly_cruise(kmh, 15.0, *fault),
+        drives.drive_phase("ramp", 14.0, kmh - 8.0, kmh + 8.0, *fault),
+        *drives._wobbly_cruise(kmh, 15.0, *fault),
     )
 
 
@@ -178,7 +179,7 @@ def _run_limit(job: tuple[str, float, int, bool, int]) -> dict[str, object]:
         try:
             result = bench.run_sim_pipeline(
                 Path(tmp),
-                car=bench.DEFAULT_CAR,
+                car=drives.DEFAULT_CAR,
                 sensors=source.layout,
                 scenario_name=f"limit-{name}",
                 phases=_limit_phases(kmh, source.fault(size)),
@@ -231,11 +232,11 @@ def _passes(by_seed: dict[int, bool]) -> bool:
         if len(matrix) == len(bench.MATRIX_SEEDS)
         else len(matrix)
     )
-    return by_seed.get(bench.CI_SEED, True) and sum(matrix) >= needed
+    return by_seed.get(drives.CI_SEED, True) and sum(matrix) >= needed
 
 
 def tally_cases(args: argparse.Namespace) -> None:
-    cases = [case for case in bench.CASES if args.match in case.case_id]
+    cases = [case for case in drives.CASES if args.match in case.case_id]
     jobs = [
         (case.case_id, car, seed)
         for case in cases

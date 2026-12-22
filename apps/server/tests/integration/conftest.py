@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from vibesensor.history.history_db import HistoryDB
+# Its bare asserts then say what failed, as a test's do.
+pytest.register_assert_rewrite("benchmark_checks")
+
+from vibesensor.history.history_db import HistoryDB  # noqa: E402
 
 
 @pytest.fixture
