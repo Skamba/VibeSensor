@@ -464,14 +464,14 @@ bundle plus `sensor_wifi_nvs.py`'s NVS image carrying the current `ap.ssid` /
 `ap.psk`, so flashed sensors join this hotspot). An update and a flash never
 overlap: each manager's `start` refuses with a conflict while the other runs,
 and a flash also waits out the restart a successful update schedules.
-Wi-Fi/uplink recovery
-code lives under `apps/server/vibesensor/updates/wifi/` and
-`apps/server/vibesensor/updates/transport/`.
+The two update
+transports are `apps/server/vibesensor/updates/wifi/` (hotspot radio to uplink
+and back) and `updates/usb_internet.py`.
 
 - The updater's retry and polling loops are plain fixed-interval loops owned
   by each step: `wifi/wifi_uplink_setup.py` retries SSID scan lag,
   `wifi/wifi_hotspot_recovery.py` retries hotspot restore,
-  `transport/uplink_readiness.py` polls DNS readiness, and
+  `uplink_readiness.py` polls DNS readiness, and
   `releases/release_validation.py` polls packaged smoke-server startup.
   Backend restart scheduling in `job.py` is a two-command fallback path, not a
   timed retry policy.

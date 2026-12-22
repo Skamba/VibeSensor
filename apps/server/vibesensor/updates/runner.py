@@ -27,12 +27,14 @@ COMMAND_KILL_WAIT_S = 5.0
 COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES = 64 * 1024
 # Least time left to read a command's remaining output once it has exited.
 COMMAND_OUTPUT_DRAIN_MIN_S = 0.5
+NMCLI_TIMEOUT_S = 30.0
 
 __all__ = [
     "COMMAND_KILL_WAIT_S",
     "COMMAND_TERM_GRACE_S",
     "COMMAND_OUTPUT_CAPTURE_LIMIT_BYTES",
     "COMMAND_OUTPUT_DRAIN_MIN_S",
+    "NMCLI_TIMEOUT_S",
     "CommandExecutionResult",
     "CommandRunner",
     "UpdateCommandExecutor",
@@ -65,6 +67,11 @@ class CommandExecutionResult:
     returncode: int
     stdout: str
     stderr: str
+
+    @property
+    def failure_reason(self) -> str:
+        """What a failed command printed, or its exit code when it printed nothing."""
+        return (self.stderr or self.stdout).strip() or f"exit {self.returncode}"
 
 
 async def _kill_process(

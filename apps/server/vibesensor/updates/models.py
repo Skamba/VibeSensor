@@ -4,21 +4,12 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from vibesensor.common.exceptions import ConfigurationError
 
 _SSID_MAX_LEN = 64
 _PASSWORD_MAX_LEN = 128
 UPDATE_STATUS_LOG_TAIL_LIMIT: int = 50
-
-
-@dataclass(frozen=True, slots=True)
-class UpdateValidationConfig:
-    """Runtime prerequisites needed before an update job can proceed."""
-
-    venv_root: Path
-    min_free_disk_bytes: int
 
 
 class UpdateState(enum.StrEnum):
@@ -126,6 +117,20 @@ class UsbInternetStatus:
     diagnostic: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class UpdateRuntimeDetails:
+    """Runtime/build metadata tracked during update lifecycle and exposed over HTTP."""
+
+    version: str = ""
+    commit: str = ""
+    ui_source_hash: str = ""
+    static_assets_hash: str = ""
+    static_build_source_hash: str = ""
+    static_build_commit: str = ""
+    assets_verified: bool = False
+    has_packaged_static: bool = False
+
+
 @dataclass(slots=True)
 class UpdateJobStatus:
     """Full status snapshot of the current or most-recent OTA update job."""
@@ -144,7 +149,7 @@ class UpdateJobStatus:
     log_tail: list[str] = field(default_factory=list)
     exit_code: int | None = None
     terminal_state: UpdateTerminalState | None = None
-    runtime: UpdateRuntimeDetails = field(default_factory=lambda: UpdateRuntimeDetails())
+    runtime: UpdateRuntimeDetails = field(default_factory=UpdateRuntimeDetails)
 
     def __post_init__(self) -> None:
         if (
@@ -153,17 +158,3 @@ class UpdateJobStatus:
             and self.finished_at < self.started_at
         ):
             raise ValueError("finished_at must be greater than or equal to started_at")
-
-
-@dataclass(frozen=True, slots=True)
-class UpdateRuntimeDetails:
-    """Runtime/build metadata tracked during update lifecycle and exposed over HTTP."""
-
-    version: str = ""
-    commit: str = ""
-    ui_source_hash: str = ""
-    static_assets_hash: str = ""
-    static_build_source_hash: str = ""
-    static_build_commit: str = ""
-    assets_verified: bool = False
-    has_packaged_static: bool = False

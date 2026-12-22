@@ -12,6 +12,7 @@ from vibesensor.updates.job import UpdateJob
 from vibesensor.updates.models import (
     UpdateJobStatus,
     UpdateRequest,
+    UpdateTerminalState,
     UpdateTransport,
     UsbInternetStatus,
     validate_update_request,
@@ -112,31 +113,27 @@ class UpdateManager:
                 timeout=self._timeout_s,
             )
         except UpdateCleanupError as exc:
-            if str(exc).startswith("Cleanup failed after cancellation:"):
-                self._status.fail_cancelled_cleanup_failed(exc)
-                return
-            self._status.fail_cleanup_failed(exc)
+            self._status.fail_from_error(exc, UpdateTerminalState.cleanup_failed)
             raise
         except UpdateError as exc:
-            self._status.fail_from_error(exc, default_phase="workflow")
-            return
+            self._status.fail_from_error(exc, UpdateTerminalState.workflow_failed)
         except TimeoutError:
-            workflow_task.cancel()
-            cleanup_error = await _await_cancelled_workflow_cleanup(workflow_task)
-            if cleanup_error is not None:
-                self._status.fail_timeout_cleanup_failed(
-                    cleanup_error,
-                    timeout_s=self._timeout_s,
-                )
-            else:
-                self._status.fail_timeout(timeout_s=self._timeout_s)
+            message = f"Update timed out after {self._timeout_s}s"
+            await self._stop_workflow(
+                workflow_task,
+                issue=("timeout", message),
+                log_message=message,
+                stopped=UpdateTerminalState.timeout,
+                cleanup_failed=UpdateTerminalState.timeout_cleanup_failed,
+            )
         except asyncio.CancelledError:
-            workflow_task.cancel()
-            cleanup_error = await _await_cancelled_workflow_cleanup(workflow_task)
-            if cleanup_error is not None:
-                self._status.fail_cancelled_cleanup_failed(cleanup_error)
-            else:
-                self._status.fail_cancelled()
+            await self._stop_workflow(
+                workflow_task,
+                issue=("cancelled", "Update was cancelled"),
+                log_message="Update cancelled",
+                stopped=UpdateTerminalState.cancelled_cleanly,
+                cleanup_failed=UpdateTerminalState.cancelled_cleanup_failed,
+            )
             raise
         except Exception as exc:
             # A bug or an error type the flow does not expect: the job still ends
@@ -149,10 +146,37 @@ class UpdateManager:
                     update_phase=self._status.status.phase.value,
                 ),
             )
-            self._status.fail_unexpected(exc)
+            self._status.fail(
+                self._status.status.phase,
+                "Update failed with an unexpected error",
+                f"{type(exc).__name__}: {exc}",
+                log_message=f"Update failed with an unexpected error: {type(exc).__name__}",
+                terminal_state=UpdateTerminalState.workflow_failed,
+            )
         finally:
-            self._status.clear_secrets()
+            self._status.clear_secret()
             self._status.finish_cleanup()
+
+    async def _stop_workflow(
+        self,
+        workflow_task: asyncio.Task[None],
+        *,
+        issue: tuple[str, str],
+        log_message: str,
+        stopped: UpdateTerminalState,
+        cleanup_failed: UpdateTerminalState,
+    ) -> None:
+        """Cancel the workflow, wait for its cleanup, and report why the job ended."""
+        workflow_task.cancel()
+        cleanup_error = await _await_cancelled_workflow_cleanup(workflow_task)
+        if cleanup_error is None:
+            self._status.fail(*issue, log_message=log_message, terminal_state=stopped)
+            return
+        self._status.add_issue(*issue)
+        self._status.log(log_message)
+        self._status.fail(
+            "cleanup", str(cleanup_error), cleanup_error.detail, terminal_state=cleanup_failed
+        )
 
 
 async def _await_cancelled_workflow_cleanup(

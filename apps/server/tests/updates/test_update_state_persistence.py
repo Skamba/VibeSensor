@@ -250,8 +250,8 @@ class TestStartupRecovery:
         runner.default_response = (1, "", "nmcli not found")
 
         with (
-            patch("vibesensor.updates.wifi.wifi_config.HOTSPOT_RESTORE_RETRIES", 1),
-            patch("vibesensor.updates.wifi.wifi_config.HOTSPOT_RESTORE_DELAY_S", 0),
+            patch("vibesensor.updates.wifi.wifi_hotspot_recovery.HOTSPOT_RESTORE_RETRIES", 1),
+            patch("vibesensor.updates.wifi.wifi_hotspot_recovery.HOTSPOT_RESTORE_DELAY_S", 0),
         ):
             mgr = make_mgr()
             await mgr.startup_recover()

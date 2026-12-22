@@ -1,1 +1,1 @@
-"""Wi-Fi helpers for updater uplink and hotspot coordination."""
+"""The updater's Wi-Fi transport."""

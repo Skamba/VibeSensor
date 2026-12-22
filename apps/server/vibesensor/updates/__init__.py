@@ -19,12 +19,10 @@
   ``UpdateCommandExecutor``), command reporting, and log-line sanitisation.
   ``privileged=True`` commands go to the root-side privileged helper
   (``vibesensor.common.privileged_helper``), never through sudo.
-- ``transport/`` owns prepared-transport interfaces, transport coordination,
-  transport-neutral uplink readiness, and USB transport execution behavior.
-- ``usb_status.py`` owns the USB internet readiness service, while
-  ``usb_status_inspection.py`` and ``usb_status_evaluation.py`` split raw
-  Linux/NM probing from readiness ranking and diagnostics.
-- ``wifi/`` owns Wi-Fi-specific transport execution.
+- ``wifi/`` is the Wi-Fi transport: ``wifi_session.py`` hands the radio from the
+  hotspot to an uplink and back; ``usb_internet.py`` is the USB transport over
+  an uplink that is already there, found by ``usb_status.py``. Both wait for DNS
+  through ``uplink_readiness.py``.
 - ``firmware/`` owns ESP firmware cache refresh and flashing.
 - ``status/`` owns the status tracker (phase rules, log/issues, secrets,
   terminal outcomes) plus the persisted/HTTP payload codec and state store.

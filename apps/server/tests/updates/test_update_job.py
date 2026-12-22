@@ -27,7 +27,6 @@ from vibesensor.updates.models import (
     UpdateState,
     UpdateTerminalState,
     UpdateTransport,
-    UpdateValidationConfig,
 )
 from vibesensor.updates.runner import CommandExecutionResult, UpdateCommandExecutor
 from vibesensor.updates.status.payload_codec import UpdateStateStore
@@ -54,40 +53,41 @@ def _running_tracker(tmp_path: Path, *phases: UpdatePhase) -> UpdateStatusTracke
 
 
 @dataclass(slots=True)
-class _PreparedTransport:
-    completed: bool = False
-
-    async def complete_success(self) -> None:
-        self.completed = True
-
-
-@dataclass(slots=True)
 class _Transport:
-    """Fake transport coordinator: prepare/cleanup/recover with recorded calls."""
+    """Fake Wi-Fi or USB transport session that records what the job asks of it."""
 
     status: UpdateStatusTracker | None = None
-    prepared: _PreparedTransport = field(default_factory=_PreparedTransport)
-    prepare_error: UpdateTransportError | None = None
-    cleanup_error: UpdateCleanupError | None = None
+    prepare_error: BaseException | None = None
+    rollback_error: Exception | None = None
+    cleanup_error: Exception | None = None
     requests: list[UpdateRequest] = field(default_factory=list)
-    cleaned: list[object | None] = field(default_factory=list)
-    recovered: list[UpdateJobStatus] = field(default_factory=list)
+    aborted: bool = False
+    completed: bool = False
+    cleaned: bool = False
+    recovered: bool = False
 
-    async def prepare(self, request: UpdateRequest) -> _PreparedTransport:
+    async def prepare(self, request: UpdateRequest) -> None:
         self.requests.append(request)
         if self.prepare_error is not None:
             raise self.prepare_error
         if self.status is not None:
             self.status.transition(UpdatePhase.connecting_usb_internet)
-        return self.prepared
 
-    async def cleanup_after_update(self, prepared_transport: object | None) -> None:
-        self.cleaned.append(prepared_transport)
+    async def abort_preparation(self) -> None:
+        self.aborted = True
+        if self.rollback_error is not None:
+            raise self.rollback_error
+
+    async def complete_success(self) -> None:
+        self.completed = True
+
+    async def cleanup_after_update(self) -> None:
+        self.cleaned = True
         if self.cleanup_error is not None:
             raise self.cleanup_error
 
-    async def recover_interrupted(self, status: UpdateJobStatus) -> None:
-        self.recovered.append(status)
+    async def recover_interrupted_update(self) -> None:
+        self.recovered = True
 
 
 class _Fetcher:
@@ -146,7 +146,7 @@ class _Installer:
         return version
 
     def activate(self, slot: str) -> None:
-        self.activated.append((slot, self._transport.prepared.completed))
+        self.activated.append((slot, self._transport.completed))
 
 
 class _Slots:
@@ -171,6 +171,7 @@ class _Harness:
     job: UpdateJob
     status: UpdateStatusTracker
     transport: _Transport
+    other_transport: _Transport
     fetcher: _Fetcher
     stager: _Stager
     firmware: _FirmwareRefresher
@@ -191,6 +192,7 @@ def _harness(
 ) -> _Harness:
     tracker = status or _running_tracker(tmp_path)
     transport = _Transport(status=tracker)
+    other_transport = _Transport()
     fetcher = _Fetcher(
         latest_release
         if latest_release is not None
@@ -206,22 +208,19 @@ def _harness(
     job = UpdateJob(
         status=tracker,
         commands=active_commands,
-        transport=transport,
+        transports={UpdateTransport.wifi: transport, UpdateTransport.usb_internet: other_transport},
         release_fetcher=fetcher,
         stager=stager,
         firmware_refresher=firmware,
         installer=installer,
         slots=_Slots(reverted),
-        validation_config=UpdateValidationConfig(
-            venv_root=tmp_path / "venv",
-            min_free_disk_bytes=1,
-        ),
         repo=repo,
     )
     return _Harness(
         job=job,
         status=tracker,
         transport=transport,
+        other_transport=other_transport,
         fetcher=fetcher,
         stager=stager,
         firmware=firmware,
@@ -257,7 +256,7 @@ async def test_run_stops_before_transport_after_validation_failure(
         await harness.job.run(_request())
 
     assert harness.transport.requests == []
-    assert harness.transport.cleaned == [None]
+    assert harness.transport.cleaned is False
     assert harness.firmware.pinned_tags == []
 
 
@@ -273,9 +272,40 @@ async def test_run_stops_before_release_check_when_transport_cannot_prepare(
         await harness.job.run(request)
 
     assert harness.transport.requests == [request]
-    assert harness.transport.cleaned == [None]
+    assert harness.transport.cleaned is False
     assert harness.status.status.phase is UpdatePhase.validating
     assert harness.firmware.pinned_tags == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        UpdateTransportError("no uplink"),
+        OSError("no /dev/shm"),
+        RuntimeError("bug"),
+        asyncio.CancelledError(),
+    ],
+    ids=["transport-error", "os-error", "programming-error", "cancelled"],
+)
+async def test_a_failed_preparation_is_rolled_back_whatever_the_error(
+    tmp_path: Path, error: BaseException
+) -> None:
+    """The hotspot may already be down when prepare fails in an unexpected way."""
+    harness = _harness(tmp_path)
+    harness.transport.prepare_error = error
+    harness.transport.rollback_error = OSError("nmcli: hotspot connection not found")
+
+    with pytest.raises(type(error)) as caught:
+        await harness.job.run(_request())
+
+    assert harness.transport.aborted is True
+    assert harness.other_transport.aborted is False
+    # A failed rollback never hides why the preparation failed.
+    assert caught.value.__notes__ == [
+        "Transport rollback after preparation failure also failed: "
+        "nmcli: hotspot connection not found"
+    ]
 
 
 # -- release check -----------------------------------------------------------
@@ -294,8 +324,8 @@ async def test_run_refreshes_firmware_only_when_no_server_update_is_needed(
 
     assert harness.firmware.pinned_tags == ["server-v2026.4.3"]
     assert harness.stager.staged == []
-    assert harness.transport.prepared.completed is True
-    assert harness.transport.cleaned == [harness.transport.prepared]
+    assert harness.transport.completed is True
+    assert harness.transport.cleaned is True
     assert harness.status.status.state is UpdateState.success
     assert "Checking for available updates..." in harness.status.status.log_tail
     assert "Already up-to-date (version=2026.4.3)" in harness.status.status.log_tail
@@ -323,8 +353,8 @@ async def test_run_fails_refresh_only_update_and_still_cleans_up_when_firmware_f
         excinfo.value.log_message
         == "ESP firmware refresh failed; refresh-only update did not complete"
     )
-    assert harness.transport.prepared.completed is False
-    assert harness.transport.cleaned == [harness.transport.prepared]
+    assert harness.transport.completed is False
+    assert harness.transport.cleaned is True
     assert harness.status.status.state is UpdateState.running
 
 
@@ -365,9 +395,9 @@ async def test_run_keeps_the_live_slot_when_install_fails(tmp_path: Path) -> Non
 
     assert harness.status.status.phase is UpdatePhase.installing
     assert harness.installer.activated == []
-    assert harness.transport.prepared.completed is False
+    assert harness.transport.completed is False
     harness.commands.run.assert_not_awaited()
-    assert harness.transport.cleaned == [harness.transport.prepared]
+    assert harness.transport.cleaned is True
 
 
 @pytest.mark.asyncio
@@ -395,7 +425,7 @@ async def test_run_records_firmware_refresh_failure_and_still_installs(tmp_path:
         "ESP firmware refresh failed; continuing with existing cache"
         in harness.status.status.log_tail
     )
-    assert harness.transport.prepared.completed is True
+    assert harness.transport.completed is True
     assert harness.status.status.state is UpdateState.success
 
 
@@ -422,7 +452,7 @@ async def test_run_raises_release_error_when_release_check_fails(tmp_path: Path)
     assert excinfo.value.phase == "checking"
     assert str(excinfo.value) == "Failed to check for updates: rate limited"
     assert harness.status.status.phase is UpdatePhase.checking
-    assert harness.transport.cleaned == [harness.transport.prepared]
+    assert harness.transport.cleaned is True
 
 
 # -- success completion, restart scheduling and finalization ---------------------
@@ -513,31 +543,31 @@ async def test_run_cleans_up_the_transport_and_refreshes_runtime_details(
 
     await harness.job.run(_request())
 
-    assert harness.transport.cleaned == [harness.transport.prepared]
+    assert harness.transport.cleaned is True
     assert harness.status.status.runtime.version == CURRENT_VERSION
 
 
 @pytest.mark.asyncio
 async def test_cleanup_failure_is_noted_on_the_workflow_error(tmp_path: Path) -> None:
     harness = _harness(tmp_path, fetch_error=OSError("rate limited"))
-    harness.transport.cleanup_error = UpdateCleanupError("transport cleanup failed")
+    harness.transport.cleanup_error = OSError("hotspot did not come back")
     runtime_before = harness.status.status.runtime
 
     with pytest.raises(UpdateReleaseError, match="rate limited") as excinfo:
         await harness.job.run(_request())
 
-    assert excinfo.value.__notes__ == ["Cleanup also failed: transport cleanup failed"]
+    assert excinfo.value.__notes__ == ["Cleanup also failed: Transport cleanup failed"]
     assert harness.status.status.runtime is runtime_before
 
 
 @pytest.mark.asyncio
 async def test_cleanup_failure_after_cancellation_is_raised(tmp_path: Path) -> None:
     harness = _harness(tmp_path, fetch_error=asyncio.CancelledError())
-    harness.transport.cleanup_error = UpdateCleanupError("transport cleanup failed")
+    harness.transport.cleanup_error = OSError("hotspot did not come back")
 
     with pytest.raises(
         UpdateCleanupError,
-        match="Cleanup failed after cancellation: transport cleanup failed",
+        match="Cleanup failed after cancellation: Transport cleanup failed",
     ):
         await harness.job.run(_request())
 
@@ -545,10 +575,12 @@ async def test_cleanup_failure_after_cancellation_is_raised(tmp_path: Path) -> N
 @pytest.mark.asyncio
 async def test_cleanup_failure_after_a_successful_update_is_raised(tmp_path: Path) -> None:
     harness = _harness(tmp_path)
-    harness.transport.cleanup_error = UpdateCleanupError("transport cleanup failed")
+    harness.transport.cleanup_error = OSError("hotspot did not come back")
 
-    with pytest.raises(UpdateCleanupError, match="^transport cleanup failed$"):
+    with pytest.raises(UpdateCleanupError, match="^Transport cleanup failed$") as excinfo:
         await harness.job.run(_request())
+
+    assert (excinfo.value.phase, excinfo.value.detail) == ("cleanup", "hotspot did not come back")
 
 
 # -- startup recovery ----------------------------------------------------------
@@ -574,7 +606,7 @@ async def test_recover_skips_non_running_jobs(tmp_path: Path) -> None:
 
     await harness.job.recover_interrupted()
 
-    assert harness.transport.recovered == []
+    assert harness.transport.recovered is False
     assert status.state is UpdateState.idle
     assert status.issues == []
 
@@ -592,7 +624,8 @@ async def test_recover_marks_interrupted_and_recovers_transport(
 
     await harness.job.recover_interrupted()
 
-    assert harness.transport.recovered == [status]
+    assert harness.other_transport.recovered is True
+    assert harness.transport.recovered is False
     assert status.state is UpdateState.failed
     assert [(issue.phase, issue.message) for issue in status.issues] == [
         ("startup", "Update interrupted by server restart"),
@@ -629,7 +662,7 @@ async def test_recover_reports_a_boot_check_revert_as_a_failed_update(tmp_path: 
             "not healthy within 60 s of starting",
         ),
     ]
-    assert harness.transport.recovered == []
+    assert harness.transport.recovered is False
     persisted = UpdateStateStore(tmp_path / "update_status.json").load()
     assert persisted.state is UpdateState.failed
 
@@ -645,6 +678,6 @@ async def test_recover_repairs_cleanup_failed_terminal_state(tmp_path: Path) -> 
 
     await harness.job.recover_interrupted()
 
-    assert harness.transport.recovered == [status]
+    assert harness.transport.recovered is True
     assert status.state is UpdateState.failed
     assert status.issues == []
