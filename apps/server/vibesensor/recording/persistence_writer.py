@@ -45,14 +45,13 @@ class RunPersistenceWriter:
 
     The flush thread writes without the recorder's *lock*, so Stop can finish a run
     during a write; what that write did is then neither counted nor reported.
-    Without a *history_db* rows only count as written.
     """
 
     def __init__(
         self,
         *,
         lock: RLock,
-        history_db: HistoryDB | None,
+        history_db: HistoryDB,
         metadata_builder: Callable[[ActiveRun], RunMetadata],
     ) -> None:
         self._lock = lock
@@ -62,13 +61,10 @@ class RunPersistenceWriter:
         self.last_write_duration_s = 0.0
         self.max_write_duration_s = 0.0
 
-    def set_last_write_error(self, message: str | None) -> None:
-        self.last_write_error = message
-
     def ensure_history_run(self, run: ActiveRun) -> None:
         """Create the run's history record unless it exists or a cooldown is on."""
         history_db, writes = self._history_db, run.writes
-        if history_db is None or writes.created:
+        if writes.created:
             return
         if writes.create_failures >= MAX_HISTORY_CREATE_RETRIES:
             if time.monotonic() < writes.retry_after_mono_s:
@@ -124,9 +120,6 @@ class RunPersistenceWriter:
 
     def append_rows(self, run: ActiveRun, rows: list[SensorFrame]) -> None:
         """Store one tick's rows, creating the run first; rows that fail count as dropped."""
-        if self._history_db is None:
-            self._count(run, written=len(rows))
-            return
         self.ensure_history_run(run)
         if not run.writes.created:
             if self._count(run, dropped=len(rows)):
@@ -176,7 +169,7 @@ class RunPersistenceWriter:
         # The record is created with the first rows; a run that wrote none still
         # gets its History entry.
         self.ensure_history_run(run)
-        if self._history_db is None or not run.writes.created:
+        if not run.writes.created:
             return True
         metadata = self._metadata_builder(run)
         metadata.end_time_utc = end_time_utc
@@ -217,8 +210,6 @@ class RunPersistenceWriter:
     def _update_metadata(
         self, run_id: str, action: str, change: Callable[[RunMetadata], RunMetadata]
     ) -> bool:
-        if self._history_db is None:
-            return False
         try:
             stored = self._history_db.get_run_metadata(run_id)
             if stored is None:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import create_autospec
 
 from test_support.history_db_lifecycle import run_samples
@@ -15,9 +14,8 @@ from vibesensor.settings.sensor_settings import SensorSettingsService
 def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
     make_logger,
     fake_registry,
-    tmp_path: Path,
+    history_db: HistoryDB,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
     sensor_id = "AA:BB:CC:DD:EE:01"
     active_ids = [sensor_id]
     fake_registry._records[sensor_id] = replace(
@@ -35,7 +33,6 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
     logger = make_logger(
         registry=fake_registry,
         sensor_metadata_reader=sensor_metadata_reader,
-        history_db=history_db,
     )
     status = logger.start_recording()
     run_id = status.run_id
@@ -69,9 +66,8 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
 def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
     make_logger,
     fake_registry,
-    tmp_path: Path,
+    history_db: HistoryDB,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
     active_sensor_id = "AA:BB:CC:DD:EE:01"
     late_sensor_id = "AA:BB:CC:DD:EE:02"
     active_ids = [active_sensor_id]
@@ -90,7 +86,6 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
     logger = make_logger(
         registry=fake_registry,
         sensor_metadata_reader=sensor_metadata_reader,
-        history_db=history_db,
     )
     status = logger.start_recording()
     run_id = status.run_id

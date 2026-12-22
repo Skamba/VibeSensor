@@ -16,7 +16,6 @@ from vibesensor.analysis.post_analysis_summary import build_post_analysis_summar
 from vibesensor.clock.boot import current_boot_id
 from vibesensor.common.structured_logging import log_extra
 from vibesensor.common.time_utils import utc_now_iso
-from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
 from vibesensor.domain.run_context import RunContextSnapshot
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.recording.active_run import (
@@ -55,7 +54,6 @@ from vibesensor.recording.status_reporting import (
     RunRecorderStatusSnapshot,
     build_run_recorder_health_snapshot,
 )
-from vibesensor.settings.analysis_settings import analysis_settings_snapshot_from_mapping
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
@@ -117,10 +115,10 @@ class RunRecorder:
         gps_monitor: SpeedSourceService,
         processor: SignalProcessor,
         ui_preferences: UiPreferencesService,
-        history_db: HistoryDB | None = None,
-        settings_reader: CarSettingsService | None = None,
-        sensor_metadata_reader: SensorSettingsService | None = None,
-        ingest_diagnostics: IngestDiagnosticsCollector | None = None,
+        history_db: HistoryDB,
+        settings_reader: CarSettingsService,
+        sensor_metadata_reader: SensorSettingsService,
+        ingest_diagnostics: IngestDiagnosticsCollector,
         clock_trusted: Callable[[], bool] = lambda: True,
         after_analysis: Callable[[], object] | None = None,
         power_issues_since: Callable[[float], tuple[PowerIssue, ...]] = lambda _start_mono_s: (),
@@ -145,21 +143,22 @@ class RunRecorder:
         )
         self.post_analysis = PostAnalysisWorker(
             history_db=history_db,
-            error_callback=self._persistence.set_last_write_error,
-            clear_error_callback=lambda: self._persistence.set_last_write_error(None),
+            error_callback=self._set_write_error,
+            clear_error_callback=lambda: self._set_write_error(None),
             analysis_runner=build_post_analysis_summary,
             after_run=after_analysis,
         )
         self.raw_capture = RunRawCaptureWriter(
             # A write-disabled DB (failed quick_check at open) stores no run, so a raw
             # capture written beside it could never be found again: record none there.
-            history_db=(
-                None if history_db is None or history_db.corruption_detected else history_db
-            ),
+            history_db=None if history_db.corruption_detected else history_db,
             ingest_diagnostics=ingest_diagnostics,
             clock_proof=lambda sensor_id: sensor_clock_proof(self.registry, sensor_id),
             late_finalize_callback=self._handle_late_raw_capture_finalize,
         )
+
+    def _set_write_error(self, message: str | None) -> None:
+        self._persistence.last_write_error = message
 
     @property
     def metrics_log_hz(self) -> int:
@@ -245,7 +244,7 @@ class RunRecorder:
             previous = self._recording_run()
             analyse_previous = previous is not None and self._stop(previous, reason="restart")
             run = self._run = self._new_run()
-            self._persistence.set_last_write_error(None)
+            self._persistence.last_write_error = None
             self.raw_capture.start_run(
                 run.run_id, run_start_monotonic_us=round(run.start_mono_s * 1_000_000.0)
             )
@@ -295,7 +294,7 @@ class RunRecorder:
             if _only_if_run_id is not None and (run is None or run.run_id != _only_if_run_id):
                 return self.status()
             analyse = run is not None and self._stop(run, reason=reason)
-            self._persistence.set_last_write_error(None)
+            self._persistence.last_write_error = None
         if run is not None and analyse:
             self.post_analysis.schedule(run.run_id)
         # After scheduling, so the stopped run's analysis is visible: with no earlier
@@ -381,12 +380,6 @@ class RunRecorder:
 
     def _live_run_context(self) -> RunContextSnapshot:
         """The analysis settings and active car as they are now."""
-        if self._settings_reader is None:
-            return RunContextSnapshot(
-                analysis_settings=analysis_settings_snapshot_from_mapping(
-                    ANALYSIS_SETTINGS_DEFAULTS
-                )
-            )
         return RunContextSnapshot(
             analysis_settings=self._settings_reader.analysis_settings_snapshot(),
             car=self._settings_reader.active_car_snapshot(),
@@ -577,9 +570,9 @@ class RunRecorder:
                 )
             # A good tick clears the last tick's timeout, not a write error.
             if self._persistence.last_write_error == _DB_TIMEOUT_ERROR:
-                self._persistence.set_last_write_error(None)
+                self._persistence.last_write_error = None
         except TimeoutError:
-            self._persistence.set_last_write_error(_DB_TIMEOUT_ERROR)
+            self._persistence.last_write_error = _DB_TIMEOUT_ERROR
             LOGGER.warning(
                 "Metrics logger DB call exceeded %.1fs timeout; skipping tick.",
                 _DB_THREAD_TIMEOUT_S,

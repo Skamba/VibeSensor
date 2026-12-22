@@ -82,12 +82,11 @@ def observe_capture_readiness(
     registry: SensorRegistry,
     run_context: RunContextSnapshot,
     speed_provider: SpeedSourceService,
-    sensor_metadata_reader: SensorSettingsService | None = None,
+    sensor_metadata_reader: SensorSettingsService,
     now_mono: float | None = None,
 ) -> CaptureReadinessObservation:
     observed_at_mono_s = time.monotonic() if now_mono is None else now_mono
-    sensors_by_mac = sensor_metadata_reader.get_sensors() if sensor_metadata_reader else {}
-    active_sensors = _active_sensors(registry, sensors_by_mac=sensors_by_mac)
+    active_sensors = _active_sensors(registry, sensors_by_mac=sensor_metadata_reader.get_sensors())
     return CaptureReadinessObservation(
         observed_at_mono_s=observed_at_mono_s,
         active_sensors=active_sensors,

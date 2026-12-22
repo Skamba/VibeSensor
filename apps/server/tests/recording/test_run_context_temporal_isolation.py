@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from test_support.history_db_lifecycle import run_samples
 from test_support.recorder import record_tick
@@ -14,10 +12,9 @@ def test_recording_keeps_run_start_context_when_settings_change_mid_run(
     make_logger,
     mutable_fake_settings,
     speed_rig,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
     active_car_holder = [
         CarSnapshot(
             car_id="car-1",
@@ -42,7 +39,6 @@ def test_recording_keeps_run_start_context_when_settings_change_mid_run(
     logger = make_logger(
         settings_reader=mutable_fake_settings,
         gps_monitor=speed_rig.service,
-        history_db=history_db,
     )
     status = logger.start_recording()
     run_id = status.run_id

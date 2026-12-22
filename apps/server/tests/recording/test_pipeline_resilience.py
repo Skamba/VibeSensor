@@ -70,7 +70,9 @@ class TestPostAnalysisOutcomeTracking:
 
 
 class TestQueueDepthWarning:
-    def test_warning_logged_at_threshold(self, caplog: pytest.LogCaptureFixture) -> None:
+    def test_warning_logged_at_threshold(
+        self, history_db, caplog: pytest.LogCaptureFixture
+    ) -> None:
         """A warning is logged when queue depth reaches the threshold."""
         started = threading.Event()
         release = threading.Event()
@@ -79,7 +81,7 @@ class TestQueueDepthWarning:
             started.set()
             release.wait(timeout=5.0)
 
-        worker = PostAnalysisWorker(history_db=None)
+        worker = PostAnalysisWorker(history_db=history_db)
         worker._run_post_analysis = _block
 
         # Schedule one to block the worker

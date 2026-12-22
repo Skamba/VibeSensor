@@ -18,7 +18,7 @@ def _stored_runs(db: HistoryDB) -> list[tuple[str, str, int, RunStatus]]:
 
 
 def test_a_tick_stores_a_row_per_active_sensor(make_logger, history_db) -> None:
-    run = started_run_with_sample(make_logger(history_db=history_db))
+    run = started_run_with_sample(make_logger())
 
     (row,) = run_samples(history_db, run.run_id)
     assert row.sensor_id == "aabbccddee01"
@@ -54,7 +54,7 @@ def test_a_row_gets_the_speed_of_its_own_window(
 ) -> None:
     """The fallback speed measured nothing, so a row does not take it."""
     configure(speed_rig)
-    run = started_run_with_sample(make_logger(history_db=history_db, gps_monitor=speed_rig.service))
+    run = started_run_with_sample(make_logger(gps_monitor=speed_rig.service))
 
     (row,) = run_samples(history_db, run.run_id)
     assert row.speed_source == expected_source
@@ -68,7 +68,7 @@ def test_stop_without_samples_records_the_run_in_history_with_an_error(
 ) -> None:
     # A run that captured nothing (sensor gone, or its timestamps unusable) must
     # not vanish: History shows it with the reason, and so does the recorder status.
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
 
     run_id = logger.start_recording().run_id
     logger.stop_recording()
@@ -84,7 +84,7 @@ def test_stop_without_samples_records_the_run_in_history_with_an_error(
 
 
 def test_metrics_from_before_the_run_are_not_stored(make_logger, history_db) -> None:
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     run = started_run(logger)
 
     assert logger.flush_tick() == (run.run_id, None)
@@ -92,7 +92,7 @@ def test_metrics_from_before_the_run_are_not_stored(make_logger, history_db) -> 
 
 
 def test_the_first_frame_creates_the_history_run(make_logger, history_db) -> None:
-    run = started_run_with_sample(make_logger(history_db=history_db))
+    run = started_run_with_sample(make_logger())
 
     assert _stored_runs(history_db) == [(run.run_id, run.start_time_utc, 1, RunStatus.RECORDING)]
 
@@ -130,7 +130,6 @@ def test_stop_flushes_the_first_pending_batch(
     make_logger, history_db, fake_registry, monkeypatch: pytest.MonkeyPatch, processor
 ) -> None:
     logger = make_logger(
-        history_db=history_db,
         registry=fake_registry,
         processor=processor and processor(fake_registry),
     )
@@ -147,7 +146,7 @@ def test_starting_again_flushes_and_analyses_the_run_it_ends(
     make_logger, history_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scheduled: list[str] = []
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     monkeypatch.setattr(logger.post_analysis, "schedule", scheduled.append)
     first_run_id = logger.start_recording().run_id
     logger.registry.get("aabbccddee01").frames_total = 1
@@ -191,7 +190,7 @@ def test_a_minute_without_data_stops_the_run(
 
 
 def test_written_rows_count_as_data_progress(make_logger, history_db) -> None:
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     run = started_run_with_sample(logger)
     # No frame was counted for an hour, but this tick still writes rows.
     run.last_data_mono_s -= 3600.0
@@ -202,7 +201,7 @@ def test_written_rows_count_as_data_progress(make_logger, history_db) -> None:
 def test_a_run_keeps_the_settings_it_started_with(
     make_logger, history_db, mutable_fake_settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    logger = make_logger(settings_reader=mutable_fake_settings, history_db=history_db)
+    logger = make_logger(settings_reader=mutable_fake_settings)
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
     run = started_run(logger)
 

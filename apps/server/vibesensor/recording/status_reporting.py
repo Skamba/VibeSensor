@@ -70,7 +70,7 @@ class RunRecorderStatusSnapshot:
 
 def build_run_recorder_health_snapshot(
     *,
-    history_db: HistoryDB | None,
+    history_db: HistoryDB,
     post_analysis: PostAnalysisWorker,
     write_error: str | None,
     writes: RunWriteState,
@@ -87,14 +87,12 @@ def build_run_recorder_health_snapshot(
 
     analyzing_run_count = 0
     analyzing_oldest_age_s = None
-    if history_db is not None:
-        try:
-            analyzing_health = history_db.analyzing_run_health()
-            analyzing_run_count = analyzing_health.analyzing_run_count
-            if analyzing_health.analyzing_oldest_age_s is not None:
-                analyzing_oldest_age_s = max(0.0, analyzing_health.analyzing_oldest_age_s)
-        except sqlite3.Error:
-            LOGGER.warning("Failed to read analyzing-run health snapshot", exc_info=True)
+    try:
+        analyzing_health = history_db.analyzing_run_health()
+        analyzing_run_count = analyzing_health.analyzing_run_count
+        analyzing_oldest_age_s = analyzing_health.analyzing_oldest_age_s
+    except sqlite3.Error:
+        LOGGER.warning("Failed to read analyzing-run health snapshot", exc_info=True)
 
     return {
         "write_error": write_error,

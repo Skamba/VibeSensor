@@ -20,7 +20,7 @@ def test_stop_recording_continues_when_raw_capture_finalize_degrades(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     scheduled: list[str] = []
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     run = started_run_with_sample(logger)
     # Raw-capture fault injection is the narrow private seam needed to prove
     # recorder finalization behavior for degraded/late capture outcomes.
@@ -166,14 +166,13 @@ class _ZeroAppendHistoryDB(_DelegatingHistoryDB):
 )
 def test_stop_recording_persists_finalization_stages_in_history_metadata(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
     history_db_factory,
     raw_capture_status: str,
     expected_statuses: dict[str, str],
     expected_resolve_reason: str,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
     logger = make_logger(history_db=history_db_factory(history_db))
     run = started_run_with_sample(logger)
     logger.raw_capture = StubRawCapture(
@@ -204,12 +203,11 @@ def test_stop_recording_persists_finalization_stages_in_history_metadata(
 
 def test_late_raw_capture_finalize_schedules_post_analysis_after_metadata_update(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
     scheduled: list[str] = []
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     run = started_run_with_sample(logger)
     # Raw-capture fault injection keeps the test on recorder finalization
     # behavior without running the asynchronous raw writer.
@@ -240,7 +238,7 @@ def test_permanent_raw_capture_finalize_failure_schedules_with_degraded_metadata
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     scheduled: list[str] = []
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     run = started_run_with_sample(logger)
     # Raw-capture fault injection keeps the test focused on degraded metadata
     # and scheduling behavior instead of raw writer internals.
@@ -306,7 +304,7 @@ def test_stop_during_the_first_flush_create_run_still_finalizes_the_run(
 
 def test_a_run_whose_history_finalize_fails_is_recovered_for_analysis_on_the_next_start(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import sqlite3
@@ -315,7 +313,6 @@ def test_a_run_whose_history_finalize_fails_is_recovered_for_analysis_on_the_nex
         def finalize_run(self, run_id: str, end_time_utc: str, metadata=None) -> bool:
             raise sqlite3.OperationalError("database or disk is full")
 
-    history_db = HistoryDB(tmp_path / "history.db")
     logger = make_logger(history_db=_FinalizeFails(history_db))
     run = started_run_with_sample(logger)
     scheduled: list[str] = []
@@ -343,7 +340,6 @@ def test_a_run_whose_history_finalize_fails_is_recovered_for_analysis_on_the_nex
     assert recovered.end_time_utc is not None
     assert recovered.metadata.interrupted is True
     assert recovered.metadata.finalization_stages == stored.metadata.finalization_stages
-    history_db.close()
 
 
 def test_a_raw_finalize_done_just_as_stop_stops_waiting_counts_as_finished(
@@ -366,7 +362,7 @@ def test_a_raw_finalize_done_just_as_stop_stops_waiting_counts_as_finished(
             self.done = _DoneJustAfterTheWaitTimesOut()
 
     monkeypatch.setattr(raw_capture_writer, "_FinalizeRequest", _Request)
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     run_id = started_run_with_sample(logger).run_id
     scheduled: list[tuple[str, str]] = []
     monkeypatch.setattr(
@@ -401,7 +397,9 @@ def test_recording_on_a_write_disabled_db_writes_no_raw_capture(
 
     from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 
-    history_db = HistoryDB(create_corrupted_history_db(tmp_path))
+    data_dir = tmp_path / "damaged"
+    data_dir.mkdir()
+    history_db = HistoryDB(create_corrupted_history_db(data_dir))
     try:
         assert history_db.corruption_detected
         diagnostics = IngestDiagnosticsCollector()
@@ -417,7 +415,7 @@ def test_recording_on_a_write_disabled_db_writes_no_raw_capture(
         logger.stop_recording()
 
         assert logger.raw_capture.shutdown(timeout_s=5.0) is True
-        assert not (tmp_path / "raw-runs" / run.run_id).exists()
+        assert not (data_dir / "raw-runs" / run.run_id).exists()
         assert diagnostics.raw_capture_snapshot().write_error_chunks == 0
     finally:
         history_db.close()

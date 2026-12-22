@@ -228,12 +228,6 @@ def test_a_store_that_keeps_failing_is_retried_then_recorded_as_the_error(
     assert snapshot.last_completed_error == "db locked"
 
 
-def test_without_a_history_db_scheduling_does_nothing() -> None:
-    worker = PostAnalysisWorker(history_db=None)
-    worker.schedule("run-noop")
-    assert worker.wait(timeout_s=2.0)
-
-
 def test_a_worker_bug_is_reported_even_when_storing_it_fails() -> None:
     callbacks: list[str] = []
 
