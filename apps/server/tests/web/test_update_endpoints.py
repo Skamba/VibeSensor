@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from vibesensor.common.exceptions import UpdateError
 from vibesensor.updates.firmware.esp_flash_types import (
-    EspFlashHistoryEntry,
     EspFlashState,
     EspFlashStatus,
     SerialPortInfo,
@@ -248,10 +247,13 @@ def test_start_esp_flash_returns_started_response(update_client) -> None:
     )
 
 
-def test_start_esp_flash_rejects_missing_port_when_auto_detect_disabled(update_client) -> None:
+@pytest.mark.parametrize("body", [{"auto_detect": False}, {"auto_detect": False, "port": ""}])
+def test_start_esp_flash_rejects_missing_port_when_auto_detect_disabled(
+    update_client, body: dict[str, object]
+) -> None:
     client, _state = update_client
 
-    response = client.post("/api/esp-flash/start", json={"auto_detect": False})
+    response = client.post("/api/esp-flash/start", json=body)
 
     assert response.status_code == 422
     assert "port is required when auto_detect is False" in str(response.json())
@@ -310,7 +312,7 @@ def test_get_esp_flash_logs_uses_after_query_param(update_client) -> None:
 def test_get_esp_flash_history_returns_attempts(update_client) -> None:
     client, state = update_client
     state.esp_flash_manager.history.return_value = [
-        EspFlashHistoryEntry(
+        EspFlashStatus(
             job_id=5,
             state=EspFlashState.success,
             selected_port="/dev/ttyUSB0",

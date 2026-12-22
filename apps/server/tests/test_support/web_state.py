@@ -56,7 +56,7 @@ def _update_manager_mock() -> UpdateManager:
 def _esp_flash_manager_mock() -> EspFlashManager:
     manager = create_autospec(EspFlashManager, instance=True, spec_set=True)
     manager.status = EspFlashStatus()
-    manager.list_ports = AsyncMock(return_value=[])
+    manager.list_ports.return_value = []
     manager.start.return_value = 1
     manager.logs_since.return_value = {"from_index": 0, "next_index": 0, "lines": []}
     manager.cancel.return_value = False

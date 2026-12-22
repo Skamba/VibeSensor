@@ -91,8 +91,9 @@ def create_update_routes(
     @router.get("/api/esp-flash/ports", response_model=EspFlashPortsResponse)
     async def list_esp_flash_ports() -> EspFlashPortsResponse:
         """List serial ports currently available for ESP32 firmware flashing."""
-        ports = await esp_flash_manager.list_ports()
-        return EspFlashPortsResponse.model_validate({"ports": ports}, from_attributes=True)
+        return EspFlashPortsResponse.model_validate(
+            {"ports": esp_flash_manager.list_ports()}, from_attributes=True
+        )
 
     @router.post(
         "/api/esp-flash/start",
