@@ -14,9 +14,9 @@ require_validation_prereqs
 
 ARTIFACT_PATH="${1:-}"
 if [ -z "${ARTIFACT_PATH}" ]; then
-  ARTIFACT_PATH="$(choose_final_artifact "${OUT_DIR}" || true)"
+  ARTIFACT_PATH="$(newest_image_artifact "${OUT_DIR}")"
   if [ -z "${ARTIFACT_PATH}" ]; then
-    echo "Failed to select a final artifact in ${OUT_DIR}"
+    echo "No image artifact in ${OUT_DIR}"
     exit 1
   fi
 fi

@@ -71,7 +71,6 @@ firmware/esp/.pio/
 
 # Image build artifacts
 infra/pi-image/pi-gen/.cache/
-infra/pi-image/pi-gen/.pip-cache-stage/
 infra/pi-image/pi-gen/out/*
 !infra/pi-image/pi-gen/out/.gitkeep
 
@@ -121,6 +120,3 @@ tmp/
 
 # AI planning artifacts (keep only repo-map.md in docs/ai/)
 docs/ai/chunk*
-
-# Pi image build mount points
-\$MNT/

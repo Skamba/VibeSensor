@@ -16,6 +16,9 @@ sudo apt-get update
 sudo apt-get install -y docker.io git qemu-user qemu-user-static rsync xz-utils
 ```
 
+The UI and the wheel also need the repository's Python and Node versions; `make doctor` checks
+them.
+
 `qemu-user` is for pi-gen and `qemu-user-static` for the image validator. Do not install
 `qemu-user-binfmt`: it conflicts with `qemu-user-static`.
 
@@ -29,13 +32,14 @@ BUILD_MODE=image ./infra/pi-image/pi-gen/build.sh    # only the image, from thos
 ```
 
 Results are in `infra/pi-image/pi-gen/out/`: the image
-(`vibesensor-rpi3a-plus-trixie-lite.img`), its metadata (`*.version.txt`) and the app artifacts
-(`app-artifacts/`).
+(`image_<date>-vibesensor-rpi3a-plus-trixie-lite-vibesensor-lite.zip`), its metadata
+(`*.version.txt`) and the app artifacts (`app-artifacts/`).
 
 | Setting | Effect |
 |---|---|
 | `FAST=1` or `VALIDATE=0` | skip validation; never trust such an image without a normal run |
-| `FORCE_UI_BUILD=1` | rebuild the UI even when its sources did not change |
+| `CLEAN=1` | rebuild the Raspberry Pi OS base stages too, instead of reusing the last run's |
+| `RASPBIAN_MIRROR=<url>` | use this package mirror instead of the first one that answers |
 | `COPY_ARTIFACT_DIR=<dir>` | also copy the image there |
 | `SSH_FIRST_BOOT_DEBUG=1` | write SSH diagnostics to `/boot/ssh-debug.txt` at first boot |
 | `VS_FIRST_USER_NAME`, `VS_FIRST_USER_PASS` | another user or password |

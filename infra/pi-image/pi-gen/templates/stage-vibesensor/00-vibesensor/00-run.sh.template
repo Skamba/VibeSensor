@@ -18,31 +18,17 @@ set -e
 PIP_TMP_CACHE=/tmp/vibesensor-pip-cache
 WHEELHOUSE=/tmp/vibesensor-wheelhouse
 PREBUILT_WHEEL="/opt/vibesensor-artifacts/wheels/__APP_WHEEL_FILE__"
-PYPROJECT_PATH="/opt/VibeSensor/apps/server/pyproject.toml"
 # The exact dependency versions CI tests and the release wheelhouse ships
 # (apps/server/constraints.txt, in the repository snapshot), so a new device
 # runs what the tests ran, not whatever the open ranges resolve to today.
 CONSTRAINTS_FILE="/opt/VibeSensor/apps/server/constraints.txt"
 VENV_PYTHON="/opt/VibeSensor/apps/server/.venv/bin/python"
-PYTHON_RUNTIME_INFO_FILE="/opt/VibeSensor/apps/server/.venv/.vibesensor-python-runtime.env"
 BUILD_DEPS=(python3-dev)
 PIP_WHEEL_ARGS=(
   --wheel-dir "${WHEELHOUSE}"
   --prefer-binary
   --cache-dir "${PIP_TMP_CACHE}"
 )
-
-read_supported_python_floor() {
-  local floor
-  floor="$(
-    sed -n 's/^requires-python = ">=\([0-9][0-9]*\.[0-9][0-9]*\)"$/\1/p' "${PYPROJECT_PATH}" | head -n 1
-  )"
-  if [ -z "${floor}" ]; then
-    echo "ERROR: Could not determine the supported Python floor from ${PYPROJECT_PATH}"
-    exit 1
-  fi
-  printf '%s\n' "${floor}"
-}
 
 # piwheels (Raspberry Pi OS's extra index) fills in packages that have no
 # armv7l wheel on PyPI. Since pip 26.3 a plain linux_armv7l wheel outranks a
@@ -125,17 +111,6 @@ fi
 # .venv/bin -> current/bin routes and the boot-check launcher, exactly as the
 # updater does once on devices flashed before A/B slots.
 "${VENV_PYTHON}" -m vibesensor.updates.venv_slots adopt /opt/VibeSensor/apps/server/.venv
-SYSTEM_PYTHON_BIN="$(command -v python3)"
-SYSTEM_PYTHON_VERSION="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')"
-VENV_PYTHON_VERSION="$("${VENV_PYTHON}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')"
-SUPPORTED_PYTHON_FLOOR="$(read_supported_python_floor)"
-cat >"${PYTHON_RUNTIME_INFO_FILE}" <<EOF
-system_python=${SYSTEM_PYTHON_BIN}
-system_python_version=${SYSTEM_PYTHON_VERSION}
-venv_python=${VENV_PYTHON}
-venv_python_version=${VENV_PYTHON_VERSION}
-supported_python_floor=${SUPPORTED_PYTHON_FLOOR}
-EOF
 echo "Purging transient build deps"
 apt-get purge -y "${BUILD_DEPS[@]}"
 apt-get autoremove -y --purge
@@ -175,20 +150,13 @@ if [ "${#INSTALLED_TRIM_PACKAGES[@]}" -gt 0 ]; then
   echo "Purging trim-only packages: ${INSTALLED_TRIM_PACKAGES[*]}"
   apt-get purge -y --auto-remove "${INSTALLED_TRIM_PACKAGES[@]}"
 fi
-# Keep runtime assets/scripts/config while ensuring Python code comes from wheels.
-# Static data lives inside the installed `vibesensor` package (site-packages/vibesensor/data);
-# no sibling copy needed after the data-tree collapse (#2951).
+# The app runs from its wheel, so drop its source tree with the build inputs; the
+# rest of the repository snapshot (scripts, units, configuration) stays.
 rm -rf \
   /opt/VibeSensor/apps/server/vibesensor \
-  /opt/VibeSensor/apps/server/tests \
-  /opt/VibeSensor/apps/server/tests_e2e \
-  "${WHEELHOUSE}" \
-  "${PIP_TMP_CACHE}" \
   /opt/vibesensor-artifacts \
-  '/opt/VibeSensor/$MNT' \
-  /opt/VibeSensor/.git \
-  /opt/VibeSensor/.github \
-  /opt/VibeSensor/infra/pi-image/pi-gen/.pip-cache-stage
+  "${WHEELHOUSE}" \
+  "${PIP_TMP_CACHE}"
 # Strip docs/manpages/locales from the appliance image to reduce size.
 rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/share/lintian/* /usr/share/linda/*
 find /usr/share/locale -mindepth 1 -maxdepth 1 \

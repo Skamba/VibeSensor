@@ -112,10 +112,7 @@ jobs:
           python_bin="${{ steps.setup-python.outputs.python-path }}"
           "${python_bin}" tools/tests/run_release_smoke.py \
             --skip-ui-build \
-            --wheel-path "${wheel_path}" \
-            --config apps/server/config.dev.yaml \
-            --host 127.0.0.1 \
-            --port 18080
+            --wheel-path "${wheel_path}"
 
       - name: Build Pi dependency wheelhouse
         shell: bash
