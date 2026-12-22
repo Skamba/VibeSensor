@@ -29,7 +29,9 @@ import {
   checklist,
   detailCount,
   findCheck,
+  leadingCheck,
   type Readiness,
+  type ReadinessCheck,
   type ReadinessReason,
   readinessSummary,
 } from "./readiness";
@@ -53,21 +55,24 @@ export interface LiveHealth {
   summary: string;
 }
 
+/** A button that opens the page where the driver goes on. */
+export interface ActionButton {
+  action: SummaryAction;
+  label: string;
+}
+
 export interface SummaryPanel {
   title: string;
   body: string;
   detail: string | null;
-  action: {
-    action: SummaryAction;
-    label: string;
-    variant: "primary" | "success";
-  } | null;
+  action: ActionButton | null;
 }
 
 export interface RecordingModel {
   pillVariant: Variant;
   pillText: string;
   showPill: boolean;
+  /** The run's state in a word, for the overview. */
   phaseText: string;
   summaryText: string;
   summaryPanel: SummaryPanel | null;
@@ -379,11 +384,10 @@ export function strongestSensor(
 export function ordersHeard(
   speeds: RotationalSpeeds | null,
   sensorName: (sensorId: string) => string | null,
-): { value: string; detail: string } {
-  const detail = t("dashboard.orders_heard_detail");
+): string {
   const bands = speeds?.order_bands ?? [];
   if (bands.length === 0) {
-    return { value: t("dashboard.orders_heard_waiting"), detail };
+    return t("dashboard.orders_heard_waiting");
   }
   const heard = bands.flatMap((band) => {
     const sensors = heardAtText(band.heard_at, sensorName);
@@ -391,10 +395,7 @@ export function ordersHeard(
       ? [t("dashboard.order_heard_at", { code: band.code, sensors })]
       : [];
   });
-  return {
-    value: heard.length ? heard.join(" · ") : t("dashboard.orders_heard_none"),
-    detail,
-  };
+  return heard.join(" · ") || t("dashboard.orders_heard_none");
 }
 
 export function activeCarText(selection: CarSelectionState): string {
@@ -442,27 +443,22 @@ function runIdText(status: RecordingStatusPayload): string {
     : "";
 }
 
-function setupAction(check: { check_key: string; reason_key?: string | null }) {
+/** The button to the settings that fix a failing check. */
+function setupAction(check: ReadinessCheck): ActionButton | null {
   const action = (target: SummaryAction, key: string) => ({
     action: target,
     label: t(`dashboard.logging.blocked.setup.action.${key}`),
-    variant: "primary" as const,
   });
   if (check.check_key === "sensors_ready") {
     return action("open-sensors", "sensors");
   }
-  if (check.check_key === "reference_ready") {
-    return check.reason_key === "active_car_missing"
-      ? action("open-cars", "cars")
-      : action("open-speed-source", "speed_source");
+  if (check.reason_key === "active_car_missing") {
+    return action("open-cars", "cars");
   }
-  if (
-    check.check_key === "speed_stable" &&
+  return check.check_key === "reference_ready" ||
     check.reason_key === "speed_sample_missing"
-  ) {
-    return action("open-speed-source", "speed_source");
-  }
-  return null;
+    ? action("open-speed-source", "speed_source")
+    : null;
 }
 
 /**
@@ -470,108 +466,70 @@ function setupAction(check: { check_key: string; reason_key?: string | null }) {
  * its receiver is still waiting for a fix.
  */
 export function liveSpeedHint(
-  input: Pick<RecordingInputs, "gpsReceiverMissing" | "gpsFixWaitS">,
+  receiverMissing: boolean,
+  fixWaitS: number | null,
 ): string | null {
-  if (input.gpsReceiverMissing) {
+  if (receiverMissing) {
     return `${t("speed.gps_no_receiver.title")}: ${t("speed.gps_no_receiver.body")}`;
   }
-  return input.gpsFixWaitS === null
+  return fixWaitS === null
     ? null
-    : t("speed.gps_waiting_fix", {
-        seconds: formatInt(Math.floor(input.gpsFixWaitS)),
-      });
-}
-
-function speedSourceHint(
-  check: { check_key: string; reason_key?: string | null },
-  input: Pick<RecordingInputs, "gpsReceiverMissing" | "gpsFixWaitS">,
-): string | null {
-  if (
-    check.check_key !== "reference_ready" ||
-    check.reason_key === "active_car_missing"
-  ) {
-    return null;
-  }
-  return liveSpeedHint(input);
+    : t("speed.gps_waiting_fix", { seconds: formatInt(Math.floor(fixWaitS)) });
 }
 
 /** The failing check that keeps Start greyed out, if any. */
-function blockingCheck(readiness: Readiness | null) {
-  if (!readiness || readiness.is_ready) {
-    return null;
-  }
-  return (
-    readiness.checks.find(
-      (check) => check.state === "fail" && check.check_key !== "capture_ready",
-    ) ?? findCheck(readiness, "capture_ready")
-  );
-}
-
-function panel(prefix: string, action: SummaryPanel["action"]): SummaryPanel {
-  return {
-    title: t(`${prefix}.title`),
-    body: t(`${prefix}.body`),
-    detail: t(`${prefix}.detail`),
-    action,
-  };
+function blockingCheck(readiness: Readiness | null): ReadinessCheck | null {
+  return readiness?.is_ready === false
+    ? (leadingCheck(readiness, "fail") ?? findCheck(readiness, "capture_ready"))
+    : null;
 }
 
 export interface RecordingInputs {
   status: RecordingStatusPayload;
   pending: PendingAction;
-  /** Set while no car is active (including while cars are loading). */
-  carBlock: "no_cars" | "no_active" | null;
+  carActive: boolean;
   /** The setup card on Live lists the missing car, speed source or sensors. */
   setupIncomplete: boolean;
-  health: LiveHealth;
-  /** GPS is the speed source but no USB receiver is plugged in. */
-  gpsReceiverMissing: boolean;
-  /** Seconds the GPS receiver has been waiting for a fix, if it is. */
-  gpsFixWaitS: number | null;
-  connectedText: string;
-  assignedText: string;
+  /** What the overview says about the run (`liveHealth`). */
+  healthText: string;
+  /** Why the live speed is missing, if known (`liveSpeedHint`). */
+  speedHint: string | null;
+  /** Elapsed time of the run being recorded, or of the one that just finished. */
   elapsedText: string;
-  /** Elapsed time of the run that just finished (kept after it stops). */
-  lastRunElapsedText: string;
 }
+
+const EMPTY_RECORDING = {
+  showPill: false,
+  summaryText: "",
+  summaryPanel: null,
+  runIdText: "",
+  elapsedText: "--",
+  samplesText: "--",
+  checklist: null,
+  blockedReason: null,
+  showStop: false,
+  startDisabled: true,
+  stopDisabled: true,
+  setupMode: false,
+};
 
 /** The recording card for the current server status and pending action. */
 export function recordingModel(input: RecordingInputs): RecordingModel {
-  const { status, pending } = input;
+  const { status, pending, elapsedText } = input;
   const readiness = status.capture_readiness ?? null;
-  const notReady = !readiness?.is_ready;
-  const phase = (key: string) => t(`dashboard.recording_phase.${key}`);
-  const blocked = blockingCheck(readiness);
-  const blockedReason = () => {
-    if (!blocked) {
-      return null;
-    }
-    const hint = speedSourceHint(blocked, input);
-    const reason = checkDetail(blocked);
-    return t("dashboard.logging.start_blocked", {
-      reason: hint ? `${reason} ${hint}` : reason,
-    });
-  };
   const base = {
-    showPill: false,
-    summaryText: "",
-    summaryPanel: null,
+    ...EMPTY_RECORDING,
     runIdText: runIdText(status),
-    elapsedText: "--",
     samplesText: formatInt(status.raw_samples_written ?? 0),
-    checklist: null,
-    blockedReason: null,
-    showStop: false,
-    startDisabled: true,
-    stopDisabled: true,
-    setupMode: false,
+  };
+  const state = (pillVariant: Variant, key: string) => {
+    const text = t(`dashboard.recording_phase.${key}`);
+    return { pillVariant, pillText: text, phaseText: text };
   };
   if (pending === "starting") {
     return {
       ...base,
-      pillVariant: "muted",
-      pillText: phase("starting"),
-      phaseText: phase("starting"),
+      ...state("muted", "starting"),
       showPill: true,
       summaryText: t("dashboard.logging.starting"),
     };
@@ -579,90 +537,82 @@ export function recordingModel(input: RecordingInputs): RecordingModel {
   if (pending === "stopping") {
     return {
       ...base,
-      pillVariant: "warn",
-      pillText: phase("stopping"),
-      phaseText: phase("stopping"),
+      ...state("warn", "stopping"),
       showPill: true,
       summaryText: t("dashboard.logging.stopping"),
-      elapsedText: input.elapsedText,
+      elapsedText,
       showStop: true,
     };
   }
   if (status.enabled) {
     return {
       ...base,
-      pillVariant: status.write_error ? "bad" : "ok",
-      pillText: status.write_error || phase("recording"),
-      phaseText: status.write_error
-        ? t("dashboard.health.attention")
-        : phase("recording"),
-      showPill: Boolean(status.write_error),
-      summaryText:
-        input.health.variant === "ok"
-          ? t("dashboard.logging.running", {
-              connected: input.connectedText,
-              assigned: input.assignedText,
-            })
-          : input.health.summary,
-      elapsedText: input.elapsedText,
+      ...state("ok", "recording"),
+      ...(status.write_error && {
+        pillVariant: "bad" as const,
+        pillText: status.write_error,
+        phaseText: t("dashboard.health.attention"),
+        showPill: true,
+      }),
+      summaryText: input.healthText,
+      elapsedText,
       showStop: true,
       stopDisabled: false,
     };
   }
+  const blocked = blockingCheck(readiness);
+  // The checks see only that the speed is missing; the hint says why.
+  const speedHint =
+    blocked?.check_key === "reference_ready" &&
+    blocked.reason_key !== "active_car_missing"
+      ? input.speedHint
+      : null;
   if (status.analysis_in_progress || status.last_completed_run_id) {
     const key = status.analysis_in_progress ? "processing" : "saved";
-    const summary = panel(`dashboard.logging.${key}`, {
-      action: "open-history",
-      label: t(`dashboard.logging.${key}.action`),
-      variant: "primary",
-    });
+    const text = `dashboard.logging.${key}`;
     return {
       ...base,
+      ...state(status.analysis_in_progress ? "warn" : "ok", key),
       // The counters describe the run stopped since the server started, if any.
-      samplesText: status.last_run_id
-        ? formatInt(status.raw_samples_written ?? 0)
-        : "--",
-      pillVariant: status.analysis_in_progress ? "warn" : "ok",
-      pillText: phase(key),
-      phaseText: phase(key),
-      summaryPanel: summary,
-      elapsedText: input.lastRunElapsedText,
-      blockedReason: blockedReason(),
-      startDisabled: notReady,
+      samplesText: status.last_run_id ? base.samplesText : "--",
+      summaryPanel: {
+        title: t(`${text}.title`),
+        body: t(`${text}.body`),
+        detail: t(`${text}.detail`),
+        action: { action: "open-history", label: t(`${text}.action`) },
+      },
+      elapsedText,
+      blockedReason:
+        blocked &&
+        t("dashboard.logging.start_blocked", {
+          reason: [checkDetail(blocked), speedHint].filter(Boolean).join(" "),
+        }),
+      startDisabled: !readiness?.is_ready,
     };
   }
   // The setup card names the missing car, speed source or sensors, with its fix.
-  if (input.carBlock) {
-    return {
-      ...base,
-      pillVariant: "warn",
-      pillText: phase("blocked"),
-      phaseText: phase("blocked"),
-      setupMode: true,
-    };
+  if (!input.carActive) {
+    return { ...base, ...state("warn", "blocked"), setupMode: true };
   }
-  const waiting = readiness !== null && !readiness.is_ready;
-  const primary = input.setupIncomplete ? null : blocked;
-  const items = input.setupIncomplete ? [] : checklist(readiness, waiting);
+  const items = input.setupIncomplete
+    ? []
+    : checklist(readiness, blocked !== null);
   return {
     ...base,
-    pillVariant: waiting ? "muted" : "ok",
-    pillText: phase(waiting ? "preparing" : "ready"),
-    phaseText: phase(waiting ? "preparing" : "ready"),
-    summaryText: waiting
-      ? ""
-      : readinessSummary(readiness) || input.health.summary,
-    summaryPanel: primary
-      ? {
-          title: t("dashboard.logging.blocked.setup.title"),
-          body: checkDetail(primary),
-          detail: speedSourceHint(primary, input),
-          action: setupAction(primary),
-        }
-      : null,
+    ...(blocked ? state("muted", "preparing") : state("ok", "ready")),
+    summaryText: blocked ? "" : readinessSummary(readiness) || input.healthText,
+    summaryPanel:
+      blocked && !input.setupIncomplete
+        ? {
+            title: t("dashboard.logging.blocked.setup.title"),
+            body: checkDetail(blocked),
+            detail: speedHint,
+            action: setupAction(blocked),
+          }
+        : null,
     checklist: items.length ? items : null,
-    startDisabled: notReady,
-    setupMode: waiting,
+    startDisabled: !readiness?.is_ready,
+    setupMode: blocked !== null,
   };
 }
 
@@ -733,21 +683,12 @@ export function withLoggingError(
   const unavailable = t("status.unavailable");
   if (error.kind === "unavailable") {
     return {
+      ...EMPTY_RECORDING,
       pillVariant: "bad",
       pillText: unavailable,
       showPill: true,
       phaseText: unavailable,
       summaryText: unavailable,
-      summaryPanel: null,
-      runIdText: "",
-      elapsedText: "--",
-      samplesText: "--",
-      checklist: null,
-      blockedReason: null,
-      showStop: false,
-      startDisabled: true,
-      stopDisabled: true,
-      setupMode: false,
     };
   }
   const message = error.message || unavailable;
@@ -771,7 +712,7 @@ export interface SetupStep {
   state: "done" | "current" | "todo";
   title: string;
   status: string;
-  action: { action: SummaryAction; label: string } | null;
+  action: ActionButton | null;
 }
 
 export interface SetupModel {
@@ -790,17 +731,6 @@ export interface SetupInputs {
   /** Why the speed is missing (no GPS receiver, waiting for a fix), if known. */
   speedHint: string | null;
 }
-
-/** Reasons the speed-source tab fixes (everything but a missing car). */
-const SPEED_SETUP_REASONS: ReadonlySet<ReadinessReason> = new Set([
-  "speed_source_missing",
-  "speed_source_not_live",
-  "speed_source_fallback_active",
-  "speed_sample_stale",
-  "speed_sample_missing",
-  "obd_rpm_missing",
-  "obd_rpm_stale",
-]);
 
 /**
  * The three things a first recording needs, in the order to set them up:
@@ -834,10 +764,8 @@ export function setupModel(input: SetupInputs): SetupModel | null {
   };
   const reference = findCheck(readiness, "reference_ready");
   const speedProblem =
-    reference !== null &&
-    reference.state === "fail" &&
-    reference.reason_key != null &&
-    SPEED_SETUP_REASONS.has(reference.reason_key);
+    reference?.state === "fail" &&
+    reference.reason_key !== "active_car_missing";
   const speedUnknown = reference?.reason_key === "active_car_missing";
   const speedDetail = speedProblem
     ? [checkDetail(reference), input.speedHint].filter(Boolean).join(" ")
@@ -891,8 +819,7 @@ export function setupModel(input: SetupInputs): SetupModel | null {
 export type ActionBarButton =
   | { kind: "start"; label: string; disabled: boolean }
   | { kind: "stop"; label: string; disabled: boolean }
-  | { kind: "history"; label: string }
-  | { kind: "setup"; label: string; action: SummaryAction };
+  | ({ kind: "open" } & ActionButton);
 
 export interface ActionBarModel {
   state:
@@ -977,7 +904,11 @@ export function actionBarModel(input: {
           ? "dashboard.bar.analyzing"
           : "dashboard.bar.saved",
       ),
-      { kind: "history", label: t("dashboard.logging.saved.action") },
+      {
+        kind: "open",
+        action: "open-history",
+        label: t("dashboard.logging.saved.action"),
+      },
       { secondary: start(recording.startDisabled) },
     );
   }
@@ -990,7 +921,7 @@ export function actionBarModel(input: {
         total: setup.steps.length,
         step: next.title,
       }),
-      { kind: "setup", label: next.action.label, action: next.action.action },
+      { kind: "open", ...next.action },
     );
   }
   if (status.capture_readiness == null) {
@@ -1034,13 +965,9 @@ export interface GuidedStep {
 }
 
 /** The step in progress, for the large card at the top of Live. */
-export interface GuidedCurrentStep {
-  phase: GuidedPhase;
-  label: string;
-  title: string;
+export interface GuidedCurrentStep extends GuidedStep {
   /** A glanceable version of the instruction. */
   short: string;
-  progress: string | null;
   /** The next step to start, or `null` to finish the guided test. */
   action: { label: string; phase: GuidedPhase | null };
 }
@@ -1139,15 +1066,16 @@ export function guidedTestModel(
   const finished =
     current === null && order.every((step) => completed.includes(step));
   const index = current ? order.indexOf(current) : finished ? order.length : -1;
-  const label = (i: number) =>
-    t("dashboard.guided.step_label", { n: i + 1, total: order.length });
   const title = (phase: GuidedPhase) => t(`dashboard.guided.${phase}.title`);
   const steps = order.map((phase, i) => {
     const state: GuidedStep["state"] =
       i < index ? "done" : i === index ? "current" : "todo";
     return {
       phase,
-      label: label(i),
+      label: t("dashboard.guided.step_label", {
+        n: i + 1,
+        total: order.length,
+      }),
       title: title(phase),
       instruction: guidedText(phase, "instruction", electric),
       progress:
@@ -1159,19 +1087,16 @@ export function guidedTestModel(
   });
   let currentStep: GuidedCurrentStep | null = null;
   if (current !== null && index >= 0) {
-    const next = order[index + 1];
+    const next = order[index + 1] ?? null;
     currentStep = {
-      phase: current,
-      label: label(index),
-      title: title(current),
+      ...steps[index],
       short: guidedText(current, "short", electric),
-      progress: steps[index].progress,
-      action: next
-        ? {
-            label: t("dashboard.guided.next", { step: title(next) }),
-            phase: next,
-          }
-        : { label: t("dashboard.guided.finish"), phase: null },
+      action: {
+        label: next
+          ? t("dashboard.guided.next", { step: title(next) })
+          : t("dashboard.guided.finish"),
+        phase: next,
+      },
     };
   }
   const action =

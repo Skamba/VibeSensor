@@ -74,23 +74,21 @@ export function findCheck(
   );
 }
 
-export function detailCount(
+function detailNumber(
   check: ReadinessCheck,
   key: string,
   fallback = 0,
 ): number {
   const value = check.details?.[key];
-  return Math.max(
-    0,
-    Math.ceil(
-      typeof value === "number" && Number.isFinite(value) ? value : fallback,
-    ),
-  );
+  return typeof value === "number" ? value : fallback;
 }
 
-function detailNumber(check: ReadinessCheck, key: string): number {
-  const value = check.details?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+export function detailCount(
+  check: ReadinessCheck,
+  key: string,
+  fallback = 0,
+): number {
+  return Math.max(0, Math.ceil(detailNumber(check, key, fallback)));
 }
 
 export function checkDetail(check: ReadinessCheck): string {
@@ -131,23 +129,28 @@ export function checkDetail(check: ReadinessCheck): string {
   return t(`dashboard.capture_readiness.${group}.${reason}`, vars);
 }
 
+/** The first check in *state*; `capture_ready` only repeats the others. */
+export function leadingCheck(
+  readiness: Readiness,
+  state: ReadinessCheck["state"],
+): ReadinessCheck | null {
+  return (
+    readiness.checks.find(
+      (check) => check.state === state && check.check_key !== "capture_ready",
+    ) ?? null
+  );
+}
+
 /** The most relevant problem (or warning, when ready) as one sentence. */
 export function readinessSummary(readiness: Readiness | null): string {
   if (!readiness) {
     return "";
   }
-  const wanted = readiness.is_ready ? "warn" : "fail";
-  const primary = readiness.checks.find(
-    (check) => check.state === wanted && check.check_key !== "capture_ready",
-  );
-  if (primary) {
-    return checkDetail(primary);
-  }
-  if (readiness.is_ready) {
-    return "";
-  }
-  const overall = findCheck(readiness, "capture_ready");
-  return overall ? checkDetail(overall) : "";
+  const check = readiness.is_ready
+    ? leadingCheck(readiness, "warn")
+    : (leadingCheck(readiness, "fail") ??
+      findCheck(readiness, "capture_ready"));
+  return check ? checkDetail(check) : "";
 }
 
 /** Checks to list; while setting up only the ones still failing. */

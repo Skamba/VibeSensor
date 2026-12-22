@@ -12,8 +12,8 @@ import {
   guidedTestModel,
   IDLE_STATUS,
   isIdle,
-  type LiveHealth,
   liveHealth,
+  liveSpeedHint,
   ordersHeard,
   type RecordingInputs,
   recordingModel,
@@ -99,21 +99,15 @@ const NOT_READY = readiness(false, [
   ["capture_ready", "fail", "capture_blocked"],
 ]);
 
-const OK_HEALTH: LiveHealth = { variant: "ok", text: "ok", summary: "" };
-
 function recording(overrides: Partial<RecordingInputs> = {}) {
   return recordingModel({
     status: status(),
     pending: null,
-    carBlock: null,
+    carActive: true,
     setupIncomplete: false,
-    health: OK_HEALTH,
-    gpsReceiverMissing: false,
-    gpsFixWaitS: null,
-    connectedText: "1",
-    assignedText: "1",
+    healthText: "",
+    speedHint: null,
     elapsedText: "0:30",
-    lastRunElapsedText: "1:05",
     ...overrides,
   });
 }
@@ -121,7 +115,7 @@ function recording(overrides: Partial<RecordingInputs> = {}) {
 describe("recording card", () => {
   test("without an active car Start is blocked and the setup card leads instead", () => {
     const model = recording({
-      carBlock: "no_cars",
+      carActive: false,
       setupIncomplete: true,
       status: status({ capture_readiness: NOT_READY }),
     });
@@ -156,7 +150,6 @@ describe("recording card", () => {
       action: {
         action: "open-speed-source",
         label: "dashboard.logging.blocked.setup.action.speed_source",
-        variant: "primary",
       },
     });
     expect(
@@ -168,26 +161,20 @@ describe("recording card", () => {
     expect(model.startDisabled).toBe(true);
   });
 
-  test("a missing live speed with GPS but no receiver names the receiver", () => {
-    const detail = (gpsReceiverMissing: boolean) =>
+  test("a missing live speed says why, when the receiver can tell", () => {
+    const detail = (speedHint: string | null) =>
       recording({
         status: status({ capture_readiness: NOT_READY }),
-        gpsReceiverMissing,
+        speedHint,
       }).summaryPanel?.detail;
-    expect(detail(true)).toBe(
+    expect(detail(null)).toBeNull();
+    expect(detail(liveSpeedHint(true, null))).toBe(
       "speed.gps_no_receiver.title: speed.gps_no_receiver.body",
     );
-    expect(detail(false)).toBeNull();
-  });
-
-  test("a receiver still waiting for a fix says how long and where to put it", () => {
-    const model = recording({
-      status: status({ capture_readiness: NOT_READY }),
-      gpsFixWaitS: 47.6,
-    });
-    expect(model.summaryPanel?.detail).toBe(
+    expect(detail(liveSpeedHint(false, 47.6))).toBe(
       'speed.gps_waiting_fix:{"seconds":"47"}',
     );
+    expect(liveSpeedHint(false, null)).toBeNull();
   });
 
   test("after a finished run a greyed-out Start still says why", () => {
@@ -196,7 +183,7 @@ describe("recording card", () => {
         last_completed_run_id: "run-1",
         capture_readiness: NOT_READY,
       }),
-      gpsFixWaitS: 12,
+      speedHint: "No fix yet.",
     });
     expect(saved.summaryPanel?.title).toBe("dashboard.logging.saved.title");
     expect(saved.startDisabled).toBe(true);
@@ -204,7 +191,7 @@ describe("recording card", () => {
       `dashboard.logging.start_blocked:${JSON.stringify({
         reason:
           "dashboard.capture_readiness.reference_ready.speed_source_missing " +
-          'speed.gps_waiting_fix:{"seconds":"12"}',
+          "No fix yet.",
       })}`,
     );
     const ready = recording({
@@ -304,13 +291,13 @@ describe("recording card", () => {
       }),
     });
     expect(processing.phaseText).toBe("dashboard.recording_phase.processing");
-    expect(processing.elapsedText).toBe("1:05");
+    expect(processing.elapsedText).toBe("0:30");
     expect(processing.summaryPanel?.action?.action).toBe("open-history");
     const saved = recording({
       status: status({ last_completed_run_id: "run-1" }),
     });
     expect(saved.phaseText).toBe("dashboard.recording_phase.saved");
-    expect(saved.elapsedText).toBe("1:05");
+    expect(saved.elapsedText).toBe("0:30");
   });
 
   test("the first run after a server restart keeps its name and samples while analysed", () => {
@@ -610,7 +597,7 @@ describe("action bar", () => {
       state: "setup",
       title:
         'dashboard.bar.setup_step:{"n":1,"total":3,"step":"dashboard.setup.car.title"}',
-      primary: { kind: "setup", action: "open-add-car" },
+      primary: { kind: "open", action: "open-add-car" },
     });
   });
 
@@ -659,7 +646,7 @@ describe("action bar", () => {
     ).toMatchObject({
       state: "after",
       title: "dashboard.bar.analyzing",
-      primary: { kind: "history" },
+      primary: { kind: "open", action: "open-history" },
       secondary: { kind: "start", disabled: false },
     });
     expect(
@@ -732,7 +719,7 @@ describe("run health", () => {
 });
 
 describe("live overview helpers", () => {
-  test("orders heard name each heard order's sensors, and the report still decides", () => {
+  test("orders heard name each heard order's sensors, and waits for a speed", () => {
     const speeds = (order_bands: RotationalSpeeds["order_bands"]) => ({
       basis_speed_source: null,
       wheel: { rpm: 600, mode: null, reason: null },
@@ -742,7 +729,6 @@ describe("live overview helpers", () => {
     });
     const names: Record<string, string> = { a: "Front Left", b: "Engine Bay" };
     const name = (id: string) => names[id] ?? null;
-    const detail = "dashboard.orders_heard_detail";
     expect(
       ordersHeard(
         speeds([
@@ -764,13 +750,12 @@ describe("live overview helpers", () => {
         ]),
         name,
       ),
-    ).toEqual({
-      value: [
+    ).toBe(
+      [
         'dashboard.order_heard_at:{"code":"T1","sensors":"Front Left"}',
         'dashboard.order_heard_at:{"code":"E2","sensors":"Engine Bay, Front Left"}',
       ].join(" · "),
-      detail,
-    });
+    );
     expect(
       ordersHeard(
         speeds([
@@ -778,11 +763,10 @@ describe("live overview helpers", () => {
         ]),
         name,
       ),
-    ).toEqual({ value: "dashboard.orders_heard_none", detail });
-    expect(ordersHeard(speeds(null), name)).toEqual({
-      value: "dashboard.orders_heard_waiting",
-      detail,
-    });
+    ).toBe("dashboard.orders_heard_none");
+    expect(ordersHeard(speeds(null), name)).toBe(
+      "dashboard.orders_heard_waiting",
+    );
   });
 
   test("freshness is relative to the slowest sensor's frame cadence", () => {

@@ -83,10 +83,10 @@ function Overview() {
         <Stat
           id="liveOrdersHeard"
           labelKey="dashboard.orders_heard"
-          detail={model.ordersHeard.detail}
+          detail={t("dashboard.orders_heard_detail")}
           wide
         >
-          {model.ordersHeard.value}
+          {model.ordersHeard}
         </Stat>
         <div class="stat">
           <div class="stat__label">{t("dashboard.current_speed")}</div>
@@ -159,7 +159,7 @@ function Summary(props: {
             <div class="empty-state__actions">
               <button
                 type="button"
-                class={`btn btn--${panel.action.variant}`}
+                class="btn btn--primary"
                 data-inline-state-action={panel.action.action}
                 onClick={() =>
                   panel.action && props.onAction(panel.action.action)
@@ -186,12 +186,6 @@ function Progress(props: { model: RecordingModel }) {
     <>
       <div class="mini-label">{t("dashboard.recording_progress")}</div>
       <div class="stat-grid stat-grid--compact">
-        <div id="loggingPhase" class="stat stat--compact" hidden>
-          <div class="stat__label">{t("dashboard.recording_phase")}</div>
-          <div class="stat__value" data-value>
-            {model.phaseText}
-          </div>
-        </div>
         <div id="loggingElapsed" class="stat stat--compact">
           <div class="stat__label">{t("dashboard.recording_elapsed")}</div>
           <div class="stat__value" data-value>
@@ -541,10 +535,10 @@ function BarButton(props: {
       </button>
     );
   }
-  const action = button.kind === "history" ? "open-history" : button.action;
+  const { action } = button;
   return (
     <button
-      id={button.kind === "history" ? "liveOpenHistoryBtn" : "liveNextStepBtn"}
+      id={action === "open-history" ? "liveOpenHistoryBtn" : "liveNextStepBtn"}
       class={`btn ${tone}`}
       type="button"
       data-bar-action={action}

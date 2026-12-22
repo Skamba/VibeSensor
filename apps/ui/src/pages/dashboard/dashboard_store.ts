@@ -81,7 +81,7 @@ const nowMs = signal(Date.now());
 /** When `status` arrived, by the browser clock: its `elapsed_s` was true then. */
 const statusReceivedAtMs = signal(Date.now());
 /** Elapsed time of the current run, kept once it stops until the next idle. */
-const lastRunElapsed = signal("--");
+const runElapsed = signal("--");
 const guidedBusy = signal(false);
 
 function applyStatus(next: RecordingStatusPayload): void {
@@ -159,13 +159,13 @@ effect(() => {
 effect(() => {
   const current = status.value;
   if (current.enabled) {
-    lastRunElapsed.value = formatElapsed(
+    runElapsed.value = formatElapsed(
       current.elapsed_s,
       statusReceivedAtMs.value,
       nowMs.value,
     );
   } else if (isIdle(current)) {
-    lastRunElapsed.value = "--";
+    runElapsed.value = "--";
   }
 });
 
@@ -304,13 +304,14 @@ export const health = computed(() =>
   }),
 );
 
-const gpsHints = computed(() => ({
-  gpsReceiverMissing: gpsReceiverMissing(
-    speedSettings.source.value,
-    speedStatus.value,
-  ),
-  gpsFixWaitS: gpsFixWaitS(speedSettings.source.value, speedStatus.value),
-}));
+/** Why the live speed is missing, when the GPS receiver can tell. */
+const speedHint = computed(() => {
+  const source = speedSettings.source.value;
+  return liveSpeedHint(
+    gpsReceiverMissing(source, speedStatus.value),
+    gpsFixWaitS(source, speedStatus.value),
+  );
+});
 
 const connectedCount = computed(
   () => sensors.value.filter((sensor) => sensor.connected).length,
@@ -335,36 +336,22 @@ export const setup = computed(() => {
     readiness: current.capture_readiness ?? null,
     connected: connectedCount.value,
     speedDoneText: speedDoneText.value,
-    speedHint: liveSpeedHint(gpsHints.value),
+    speedHint: speedHint.value,
   });
   return model?.next ? model : null;
 });
 
-const baseRecording = computed(() => {
-  const current = status.value;
-  const selection = carSelection.value.kind;
-  return recordingModel({
-    status: current,
+const baseRecording = computed(() =>
+  recordingModel({
+    status: status.value,
     pending: pending.value,
-    carBlock:
-      selection === "active"
-        ? null
-        : selection === "no_cars"
-          ? "no_cars"
-          : "no_active",
+    carActive: carSelection.value.kind === "active",
     setupIncomplete: setup.value !== null,
-    health: health.value,
-    ...gpsHints.value,
-    connectedText: formatInt(connectedCount.value),
-    assignedText: formatInt(
-      sensors.value.filter((sensor) => locationOf(sensor)).length,
-    ),
-    elapsedText: current.enabled
-      ? formatElapsed(current.elapsed_s, statusReceivedAtMs.value, nowMs.value)
-      : lastRunElapsed.value,
-    lastRunElapsedText: lastRunElapsed.value,
-  });
-});
+    healthText: health.value.summary,
+    speedHint: speedHint.value,
+    elapsedText: runElapsed.value,
+  }),
+);
 
 export const recording = computed(() =>
   loggingError.value
