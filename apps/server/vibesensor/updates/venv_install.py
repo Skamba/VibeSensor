@@ -14,11 +14,12 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.exceptions import UpdateReleaseError
 from vibesensor.updates.artifact_validation import versions_match, wheel_artifact_problem
 from vibesensor.updates.boot_check import HEALTH_DEADLINE_S
 from vibesensor.updates.models import UpdatePhase
-from vibesensor.updates.runner import CommandExecutionResult, UpdateCommandExecutor
+from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.venv_slots import VenvSlots
 
@@ -200,7 +201,7 @@ class ReleaseVenvInstaller:
         *,
         failure: str,
         timeout: float = 30.0,
-    ) -> CommandExecutionResult:
+    ) -> CommandResult:
         result = await self._commands.run(args, phase=_INSTALLING, timeout=timeout)
         if result.returncode != 0:
             raise UpdateReleaseError(

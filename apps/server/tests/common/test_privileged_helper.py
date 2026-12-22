@@ -15,10 +15,10 @@ import pytest
 from test_support.privileged_socket import serve_privileged_helper
 from test_support.root_helpers import load_root_helper
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.privileged_helper import (
     UPDATE_HELPER,
     PrivilegedHelperUnavailableError,
-    PrivilegedResult,
     run_privileged,
     run_privileged_async,
 )
@@ -34,7 +34,7 @@ def helper_socket(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 def test_run_privileged_returns_the_allowlisted_command_result(helper_socket: Path) -> None:
     del helper_socket
     assert run_privileged(UPDATE_HELPER, ["python3", "-c", "pass"], timeout_s=10) == (
-        PrivilegedResult(returncode=0, stdout="", stderr="")
+        CommandResult(returncode=0, stdout="", stderr="")
     )
 
 
@@ -105,7 +105,7 @@ async def test_a_command_with_long_non_ascii_output_still_returns_its_result(
     helper = load_root_helper("vibesensor_privileged_helper.py")
     response = helper.run_request(Path(sys.executable), ["-c", _NON_ASCII_OUTPUT], 30)
     reply = (json.dumps(response) + "\n").encode()  # as the helper's main() writes it
-    expected = PrivilegedResult(returncode=0, stdout="\u00e9" * 65536, stderr="\U0001f600" * 65536)
+    expected = CommandResult(returncode=0, stdout="\u00e9" * 65536, stderr="\U0001f600" * 65536)
     socket_path = Path(tempfile.mkdtemp(prefix="vs-priv-")) / "helper.sock"
     monkeypatch.setenv("VIBESENSOR_PRIVILEGED_SOCKET", str(socket_path))
     try:

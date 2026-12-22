@@ -165,14 +165,14 @@ _PRIVILEGED_PATHS_UNDER_SERVICE_RESTRICTIONS = """
 import asyncio
 from pathlib import Path
 
-from vibesensor.common.privileged_helper import PrivilegedResult
+from vibesensor.common.command_result import CommandResult
 from vibesensor.speed.obd.admin_client import _default_runner as obd_runner
 from vibesensor.updates.runner import CommandRunner
 
 assert "NoNewPrivs:\\t1" in Path("/proc/self/status").read_text()
 update = asyncio.run(CommandRunner().run(["python3", "-c", "pass"], timeout=10, privileged=True))
 assert update == (0, "", ""), update
-assert isinstance(obd_runner(["--help"], 20), PrivilegedResult)
+assert isinstance(obd_runner(["--help"], 20), CommandResult)
 print("ok")
 """
 

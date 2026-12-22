@@ -5,12 +5,12 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.exceptions import UpdateTransportError
 from vibesensor.updates.models import UpdatePhase
 from vibesensor.updates.nmcli_output import nmcli_terse_fields
 from vibesensor.updates.runner import (
     NMCLI_TIMEOUT_S,
-    CommandExecutionResult,
     UpdateCommandExecutor,
 )
 from vibesensor.updates.status.tracker import UpdateStatusTracker
@@ -173,13 +173,13 @@ class UpdateWifiUplink:
                 break
         raise _connect_error(f"Failed to connect to Wi-Fi '{ssid}'", result.stderr)
 
-    async def _scan(self, fields: str) -> CommandExecutionResult:
+    async def _scan(self, fields: str) -> CommandResult:
         return await self._nmcli(
             *("-t", "-f", fields, "dev", "wifi", "list"),
             *("ifname", self._wifi_ifname, "--rescan", "yes"),
         )
 
-    async def _nmcli(self, *args: str, timeout: float = NMCLI_TIMEOUT_S) -> CommandExecutionResult:
+    async def _nmcli(self, *args: str, timeout: float = NMCLI_TIMEOUT_S) -> CommandResult:
         return await self._commands.run(
             ["nmcli", *args],
             phase=UpdatePhase.connecting_wifi,

@@ -30,7 +30,7 @@ def _build_session(tmp_path: Path) -> tuple[UpdateWifiSession, FakeRunner, Updat
     runner = FakeRunner()
     status = build_update_status_harness(tmp_path / "state.json")
     session = UpdateWifiSession(
-        commands=UpdateCommandExecutor(runner=runner),
+        commands=UpdateCommandExecutor(runner=runner, status=status),
         status=status,
         ap_con_name="VibeSensor-AP",
         wifi_ifname="wlan0",

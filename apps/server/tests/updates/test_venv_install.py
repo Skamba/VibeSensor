@@ -17,13 +17,13 @@ from test_support.venv_slots import (
     simulate_slot_command,
 )
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.exceptions import UpdateReleaseError
 from vibesensor.updates.artifact_validation import wheel_artifact_problem
 from vibesensor.updates.boot_check import HEALTH_DEADLINE_S, SERVER_APP
 from vibesensor.updates.firmware.firmware_refresh import (
     FirmwareRefresher,
 )
-from vibesensor.updates.runner import CommandExecutionResult
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.venv_install import (
     QUICK_CHECK_BYTES_PER_S,
@@ -47,10 +47,10 @@ class RecordingCommands:
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
-        self.responses: list[tuple[str, CommandExecutionResult]] = []
+        self.responses: list[tuple[str, CommandResult]] = []
 
     def set_response(self, match: str, rc: int, stdout: str = "", stderr: str = "") -> None:
-        self.responses.append((match, CommandExecutionResult(rc, stdout, stderr)))
+        self.responses.append((match, CommandResult(rc, stdout, stderr)))
 
     async def run(
         self,
@@ -59,7 +59,7 @@ class RecordingCommands:
         timeout: float,
         phase: str,
         privileged: bool = False,
-    ) -> CommandExecutionResult:
+    ) -> CommandResult:
         del timeout, phase, privileged
         self.calls.append(list(args))
         joined = " ".join(args)
@@ -67,9 +67,9 @@ class RecordingCommands:
             if match in joined:
                 return response
         if "from vibesensor import __version__" in joined:
-            return CommandExecutionResult(0, f"{NEW}\n", "")
+            return CommandResult(0, f"{NEW}\n", "")
         simulate_slot_command(args)
-        return CommandExecutionResult(0, "", "")
+        return CommandResult(0, "", "")
 
     def joined(self) -> list[str]:
         return [" ".join(call) for call in self.calls]

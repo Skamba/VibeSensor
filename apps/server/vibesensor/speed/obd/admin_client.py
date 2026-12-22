@@ -6,8 +6,9 @@ import json
 from collections.abc import Callable
 from typing import Any, cast
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.operational_errors import ExternalCommandError
-from vibesensor.common.privileged_helper import OBD_HELPER, PrivilegedResult, run_privileged
+from vibesensor.common.privileged_helper import OBD_HELPER, run_privileged
 from vibesensor.speed.obd.models import ObdDeviceSnapshot
 
 __all__ = ["PAIR_TIMEOUT_S", "POWER_ON_WAIT_S", "ObdAdminClient"]
@@ -19,7 +20,7 @@ _OBD_HELPER_LAUNCH_ERROR = (
     "and try again."
 )
 
-CommandRunner = Callable[[list[str], int], PrivilegedResult]
+CommandRunner = Callable[[list[str], int], CommandResult]
 
 POWER_ON_WAIT_S = 10
 """How long the helper waits out a BlueZ "Busy" power-on (``POWER_ON_WAIT_S`` in
@@ -34,7 +35,7 @@ _HELPER_TIMED_OUT = 124
 """The privileged helper's return code for a request that outlived its timeout."""
 
 
-def _default_runner(args: list[str], timeout_s: int) -> PrivilegedResult:
+def _default_runner(args: list[str], timeout_s: int) -> CommandResult:
     return run_privileged(OBD_HELPER, args, timeout_s=timeout_s)
 
 

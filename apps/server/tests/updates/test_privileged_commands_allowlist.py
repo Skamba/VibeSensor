@@ -66,7 +66,7 @@ async def _record_privileged_commands(
     usb0 = tmp_path / "net" / "usb0"
     usb0.mkdir(parents=True)
     (usb0 / "device").symlink_to(tmp_path / "devices" / "usb1")
-    await UsbInternetStatusService(runner=runner, sys_class_net=usb0.parent).snapshot(activate=True)
+    await UsbInternetStatusService(runner=runner, sys_class_net=usb0.parent).snapshot()
 
     runner.set_response("systemd-run", 1, "", "Failed to start transient timer unit")
     job = UpdateJob(

@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 from test_support.venv_slots import make_legacy_venv, simulate_slot_command
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import UpdateTransport
 from vibesensor.updates.runner import CommandRunner
@@ -52,19 +53,21 @@ class OfflineReleaseFetcher:
 class FakeRunner(CommandRunner):
     def __init__(self) -> None:
         self.calls: list[tuple[list[str], dict]] = []
-        self.responses: list[tuple[str, tuple[int, str, str]]] = []
-        self.response_sequences: list[tuple[str, deque[tuple[int, str, str]]]] = []
-        self.default_response: tuple[int, str, str] = (0, "", "")
+        self.responses: list[tuple[str, CommandResult]] = []
+        self.response_sequences: list[tuple[str, deque[CommandResult]]] = []
+        self.default_response: CommandResult = CommandResult(0, "", "")
 
     def set_response(self, match_substr: str, rc: int, stdout: str = "", stderr: str = "") -> None:
-        self.responses.append((match_substr, (rc, stdout, stderr)))
+        self.responses.append((match_substr, CommandResult(rc, stdout, stderr)))
 
     def set_response_sequence(
         self,
         match_substr: str,
         *responses: tuple[int, str, str],
     ) -> None:
-        self.response_sequences.append((match_substr, deque(responses)))
+        self.response_sequences.append(
+            (match_substr, deque(CommandResult(*response) for response in responses))
+        )
 
     async def run(
         self,
@@ -73,7 +76,7 @@ class FakeRunner(CommandRunner):
         timeout: float = 30,
         env: dict[str, str] | None = None,
         privileged: bool = False,
-    ) -> tuple[int, str, str]:
+    ) -> CommandResult:
         self.calls.append((list(args), {"timeout": timeout, "env": env, "privileged": privileged}))
         joined = " ".join(args)
         for match_substr, response_queue in self.response_sequences:

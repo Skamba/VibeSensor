@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 from test_support.update_status import build_update_status_harness
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.exceptions import UpdatePreparationError
 from vibesensor.updates.boot_check import PENDING_FILE
 from vibesensor.updates.models import UpdateRequest, UpdateTransport
-from vibesensor.updates.runner import CommandExecutionResult
 from vibesensor.updates.validation import validate_prerequisites
 from vibesensor.updates.venv_slots import VenvSlots
 
@@ -23,7 +23,7 @@ def _mock_which(name: str) -> str | None:
 class _Commands:
     async def run(self, args, *, timeout, phase, privileged=False, env=None):
         del args, timeout, phase, privileged, env
-        return CommandExecutionResult(returncode=0, stdout="", stderr="")
+        return CommandResult(returncode=0, stdout="", stderr="")
 
 
 async def _validate(venv_root: Path) -> None:

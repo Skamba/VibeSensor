@@ -26,7 +26,7 @@ def _no_rescan_delay(monkeypatch: pytest.MonkeyPatch) -> None:
 def _build_uplink(tmp_path: Path) -> tuple[UpdateWifiUplink, FakeRunner, UpdateStatusTracker]:
     runner = FakeRunner()
     status = build_update_status_harness(tmp_path / "state.json")
-    commands = UpdateCommandExecutor(runner=runner)
+    commands = UpdateCommandExecutor(runner=runner, status=status)
     uplink = UpdateWifiUplink(commands=commands, status=status, wifi_ifname="wlan0")
     return uplink, runner, status
 

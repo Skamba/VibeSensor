@@ -103,4 +103,5 @@ class UpdateWifiSession:
             if not await asyncio.shield(self._hotspot.restore()):
                 self._status.add_issue("cleanup", "Failed to restore hotspot during cleanup")
                 self._status.log("Cleanup hotspot restore failed")
-        self._status.extend_issues(await asyncio.to_thread(parse_wifi_diagnostics))
+        for issue in await asyncio.to_thread(parse_wifi_diagnostics):
+            self._status.add_issue(issue.phase, issue.message, issue.detail)

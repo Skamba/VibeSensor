@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.updates.runner import (
     NMCLI_TIMEOUT_S,
-    CommandExecutionResult,
     UpdateCommandExecutor,
 )
 from vibesensor.updates.status.tracker import UpdateStatusTracker
@@ -67,9 +67,7 @@ class UpdateHotspot:
         self._status.add_issue("restoring_hotspot", "Failed to restore hotspot after retries")
         return False
 
-    async def _connection(
-        self, action: str, name: str, *, phase: str = "restore"
-    ) -> CommandExecutionResult:
+    async def _connection(self, action: str, name: str, *, phase: str = "restore") -> CommandResult:
         return await self._commands.run(
             ["nmcli", "connection", action, name],
             phase=phase,

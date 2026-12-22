@@ -6,7 +6,6 @@ import logging
 from pathlib import Path
 
 from vibesensor.updates.models import UpdateIssue
-from vibesensor.updates.runner import sanitize_log_line
 
 LOGGER = logging.getLogger(__name__)
 
@@ -31,17 +30,17 @@ def parse_wifi_diagnostics(log_dir: str = _WIFI_DIAG_DIR) -> list[UpdateIssue]:
         if _names_a_failure(line)
     ]
     return [
-        *(_issue("Hotspot summary reports failure", line) for line in summary_failures),
-        *(_issue("Hotspot log issue", line) for line in log_failures[:_MAX_HOTSPOT_LOG_ISSUES]),
+        UpdateIssue("diagnostics", message, line)
+        for message, lines in (
+            ("Hotspot summary reports failure", summary_failures),
+            ("Hotspot log issue", log_failures[:_MAX_HOTSPOT_LOG_ISSUES]),
+        )
+        for line in lines
     ]
 
 
 def _names_a_failure(line: str) -> bool:
     return any(marker in line.lower() for marker in _FAILURE_MARKERS)
-
-
-def _issue(message: str, line: str) -> UpdateIssue:
-    return UpdateIssue(phase="diagnostics", message=message, detail=sanitize_log_line(line))
 
 
 def _read_lines(path: Path) -> list[str]:

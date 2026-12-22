@@ -10,8 +10,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from _update_manager_test_helpers import OfflineReleaseFetcher, patch_validation_environment
+from _update_manager_test_helpers import (
+    FakeRunner,
+    OfflineReleaseFetcher,
+    patch_validation_environment,
+)
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import (
     UpdateIssue,
@@ -22,7 +27,6 @@ from vibesensor.updates.models import (
     UpdateState,
     UpdateTransport,
 )
-from vibesensor.updates.runner import CommandRunner
 from vibesensor.updates.runtime import build_update_manager
 from vibesensor.updates.status.payload_codec import (
     UpdateStateStore,
@@ -31,38 +35,6 @@ from vibesensor.updates.status.tracker import (
     UpdatePhaseTransitionError,
     UpdateStatusTracker,
 )
-
-# ---------------------------------------------------------------------------
-# Fake runner (minimal; only records calls)
-# ---------------------------------------------------------------------------
-
-
-class FakeRunner(CommandRunner):
-    """Test double that returns rc=0 for everything."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[list[str], dict]] = []
-        self.responses: list[tuple[str, tuple[int, str, str]]] = []
-        self.default_response: tuple[int, str, str] = (0, "", "")
-
-    def set_response(self, match_substr: str, rc: int, stdout: str = "", stderr: str = "") -> None:
-        self.responses.append((match_substr, (rc, stdout, stderr)))
-
-    async def run(
-        self,
-        args: list[str],
-        *,
-        timeout: float = 30,
-        env: dict[str, str] | None = None,
-        privileged: bool = False,
-    ) -> tuple[int, str, str]:
-        self.calls.append((list(args), {"timeout": timeout, "env": env, "privileged": privileged}))
-        joined = " ".join(args)
-        for match_substr, response in self.responses:
-            if match_substr in joined:
-                return response
-        return self.default_response
-
 
 # ---------------------------------------------------------------------------
 # Shared helpers / fixtures
@@ -247,7 +219,7 @@ class TestStartupRecovery:
         """If nmcli fails during recovery, it adds issues but doesn't crash."""
         _, store, runner, make_mgr = update_env
         store.save(_running_status(UpdatePhase.downloading))
-        runner.default_response = (1, "", "nmcli not found")
+        runner.default_response = CommandResult(1, "", "nmcli not found")
 
         with (
             patch("vibesensor.updates.wifi.wifi_hotspot_recovery.HOTSPOT_RESTORE_RETRIES", 1),
@@ -385,15 +357,7 @@ class TestPersistenceDuringLifecycle:
         )
         tracker.set_runtime(UpdateRuntimeDetails(version="1.2.3"))
         tracker.log("runtime collected")
-        tracker.extend_issues(
-            [
-                UpdateIssue(
-                    phase="diagnostics",
-                    message="Wi-Fi warning",
-                    detail="dns probe failed once",
-                ),
-            ],
-        )
+        tracker.add_issue("diagnostics", "Wi-Fi warning", "dns probe failed once")
 
         # In-memory state is always up-to-date
         assert tracker.status.runtime == UpdateRuntimeDetails(version="1.2.3")
@@ -474,3 +438,24 @@ class TestPersistenceDuringLifecycle:
         assert mgr.status.phase == UpdatePhase.done
         assert mgr.status.ssid == "DoneNet"
         assert mgr.status.exit_code == 0
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param("psk=mysecretpassword123", "psk=***", id="psk"),
+        pytest.param("key: verysecret", "key=***", id="key-with-colon"),
+        pytest.param("x" * 1000, "x" * 500, id="truncated-to-500"),
+        pytest.param("Hotspot restored on attempt 1", "Hotspot restored on attempt 1", id="plain"),
+    ],
+)
+def test_the_tracker_hides_credentials_and_caps_what_it_records(
+    tmp_path: Path, line: str, expected: str
+) -> None:
+    tracker = UpdateStatusTracker(state_store=UpdateStateStore(tmp_path / "state.json"))
+
+    tracker.log(line)
+    tracker.add_issue("diagnostics", "Hotspot log issue", line)
+
+    assert tracker.status.log_tail == [expected]
+    assert [issue.detail for issue in tracker.status.issues] == [expected]

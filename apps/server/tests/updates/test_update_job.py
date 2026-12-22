@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec
 import pytest
 from test_support.update_status import build_update_status_harness
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.exceptions import (
     UpdateCleanupError,
     UpdatePreparationError,
@@ -27,7 +28,7 @@ from vibesensor.updates.models import (
     UpdateTerminalState,
     UpdateTransport,
 )
-from vibesensor.updates.runner import CommandExecutionResult, UpdateCommandExecutor
+from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.payload_codec import UpdateStateStore
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.venv_slots import RevertedBoot
@@ -161,7 +162,7 @@ class _Slots:
 def _ok_commands() -> MagicMock:
     commands = create_autospec(UpdateCommandExecutor, instance=True)
     commands.run = AsyncMock(
-        return_value=CommandExecutionResult(returncode=0, stdout="", stderr=""),
+        return_value=CommandResult(returncode=0, stdout="", stderr=""),
     )
     return commands
 
@@ -474,7 +475,7 @@ def _commands(*returncodes: int) -> MagicMock:
     commands = create_autospec(UpdateCommandExecutor, instance=True)
     commands.run = AsyncMock(
         side_effect=[
-            CommandExecutionResult(returncode=code, stdout="", stderr="boom" if code else "")
+            CommandResult(returncode=code, stdout="", stderr="boom" if code else "")
             for code in returncodes
         ],
     )

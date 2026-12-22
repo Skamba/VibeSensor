@@ -69,7 +69,7 @@ class UpdateManager:
         return self.running or self._job.restart_scheduled
 
     async def get_usb_internet_status(self) -> UsbInternetStatus:
-        return await self._usb_status_service.snapshot(activate=True)
+        return await self._usb_status_service.snapshot()
 
     def start(
         self,
