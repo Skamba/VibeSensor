@@ -422,7 +422,6 @@ describe("update status", () => {
   });
 
   test("formats durations compactly", () => {
-    expect(formatDuration(null)).toBe("—");
     expect(formatDuration(42.9)).toBe("42s");
     expect(formatDuration(125)).toBe("2m 5s");
     expect(formatDuration(3725)).toBe("1h 2m 5s");

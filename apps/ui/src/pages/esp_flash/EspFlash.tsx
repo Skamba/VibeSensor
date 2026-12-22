@@ -13,7 +13,6 @@ import { t } from "../../i18n";
 import {
   AUTO_PORT,
   canStart,
-  flashState,
   historyItems,
   journeyNote,
   journeyStages,
@@ -97,7 +96,7 @@ function FlashHistory() {
 
 export function EspFlash() {
   const view = flashView.value;
-  const running = flashState(view.status) === "running";
+  const running = view.status.state === "running";
   const badge = statusBadge(view);
   const rows = readinessRows(view);
   const note = journeyNote(view);
@@ -216,10 +215,7 @@ export function EspFlash() {
               >
                 <div class="maintenance-journey">
                   {note ? <Note bad>{note}</Note> : null}
-                  <StageList
-                    stages={journeyStages(view)}
-                    idleSummary={t("maintenance.stages_idle_summary")}
-                  />
+                  <StageList stages={journeyStages(view)} />
                 </div>
               </div>
             </Card>

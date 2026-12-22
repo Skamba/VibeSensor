@@ -106,8 +106,7 @@ const snapshots = poll({
 effect(() => {
   const current = status.value;
   if (current?.state === "running") {
-    transportChoice.value =
-      current.transport === "usb_internet" ? "usb_internet" : "wifi";
+    transportChoice.value = current.transport;
   }
 });
 

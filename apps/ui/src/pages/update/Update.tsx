@@ -324,10 +324,7 @@ function UpdateStatusCards() {
                   </Note>
                 </div>
               ) : null}
-              <StageList
-                stages={journeyStages(status, view)}
-                idleSummary={t("maintenance.stages_idle_summary")}
-              />
+              <StageList stages={journeyStages(status, view)} />
             </div>
           </div>
         </Card>

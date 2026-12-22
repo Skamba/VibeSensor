@@ -74,7 +74,7 @@ function makeView(overrides: Partial<FlashView> = {}): FlashView {
   return {
     attempts: [],
     ports: [],
-    lastJourneyPhase: null,
+    journeyPhase: null,
     selectedPort: AUTO_PORT,
     status: makeStatus(),
     ...overrides,
@@ -125,6 +125,7 @@ describe("esp flash model", () => {
     const view = makeView({
       ports: [PORT],
       selectedPort: "/dev/ttyUSB0",
+      journeyPhase: "flashing",
       status: makeStatus({
         auto_detect: false,
         phase: "flashing",
@@ -152,7 +153,7 @@ describe("esp flash model", () => {
   test("a failed flash offers recovery at the step that failed", () => {
     const view = makeView({
       ports: [PORT],
-      lastJourneyPhase: "flashing",
+      journeyPhase: "flashing",
       status: makeStatus({
         error: "serial port disconnected",
         exit_code: 2,

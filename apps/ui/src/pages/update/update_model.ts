@@ -5,20 +5,20 @@ import type {
   UpdateStatusPayload,
   UsbInternetStatusPayload,
 } from "../../api/types";
-import type {
-  Readiness,
-  ReadinessItem,
-  Stage,
-  StageState,
-  StatusRow,
-  Variant,
+import {
+  type Badge,
+  jobStages,
+  type Readiness,
+  type ReadinessItem,
+  type Stage,
+  type StatusRow,
+  statusRows,
+  type Variant,
 } from "../../components/maintenance";
 import { formatEpochTimestamp, formatInt } from "../../format";
 import { t } from "../../i18n";
 
 /** Pure text and state derivations for the System update page. */
-
-/** A count in the active language ("12,345", nl "12.345"). */
 
 export type Transport = UpdateStartRequestPayload["transport"];
 
@@ -31,12 +31,7 @@ export interface UpdateView {
   ssid: string;
 }
 
-export interface Badge {
-  text: string;
-  variant: Variant;
-}
-
-export interface FailureSummary {
+interface FailureSummary {
   phaseLabel: string;
   message: string | null;
   detail: string | null;
@@ -60,7 +55,7 @@ const WIFI_STAGES = [
   "installing",
   "restoring_hotspot",
   "done",
-] as const;
+];
 const USB_STAGES = [
   "validating",
   "connecting_usb_internet",
@@ -68,7 +63,7 @@ const USB_STAGES = [
   "downloading",
   "installing",
   "done",
-] as const;
+];
 const RECOVERY_GUIDANCE: Record<string, string> = {
   stopping_hotspot: "wifi",
   connecting_wifi: "wifi",
@@ -83,6 +78,11 @@ const HEALTH_VARIANTS: Record<HealthStatusPayload["status"], Variant> = {
   warn: "warn",
   degraded: "warn",
 };
+const INTERNET_VARIANTS = {
+  usable: "ok",
+  detected: "warn",
+  not_detected: "muted",
+} as const;
 const SUBSYSTEM_RANK = { ready: 0, degraded: 1, unhealthy: 2 } as const;
 
 export function offlineInternetStatus(): UsbInternetStatusPayload {
@@ -105,17 +105,14 @@ export function isRunning(view: UpdateView): boolean {
 
 export function activeTransport(view: UpdateView): Transport {
   if (view.status?.state === "running") {
-    return view.status.transport === "usb_internet" ? "usb_internet" : "wifi";
+    return view.status.transport;
   }
   return view.internet.usable && view.transportChoice === "usb_internet"
     ? "usb_internet"
     : "wifi";
 }
 
-export function formatDuration(seconds: number | null | undefined): string {
-  if (seconds == null || !Number.isFinite(seconds)) {
-    return "—";
-  }
+export function formatDuration(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
@@ -126,14 +123,12 @@ export function formatDuration(seconds: number | null | undefined): string {
   return minutes > 0 ? `${minutes}m ${secs}s` : `${secs}s`;
 }
 
-function normalizePhase(phase: string | null | undefined): string {
-  if (!phase) {
-    return "idle";
-  }
+/** An issue raised while the hotspot comes back calls that phase "restore". */
+function normalizePhase(phase: string): string {
   return phase === "restore" ? "restoring_hotspot" : phase;
 }
 
-export function formatPhase(phase: string | null | undefined): string {
+export function formatPhase(phase: string): string {
   const normalized = normalizePhase(phase);
   const key = `settings.update.phase.${normalized}`;
   const text = t(key);
@@ -142,10 +137,9 @@ export function formatPhase(phase: string | null | undefined): string {
 
 /** The issue raised in the failed phase, else the most recent issue. */
 function primaryIssue(status: UpdateStatusPayload): UpdateIssue | null {
-  const phase = normalizePhase(status.phase);
   const latestFirst = [...status.issues].reverse();
   return (
-    latestFirst.find((issue) => normalizePhase(issue.phase) === phase) ??
+    latestFirst.find((issue) => normalizePhase(issue.phase) === status.phase) ??
     latestFirst[0] ??
     null
   );
@@ -185,7 +179,7 @@ function healthNeedsAttention(health: HealthStatusPayload | null): boolean {
 
 function readinessItems(view: UpdateView): ReadinessItem[] {
   const usingUsb = activeTransport(view) === "usb_internet";
-  const ssid = view.ssid.trim();
+  const connected = usingUsb ? view.internet.usable : view.ssid.trim() !== "";
   const items: ReadinessItem[] = [
     {
       label: t("settings.update.readiness.item.source"),
@@ -196,27 +190,20 @@ function readinessItems(view: UpdateView): ReadinessItem[] {
       ),
       state: "ready",
     },
-    usingUsb
-      ? {
-          label: t("settings.update.readiness.item.connection"),
-          detail: view.internet.usable
-            ? t("settings.update.readiness.item.connection_usb_ready", {
-                interface:
-                  view.internet.interface_name ||
-                  t("settings.update.transport.usb_title"),
-              })
-            : t("settings.update.readiness.item.connection_usb_blocked"),
-          state: view.internet.usable ? "ready" : "blocked",
-        }
-      : {
-          label: t("settings.update.readiness.item.connection"),
-          detail: t(
-            ssid
-              ? "settings.update.readiness.item.connection_wifi_ready"
-              : "settings.update.readiness.item.connection_wifi_blocked",
-          ),
-          state: ssid ? "ready" : "blocked",
-        },
+    {
+      label: t("settings.update.readiness.item.connection"),
+      detail: t(
+        `settings.update.readiness.item.connection_${usingUsb ? "usb" : "wifi"}_${connected ? "ready" : "blocked"}`,
+        usingUsb
+          ? {
+              interface:
+                view.internet.interface_name ||
+                t("settings.update.transport.usb_title"),
+            }
+          : undefined,
+      ),
+      state: connected ? "ready" : "blocked",
+    },
   ];
   if (healthNeedsAttention(view.health)) {
     items.push({
@@ -319,55 +306,47 @@ export function usbSummary(internet: UsbInternetStatusPayload): string {
     : t("settings.update.transport.usb_summary");
 }
 
+function internetState(
+  internet: UsbInternetStatusPayload,
+): keyof typeof INTERNET_VARIANTS {
+  if (internet.usable) {
+    return "usable";
+  }
+  return internet.detected ? "detected" : "not_detected";
+}
+
 export function internetBadge(internet: UsbInternetStatusPayload): Badge {
-  const state = internet.usable
-    ? "usable"
-    : internet.detected
-      ? "detected"
-      : "not_detected";
+  const state = internetState(internet);
   return {
     text: t(`settings.internet.state.${state}`),
-    variant: internet.usable ? "ok" : internet.detected ? "warn" : "muted",
+    variant: INTERNET_VARIANTS[state],
   };
 }
 
 export function internetSummary(internet: UsbInternetStatusPayload): string {
-  const state = internet.usable
-    ? "usable"
-    : internet.detected
-      ? "detected"
-      : "not_detected";
-  return t(`settings.internet.summary.${state}`);
+  return t(`settings.internet.summary.${internetState(internet)}`);
 }
 
 export function internetRows(internet: UsbInternetStatusPayload): StatusRow[] {
   const yesNo = (value: boolean) =>
     t(value ? "settings.internet.bool.yes" : "settings.internet.bool.no");
-  const optional: Array<[string, string | null | undefined]> = [
-    ["settings.internet.interface", internet.interface_name],
-    ["settings.internet.connection", internet.connection_name],
-    ["settings.internet.driver", internet.driver],
-    ["settings.internet.addresses", internet.ipv4_addresses.join(", ")],
-    ["settings.internet.gateway", internet.gateway],
-  ];
-  return [
-    { label: t("settings.internet.detected"), value: yesNo(internet.detected) },
-    { label: t("settings.internet.usable"), value: yesNo(internet.usable) },
-    ...optional
-      .filter(([, value]) => Boolean(value))
-      .map(([key, value]) => ({ label: t(key), value: value ?? "" })),
-    {
-      label: t("settings.internet.default_route"),
-      value: yesNo(internet.has_default_route),
-    },
-    { label: t("settings.internet.diagnostic"), value: internet.diagnostic },
-  ];
+  return statusRows([
+    ["settings.internet.detected", yesNo(internet.detected)],
+    ["settings.internet.usable", yesNo(internet.usable)],
+    ["settings.internet.interface", internet.interface_name || null],
+    ["settings.internet.connection", internet.connection_name || null],
+    ["settings.internet.driver", internet.driver || null],
+    ["settings.internet.addresses", internet.ipv4_addresses.join(", ") || null],
+    ["settings.internet.gateway", internet.gateway || null],
+    ["settings.internet.default_route", yesNo(internet.has_default_route)],
+    ["settings.internet.diagnostic", internet.diagnostic],
+  ]);
 }
 
 export function stateBadge(status: UpdateStatusPayload): Badge {
   return {
     text: t(`settings.update.state.${status.state}`),
-    variant: STATE_VARIANTS[status.state] ?? "muted",
+    variant: STATE_VARIANTS[status.state],
   };
 }
 
@@ -397,71 +376,66 @@ export function currentStatusSummary(
   return t(`settings.update.current_status_summary.${kind}`);
 }
 
+const dateTime = (epoch: number | null | undefined) =>
+  epoch == null ? null : formatEpochTimestamp(epoch);
+
+/** The packaged assets' check: shown unless a failure had nothing to do with them. */
+function assetsCheckText(status: UpdateStatusPayload): string | null {
+  const assetIssue = status.issues.some((issue) =>
+    ASSET_ISSUE_RE.test(`${issue.message} ${issue.detail}`),
+  );
+  if (
+    !status.runtime.static_assets_hash ||
+    (status.state === "failed" && !assetIssue)
+  ) {
+    return null;
+  }
+  return t(
+    status.runtime.assets_verified
+      ? "settings.update.runtime_assets_ok"
+      : "settings.update.runtime_assets_bad",
+  );
+}
+
 export function currentStatusRows(status: UpdateStatusPayload): StatusRow[] {
   const active = status.state !== "idle";
-  const rows: StatusRow[] = [];
-  const add = (key: string, value: string) =>
-    rows.push({ label: t(key), value });
-  if (status.transport === "usb_internet" || status.ssid) {
-    add("settings.update.transport_label", transportValue(status));
-  }
-  if (active) {
-    add("settings.update.phase_label", formatPhase(status.phase));
-  }
-  if (status.started_at != null) {
-    add("settings.update.started_at", formatEpochTimestamp(status.started_at));
-  }
-  if (active && status.phase_started_at != null) {
-    add(
-      "settings.update.phase_started_at",
-      formatEpochTimestamp(status.phase_started_at),
-    );
-  }
-  if (active && status.phase_elapsed_s != null) {
-    add(
-      "settings.update.phase_elapsed",
-      formatDuration(status.phase_elapsed_s),
-    );
-  }
-  if (status.finished_at != null) {
-    add(
-      "settings.update.finished_at",
-      formatEpochTimestamp(status.finished_at),
-    );
-  }
-  if (status.last_success_at != null) {
-    add(
-      "settings.update.last_success",
-      formatEpochTimestamp(status.last_success_at),
-    );
-  }
   const { runtime } = status;
-  if (runtime.version && runtime.version !== "unknown") {
-    add("settings.update.runtime_version", runtime.version);
-  }
-  if (runtime.commit) {
-    add("settings.update.runtime_commit", runtime.commit.slice(0, 12));
-  }
-  if (runtime.static_assets_hash) {
-    add(
+  return statusRows([
+    [
+      "settings.update.transport_label",
+      (status.transport === "usb_internet" || Boolean(status.ssid)) &&
+        transportValue(status),
+    ],
+    ["settings.update.phase_label", active && formatPhase(status.phase)],
+    ["settings.update.started_at", dateTime(status.started_at)],
+    [
+      "settings.update.phase_started_at",
+      active && dateTime(status.phase_started_at),
+    ],
+    [
+      "settings.update.phase_elapsed",
+      active &&
+        status.phase_elapsed_s != null &&
+        formatDuration(status.phase_elapsed_s),
+    ],
+    ["settings.update.finished_at", dateTime(status.finished_at)],
+    ["settings.update.last_success", dateTime(status.last_success_at)],
+    [
+      "settings.update.runtime_version",
+      runtime.version !== "unknown" && (runtime.version || null),
+    ],
+    [
+      "settings.update.runtime_commit",
+      runtime.commit ? runtime.commit.slice(0, 12) : null,
+    ],
+    [
       "settings.update.runtime_assets",
-      runtime.static_assets_hash.slice(0, 12),
-    );
-    const assetIssue = status.issues.some((issue) =>
-      ASSET_ISSUE_RE.test(`${issue.message} ${issue.detail}`),
-    );
-    if (status.state !== "failed" || assetIssue) {
-      add(
-        "settings.update.runtime_assets_check",
-        t(
-          runtime.assets_verified
-            ? "settings.update.runtime_assets_ok"
-            : "settings.update.runtime_assets_bad",
-        ),
-      );
-    }
-  }
-  return rows;
+      runtime.static_assets_hash
+        ? runtime.static_assets_hash.slice(0, 12)
+        : null,
+    ],
+    ["settings.update.runtime_assets_check", assetsCheckText(status)],
+  ]);
 }
 
 /** Where an operator reinstalls the root side; the steps name the release tag. */
@@ -472,19 +446,12 @@ export const ROOT_SIDE_IMAGE_COMMAND =
 export const ROOT_SIDE_GIT_COMMAND =
   "sudo apps/server/scripts/install_systemd_units.sh";
 
-export interface RootSideFix {
-  summary: string;
-  imageStep: string;
-  gitStep: string;
-  runbookLabel: string;
-}
-
 /**
  * The fix for root-side helpers and units that do not match the running app.
  * In-app updates replace only the venv, so an operator reinstalls them from
  * the release's tree (docs/operational-runbooks.md).
  */
-export function rootSideFix(view: UpdateView): RootSideFix | null {
+export function rootSideFix(view: UpdateView) {
   if (view.health?.root_side.state !== "outdated") {
     return null;
   }
@@ -533,129 +500,97 @@ function healthCodeText(
   return t(`settings.update.health.${family}.${code.replaceAll(":", ".")}`);
 }
 
-export function healthRows(health: HealthStatusPayload): StatusRow[] {
-  const rows: StatusRow[] = [];
-  const add = (key: string, value: string) =>
-    rows.push({ label: t(key), value });
-  add(
-    "settings.update.health.processing_state",
-    healthCodeText("processing_state_value", health.processing_state),
-  );
-  if (health.processing_failures > 0) {
-    add(
-      "settings.update.health.processing_failures",
-      formatInt(health.processing_failures),
-    );
-  }
-  if (health.degradation_reasons.length) {
-    add(
-      "settings.update.health.reasons",
-      health.degradation_reasons
-        .map((reason) => healthCodeText("reason", reason))
-        .join(", "),
-    );
-  }
-  const affected = Object.entries(health.subsystems)
+/** The affected subsystems, worst first: "Database: unhealthy (why)". */
+function subsystemsText(health: HealthStatusPayload): string {
+  return Object.entries(health.subsystems)
     .filter(([, subsystem]) => subsystem.status !== "ready")
     .sort(
       ([leftName, left], [rightName, right]) =>
         SUBSYSTEM_RANK[right.status] - SUBSYSTEM_RANK[left.status] ||
         leftName.localeCompare(rightName),
-    );
-  if (affected.length) {
-    add(
-      "settings.update.health.subsystems",
-      affected
-        .map(([name, subsystem]) => {
-          const state = t(
-            `settings.update.health.subsystem_state.${subsystem.status}`,
-          );
-          const reasons = subsystem.reason_codes.length
-            ? ` (${subsystem.reason_codes
-                .map((reason) => healthCodeText("reason", reason))
-                .join(", ")})`
-            : "";
-          return `${healthCodeText("subsystem", name)}: ${state}${reasons}`;
-        })
-        .join("; "),
-    );
-  }
-  const loss = health.data_loss;
-  if (loss.affected_sensors > 0) {
-    add(
-      "settings.update.health.affected_sensors",
-      t("settings.update.health.affected_sensors_value", {
-        affected: formatInt(loss.affected_sensors),
-        tracked: formatInt(loss.tracked_sensors),
-      }),
-    );
-    add(
-      "settings.update.health.data_loss",
-      t("settings.update.health.data_loss_value", {
-        frames: formatInt(loss.frames_dropped),
-        queue: formatInt(loss.queue_overflow_drops),
-        server: formatInt(loss.server_queue_drops),
-        parse: formatInt(loss.parse_errors),
-      }),
-    );
-  }
-  const persistence = health.persistence;
-  const queueDepth = persistence.analysis_queue_depth ?? 0;
-  if (
-    persistence.analysis_in_progress ||
-    persistence.write_error ||
-    queueDepth > 0
-  ) {
-    add(
-      "settings.update.health.persistence",
-      persistence.write_error || t("settings.update.health.persistence_ok"),
-    );
-    if (persistence.analysis_in_progress) {
-      add(
-        "settings.update.health.analysis",
-        t("settings.update.health.analysis_in_progress"),
-      );
-    }
-    if (persistence.analysis_active_run_id) {
-      add(
-        "settings.update.health.analysis_run",
-        persistence.analysis_active_run_id,
-      );
-    }
-    if (persistence.analysis_started_at != null) {
-      add(
-        "settings.update.health.analysis_started_at",
-        formatEpochTimestamp(persistence.analysis_started_at),
-      );
-    }
-    if (persistence.analysis_elapsed_s != null) {
-      add(
-        "settings.update.health.analysis_elapsed",
-        formatDuration(persistence.analysis_elapsed_s),
-      );
-    }
-    if (queueDepth > 0) {
-      add("settings.update.health.analysis_queue_depth", formatInt(queueDepth));
-    }
-  }
-  return rows;
+    )
+    .map(([name, { status, reason_codes }]) => {
+      const state = t(`settings.update.health.subsystem_state.${status}`);
+      const reasons = reasonsText(reason_codes);
+      return `${healthCodeText("subsystem", name)}: ${state}${reasons && ` (${reasons})`}`;
+    })
+    .join("; ");
 }
 
-function stageState(
-  status: UpdateStatusPayload,
-  current: number,
-  index: number,
-): StageState {
-  if (status.state === "success") {
-    return "done";
-  }
-  if (status.state === "idle" || current === -1 || index > current) {
-    return "upcoming";
-  }
-  if (index < current) {
-    return "done";
-  }
-  return status.state === "failed" ? "attention" : "active";
+function reasonsText(codes: readonly string[]): string {
+  return codes.map((code) => healthCodeText("reason", code)).join(", ");
+}
+
+export function healthRows(health: HealthStatusPayload): StatusRow[] {
+  const loss = health.data_loss;
+  const lossy = loss.affected_sensors > 0;
+  const { persistence } = health;
+  const queueDepth = persistence.analysis_queue_depth ?? 0;
+  const storing =
+    persistence.analysis_in_progress ||
+    Boolean(persistence.write_error) ||
+    queueDepth > 0;
+  return statusRows([
+    [
+      "settings.update.health.processing_state",
+      healthCodeText("processing_state_value", health.processing_state),
+    ],
+    [
+      "settings.update.health.processing_failures",
+      health.processing_failures > 0 && formatInt(health.processing_failures),
+    ],
+    [
+      "settings.update.health.reasons",
+      reasonsText(health.degradation_reasons) || null,
+    ],
+    ["settings.update.health.subsystems", subsystemsText(health) || null],
+    [
+      "settings.update.health.affected_sensors",
+      lossy &&
+        t("settings.update.health.affected_sensors_value", {
+          affected: formatInt(loss.affected_sensors),
+          tracked: formatInt(loss.tracked_sensors),
+        }),
+    ],
+    [
+      "settings.update.health.data_loss",
+      lossy &&
+        t("settings.update.health.data_loss_value", {
+          frames: formatInt(loss.frames_dropped),
+          queue: formatInt(loss.queue_overflow_drops),
+          server: formatInt(loss.server_queue_drops),
+          parse: formatInt(loss.parse_errors),
+        }),
+    ],
+    [
+      "settings.update.health.persistence",
+      storing &&
+        (persistence.write_error || t("settings.update.health.persistence_ok")),
+    ],
+    [
+      "settings.update.health.analysis",
+      persistence.analysis_in_progress &&
+        t("settings.update.health.analysis_in_progress"),
+    ],
+    [
+      "settings.update.health.analysis_run",
+      storing && (persistence.analysis_active_run_id || null),
+    ],
+    [
+      "settings.update.health.analysis_started_at",
+      storing && dateTime(persistence.analysis_started_at),
+    ],
+    [
+      "settings.update.health.analysis_elapsed",
+      storing &&
+        persistence.analysis_elapsed_s != null &&
+        formatDuration(persistence.analysis_elapsed_s),
+    ],
+    [
+      "settings.update.health.analysis_queue_depth",
+      queueDepth > 0 && formatInt(queueDepth),
+    ],
+  ]);
 }
 
 export function journeyStages(
@@ -663,25 +598,13 @@ export function journeyStages(
   view: UpdateView,
 ): Stage[] {
   const transport =
-    status.state === "idle"
-      ? activeTransport(view)
-      : status.transport === "usb_internet"
-        ? "usb_internet"
-        : "wifi";
-  const phases = transport === "usb_internet" ? USB_STAGES : WIFI_STAGES;
-  const current = (phases as readonly string[]).indexOf(
-    normalizePhase(status.phase),
+    status.state === "idle" ? activeTransport(view) : status.transport;
+  return jobStages(
+    "update",
+    transport === "usb_internet" ? USB_STAGES : WIFI_STAGES,
+    status.state,
+    status.phase,
   );
-  return phases.map((phase, index) => {
-    const state = stageState(status, current, index);
-    return {
-      phase,
-      state,
-      title: t(`settings.update.phase.${phase}`),
-      detail: t(`settings.update.journey.detail.${phase}`),
-      stateText: t(`maintenance.stage_state.${state}`),
-    };
-  });
 }
 
 export function latestAttemptRows(
@@ -690,30 +613,12 @@ export function latestAttemptRows(
   if (status.state === "idle" || status.state === "running") {
     return null;
   }
-  const rows: StatusRow[] = [];
-  if (status.started_at != null) {
-    rows.push({
-      label: t("settings.update.started_at"),
-      value: formatEpochTimestamp(status.started_at),
-    });
-  }
-  if (status.finished_at != null) {
-    rows.push({
-      label: t("settings.update.finished_at"),
-      value: formatEpochTimestamp(status.finished_at),
-    });
-  }
-  rows.push({
-    label: t("settings.update.transport_label"),
-    value: transportValue(status),
-  });
-  if (status.exit_code != null) {
-    rows.push({
-      label: t("settings.update.exit_code"),
-      value: String(status.exit_code),
-    });
-  }
-  return rows;
+  return statusRows([
+    ["settings.update.started_at", dateTime(status.started_at)],
+    ["settings.update.finished_at", dateTime(status.finished_at)],
+    ["settings.update.transport_label", transportValue(status)],
+    ["settings.update.exit_code", status.exit_code?.toString()],
+  ]);
 }
 
 /** Placeholder for the updater log while it has no lines yet. */
@@ -724,11 +629,9 @@ export function logPlaceholder(
     return null;
   }
   const kind =
-    status.state === "running"
-      ? "running"
-      : status.state === "failed"
-        ? "failed"
-        : "empty";
+    status.state === "running" || status.state === "failed"
+      ? status.state
+      : "empty";
   return {
     title: t(`settings.update.log_${kind}_title`),
     body: t(`settings.update.log_${kind}_body`),
