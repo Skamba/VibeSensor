@@ -33,23 +33,10 @@ export function FeedbackBlock(props: { message: Feedback; live?: boolean }) {
   );
 }
 
-export function FeedbackSlot(props: {
-  id: string;
-  message: Feedback | null;
-  compact?: boolean;
-}) {
+export function FeedbackSlot(props: { id: string; message: Feedback | null }) {
   const { id, message } = props;
   return (
-    <div
-      id={id}
-      class={
-        props.compact
-          ? "settings-feedback-slot settings-feedback-slot--compact"
-          : "settings-feedback-slot"
-      }
-      hidden={message === null}
-      aria-live={liveness(message)}
-    >
+    <div id={id} hidden={message === null} aria-live={liveness(message)}>
       {message ? <FeedbackBlock message={message} /> : null}
     </div>
   );

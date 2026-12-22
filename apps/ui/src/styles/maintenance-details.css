@@ -2,24 +2,11 @@
   min-height: 8.5rem;
 }
 
-.maintenance-log-panel {
-  min-height: 8.5rem;
-  max-height: 16rem;
-  overflow: auto;
-  white-space: pre-wrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.78rem;
-  line-height: 1.45;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--radius-sm);
-  background: var(--md-sys-color-surface-container);
-  padding: var(--space-3);
-}
-
-.log-pre {
+.maintenance-log {
   margin: 0;
   max-height: 15rem;
   overflow: auto;
+  white-space: pre-wrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.78rem;
   line-height: 1.45;
@@ -27,16 +14,16 @@
   border-radius: var(--radius-sm);
   background: var(--md-sys-color-surface-container);
   padding: var(--space-3);
-  white-space: pre-wrap;
 }
 
-.log-pre--contained {
-  max-height: none;
-  overflow: visible;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  padding: 0;
+.maintenance-log-slot.maintenance-log {
+  max-height: 16rem;
+}
+
+.maintenance-log-slot pre {
+  margin: 0;
+  font: inherit;
+  white-space: inherit;
 }
 
 .issue-list,

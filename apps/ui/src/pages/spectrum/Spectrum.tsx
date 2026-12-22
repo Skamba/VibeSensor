@@ -161,9 +161,7 @@ export function Spectrum() {
       </div>
       <div class="spectrum-controls-panel">
         <div class="spectrum-toolbar">
-          <div class="card__subtle spectrum-toolbar__hint">
-            {t("spectrum.controls_hint")}
-          </div>
+          <div class="card__subtle">{t("spectrum.controls_hint")}</div>
           <div class="spectrum-toolbar__bands">
             <button
               id="spectrumBandToggle"

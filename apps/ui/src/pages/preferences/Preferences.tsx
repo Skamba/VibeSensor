@@ -27,7 +27,7 @@ function PreferenceField(props: {
       >
         {props.children}
       </select>
-      <FeedbackSlot id={feedbackId} message={feedback.value} compact />
+      <FeedbackSlot id={feedbackId} message={feedback.value} />
     </div>
   );
 }

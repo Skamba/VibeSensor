@@ -248,9 +248,7 @@ function Options(props: {
       {props.error ? (
         <div class="wizard-load-error" role="alert">
           <strong class="wizard-load-error__title">{props.error}</strong>
-          <div class="wizard-load-error__hint">
-            {t("settings.wizard.load_failed_hint")}
-          </div>
+          <div>{t("settings.wizard.load_failed_hint")}</div>
           <div class="wizard-load-error__actions">
             <button
               type="button"
@@ -262,7 +260,7 @@ function Options(props: {
             </button>
             <button
               type="button"
-              class="btn btn--muted"
+              class="btn"
               data-wizard-recovery="manual"
               onClick={() => void continueWithManualSpecs()}
             >
@@ -551,7 +549,7 @@ function SpecsForm() {
               />
               <button
                 type="button"
-                class="btn btn--muted wizard-unknown-btn"
+                class="btn wizard-unknown-btn"
                 data-ratio-unknown={input.field}
                 disabled={!inputs[input.field]}
                 onClick={() => clearRatio(input.field)}
@@ -794,7 +792,7 @@ export function CarWizard() {
             <button
               id="wizardCloseBtn"
               type="button"
-              class="btn btn--muted wizard-close"
+              class="btn wizard-close"
               aria-label={t("settings.car.wizard_close")}
               onClick={closeWizard}
             >
@@ -802,7 +800,7 @@ export function CarWizard() {
             </button>
           </div>
           {editing || current === 0 ? (
-            <div class="subtle wizard-header__intro">
+            <div class="subtle">
               {t(
                 editing
                   ? "settings.car.edit_intro"
@@ -916,7 +914,7 @@ export function CarWizard() {
             <button
               id="wizardBackBtn"
               type="button"
-              class="btn btn--muted"
+              class="btn"
               hidden={current === 0 || Boolean(editing)}
               onClick={() => void goBack()}
             >

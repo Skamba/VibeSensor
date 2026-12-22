@@ -143,7 +143,7 @@
   color: var(--on-fill);
 }
 .wizard-step-dot[data-step-state="done"] {
-  border-color: rgba(11, 122, 68, 0.18);
+  border-color: var(--pill-ok-border);
   background: var(--pill-ok-bg);
   color: var(--pill-ok-text);
 }

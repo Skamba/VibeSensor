@@ -55,16 +55,14 @@ function FlashLog() {
       ref={panel}
       id="espFlashLogPanel"
       class={
-        empty
-          ? "maintenance-log-slot"
-          : "maintenance-log-slot maintenance-log-panel"
+        empty ? "maintenance-log-slot" : "maintenance-log-slot maintenance-log"
       }
       aria-live="polite"
     >
       {empty ? (
         <InlineEmpty {...emptyLogText("esp_flash", status.state)} />
       ) : (
-        <pre class="log-pre log-pre--contained">{text}</pre>
+        <pre>{text}</pre>
       )}
     </div>
   );
@@ -104,7 +102,7 @@ export function EspFlash() {
   const note = journeyNote(view);
   return (
     <div class="panel card">
-      <div class="maintenance-layout maintenance-layout--compact">
+      <div class="maintenance-layout">
         <div class="maintenance-stack">
           <Card
             hero
@@ -141,7 +139,7 @@ export function EspFlash() {
                 <button
                   type="button"
                   id="espFlashRefreshPortsBtn"
-                  class="btn btn--muted"
+                  class="btn"
                   disabled={running}
                   onClick={() => void refreshPorts()}
                 >
@@ -188,7 +186,7 @@ export function EspFlash() {
             </div>
           </Card>
 
-          <div class="maintenance-pair-grid maintenance-pair-grid--focus">
+          <div class="maintenance-pair-grid">
             <Card title={t("settings.esp_flash.journey_title")}>
               <div
                 id="espFlashJourneyPanel"

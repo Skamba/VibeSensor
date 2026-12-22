@@ -389,7 +389,7 @@ function GuidedTest() {
       {action ? (
         <button
           id="guidedTestBtn"
-          class="btn btn--secondary"
+          class="btn"
           type="button"
           disabled={model.disabled}
           onClick={() => void advanceGuidedTest(action.phase)}
@@ -469,7 +469,7 @@ function SetupCard(props: { onAction: (action: LiveAction) => void }) {
               {step.state === "done" ? "✓" : ""}
             </span>
             <div class="live-setup__text">
-              <strong class="live-setup__title">{step.title}</strong>
+              <strong>{step.title}</strong>
               <span class="live-setup__status">{step.status}</span>
             </div>
             {step.action ? (
@@ -501,12 +501,12 @@ function BarButton(props: {
   onAction: (action: LiveAction) => void;
 }) {
   const { button } = props;
-  const tone = props.primary ? "btn--primary" : "btn--muted";
+  const look = props.primary ? "btn btn--primary" : "btn";
   if (button.kind === "start") {
     return (
       <button
         id="startLoggingBtn"
-        class={`btn ${tone}`}
+        class={look}
         type="button"
         disabled={button.disabled}
         onClick={() => void startRecording()}
@@ -532,7 +532,7 @@ function BarButton(props: {
   return (
     <button
       id={action === "open-history" ? "liveOpenHistoryBtn" : "liveNextStepBtn"}
-      class={`btn ${tone}`}
+      class={look}
       type="button"
       data-bar-action={action}
       onClick={() => props.onAction(action)}

@@ -1,13 +1,7 @@
 .maintenance-layout {
   display: grid;
-  gap: var(--space-4);
-  grid-template-columns: 1fr;
-  margin-top: var(--space-4);
-}
-
-.maintenance-layout--compact {
   gap: var(--space-3);
-  margin-top: 0;
+  grid-template-columns: 1fr;
 }
 
 .maintenance-stack {
@@ -19,7 +13,7 @@
 .maintenance-pair-grid {
   display: grid;
   gap: var(--space-3);
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   align-items: start;
 }
 
@@ -36,10 +30,6 @@
 
 .maintenance-pair-grid--summary {
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-}
-
-.maintenance-pair-grid--focus {
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
 }
 
 .update-form {

@@ -250,7 +250,7 @@ function NumberField(props: {
           aria-describedby={props.feedback ? props.feedbackId : undefined}
         />
       </div>
-      <FeedbackSlot id={props.feedbackId} message={props.feedback} compact />
+      <FeedbackSlot id={props.feedbackId} message={props.feedback} />
     </>
   );
 }
@@ -282,7 +282,7 @@ function ObdConfig(props: {
         <button
           id="scanObdDevicesBtn"
           ref={props.scanRef}
-          class="btn btn--secondary"
+          class="btn"
           type="button"
           disabled={busy}
           onClick={() => void scanDevices()}
@@ -329,7 +329,7 @@ function ObdConfig(props: {
             </div>
             <div class="speed-source-device__actions">
               <button
-                class="btn btn--secondary"
+                class="btn"
                 type="button"
                 disabled={busy}
                 data-obd-pair-mac={device.mac_address}

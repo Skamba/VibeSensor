@@ -155,7 +155,7 @@ function UpdateConnection() {
           </div>
         </div>
         <div id="updateWifiFields" hidden={usingUsb}>
-          <div class="form-group">
+          <div>
             <label htmlFor="updateSsidInput">{t("settings.update.ssid")}</label>
             <input
               type="text"
@@ -171,7 +171,7 @@ function UpdateConnection() {
               }}
             />
           </div>
-          <div class="form-group">
+          <div>
             <label htmlFor="updatePasswordInput">
               {t("settings.update.password")}
             </label>
@@ -186,7 +186,7 @@ function UpdateConnection() {
               <button
                 type="button"
                 id="updateTogglePasswordBtn"
-                class="btn btn--small"
+                class="btn"
                 disabled={locked}
                 onClick={() => {
                   passwordVisible.value = !passwordVisible.value;
@@ -280,7 +280,7 @@ function UpdateStatusCards() {
   const badge = jobBadge(status.state);
   return (
     <>
-      <div class="maintenance-pair-grid maintenance-pair-grid--focus">
+      <div class="maintenance-pair-grid">
         <Card
           title={t("settings.update.journey_title")}
           subtitle={t("settings.update.journey_intro")}
@@ -327,7 +327,7 @@ function UpdateStatusCards() {
                 {running ? (
                   <Note>{t("settings.update.log_running_note")}</Note>
                 ) : null}
-                <pre class="log-pre">
+                <pre class="maintenance-log">
                   {status.log_tail.map((line) => `${line}\n`).join("")}
                 </pre>
               </>
@@ -448,7 +448,7 @@ function UpdateOverview() {
 export function SystemUpdate() {
   return (
     <div class="panel card">
-      <div class="maintenance-layout maintenance-layout--compact">
+      <div class="maintenance-layout">
         <Card
           hero
           title={t("settings.update.title")}

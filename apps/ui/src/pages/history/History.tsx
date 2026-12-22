@@ -99,7 +99,7 @@ function RunRow(props: {
       <div class="history-row__actions">
         {ready(run, "report") ? (
           <button
-            class="btn btn--muted history-row__pdf"
+            class="btn history-row__pdf"
             type="button"
             disabled={detail.pdfLoading}
             data-run-action="download-pdf"
@@ -416,7 +416,7 @@ function CheckList(props: {
   }
   return (
     <div class={`history-checks__group history-checks__group--${tone}`}>
-      <div class="history-checks__title">{title}</div>
+      <div class="history-section-title">{title}</div>
       <ul class="history-checks__list">
         {lines.map((line) => (
           <li key={line.label} class="history-checks__item">
@@ -624,7 +624,7 @@ function RunDetails(props: {
         </dl>
         <div class="history-details-footer__actions">
           <button
-            class="btn btn--muted"
+            class="btn"
             type="button"
             disabled={loading}
             data-run-action="load-insights"
@@ -640,7 +640,7 @@ function RunDetails(props: {
             )}
           </button>
           <a
-            class="btn btn--muted"
+            class="btn"
             href={historyExportUrl(runId)}
             download={`${runId}.zip`}
             data-run-action="download-raw"
@@ -680,7 +680,7 @@ export function History() {
         </div>
         <button
           id="refreshHistoryBtn"
-          class="btn btn--muted history-toolbar__refresh"
+          class="btn history-toolbar__refresh"
           type="button"
           onClick={() => void refreshHistory()}
         >

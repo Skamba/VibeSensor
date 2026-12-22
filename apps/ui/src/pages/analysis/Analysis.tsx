@@ -115,16 +115,11 @@ export function Analysis() {
                     class="subtle settings-field-guidance"
                   >
                     {guidanceLines(field).map((line) => (
-                      <div
-                        key={`${field.guidanceId}-${line.label}`}
-                        class="settings-field-guidance__row"
-                      >
+                      <div key={`${field.guidanceId}-${line.label}`}>
                         <span class="settings-field-guidance__label">
                           {line.label}
                         </span>{" "}
-                        <span class="settings-field-guidance__value">
-                          {line.value}
-                        </span>
+                        <span>{line.value}</span>
                       </div>
                     ))}
                     {error ? (

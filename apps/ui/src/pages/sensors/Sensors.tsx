@@ -172,7 +172,7 @@ function SelectedSensor(props: { model: Placement }) {
       <div class="sensor-selection__actions">
         <button
           type="button"
-          class="btn btn--primary sensor-identify"
+          class="btn btn--primary"
           disabled={!sensor.connected}
           onClick={() => void identify(sensor.id)}
         >
@@ -181,18 +181,14 @@ function SelectedSensor(props: { model: Placement }) {
         {location ? (
           <button
             type="button"
-            class="btn sensor-unplace"
+            class="btn"
             disabled={placing.value}
             onClick={() => void unplace(sensor.id)}
           >
             {t("settings.sensors.unplace")}
           </button>
         ) : null}
-        <button
-          type="button"
-          class="btn sensor-done"
-          onClick={() => select(null)}
-        >
+        <button type="button" class="btn" onClick={() => select(null)}>
           {t("settings.sensors.done")}
         </button>
       </div>
@@ -202,7 +198,7 @@ function SelectedSensor(props: { model: Placement }) {
         </summary>
         <button
           type="button"
-          class="btn btn--danger-quiet sensor-remove"
+          class="btn btn--danger-quiet"
           onClick={() => void remove(sensor.id)}
         >
           {t("settings.sensors.remove")}
@@ -265,7 +261,7 @@ function SpotButton(props: { spot: Spot; model: Placement }) {
       }}
       onClick={() => void tapSpot(spot.code)}
     >
-      <span class="car-spot__label">{spotLabel(spot.code)}</span>
+      <span>{spotLabel(spot.code)}</span>
       {occupant ? (
         <span class="car-spot__sensor">
           <StatusDot connected={occupant.connected} />
