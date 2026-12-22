@@ -189,7 +189,7 @@ export function resolveTireOptions(
     : (model?.tire_options ?? []);
 }
 
-export function wizardCarName(
+function wizardCarName(
   brand: string,
   model: string,
   variant: CarLibraryVariant | null,
