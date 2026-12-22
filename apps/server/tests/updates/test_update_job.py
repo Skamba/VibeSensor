@@ -107,13 +107,10 @@ class _Stager:
     async def stage(self, release: object):
         if self._status is not None:
             self._status.transition(UpdatePhase.downloading)
-        staged = SimpleNamespace(
-            release=release,
-            wheel_path=self._wheel_path,
-            wheelhouse_dir=self._wheel_path.parent / "wheelhouse",
+        self.staged.append(release)
+        yield SimpleNamespace(
+            wheel_path=self._wheel_path, wheelhouse_dir=self._wheel_path.parent / "wheelhouse"
         )
-        self.staged.append(staged)
-        yield staged
 
 
 class _FirmwareRefresher:
@@ -363,7 +360,7 @@ async def test_run_installs_release_when_latest_version_is_newer(tmp_path: Path)
 
     await harness.job.run(_request())
 
-    assert [staged.release for staged in harness.stager.staged] == [release]
+    assert harness.stager.staged == [release]
     assert harness.firmware.pinned_tags == ["server-v2026.4.4"]
     assert harness.installer.install_args == (
         tmp_path / "release.whl",

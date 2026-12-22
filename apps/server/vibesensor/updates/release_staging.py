@@ -29,7 +29,6 @@ _DOWNLOADING = UpdatePhase.downloading.value
 class StagedServerRelease:
     """Downloaded and verified release, ready to install offline."""
 
-    release: ReleaseInfo
     wheel_path: Path
     wheelhouse_dir: Path
 
@@ -103,7 +102,6 @@ class ServerReleaseStager:
                 )
                 wheelhouse_dir = await self._extract(archive, staging_dir / "wheelhouse")
                 yield StagedServerRelease(
-                    release=release,
                     wheel_path=wheel_path,
                     wheelhouse_dir=wheelhouse_dir,
                 )
