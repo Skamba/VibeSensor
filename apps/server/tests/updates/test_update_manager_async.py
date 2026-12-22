@@ -284,7 +284,7 @@ class TestUpdateManagerAsync:
             assert secret not in issue.message
             assert secret not in issue.detail
         persisted = (tmp_path / "update_status.json").read_text(encoding="utf-8")
-        assert '"ssid":"TestNet"' in persisted
+        assert '"ssid": "TestNet"' in persisted
         assert secret not in persisted
 
     async def test_usb_internet_happy_path_skips_hotspot_handover(self, tmp_path) -> None:

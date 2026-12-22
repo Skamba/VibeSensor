@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help doctor setup dev clean pristine format shell-lint lint typecheck-backend typecheck ui-lint ui-typecheck ui-test test test-diagnostic-matrix ci ci-full contract-drift release-smoke test-e2e test-e2e-browser benchmark-backend benchmark-post-analysis-30min benchmark-compare-backend sync-contracts update-constraints coverage smoke
+.PHONY: help doctor setup dev clean pristine format shell-lint lint typecheck-backend typecheck ui-lint ui-typecheck ui-test test test-diagnostic-matrix ci ci-full contract-drift release-smoke test-e2e test-e2e-browser benchmark-post-analysis-30min benchmark-compare-backend sync-contracts update-constraints coverage smoke
 
 SERVER_DIR := apps/server
 UI_DIR := apps/ui
@@ -15,7 +15,6 @@ VENV_PYTHON := $(VENV_DIR)/bin/python
 CONSTRAINTS_FILE := $(SERVER_DIR)/constraints.txt
 # What `make sync-contracts` writes (tools/config/sync_contracts.py).
 GENERATED_CONTRACT_PATHS := $(UI_DIR)/src/generated $(UI_DIR)/src/contracts $(UI_DIR)/src/constants.ts $(UI_DIR)/tests/generated docs/protocol.md
-BACKEND_BENCHMARK_TARGETS ?= tests/analysis/benchmark_post_analysis_30_minute.py tests/updates/benchmark_update_status_codec.py
 CLEAN_PATHS := \
 	$(SERVER_DIR)/build \
 	$(SERVER_DIR)/dist \
@@ -138,11 +137,7 @@ test-e2e-browser: ## Build the UI and drive it in Chromium against a real server
 	"$$PYTHON" tools/build_ui_static.py && \
 	"$$PYTHON" -m pytest -q -m browser -n 0 apps/server/tests_e2e
 
-benchmark-backend: ## Run explicit backend benchmark suite (set BENCHMARK_OPTS / BACKEND_BENCHMARK_TARGETS as needed)
-	@$(RESOLVE_PYTHON) \
-	cd $(SERVER_DIR) && "$$PYTHON" -m pytest --benchmark-only -o addopts='' $(BACKEND_BENCHMARK_TARGETS) $(BENCHMARK_OPTS)
-
-benchmark-post-analysis-30min: ## Run the opt-in 30-minute simulated-recording post-analysis benchmark
+benchmark-post-analysis-30min: ## Run the opt-in 30-minute simulated-recording post-analysis benchmark (BENCHMARK_OPTS adds pytest-benchmark options)
 	@$(RESOLVE_PYTHON) \
 	cd $(SERVER_DIR) && "$$PYTHON" -m pytest --benchmark-only -o addopts='' tests/analysis/benchmark_post_analysis_30_minute.py $(BENCHMARK_OPTS)
 
