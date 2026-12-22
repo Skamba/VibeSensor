@@ -6,7 +6,6 @@ namespace vibesensor {
 namespace {
 constexpr size_t kHelloNameMaxBytes = 32;
 constexpr size_t kFirmwareVersionMaxBytes = 32;
-constexpr size_t kXyzSampleBytes = 6;
 constexpr size_t kPacketSensorIdOffset = 2;
 
 void write_u16_le(uint8_t* dst, uint16_t v) {

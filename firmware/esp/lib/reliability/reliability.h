@@ -5,19 +5,9 @@
 
 namespace vibesensor::reliability {
 
-constexpr size_t kBytesPerXyzSample = 6U;
 constexpr uint8_t kMaxUint8Value = 0xFF;
-constexpr uint16_t kMaxUint16Value = 0xFFFF;
 constexpr uint8_t kRetryBackoffShiftCap = 6;
 constexpr uint32_t kRetryJitterDivisor = 4U;
-
-constexpr uint16_t clamp_sample_rate(uint16_t configured_hz,
-                                     uint16_t min_hz,
-                                     uint16_t max_hz) {
-  return configured_hz < min_hz
-             ? min_hz
-             : (configured_hz > max_hz ? max_hz : configured_hz);
-}
 
 enum class SensorFailureClass : uint8_t {
   kNone = 0,
@@ -62,24 +52,6 @@ inline SensorReadRetryStep sensor_read_retry_step(uint8_t exhausted_failures,
     step.recover_bus = true;
   }
   return step;
-}
-
-// Largest sample count whose DATA packet still fits one datagram.
-constexpr uint16_t max_frame_samples(size_t max_datagram_bytes, size_t data_header_bytes) {
-  return static_cast<uint16_t>(
-      ((max_datagram_bytes - data_header_bytes) / kBytesPerXyzSample) > kMaxUint16Value
-          ? kMaxUint16Value
-          : ((max_datagram_bytes - data_header_bytes) / kBytesPerXyzSample));
-}
-
-constexpr uint16_t clamp_frame_samples(uint16_t configured_samples,
-                                       size_t max_datagram_bytes,
-                                       size_t data_header_bytes) {
-  return configured_samples == 0
-             ? 1
-             : (configured_samples > max_frame_samples(max_datagram_bytes, data_header_bytes)
-                    ? max_frame_samples(max_datagram_bytes, data_header_bytes)
-                    : configured_samples);
 }
 
 inline uint8_t saturating_inc_u8(uint8_t value) {

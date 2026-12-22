@@ -15,57 +15,6 @@ namespace runtime = vibesensor::runtime;
 
 }  // namespace
 
-// The largest DATA packet the clamp allows fits one WiFiUDP datagram.
-void test_frame_samples_are_clamped_to_one_wifiudp_datagram() {
-  TEST_ASSERT_EQUAL_UINT16(
-      (runtime::kWifiUdpPacketBufferBytes - vibesensor::kDataHeaderBytes) / 6U,
-      runtime::kFrameSamplesMaxByDatagram);
-  TEST_ASSERT_TRUE(vibesensor::kDataHeaderBytes + runtime::kFrameSamplesMaxByDatagram * 6U <=
-                   runtime::kWifiUdpPacketBufferBytes);
-  TEST_ASSERT_EQUAL_UINT16(
-      runtime::kFrameSamplesMaxByDatagram,
-      reliability::clamp_frame_samples(500, runtime::kMaxDatagramBytes, vibesensor::kDataHeaderBytes));
-  TEST_ASSERT_TRUE(runtime::kFrameSamples <= runtime::kFrameSamplesMaxByDatagram);
-}
-
-void test_frame_samples_zero_uses_safe_minimum() {
-  TEST_ASSERT_EQUAL_UINT16(
-      1, reliability::clamp_frame_samples(0, runtime::kMaxDatagramBytes, vibesensor::kDataHeaderBytes));
-}
-
-void test_clamp_sample_rate_keeps_rates_in_range() {
-  TEST_ASSERT_EQUAL_UINT16(
-      400, reliability::clamp_sample_rate(400, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
-  TEST_ASSERT_EQUAL_UINT16(
-      runtime::kSampleRateMinHz,
-      reliability::clamp_sample_rate(
-          runtime::kSampleRateMinHz, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
-  TEST_ASSERT_EQUAL_UINT16(
-      runtime::kSampleRateMaxHz,
-      reliability::clamp_sample_rate(
-          runtime::kSampleRateMaxHz, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
-}
-
-void test_clamp_sample_rate_raises_rates_below_the_minimum() {
-  TEST_ASSERT_EQUAL_UINT16(
-      runtime::kSampleRateMinHz,
-      reliability::clamp_sample_rate(0, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
-  TEST_ASSERT_EQUAL_UINT16(
-      runtime::kSampleRateMinHz,
-      reliability::clamp_sample_rate(
-          runtime::kSampleRateMinHz - 1, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
-}
-
-void test_clamp_sample_rate_lowers_rates_above_the_maximum() {
-  TEST_ASSERT_EQUAL_UINT16(
-      runtime::kSampleRateMaxHz,
-      reliability::clamp_sample_rate(
-          runtime::kSampleRateMaxHz + 1, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
-  TEST_ASSERT_EQUAL_UINT16(
-      runtime::kSampleRateMaxHz,
-      reliability::clamp_sample_rate(UINT16_MAX, runtime::kSampleRateMinHz, runtime::kSampleRateMaxHz));
-}
-
 // The Wi-Fi reconnect delay with the shipped base and cap: 4 s, 8 s, then
 // 10 s, each with up to +/-12.5 % jitter and never above the cap.
 void test_wifi_retry_delay_grows_to_the_cap_and_stays_bounded() {
@@ -176,11 +125,6 @@ void test_sensor_reinit_waits_for_the_cooldown_across_millis_wrap() {
 
 int main(int, char**) {
   UNITY_BEGIN();
-  RUN_TEST(test_frame_samples_are_clamped_to_one_wifiudp_datagram);
-  RUN_TEST(test_frame_samples_zero_uses_safe_minimum);
-  RUN_TEST(test_clamp_sample_rate_keeps_rates_in_range);
-  RUN_TEST(test_clamp_sample_rate_raises_rates_below_the_minimum);
-  RUN_TEST(test_clamp_sample_rate_lowers_rates_above_the_maximum);
   RUN_TEST(test_wifi_retry_delay_grows_to_the_cap_and_stays_bounded);
   RUN_TEST(test_sensor_read_retry_step_stages_bounded_recovery);
   RUN_TEST(test_sensor_read_retry_step_stops_for_terminal_failures);

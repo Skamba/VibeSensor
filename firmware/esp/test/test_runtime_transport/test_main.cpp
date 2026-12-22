@@ -358,11 +358,11 @@ void test_service_data_rx_reads_a_bounded_number_of_datagrams_per_loop() {
                            status.data_ack_parse_errors);
 }
 
-// The largest frame the clamp allows must leave as one datagram: the core's
+// The largest frame kMaxFrameSamples allows must leave as one datagram: the core's
 // UDP transmit buffer holds 1460 bytes and sends a longer packet in pieces,
 // which the server rejects as size mismatches.
-void test_the_largest_frame_the_clamp_allows_is_sent_as_one_datagram() {
-  const uint16_t max_samples = vibesensor::runtime::kFrameSamplesMaxByDatagram;
+void test_the_largest_allowed_frame_is_sent_as_one_datagram() {
+  const uint16_t max_samples = vibesensor::runtime::kMaxFrameSamples;
   std::vector<int16_t> xyz(static_cast<size_t>(max_samples) * vibesensor::runtime::kAxesPerSample, 7);
   std::vector<uint8_t> packet(vibesensor::runtime::kMaxDatagramBytes);
   const size_t len = vibesensor::pack_data(packet.data(),
@@ -634,7 +634,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_an_oversized_data_datagram_does_not_deafen_the_data_socket);
   RUN_TEST(test_service_data_rx_counts_foreign_acks_and_skips_other_messages);
   RUN_TEST(test_service_data_rx_reads_a_bounded_number_of_datagrams_per_loop);
-  RUN_TEST(test_the_largest_frame_the_clamp_allows_is_sent_as_one_datagram);
+  RUN_TEST(test_the_largest_allowed_frame_is_sent_as_one_datagram);
   RUN_TEST(test_a_frame_past_the_max_age_is_not_sent_again);
   RUN_TEST(test_service_hello_beacons_every_interval_and_only_with_wifi);
   RUN_TEST(test_a_measure_only_sync_clock_keeps_the_offset_and_is_acknowledged);

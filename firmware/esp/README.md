@@ -34,7 +34,7 @@ Authoritative protocol and port contract: `docs/protocol.md`
 firmware/esp/
 ├── src/
 │   ├── main.cpp              Setup/loop orchestration only
-│   ├── runtime_config.h      Runtime constants and build-flag overrides
+│   ├── runtime_config.h      Runtime constants and their compile-time checks
 │   ├── runtime_status.*      Shared counters and status reporting
 │   ├── runtime_queue.*       Frame queue state and ACK compaction
 │   ├── runtime_sampling.*    Sampling task: FIFO drain, retries, re-init
@@ -219,9 +219,6 @@ The firmware has no on-device provisioning flow: credentials come from the Pi
 flasher's NVS image or the build-time defaults, never from the sensor at
 runtime. The offline-first Pi hotspot remains the deployment authority.
 
-Runtime-critical firmware parameters can be overridden without editing source by
-adding build flags in `platformio.ini` (`build_flags`).
-
 Shared ESP32 build settings live in the `env:firmware_esp32` base environment
 inside `platformio.ini`. Board-specific environments extend that base and pin
 third-party firmware libraries through PlatformIO registry dependencies, including
@@ -266,40 +263,14 @@ always flashes the `m5stack_atom` environment by name (`SENSOR_FIRMWARE_ENV` in
 `chip` to esptool, so other envs in the bundle (such as the ESP32-C3 build) are
 never picked by position. Release validation fails when `m5stack_atom` is missing.
 
-Supported override macros:
+## Tuning
 
-- `VIBESENSOR_SAMPLE_RATE_HZ`
-- `VIBESENSOR_FRAME_SAMPLES`
-- `VIBESENSOR_MAX_UDP_PAYLOAD` (default and maximum 1460: WiFiUDP's packet
-  buffer; a longer packet would leave as two datagrams the server rejects)
-- `VIBESENSOR_SERVER_DATA_PORT`
-- `VIBESENSOR_SERVER_CONTROL_PORT`
-- `VIBESENSOR_CONTROL_PORT_BASE`
-- `VIBESENSOR_FRAME_QUEUE_LEN_TARGET`
-- `VIBESENSOR_FRAME_QUEUE_LEN_MIN`
-- `VIBESENSOR_WIFI_CONNECT_TIMEOUT_MS`
-- `VIBESENSOR_WIFI_RETRY_BACKOFF_MS`
-- `VIBESENSOR_WIFI_RETRY_INTERVAL_MS`
-- `VIBESENSOR_WIFI_INITIAL_CONNECT_ATTEMPTS`
-- `VIBESENSOR_WIFI_SCAN_INTERVAL_MS`
-- `VIBESENSOR_SAMPLING_TASK_CORE`
-- `VIBESENSOR_SAMPLING_POLL_INTERVAL_US` / `VIBESENSOR_SAMPLING_POLL_JITTER_US`
-  (FIFO poll interval and its dither; keep the jitter, see "Sampling cadence note")
-
-Example:
-
-```ini
-build_flags =
-  -D CORE_DEBUG_LEVEL=0
-  -D VIBESENSOR_SAMPLE_RATE_HZ=400
-  -D VIBESENSOR_FRAME_SAMPLES=80
-  -D VIBESENSOR_WIFI_RETRY_INTERVAL_MS=2500
-```
-
-Settings that still remain in `src/runtime_config.h`:
-
-- `kSensorName`
-- I2C settings (`kI2cSdaPin`, `kI2cSclPin`, `kAdxlI2cAddr`)
+Sample rate, frame size, queue lengths, Wi-Fi timing, the poll interval and the
+pin mapping are plain constants in `src/runtime_config.h`. `static_assert`s next
+to them reject combinations that cannot work (a rate the ADXL345 does not have, a
+frame that does not fit one datagram, a poll interval too long for the FIFO).
+Keep the poll jitter, see "Sampling cadence note". The UDP ports come from the
+server's defaults through `include/vibesensor_contracts.h`.
 
 ## Sample timing
 
@@ -339,14 +310,14 @@ raw run 41079ae1 then showed a 47.03 Hz line with harmonics at ~1 LSB on all
 three axes.
 
 The poll interval is now drawn uniformly from
-`VIBESENSOR_SAMPLING_POLL_INTERVAL_US` +/- `VIBESENSOR_SAMPLING_POLL_JITTER_US`
+`kSamplingPollIntervalUs` +/- `kSamplingPollJitterUs`
 (10 +/- 5 ms, xorshift32), so burst sizes vary between ~4 and ~13 samples with
 bounded work per poll. A/B at rest on hardware (45 s raw captures, Hann FFT,
 LSB):
 
 | Poll cadence | Line | x / y / z |
 |---|---|---|
-| fixed 10 ms (`JITTER_US=0`) | 97.65 Hz (poll rate) | 1.13 / 1.26 / 1.36, plus 195.3 Hz and +/-9.8 Hz sidebands |
+| fixed 10 ms (no jitter) | 97.65 Hz (poll rate) | 1.13 / 1.26 / 1.36, plus 195.3 Hz and +/-9.8 Hz sidebands |
 | dithered 10 +/- 5 ms | none above the ~0.1 LSB floor | 0.11 / 0.13 / 0.15 at 97.65 Hz |
 
 Do not make the poll or burst cadence periodic again.
@@ -357,12 +328,9 @@ The ADXL345/I2C path uses bounded staged recovery inside the sampling task:
 - full ADXL reinit only after the lighter path is exhausted or the failure class
   points at deeper sensor-state loss
 
-On ESP32 dual-core builds, the sampling task is now pinned explicitly instead of
-inheriting the startup core. By default it targets the opposite core from the
-configured Arduino loop task (`CONFIG_ARDUINO_RUNNING_CORE` / `ARDUINO_RUNNING_CORE`);
-if the loop task is configured with no affinity, the firmware falls back to core
-`0`. Override with `VIBESENSOR_SAMPLING_TASK_CORE=<core>` when you need a
-different placement.
+The sampling task is pinned to the core the Arduino loop task does not use (core
+0 on the ATOM Lite, whose loop task runs on core 1; the single core of an
+ESP32-C3).
 
 Default ATOM Lite Unit-port mapping used in this repo (4-pin Unit cable):
 

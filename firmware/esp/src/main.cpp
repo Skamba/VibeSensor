@@ -88,16 +88,6 @@ void setup() {
   const esp_reset_reason_t reason = esp_reset_reason();
   Serial.printf(
       "reset reason: %s (%d)\n", reset_reason_name(reason), static_cast<int>(reason));
-  if (kSampleRateHz != kConfiguredSampleRateHz) {
-    Serial.printf("clamped sample rate from %u to %u\n",
-                  static_cast<unsigned>(kConfiguredSampleRateHz),
-                  static_cast<unsigned>(kSampleRateHz));
-  }
-  if (kFrameSamples != kConfiguredFrameSamples) {
-    Serial.printf("clamped frame samples from %u to %u for MTU safety\n",
-                  static_cast<unsigned>(kConfiguredFrameSamples),
-                  static_cast<unsigned>(kFrameSamples));
-  }
 
   allocate_frame_queue(g_runtime.queue);
   if (frame_queue_capacity(g_runtime.queue) == 0) {

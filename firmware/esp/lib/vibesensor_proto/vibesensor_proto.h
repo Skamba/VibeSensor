@@ -6,6 +6,7 @@ namespace vibesensor {
 
 constexpr uint8_t kProtoVersion = 1;
 constexpr size_t kSensorIdBytes = 6;
+constexpr size_t kXyzSampleBytes = 6;  // three int16
 constexpr size_t kHelloFixedBytes = 1 + 1 + kSensorIdBytes + 2 + 2 + 2 + 1 + 1 + 4 + 1;
 constexpr size_t kDataHeaderBytes = 1 + 1 + kSensorIdBytes + 4 + 8 + 2;
 constexpr size_t kAckBytes = 1 + 1 + kSensorIdBytes + 4 + 1;
