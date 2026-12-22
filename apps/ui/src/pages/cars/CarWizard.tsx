@@ -17,9 +17,11 @@ import {
   DRIVE_LAYOUTS,
   type DriveLayout,
   ENGINE_CHOICES,
+  engineProfile,
   FILTER_MIN_OPTIONS,
   fieldRange,
   fieldRangeMessage,
+  gearboxOptions,
   gearboxParts,
   type ManualField,
   matchesFilter,
@@ -31,6 +33,7 @@ import {
   selectionTrail,
   specProvenance,
   summary,
+  tireOptions,
   variantDetail,
   wizardDriveLayout,
   wizardEngine,
@@ -46,7 +49,6 @@ import {
   type FocusTarget,
   finishWizard,
   focusRequest,
-  gearboxOptions,
   goBack,
   isOpen,
   type LibraryOptions,
@@ -54,7 +56,6 @@ import {
   loadCurrentStep,
   manualInputs,
   modelOptions,
-  noGearboxesMessage,
   selectBrand,
   selectDriveLayout,
   selectEngine,
@@ -63,12 +64,9 @@ import {
   selectPowertrain,
   selectTire,
   selectVariant,
-  step,
   submitCustom,
-  tireOptions,
   tireSizeText,
   tireSizeUnreadable,
-  variantOptions,
   wizard,
 } from "./wizard_store";
 
@@ -173,11 +171,6 @@ function ChoiceField(props: {
       </div>
     </div>
   );
-}
-
-function engineChoiceLabel(choice: string): string {
-  const [layout, cylinders] = choice.split("-");
-  return engineLabel({ layout, cylinders: Number(cylinders) });
 }
 
 function SpecInput(props: {
@@ -307,13 +300,14 @@ function Options(props: {
 }
 
 function libraryItems<T>(
-  options: LibraryOptions<T>,
+  { status, options }: LibraryOptions<T>,
+  failedKey: string,
   toItem: (option: T, index: number) => OptionItem,
 ): { message: string | null; error: string | null; items: OptionItem[] } {
   return {
-    message: options.status === "loading" ? options.message : null,
-    error: options.status === "error" ? options.message : null,
-    items: options.status === "ready" ? options.options.map(toItem) : [],
+    message: status === "loading" ? t("settings.wizard.loading") : null,
+    error: status === "error" ? t(failedKey) : null,
+    items: options.map(toItem),
   };
 }
 
@@ -408,8 +402,8 @@ function CustomEntry(props: {
 }
 
 function LibraryMissNote() {
-  const { brand, libraryMiss } = wizard.value;
-  return libraryMiss ? (
+  const { brand, brandNotInLibrary } = wizard.value;
+  return brandNotInLibrary ? (
     <div class="wizard-info-line" role="status">
       {t("settings.wizard.no_library_data", { name: brand })}
     </div>
@@ -422,7 +416,7 @@ function SpecsForm() {
   const refs = specProvenance(state, inputs);
   const editing = state.editing;
   const fromLibrary =
-    tireOptions.value.length > 0 || gearboxOptions.value.length > 0;
+    tireOptions(state).length > 0 || gearboxOptions(state).length > 0;
   const fuelType = wizardFuelType(state);
   const ratioFields = fuelType === "EV" ? [EV_RATIO_FIELD] : RATIO_FIELDS;
   return (
@@ -476,7 +470,7 @@ function SpecsForm() {
           unknownKey="settings.car.engine.unknown_option"
           options={ENGINE_CHOICES.map((value) => ({
             value,
-            label: engineChoiceLabel(value),
+            label: engineLabel(engineProfile(value)),
           }))}
           value={wizardEngine(state)}
           saved={editing?.car.engine_profile}
@@ -580,23 +574,31 @@ function SpecsForm() {
 }
 
 function Steps() {
-  const current = step.value;
   const state = wizard.value;
-  const brands = libraryItems(brandOptions.value, (brand) => ({
-    label: brand,
-    detail: null,
-    attrs: { "data-value": brand },
-    onSelect: () => void selectBrand(brand),
-  }));
+  const current = state.step;
+  const brands = libraryItems(
+    brandOptions.value,
+    "settings.wizard.load_failed_brands",
+    (brand) => ({
+      label: brand,
+      detail: null,
+      attrs: { "data-value": brand },
+      onSelect: () => void selectBrand(brand),
+    }),
+  );
   // Body type first: the model list spans every body type of the brand.
-  const models = libraryItems(modelOptions.value, (model, index) => ({
-    label: model.model,
-    detail: `${model.type} · ${model.tire_width_mm}/${model.tire_aspect_pct}R${model.rim_in}`,
-    attrs: { "data-idx": String(index) },
-    onSelect: () => void selectModel(index),
-  }));
-  const tires = tireOptions.value;
-  const gearboxes = gearboxOptions.value;
+  const models = libraryItems(
+    modelOptions.value,
+    "settings.wizard.load_failed_models",
+    (model, index) => ({
+      label: model.model,
+      detail: `${model.type} · ${model.tire_width_mm}/${model.tire_aspect_pct}R${model.rim_in}`,
+      attrs: { "data-idx": String(index) },
+      onSelect: () => void selectModel(model),
+    }),
+  );
+  const tires = tireOptions(state);
+  const gearboxes = gearboxOptions(state);
   return (
     <>
       <div id="wizardStep0" class="wizard-step" hidden={current !== 0}>
@@ -629,14 +631,14 @@ function Steps() {
         <CustomEntry
           kind="model"
           labelKey={
-            state.libraryMiss
+            state.brandNotInLibrary
               ? "settings.car.custom_model"
               : "settings.car.or_custom_model"
           }
           maxLength={64}
           placeholder={t("settings.car.custom_model_placeholder")}
           intro={
-            state.libraryMiss ? null : (
+            state.brandNotInLibrary ? null : (
               <>
                 <strong class="wizard-branch-label">
                   {t("settings.car.manual_branch_title")}
@@ -657,12 +659,14 @@ function Steps() {
         <Options
           id="wizardVariantList"
           list
-          items={variantOptions.value.map((variant, index) => ({
-            label: variant.name,
-            detail: variantDetail(variant),
-            attrs: { "data-idx": String(index) },
-            onSelect: () => void selectVariant(index),
-          }))}
+          items={(state.selectedModel?.variants ?? []).map(
+            (variant, index) => ({
+              label: variant.name,
+              detail: variantDetail(variant),
+              attrs: { "data-idx": String(index) },
+              onSelect: () => void selectVariant(variant),
+            }),
+          )}
         />
       </div>
       <div id="wizardStep3" class="wizard-step" hidden={current !== SPECS_STEP}>
@@ -676,12 +680,12 @@ function Steps() {
                 detail: formatCarLibraryTireOption(tire),
                 selected: tire === state.selectedTire,
                 attrs: { "data-tire-idx": String(index) },
-                onSelect: () => selectTire(index),
+                onSelect: () => selectTire(tire),
               }))}
             />
           </div>
         ) : null}
-        {gearboxes.length || noGearboxesMessage.value ? (
+        {tires.length || gearboxes.length ? (
           <div class="wizard-library-picks">
             <h3 class="wizard-section-title">
               {t("settings.car.step_gearbox")}
@@ -689,14 +693,16 @@ function Steps() {
             <Options
               id="wizardGearboxList"
               list
-              message={noGearboxesMessage.value}
+              message={
+                gearboxes.length ? null : t("settings.wizard.no_gearboxes")
+              }
               items={gearboxes.map((gearbox, index) => ({
                 label: gearbox.name,
                 detail: null,
                 parts: gearboxParts(gearbox),
                 selected: gearbox === state.selectedGearbox,
                 attrs: { "data-idx": String(index) },
-                onSelect: () => selectGearbox(index),
+                onSelect: () => selectGearbox(gearbox),
               }))}
             />
           </div>
@@ -743,11 +749,12 @@ export function CarWizard() {
     }
   }, [request, viewVisible]);
 
+  const fuelType = wizardFuelType(state);
   const view = summary(state, inputs);
   const trail = selectionTrail(state).join(" · ");
   const capabilities =
     current === SPECS_STEP
-      ? carCapabilities(specProvenance(state, inputs), wizardFuelType(state))
+      ? carCapabilities(specProvenance(state, inputs), fuelType)
       : null;
   return (
     <dialog
@@ -862,11 +869,11 @@ export function CarWizard() {
                 <CapabilityList
                   id="wizardCapabilities"
                   capabilities={capabilities}
-                  fuelType={wizardFuelType(state)}
+                  fuelType={fuelType}
                 />
                 <div class="subtle wizard-capabilities__obd">
                   {t(
-                    wizardFuelType(state) === "EV"
+                    fuelType === "EV"
                       ? "capabilities.obd_hint_ev"
                       : "capabilities.obd_hint",
                   )}
@@ -903,7 +910,7 @@ export function CarWizard() {
             class="subtle wizard-nav__status"
             aria-live="polite"
           >
-            {actionHint(state, inputs, gearboxOptions.value.length)}
+            {actionHint(state, inputs)}
           </div>
           <div class="wizard-nav__actions">
             <button
@@ -920,7 +927,7 @@ export function CarWizard() {
               type="button"
               class="btn btn--success"
               hidden={current !== SPECS_STEP}
-              disabled={!(current === SPECS_STEP && canFinish(state, inputs))}
+              disabled={!canFinish(state, inputs)}
               aria-describedby="wizardActionHint"
               onClick={() => void finishWizard()}
             >

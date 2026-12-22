@@ -1,6 +1,7 @@
 /** Tire-size formatting and library tire setup aspects. */
 
 import type { CarLibraryTireOption, CarUpsertRequest } from "../../api/types";
+import { isPositiveNumber } from "../../car_references";
 import { fmt } from "../../format";
 
 interface TireDimensions {
@@ -10,10 +11,6 @@ interface TireDimensions {
 }
 
 type AspectsRecord = Record<string, number | string | null | undefined>;
-
-function isPositiveNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
 
 export function formatRim(rimIn: number): string {
   return fmt(rimIn, Number.isInteger(rimIn) ? 0 : 1);

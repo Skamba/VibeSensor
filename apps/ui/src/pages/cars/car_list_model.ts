@@ -2,7 +2,9 @@ import type { CarRecord } from "../../api/types";
 import { type Capabilities, carCapabilities } from "../../capabilities";
 import {
   engineLabel,
+  estimateNoteKey,
   hasTireSize,
+  isPositiveNumber,
   type ProvenanceTier,
   provenanceTier,
   savedCarReferences,
@@ -11,7 +13,6 @@ import { fmt } from "../../format";
 import { t } from "../../i18n";
 import type { CarSelectionState } from "../../settings_store";
 import { formatSavedCarTireSummary } from "./tires";
-import { estimateNoteKey } from "./wizard_model";
 
 /** Pure view models for the saved-car list and its guidance banner. */
 
@@ -65,7 +66,7 @@ export function guidance(
 }
 
 function ratioText(value: unknown): string {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
+  return isPositiveNumber(value)
     ? fmt(value, 2)
     : t("settings.car.value_missing");
 }
