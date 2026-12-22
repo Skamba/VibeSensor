@@ -245,7 +245,7 @@ export function capabilityModel(
       fix: fix
         ? {
             action: fix,
-            label: t(`dashboard.capabilities.fix.${family}.${value}`),
+            label: t(`dashboard.capabilities.fix.${value}`),
           }
         : null,
     };

@@ -256,7 +256,7 @@ function Options(props: {
               data-wizard-recovery="retry"
               onClick={() => void loadCurrentStep()}
             >
-              {t("settings.wizard.retry")}
+              {t("settings.load_retry")}
             </button>
             <button
               type="button"
@@ -542,7 +542,7 @@ function SpecsForm() {
               <SpecInput
                 field={input.field}
                 id={input.id}
-                placeholder={t("settings.car.ratio_placeholder")}
+                placeholder={t("settings.car.ratio_unknown")}
                 step="0.01"
                 invalid={rangeMessage !== null}
                 describedBy={`${input.id}Help`}

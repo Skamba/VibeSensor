@@ -1113,7 +1113,7 @@ describe("capability line", () => {
       mark: "caveat",
       fix: {
         action: "open-speed-source",
-        label: "dashboard.capabilities.fix.engine.hybrid_estimated",
+        label: "dashboard.capabilities.fix.hybrid_estimated",
       },
     });
   });

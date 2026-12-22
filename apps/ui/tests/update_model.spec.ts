@@ -486,17 +486,17 @@ describe("USB internet status", () => {
     expect(internetRows(USABLE_USB)).toEqual([
       {
         label: "settings.internet.detected",
-        value: "settings.internet.bool.yes",
+        value: "yes_no.yes",
       },
       {
         label: "settings.internet.usable",
-        value: "settings.internet.bool.yes",
+        value: "yes_no.yes",
       },
       { label: "settings.internet.interface", value: "usb0" },
       { label: "settings.internet.addresses", value: "192.168.42.17/24" },
       {
         label: "settings.internet.default_route",
-        value: "settings.internet.bool.yes",
+        value: "yes_no.yes",
       },
       { label: "settings.internet.diagnostic", value: "USB internet ready" },
     ]);

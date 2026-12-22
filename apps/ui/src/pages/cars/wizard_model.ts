@@ -608,8 +608,8 @@ export function summary(
     ((!state.selectedModel && Boolean(state.model)) ||
       (state.selectedModel !== null && !state.selectedModel.variants?.length));
   const rows: Array<[string, string | null, number]> = [
-    ["settings.car.wizard_summary_brand", state.brand || null, 1],
-    ["settings.car.wizard_summary_model", state.model || null, 2],
+    ["settings.car.step_brand_short", state.brand || null, 1],
+    ["settings.car.step_model_short", state.model || null, 2],
     // The body type comes with the library model; a custom car has none.
     [
       "settings.car.wizard_summary_type",
@@ -617,7 +617,7 @@ export function summary(
       Number.POSITIVE_INFINITY,
     ],
     [
-      "settings.car.wizard_summary_variant",
+      "settings.car.step_variant_short",
       state.selectedVariant?.name ||
         (variantImplicit ? t("settings.car.wizard_summary_not_needed") : null),
       SPECS_STEP,

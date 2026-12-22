@@ -733,7 +733,7 @@ test("the summary fills in as the wizard advances", () => {
   );
   expect(early.profileName).toBe("settings.car.wizard_summary_pending");
   expect(early.rows).toEqual([
-    { label: "settings.car.wizard_summary_brand", value: "VW" },
+    { label: "settings.car.step_brand_short", value: "VW" },
   ]);
   const done = summary(
     specs({ selectedTire: TIRE, selectedGearbox: GEARBOX }),

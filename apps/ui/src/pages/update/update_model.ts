@@ -17,7 +17,7 @@ import {
   statusRows,
   type Variant,
 } from "../../components/maintenance";
-import { formatEpochTimestamp, formatInt } from "../../format";
+import { formatEpochTimestamp, formatInt, yesNo } from "../../format";
 import { t } from "../../i18n";
 
 /** Pure text and state derivations for the System update page. */
@@ -290,8 +290,6 @@ export function internetSummary(internet: UsbInternetStatusPayload): string {
 }
 
 export function internetRows(internet: UsbInternetStatusPayload): StatusRow[] {
-  const yesNo = (value: boolean) =>
-    t(value ? "settings.internet.bool.yes" : "settings.internet.bool.no");
   return statusRows([
     ["settings.internet.detected", yesNo(internet.detected)],
     ["settings.internet.usable", yesNo(internet.usable)],

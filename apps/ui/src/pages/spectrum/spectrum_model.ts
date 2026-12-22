@@ -1,4 +1,4 @@
-import type { FuelType } from "../../capabilities";
+import { capabilityFamilyKey, type FuelType } from "../../capabilities";
 import { fmt, formatMg } from "../../format";
 import { t } from "../../i18n";
 import type { LivePayloadProblem, RotationalSpeeds } from "../../live_store";
@@ -151,9 +151,9 @@ export function bandStatus(input: {
     value: RotationalSpeeds["wheel"] | undefined,
   ): BandFamily => {
     const label = t(
-      electric && key === "driveline"
-        ? "spectrum.bands.family.motor"
-        : `spectrum.bands.family.${key}`,
+      key === "wheel"
+        ? "spectrum.bands.wheel"
+        : capabilityFamilyKey(key, input.fuelType),
     );
     if (speeds && value && value.rpm !== null) {
       const note = key === "engine" ? engineBasis(speeds) : null;
