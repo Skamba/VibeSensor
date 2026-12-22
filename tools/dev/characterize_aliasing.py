@@ -6,7 +6,7 @@ A developer tool, not part of the server. Run it with the repo venv::
     .venv/bin/python tools/dev/characterize_aliasing.py
     .venv/bin/python tools/dev/characterize_aliasing.py --sample-rate-hz 400 --fft-n 1024
 
-See docs/anti_alias_characterization.md.
+See "Aliasing" in docs/simulator_realism.md.
 """
 
 from __future__ import annotations

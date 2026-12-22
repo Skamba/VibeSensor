@@ -1,179 +1,137 @@
-# Report Generation Pipeline
+# Report Pipeline
 
-## Overview
+A finished recording is analysed once, and the result is stored. The PDF and the History
+page only word and draw that stored result: neither recomputes or re-judges anything.
 
-The PDF report has two phases:
-
-1. **Post-stop analysis** (`vibesensor.analysis.post_analysis_executor` +
-   `vibesensor.analysis`) runs once when a recording ends and persists the
-   `PersistedAnalysis`. Its `diagnosis` block (the `analysis/diagnosis/` package, contract
-   in `summary/diagnosis_contracts.py`) is the single verdict that both the
-   History UI and the PDF show: verdict, confidence level, order label, zone,
-   mg amplitudes per location, amplitude vs speed, recurring-peak spectrum,
-   source checks, and test conditions.
-2. **Report rendering** (`vibesensor.report`) runs on request. It performs no
-   analysis: it translates the stored analysis plus the run metadata into text
-   and draws it.
+- **Analysis** ([analysis_pipeline.md](analysis_pipeline.md)) stores a
+  `PersistedAnalysis`. Its `diagnosis` block (contract:
+  `summary/diagnosis_contracts.py`) is the single verdict: confidence level, order, zone,
+  amplitudes per location, spectrum, source checks and test conditions.
+- **Rendering** (`vibesensor.report`) runs on request. It never imports the analysis
+  package (import-linter contract in `apps/server/pyproject.toml`).
 
 ```text
-GET /api/history/{run_id}/report.pdf?lang=nl   [vibesensor.web.history]
-  -> HistoryReportService.build_pdf()          [vibesensor.report.service]
-     -> HistoryDB.get_run() + require_analysis_ready()
-     -> HistoryReportPdfCache (key: run_id, language, analysis_completed_at)
-     -> build_report_view(analysis, metadata, lang=...)  [vibesensor.report.view_model]
-     -> render_report_pdf(view)                           [vibesensor.report.pdf]
+GET /api/history/{run_id}/report.pdf?lang=nl      web/history.py
+  -> HistoryReportService.build_pdf()             report/service.py
+     -> HistoryReportPdfCache                     run, language, analysis time, time zone, speed unit
+     -> build_report_view(analysis, metadata)     report/view_model.py: every string and number
+     -> render_report_pdf(view)                   report/pdf.py: layout only
 ```
 
-History opens a run's diagnosis with the same page 1. The insights response
-(`GET /api/history/{run_id}/insights?lang=nl`) carries it as `owner`, built by
-`build_owner_page(analysis, lang=..., speed_unit=...)`, the function the PDF's
-page 1 comes from, so the app never words a verdict itself. One function
-assembles the whole response, `build_history_insights`
-(`vibesensor.report.history_insights`): the owner page, the checks, and the
-warnings worded as on the PDF's quality page; `web/history_services.py` only
-validates it against the response model. `owner.result` is
-the run's result in a few words ("Front-left wheel", "No result"), which the
-History list titles each run with, and `owner.tone` is the verdict box color
-both draw: green only when the run checked something and found nothing, and
-amber (`caution`) instead when a sensor may be loosely mounted, because a loose
-sensor can hide a fault. `owner.diagram` is the PDF's car diagram already laid
-out (`car_diagram_layout` at `APP_LABEL_FONT_MM`), in the diagram's millimetres.
+History opens a run with the same page 1. `GET /api/history/{run_id}/insights` carries it as
+`owner`, built by the same `build_owner_page()` as the PDF, plus `checks` ("Checked /
+Couldn't check") and the localized warnings (`report/history_insights.py`), so the app never
+words a verdict itself. `owner.result` titles the run in the list, `owner.tone` is the
+verdict box color, and `owner.diagram` is the PDF's car diagram laid out for the app's label
+size.
 
-The report language is the requested `lang`, falling back to the run's
-language. `vibesensor-report <history.db> <run_id> [--lang en|nl] [--output
-file.pdf]` (`vibesensor.cli.report`) renders the same report from a stored run.
+The language is the requested `lang`, else the run's. `vibesensor-report <history.db>
+<run_id> [--lang en|nl] [--output file.pdf]` renders the same report from a stored run.
 
 ## Modules
 
+Under `apps/server/vibesensor/report/`:
+
 | Module | Role |
 |---|---|
-| `report/view_model.py` | Pure translation of the stored analysis + `RunMetadata` into a `ReportView` (`build_report_view`): the header, the data-quality page, and the pages below. Every localized string, number format (decimal comma in Dutch), and chart series the PDF draws. Never re-derives the verdict, level, order labels, amplitudes, or zones. |
-| `report/owner_page.py`, `report/mechanic_page.py` | The text and chart series of page 1 and page 2. |
-| `report/coverage.py` | A no-fault run's verdict sentence, what it covered and what it did not. |
-| `report/source_checks.py` | How each source check reads: ruled out, not testable and why, and History's checks. |
-| `report/car_references.py`, `report/felt.py` | The car references with their provenance; what the driver feels. |
-| `report/wording.py` | What every page shares (`Wording`): language, speed unit, numbers, and the names of sources, zones and orders. |
-| `report/run_quality.py` | Wording of each suitability check (plain sentence plus its specifics) and which run warnings a failing check already states. The quality page and the History run detail's warning banners both use it, so they say the same thing, with speeds in the user's speed unit setting (History reloads an open run when the unit changes). |
-| `report/car_diagram.py` | The car diagram's layout in millimetres: body, wheels, zone, a circle per sensor and each level's label in a column beside the car. `pdf.py` draws it at 7 pt; the History API sends it at the app's label size. |
-| `report/pdf.py` | ReportLab canvas renderer: one function per page (`_owner_page`, `_mechanic_page`, and `_quality_section` on the data-quality page), the car diagram, and the spectrum and amplitude-vs-speed charts. Layout only. |
-| `report/pdf_text.py` | Report text: the bundled DejaVu Sans with the standard CJK fonts per character, Arabic joining, right-to-left order, line wrapping, and the canvas that draws it. |
-| `report/service.py` | `HistoryReportService`: loads the run, picks the language, reads the user's time zone and speed unit settings, caches PDFs per language, zone and unit, and calls the injected renderer (composition imports ReportLab lazily on first use). |
-| `report/cache.py` | LRU PDF cache with per-key build coordination. |
-| `report/i18n.py` | `tr()` lookup in `data/report_i18n.json` (English and Dutch), `normalize_lang()`, and `resolve_i18n()` for language-neutral refs in summary warnings and suitability checks. |
-
-`report` never imports `analysis` (import-linter contract in
-`apps/server/pyproject.toml`).
+| `view_model.py` | stored analysis and `RunMetadata` to a `ReportView`: header, data quality, and the pages below |
+| `owner_page.py`, `mechanic_page.py` | text and chart series of page 1 and page 2 |
+| `coverage.py` | a no-fault run's verdict sentence, what it covered and what it did not |
+| `source_checks.py` | how each source check reads: ruled out, or not testable and why |
+| `car_references.py`, `felt.py` | the car references with their provenance; what the driver feels |
+| `run_quality.py` | wording of the suitability checks, shared by the quality page and History |
+| `wording.py`, `i18n.py` | language, speed unit, numbers and names; `tr()` over `data/report_i18n.json` |
+| `car_diagram.py` | the car diagram's layout in millimetres, for the PDF and the app |
+| `pdf.py`, `pdf_text.py` | ReportLab pages and charts; fonts, CJK, right-to-left text, wrapping |
+| `service.py`, `cache.py` | loads the run and renders on demand; LRU cache of PDFs |
 
 ## Pages
 
-1. **Owner page**:
-   - Header: car, tires, date, speeds driven, duration, and sensors. The date
-     shows in the user's time zone (reported by the browser), else in the
-     offset recorded with the run. Every speed in the report, including the
-     test-drive tips ("brake firmly from about 100 km/h"), shows in the
-     user's speed unit setting (km/h, km/u in Dutch, or m/s).
-   - Verdict box with exactly one confidence expression: the level word plus
-     its action meaning (Strong: go fix it; Moderate: do the cheap confirming
-     check first; Weak: don't buy parts, record the test again). No
-     percentages.
-   - One plain sentence: what repeats (order), at which frequency and speed,
-     where, and over which speeds.
-   - Car diagram: sensor dots sized by ratio to the strongest location, with the
-     corner or zone highlighted. Each dot's level sits in a column beside the
-     car, never overlapping another (`report/car_diagram.py`, which lays the
-     diagram out once for the PDF and, at the app's label size, for the History
-     API, so the app draws it without placing anything): a wheel's level beside its
-     wheel, any other with a leader line that avoids the other dots. A
-     no-fault run that felt no vibration either (no `unexplained_vibration`)
-     draws only where its sensors were, as small equal dots with no level:
-     its per-location levels are each sensor's strongest peak at any
-     frequency, on a wheel sensor the road's wheel hop (about 2 g at
-     130 km/h on a generated road, on every healthy car), and beside "No
-     significant vibration" a level reads as a fault twice the size of a
-     real wheel imbalance's order level.
-   - What to do next, by verdict:
-     - Fault: the next step, a fallback step ("If that doesn't fix it: ..."),
-       the cheap confirming check when the level is Moderate, and how to check
-       the fix (re-run the test; what pass means). After a guided neutral
-       coast-down the description adds whether the vibration follows road or
-       engine speed, and the neutral coast-down check is not suggested again.
-       When the engine turns at the diagnosed wheel or propshaft order's
-       rhythm in some gear (engine check `same_rhythm_as_candidate`, see
-       "Engine alias" in `docs/analysis_pipeline.md`), the description adds
-       that without measured RPM it can also be the engine.
-       Brake judder names the front or rear brake discs, says the vibration
-       came only while braking, and its cheap check is a few firm stops from
-       about 100 km/h.
-     - Weak evidence: the hedged best candidate, 1–2 plain reasons, and a
-       recapture recipe.
-     - No fault: a verdict sentence that names only the sources the run could
-       check (hedged when the check rests on an estimate, e.g. "engine (top
-       gear only)") and the ones it could not, never "your car is fine"; what
-       the test covered; "Not covered", built from `source_checks` (each
-       untested or estimate-based source with how to close the gap: add the
-       missing reference, enter the exact ratio, or connect OBD-II), then
-       the speeds and driving the run left out, and last what no run
-       analyses (a misfiring engine's half order, a six-cylinder's firing
-       rhythm, wheel-bearing hum and, without measured RPM, an idle shake at
-       a standstill; for an EV, the motor's electrical and gear-mesh rhythms
-       and wheel-bearing hum); and what to do if the
-       vibration is still felt. A run that checked nothing is "No result",
-       with a grey verdict box. History shows this same page, and a
-       "Checked / Couldn't check" block in the same words under "More
-       details" (`build_history_checks`, sent as `checks` with the insights).
-     - No fault with `unexplained_vibration` (a sensor felt a vibration in
-       the elevated strength band, 26 dB and up, that no checked order explains,
-       such as a body resonance or an EV run with no motor ratio): the
-       headline is "Vibration found, but no checked cause explains it", never
-       "No significant vibration found". The sentence names the location
-       where that vibration stood out most and its level (not the strongest
-       peak at any frequency, which at a wheel is mostly its wheel hop) and
-       lists what was checked and ruled out; the next step is to record
-       again holding that speed, then have a workshop look for a loose or
-       resonating part there (also the shop-request text).
-       The verdict box is grey, as for weak evidence, not green, in History
-       too.
-2. **Workshop page** (always included):
-   - Test conditions: tire size and circumference, final drive and top gear
-     ratio, each with its provenance ("entered by you", "car library,
-     official", "car library, model-family estimate", … or "not provided"),
-     speed source, whether RPM was measured or estimated assuming top gear,
-     driving phases, the guided test steps (or "not used"), and sensor
-     positions.
-   - A GM-worksheet-style findings table, one row per order (an order found at
-     several corners stays one row; the per-location table holds the corners),
-     the diagnosed (dominant) order first and the diagnosed source's other
-     orders under it (for example T1 with T2 present). Columns: order label
-     with plain text, Hz at the reference speed, km/h range, driving phases,
-     presence, strongest location, and level.
-   - Per-location amplitude at the diagnosed order in mg, with dB above that
-     location's noise floor in brackets (the floor every bracketed dB in the
-     report and the live view's dB stand over) and the ratio to the strongest
-     location. Without a diagnosed order the table is each location's
-     strongest peak at any frequency ("Strongest peak, any frequency"), and a
-     no-fault run that felt no vibration adds a note under it that these are
-     the road's levels, which every car has, not a fault.
-   - Ruled-out and not-testable sources, each with a plain reason (an EV's
-     motor names its reduction ratio, not a final drive).
-   - Recurring-peak spectrum at the strongest location, with T1/T2/P1/P2/E1/E2
-     markers.
-   - Amplitude-vs-speed chart, shown only when the swept range is at least
-     30 km/h.
-   - Shop-request box for the fault type.
-3. **Data quality page**: suitability checks in plain words, warnings (minus
-   any a failing check already states), and traceability (run id, sensor, firmware, sample rate, VibeSensor version).
-   When every check passes and there are no warnings, this collapses into one
-   footer line on page 2.
+Layout, colors and fonts are in [design_language.md](design_language.md). Below, `d` is the
+`diagnosis` block; other names are fields of the stored analysis or `metadata`
+(`RunMetadata`).
+
+### 1. Owner page
+
+| Element | Source | Rules |
+|---|---|---|
+| Car, tires, date | `metadata` | Date in the browser's time zone, else at the offset recorded with the run; "not verified" when the Pi clock was not set (`start_time_unverified`) |
+| Speeds, duration, sensors | `speed_stats`, `duration_s`, `sensor_count_used` | "no live speed recorded" without a speed range |
+| Verdict | `d.verdict`, `d.source`, `d.zone` | See the verdicts below |
+| Confidence | `d.confidence_level` | The level word and what to do with it (Strong: go fix it; Moderate: do the cheap check first; Weak: don't buy parts, record again). Never a percentage |
+| Description | `d.order_code`, `d.frequency_hz`, `d.reference_speed_kmh`, `d.location_amplitudes`, `d.speed_span`, `d.speed_dependence` | One sentence: what repeats, at which frequency and speed, and where. Adds what a guided coast-down showed, "only while braking" for brakes, and that it can also be the engine when a source check says `same_rhythm_as_candidate` |
+| Weak reasons | `d.weak_reasons` | One or two plain sentences, no percentages |
+| What you feel | `d.felt` | Fault and weak verdicts only: how much of the vibration nearest the seat this cause explains, and whether a workshop would act on it ("What the driver feels" in [metrics.md](metrics.md)) |
+| Next step, fallback, cheap check, check the fix | `d.order_code`, `d.source`, `d.zone`, `d.driveline_parts`, `d.speed_dependence` | Fixed texts. A coast-down already done is not suggested again. A wheel fault whose zone is not a wheel names no wheel and asks for a sensor at each |
+| Car diagram | `d.location_amplitudes`, `d.zone` | Dots sized by the ratio to the strongest location |
+
+The verdicts:
+
+- **Fault**: the cause, the next step, a fallback, and how to check the fix.
+- **Weak evidence**: the hedged best candidate, why it is weak, and how to record again.
+- **No fault**: names only the sources the run could check (hedged where the check rests on an
+  estimate, "engine (top gear only)") and those it could not, never "your car is fine". "Not
+  covered" lists each untested source with how to close the gap, then the speeds and driving
+  left out, then what no run analyses. When a sensor may be loose, it says so and the box is
+  amber, because a loose sensor can hide a fault.
+- **No fault, with `d.unexplained_vibration`**: a sensor felt a vibration of 26 dB or more that
+  no checked order explains. The headline is "Vibration found, but no checked cause explains
+  it", never "No significant vibration found". It names the place where that vibration stood
+  out most, not the strongest peak at any frequency, which at a wheel is mostly wheel hop.
+- **No result**: the run could check nothing. The next step asks for what was missing (live
+  speed, a GPS fix or the tire size), and the shop request says it neither indicates nor
+  rules out a repair.
+
+A no-fault run without unexplained vibration draws its sensors as small equal dots with no
+level. Its levels are each sensor's strongest peak at any frequency, which on a wheel sensor
+is the road's wheel hop (about 2 g at 130 km/h on every healthy car): beside "No significant
+vibration" that would read as a fault twice the size of a real wheel imbalance.
+
+Wording that depends on the car:
+
+- A car without a propshaft (`d.conditions.propshaft` false) never reads "propshaft": P1 and
+  P2 are per turn of the gearbox output shaft. `front_drive` parts are the output shaft, the
+  final-drive pinion and the differential bearings, never drive shafts or CV joints, which
+  turn at wheel speed. Without a known layout the propshaft step adds the front-wheel-drive
+  alternative.
+- For an EV the driveline reads "Electric motor", the engine "not applicable", the final
+  drive "Reduction ratio", and the cheap check is a repeat drive instead of a neutral coast.
+
+### 2. Workshop page
+
+| Element | Source | Rules |
+|---|---|---|
+| Test conditions | `d.conditions`, `metadata.analysis_settings`, `phase_info.phase_pcts`, `d.guided_phases`, `d.guided_phases_undetected`, `sensor_locations` | Each reference with its provenance ("entered by you", "car library, model-family estimate", "not provided"); a live speed source that never gave a speed says so |
+| Findings table | `d.order_findings[]` | One row per order, the diagnosed order first, then its source's others: Hz at the reference speed, km/h range, phases, presence, strongest location, level |
+| What the driver feels | `d.felt.causes[]` | Level, share, and the workshop limit with its source |
+| Amplitude per location | `d.location_amplitudes[]`, `d.amplitude_basis` | mg, dB over that location's noise floor, and the ratio to the strongest. "not detected" where the order did not reach. Without a diagnosed order: "Strongest peak, any frequency (95th percentile)", with a note on a no-fault run that these are the road's levels |
+| Ruled out / not testable | `d.source_checks[]` | Each with a plain reason |
+| Spectrum | `d.spectrum` | Recurring peaks at the strongest location, floor, order markers |
+| Amplitude vs speed | `d.amplitude_vs_speed` | Only for a sweep of at least 30 km/h |
+| Shop request | `d.source`, `d.order_code`, `d.driveline_parts` | What to ask for, per fault type, with limits |
+
+### 3. Data quality
+
+Suitability checks (`run_suitability[]`), warnings (`warnings[]`, without those a failing
+check already states) and traceability (run id, sensor, firmware, sample rate, VibeSensor
+version). When everything passes this is one footer line on page 2. Page 3 also takes the
+charts when they do not fit on page 2.
+
+### Units
+
+- Strength in dB; amplitude at the diagnosed order in mg, next to its dB over the floor.
+- Frequency in Hz with one decimal.
+- Every speed, the test-drive tips and chart axis included, in the user's speed unit (km/h,
+  km/u in Dutch, or m/s).
+- Dutch uses a decimal comma.
 
 ## Adding report content
 
-1. If the content is a new diagnostic fact, compute it once in the analysis and
-   persist it in the `diagnosis` block (bump `PERSISTED_ANALYSIS_SCHEMA_VERSION`
-   when the contract gains a required field; stored runs are re-analysed on
-   startup).
-2. Add the text to `ReportView` in the module of its page, with the strings in
-   `data/report_i18n.json` (both `en` and `nl`).
-3. Draw it in the matching page function in `report/pdf.py`.
-4. Cover it in `tests/report/test_report_view_model.py` (text per scenario) and
-   `tests/report/test_report_pdf.py` (rendered text per variant). Check long
-   values visually by opening the rendered PDF.
+1. Compute a new diagnostic fact once, in the analysis, and store it in the `diagnosis`
+   block. Bump `PERSISTED_ANALYSIS_SCHEMA_VERSION` when the contract gains a required field:
+   stored runs are then re-analysed on startup.
+2. Add the text to the module of its page, with `en` and `nl` strings in
+   `data/report_i18n.json`.
+3. Draw it in the page's function in `report/pdf.py`.
+4. Cover it in `tests/report/test_report_view_model.py` (text) and `test_report_pdf.py`
+   (rendered text), and open a rendered PDF to check long values.

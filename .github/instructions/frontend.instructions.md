@@ -13,7 +13,7 @@ Frontend rules for `apps/ui`.
 - Keep derived state in store `computed()`s or pure model functions, not in components.
 - Centralize polling, timers, WebSocket/session state, and freshness: poll with `src/poll.ts`; live data flows `src/ws.ts` → `src/live_transport.ts` → `src/live_store.ts`.
 - Avoid parallel fetch, poll, transport, validation, or contract-sync paths. Reuse `src/api/http.ts`, `src/ws.ts`, generated contracts, and `src/live_payload.ts`.
-- Keep server/WebSocket inputs as `unknown` until Valibot, or the generated contract types prove the shape.
+- Server responses are typed by the generated contracts and not checked again. Only the live push (`src/live_payload.ts`) and the update, health and internet status (`src/api/update.ts`) are validated, once, where they arrive: see "Checking server payloads" in `apps/ui/README.md`.
 - Keep `src/` free of `any`/`as any`; prefer interfaces, unions, and narrowing helpers.
 - Car wizard, speed source, readiness, and History wording: check the principles in `docs/user_journeys.md` and update `docs/user_journey_gaps.md` when you close a gap.
 - Validation: run `make ui-typecheck` for frontend logic/contracts/composition. Add `cd apps/ui && npm run build` for bundle behavior, `npm run test:unit` for pure logic, and `npm run test:smoke` for the per-page journeys.

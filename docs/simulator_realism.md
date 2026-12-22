@@ -88,74 +88,50 @@ data rate = sample rate (800 Hz).
 | Bandwidth | first-order roll-off, -3 dB at ODR/2 | datasheet Table 7 gives bandwidth = ODR/2 and no order; first order is the gentlest reading. No analog anti-alias filter: content above 400 Hz folds back into the band |
 | Rounding | to the nearest count | |
 
-A tone above 400 Hz (gear whine, high engine orders) is sampled at the sample
-instants, so it folds to `|f - k · 800|` exactly as on the real sensor, scaled
-by the front end's roll-off at its true frequency (see
-`docs/anti_alias_characterization.md`). The road model itself carries almost
-nothing above 400 Hz (the contact patch removes it); texture-excited tyre belt
-vibration around 1 kHz is not modelled yet (no source gives its level at a
-knuckle), so real drives may show a higher in-band floor from folded
-broadband content than the simulator does.
+**Aliasing.** The ADXL345 filters only digitally and has no analog anti-alias
+filter, so a tone above 400 Hz (gear whine, high engine orders) folds to
+`|f - k · 800|` on the real sensor. The simulator samples it at the sample
+instants, so it folds the same way, scaled by the roll-off at its true
+frequency. The road model carries almost nothing above 400 Hz (the contact patch
+removes it). Texture-excited tyre belt vibration around 1 kHz is not modelled (no
+source gives its level at a knuckle), so real drives may show a higher in-band
+floor than the simulator does.
+
+`.venv/bin/python tools/dev/characterize_aliasing.py` lists which out-of-band
+frequencies fold into the analysis band and runs example tones through the FFT
+path; `--help` gives the sample-rate, FFT-size and band options. It covers the
+digital chain only and certifies nothing about the sensor's own bandwidth.
 
 ### Benchmark on the realistic road
 
 Every benchmark case drives on `generated_road(seed)`, as every real car has a
 road under it, unless it names why it stays on the idealised floor
-(`Case.idealised_floor`, an `IdealisedFloor`): 96 of the 122 cases CI runs
-(174 of the 224 case and car runs) drive on the road and pass the CI seed and
-the matrix rule there. The other 26 are expectations the analysis does not
-meet on the road yet (seeds 1-6 with every case on the road, 1344 runs;
-failing runs of each group's, main's in brackets):
+(`Case.idealised_floor`, an `IdealisedFloor`). Of the 122 cases, 26 do: 50 of the
+224 case and car runs. They are expectations the analysis does not meet on the
+road yet. How often they fail there over seeds 1-6:
 
-- `MISSED_UNDER_WHEEL_HOP` (14 cases, 141 of 162 runs fail, main 151): mild
-  and barely-there wheel imbalances, brake judder and faint engine tones are
-  missed (`no_fault`). At 80-120 km/h a wheel order runs at 11-17 Hz, right on
-  the knuckle's wheel-hop hump (about 1 g there at motorway speed on a class A
-  road): a mild imbalance's 113 mg line carries about 1 % of the floor's power
-  beside it, where a sweep's reads need about half to stand out
-  ("Order-tracked reads" in `docs/order_tracking.md`).
-- `HUMP_MATCHES_IN_TOWN` (3, 24 of 36, main 30): in town the wheel order runs
-  at 5-7 Hz, at the bottom of the stored spectra and on the hump's flank. A
-  front-left imbalance in town, alone or under a seat mode, is missed on 18 of
-  24 runs (main: read spread over all four corners); a healthy car with worn
-  accessories on every mount is given a weak wheel guess at the engine bay or
-  gearbox on 3 of 12 (main: a moderate or weak wheel fault on 11).
-- `LEVEL_UNDER_THE_HUMP` (1, 5 of 12, main 8): brake judder in the guided brake
-  step is missed on 4 runs and called a wheel on 1 (main: a weak brake guess).
-- `HUMP_SCATTER` (7, 38 of 84, main 33): on more than one seed in five the hump
-  moves what the report names: the wheel order's second harmonic instead of
-  the first (a flat-spotted tyre), one of two equal front corners alone,
-  another corner (with a loose sensor at the next corner, a lane change), or
-  a healthy car's seat mode matched as a wheel fault (a lossy sensor).
-- `UNEXPLAINED_BAR` (1, 6 of 6): the case checks the unexplained-vibration
-  wording, which needs a body mode over its 26 dB bar; on the road its
-  fixed-amplitude 13 Hz mode stands 23 dB over the trunk's local floor.
+| Reason | Cases | Failing runs | What goes wrong |
+|--------|-------|--------------|-----------------|
+| `MISSED_UNDER_WHEEL_HOP` | 14 | 141 of 162 | Mild and barely-there wheel imbalances, brake judder and faint engine tones are missed (`no_fault`). At 80-120 km/h a wheel order runs at 11-17 Hz, right on the knuckle's wheel-hop hump (about 1 g there at motorway speed on a class A road): a mild imbalance's 113 mg line carries about 1 % of the floor's power beside it, where a sweep's reads need about half to stand out ("Order-tracked reads" in [order_tracking.md](order_tracking.md)). |
+| `HUMP_MATCHES_IN_TOWN` | 3 | 24 of 36 | In town the wheel order runs at 5-7 Hz, at the bottom of the stored spectra and on the hump's flank. A front-left imbalance is missed on 18 of 24 runs, and a healthy car with worn accessories on every mount gets a weak wheel guess on 3 of 12. |
+| `LEVEL_UNDER_THE_HUMP` | 1 | 5 of 12 | Brake judder in the guided brake step is missed on 4 runs and called a wheel on 1. |
+| `HUMP_SCATTER` | 7 | 38 of 84 | On more than one seed in five the hump moves what the report names: the wheel order's second harmonic instead of the first, one of two equal corners alone, another corner, or a healthy car's seat mode read as a wheel fault. |
+| `UNEXPLAINED_BAR` | 1 | 6 of 6 | The case checks the unexplained-vibration wording, which needs a body mode over its 26 dB bar; on the road its fixed-amplitude 13 Hz mode stands 23 dB over the trunk's local floor. |
 
-13 cases left the idealised floor when the order-tracked reads began to decide
-the matches ("What the reads decide" in `docs/order_tracking.md`): they pass
-on the road for every car. Every case on the road, the CI rule passes 177 of
-224 case and car runs against main's 158, and of 318 healthy runs 3 are given
-a fault and 3 a weak guess, against 22 and 35.
+With every case on the road, 177 of the 224 case and car runs pass the CI rule,
+and of 318 healthy runs 3 are given a fault and 3 a weak guess. In the CI
+configuration 1305 of 1344 runs (seeds 1-6) pass, and one healthy run in 318 is
+given a fault (the pothole loop).
 
-Two expectations were not true of a road and changed with it:
+Two expectations are looser because of the road:
 
-- A single corner's fault may be described as "strongest at the corner" with
-  no ratio: over a short stretch at the heard speeds on a rough road (a surge,
-  a pull-away, an upshift, a lossy sensor) no sensor's level may stand out of
-  the road's scatter, and the report places the corner by its matched peaks
-  ("Order-tracked reads" in `docs/order_tracking.md`; 15 of 1362 runs).
-- Two faulty corners whose imbalances differ by 1.7x (front-left and
-  rear-right) may read "about as strong": that is close to the 1.5x the
-  wording turns at, and the weaker corner's level carries its share of the
-  road's scatter.
-
-In the CI configuration the benchmark (seeds 1-6) passes 1305 of 1344 runs;
-of 318 healthy runs one is given a fault (the pothole loop, on one seed in
-six).
-
-The unexplained-vibration check judges a peak against its local floor
-(`docs/metrics.md`), so a healthy car on this road is no longer reported as
-"Vibration found" (211 of those runs before).
+- A single corner's fault may be described as "strongest at the corner" with no
+  ratio. Over a short stretch at the heard speeds on a rough road no sensor's
+  level may stand out of the road's scatter, and the report then places the corner
+  by its matched peaks.
+- Two faulty corners whose imbalances differ by 1.7x may read "about as strong":
+  that is close to the 1.5x at which the wording turns, and the weaker corner's
+  level carries its share of the road's scatter.
 
 ## Body attitude (`simulator/body_attitude.py`)
 
@@ -182,7 +158,7 @@ no step.
 With these, a firmly fixed sensor's reading of gravity turns with the car by
 up to about 1.2° more or less than another one's (body against knuckle at
 0.18 g) and a front knuckle's by about 1.5° when steered at road speed
-(`docs/metrics.md`, "Loose-mount check").
+("Loose-mount check" in [metrics.md](metrics.md)).
 
 ## Wheel kinematics
 
@@ -305,7 +281,7 @@ with physical sizes (`Case.physical_only`: tuned levels have no gram scale).
 
 | Parameter | Value | Source / reason |
 |-----------|-------|-----------------|
-| Rotating unbalance (`wheel_imbalance`, `wheel_mild_imbalance`, `driveshaft_imbalance`) | the order tones grow with the square of the speed (`UNBALANCE_SPEED_EXPONENT` 2, `Profile.order_speed_exponent`), at their listed level at 100 km/h | a mass `m` at radius `r` turning at `ω` pulls with `F = m r ω²` (ISO 21940-11, the balance-quality standard that replaced ISO 1940-1), and `ω` follows the road speed. A healthy car's residual is then faint in town, as on a real car, instead of as strong as at motorway speed |
+| Rotating unbalance (`wheel_imbalance`, `wheel_mild_imbalance`, `driveshaft_imbalance`) | the order tones grow with the square of the speed (`UNBALANCE_SPEED_EXPONENT` 2, `Profile.order_speed_exponent`), at their listed level at 100 km/h | a mass `m` at radius `r` turning at `ω` pulls with `F = m r ω²` (ISO 21940-11), and `ω` follows the road speed. A healthy car's residual is then faint in town, as on a real car, instead of as strong as at motorway speed |
 | Level at each sensor | set per sensor by the case (`_ov`, `_road_with` layers) | a wheel that lost a weight plays 0.85 of `wheel_imbalance` at its corner: about 650 mg (3-axis vector) at 80 km/h, 1 g at 100 km/h; the other sensors hear none of it, or a tenth to a third of it where a case layers it there |
 
 ### Physical
@@ -342,8 +318,9 @@ barely moves.
 
 ### Physical yardstick
 
-Measured 2026-10-09 with `tools/dev/physical_fault_tally.py`. A case and car
-passes as CI counts it: seed 1 and at least four of seeds 2-6.
+Measured in October 2026 with `tools/dev/physical_fault_tally.py`; rerun it after
+a change to the analysis. A case and car passes as CI counts it: seed 1 and at
+least four of seeds 2-6.
 
 | Area | On the road | Idealised floor | All |
 |------|-------------|-----------------|-----|
