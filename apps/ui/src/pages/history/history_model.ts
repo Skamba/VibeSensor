@@ -56,7 +56,7 @@ export interface RunWarning {
   detail?: string | null;
 }
 
-export interface HeatmapZone {
+interface HeatmapZone {
   key: string;
   label: string;
   gridArea: string;
@@ -178,18 +178,14 @@ function speedBandText(
   return band ? speedBandLabel(band) : t("report.missing");
 }
 
-export function postAnalysisReady(run: HistoryEntry): boolean {
-  return (
-    run.lifecycle?.post_analysis === "ready" ||
-    (run.lifecycle == null && run.status === "complete")
-  );
-}
-
-export function reportReady(run: HistoryEntry): boolean {
-  return (
-    run.lifecycle?.report === "ready" ||
-    (run.lifecycle == null && run.status === "complete")
-  );
+/** Whether the run's diagnosis or PDF can be opened; an old run has no lifecycle. */
+export function ready(
+  run: HistoryEntry,
+  part: "post_analysis" | "report",
+): boolean {
+  return run.lifecycle
+    ? run.lifecycle[part] === "ready"
+    : run.status === "complete";
 }
 
 function durationSeconds(run: HistoryEntry, detail: RunDetail): number | null {
@@ -379,7 +375,7 @@ function rowResult(run: HistoryEntry, detail: RunDetail): string {
   if (run.lifecycle?.stage === "recording" || run.status === "recording") {
     return t("history.row_status.recording");
   }
-  if (!postAnalysisReady(run)) {
+  if (!ready(run, "post_analysis")) {
     return t("history.row_status.analyzing");
   }
   return detail.error && !detail.loading

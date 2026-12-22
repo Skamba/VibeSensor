@@ -1,4 +1,4 @@
-import type { CSSProperties, TargetedMouseEvent } from "preact";
+import type { CSSProperties } from "preact";
 
 import { historyExportUrl } from "../../api/history";
 import type { HistoryEntry, HistoryInsightsPayload } from "../../api/types";
@@ -11,9 +11,8 @@ import {
   type Finding,
   failed,
   otherFindings,
-  postAnalysisReady,
   type RunDetail,
-  reportReady,
+  ready,
   runFacts,
   runSubtitle,
   runTitle,
@@ -38,14 +37,6 @@ type ChecksPayload = HistoryInsightsPayload["checks"];
 
 /** Other candidates listed before "show more". */
 const VISIBLE_FINDINGS = 2;
-/** Run buttons sit inside the run card; keep their clicks to themselves. */
-function action(run: () => void) {
-  return (event: TargetedMouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    run();
-  };
-}
 
 function EmptyState() {
   return (
@@ -106,14 +97,14 @@ function RunRow(props: {
         </span>
       </button>
       <div class="history-row__actions">
-        {reportReady(run) ? (
+        {ready(run, "report") ? (
           <button
             class="btn btn--muted history-row__pdf"
             type="button"
             disabled={detail.pdfLoading}
             data-run-action="download-pdf"
             data-run={runId}
-            onClick={action(() => void downloadReport(runId))}
+            onClick={() => void downloadReport(runId)}
           >
             {t(
               detail.pdfLoading
@@ -585,7 +576,7 @@ function RunDetails(props: {
           {t(
             loading
               ? "history.loading_insights"
-              : postAnalysisReady(run)
+              : ready(run, "post_analysis")
                 ? "history.diagnosis_unavailable"
                 : "history.findings_pending",
           )}
@@ -638,7 +629,7 @@ function RunDetails(props: {
             disabled={loading}
             data-run-action="load-insights"
             data-run={runId}
-            onClick={action(() => void reloadDiagnosis(runId))}
+            onClick={() => void reloadDiagnosis(runId)}
           >
             {t(
               loading
@@ -654,7 +645,6 @@ function RunDetails(props: {
             download={`${runId}.zip`}
             data-run-action="download-raw"
             data-run={runId}
-            onClick={(event) => event.stopPropagation()}
           >
             {t("history.export")}
           </a>
@@ -663,7 +653,7 @@ function RunDetails(props: {
             type="button"
             data-run-action="delete-run"
             data-run={runId}
-            onClick={action(() => void deleteRun(runId, title))}
+            onClick={() => void deleteRun(runId, title)}
           >
             {t("history.delete")}
           </button>

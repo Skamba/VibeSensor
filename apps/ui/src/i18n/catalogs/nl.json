@@ -646,7 +646,6 @@
   "status.unavailable": "Niet beschikbaar",
   "status.request_timed_out": "De server antwoordde niet op tijd. Probeer het opnieuw.",
   "status.network_error": "VibeSensor is niet bereikbaar. Controleer of deze telefoon nog met de VibeSensor-hotspot verbonden is en probeer het opnieuw.",
-  "status.request_cancelled": "Het verzoek is geannuleerd.",
   "status.invalid_response": "De server stuurde een antwoord dat deze pagina niet kan lezen. Laad de pagina opnieuw.",
   "status.view_load_failed": "Deze weergave kon nu niet worden geladen.",
   "speed.value": "{value} {unit}",

@@ -55,20 +55,17 @@ export interface LibraryOptions<T> {
   options: readonly T[];
 }
 
+const NOTHING_LISTED: LibraryOptions<never> = { status: "ready", options: [] };
+
 /** Model label used when manual specs are chosen before any model was named. */
 const MANUAL_FALLBACK_MODEL = "Custom";
 
 export const isOpen = signal(false);
 export const wizard = signal<WizardState>(INITIAL_WIZARD_STATE);
 export const manualInputs = signal<ManualInputs>(EMPTY_MANUAL_INPUTS);
-export const brandOptions = signal<LibraryOptions<string>>({
-  status: "loading",
-  options: [],
-});
-export const modelOptions = signal<LibraryOptions<CarLibraryModel>>({
-  status: "loading",
-  options: [],
-});
+export const brandOptions = signal<LibraryOptions<string>>(NOTHING_LISTED);
+export const modelOptions =
+  signal<LibraryOptions<CarLibraryModel>>(NOTHING_LISTED);
 /** What the user typed to narrow the brand or model list; empty for each new list. */
 export const listFilter = signal("");
 /**
@@ -172,7 +169,7 @@ export async function loadCurrentStep(): Promise<void> {
       async () => (await getCarLibraryBrands()).brands ?? [],
     );
   } else if (step === 1 && brandNotInLibrary) {
-    modelOptions.value = { status: "ready", options: [] };
+    modelOptions.value = NOTHING_LISTED;
     focus("custom-model");
   } else if (step === 1) {
     await loadLibrary(

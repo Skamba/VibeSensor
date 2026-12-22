@@ -646,7 +646,6 @@
   "status.unavailable": "Unavailable",
   "status.request_timed_out": "The server did not answer in time. Try again.",
   "status.network_error": "VibeSensor could not be reached. Check that this phone is still on the VibeSensor hotspot, then try again.",
-  "status.request_cancelled": "The request was cancelled.",
   "status.invalid_response": "The server sent an answer this page cannot read. Reload the page.",
   "status.view_load_failed": "This view could not be loaded right now.",
   "speed.value": "{value} {unit}",

@@ -6,8 +6,6 @@ import { json, route, stubFetch } from "./fetch_stub";
 
 const server = stubFetch();
 
-const noAnswer = () => new Promise<Response>(() => {});
-
 /** An answer whose body only ends when the request is aborted. */
 function endlessBody(request: Request): Response {
   return {
@@ -32,23 +30,14 @@ describe("the request timeout", () => {
     vi.useRealTimers();
   });
 
-  test("ends a call without an answer, with and without a caller's signal", async () => {
-    server.use(
-      route("GET /api/health", noAnswer),
-      route("GET /api/history", noAnswer),
-    );
-    const { signal } = new AbortController();
-    const calls = Promise.allSettled([
+  test("ends a call without an answer", async () => {
+    server.use(route("GET /api/health", () => new Promise(() => {})));
+    const refused = expect(
       apiJson({ route: "GET /api/health" }),
-      apiJson({ route: "GET /api/history", signal }),
-    ]);
+    ).rejects.toMatchObject({ name: "TimeoutError" });
 
     await vi.advanceTimersByTimeAsync(10_000);
-    const timedOut = {
-      status: "rejected",
-      reason: expect.objectContaining({ name: "TimeoutError" }),
-    };
-    expect(await calls).toEqual([timedOut, timedOut]);
+    await refused;
   });
 
   test("is longer for an OBD scan, and an answer clears it", async () => {
@@ -69,23 +58,6 @@ describe("the request timeout", () => {
     ).rejects.toMatchObject({ name: "TimeoutError" });
 
     await vi.advanceTimersByTimeAsync(10);
-    await refused;
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  test("gives way to a caller's abort while the body is read", async () => {
-    server.use(route("GET /api/health", endlessBody));
-    const caller = new AbortController();
-    const refused = expect(
-      apiJson({
-        route: "GET /api/health",
-        signal: caller.signal,
-        timeoutMs: 10,
-      }),
-    ).rejects.toThrow("user canceled");
-
-    await vi.advanceTimersByTimeAsync(5);
-    caller.abort(new DOMException("user canceled", "AbortError"));
     await refused;
     expect(vi.getTimerCount()).toBe(0);
   });
