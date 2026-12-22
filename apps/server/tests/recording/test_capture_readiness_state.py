@@ -96,3 +96,14 @@ def test_capture_readiness_state_keeps_no_speed_history_from_a_typed_in_speed() 
     snapshot = state.observe(_observation(100.0, _sensor(), speed_kmh=80.0, source="manual"))
 
     assert snapshot.speed_history == ()
+
+
+def test_the_speed_history_spans_the_dwell_when_readings_do_not_land_on_it() -> None:
+    policy = CaptureReadinessPolicy(stable_speed_dwell_s=8.0)
+    state = CaptureReadinessState(policy)
+
+    for index in range(30):
+        now_s = 100.0 + 1.01 * index
+        history = state.observe(_observation(now_s, _sensor(), speed_kmh=80.0)).speed_history
+
+    assert 8.0 <= now_s - history[0].observed_at_mono_s < 8.0 + 1.01

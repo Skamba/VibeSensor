@@ -123,6 +123,9 @@ class CaptureReadinessState:
             history.clear()
             return ()
         history.append(SpeedObservation(observed_at_mono_s=now_mono, speed_kmh=speed_kmh))
-        while now_mono - history[0].observed_at_mono_s > self._policy.stable_speed_dwell_s:
+        # Keep the newest reading at least the dwell time old: without it the span
+        # stays just short of the dwell, however long the speed holds.
+        dwell_s = self._policy.stable_speed_dwell_s
+        while len(history) > 1 and now_mono - history[1].observed_at_mono_s >= dwell_s:
             history.popleft()
         return tuple(history)
