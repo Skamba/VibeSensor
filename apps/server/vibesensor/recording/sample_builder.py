@@ -6,12 +6,10 @@ from typing import TYPE_CHECKING, Protocol
 
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.order_reference import order_reference_spec_from_snapshot
+from vibesensor.domain.strength_metrics import StrengthPeak
 from vibesensor.dsp.strength_bands import bucket_for_strength
+from vibesensor.recording.dominant_axis import dominant_axis
 from vibesensor.recording.sample_speed_context import resolve_speed_context
-from vibesensor.recording.sample_strength_metrics import (
-    dominant_axis_from_metrics,
-    extract_strength_data,
-)
 from vibesensor.recording.sensor_frame import SensorFrame
 
 if TYPE_CHECKING:
@@ -92,8 +90,17 @@ def build_sample_records(
             None,
             None,
         )
-        strength = extract_strength_data(metrics)
-        strength_db = strength.vibration_strength_db
+        strength_db = peak_amp_g = floor_amp_g = None
+        top_peaks: tuple[StrengthPeak, ...] = ()
+        strength = metrics.get("combined", {}).get("strength_metrics")
+        if strength is not None:
+            strength_db = strength["vibration_strength_db"]
+            peak_amp_g = strength["peak_amp_g"]
+            floor_amp_g = strength["noise_floor_amp_g"]
+            top_peaks = tuple(
+                StrengthPeak(**peak) for peak in strength["top_peaks"][:_MAX_RECORDED_PEAKS]
+            )
+        dominant_hz = top_peaks[0].hz if top_peaks else None
         speed = resolve_speed_context(
             speed_provider.speed_context_at(window_centre_s), analysis_settings_snapshot
         )
@@ -119,15 +126,13 @@ def build_sample_records(
                 accel_x_g=accel_x_g,
                 accel_y_g=accel_y_g,
                 accel_z_g=accel_z_g,
-                dominant_freq_hz=strength.dominant_hz,
-                dominant_axis=dominant_axis_from_metrics(metrics, dominant_hz=strength.dominant_hz),
-                top_peaks=tuple(
-                    peak for peak in strength.top_peaks[:_MAX_RECORDED_PEAKS] if peak.is_valid
-                ),
+                dominant_freq_hz=dominant_hz,
+                dominant_axis=dominant_axis(metrics, dominant_hz),
+                top_peaks=top_peaks,
                 vibration_strength_db=strength_db,
                 strength_bucket=None if strength_db is None else bucket_for_strength(strength_db),
-                strength_peak_amp_g=strength.peak_amp_g,
-                strength_floor_amp_g=strength.noise_floor_amp_g,
+                strength_peak_amp_g=peak_amp_g,
+                strength_floor_amp_g=floor_amp_g,
                 frames_dropped_total=record.frames_dropped,
                 # Expected drops (queued while the server restarted, a Bluetooth
                 # scan) are not run loss; frames lost in the run show as dropped.

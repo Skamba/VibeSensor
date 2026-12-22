@@ -10,7 +10,11 @@ from vibesensor.domain.strength_metrics import StrengthPeak
 if TYPE_CHECKING:
     from vibesensor.dsp.window_spectrum import WindowSpectrum
 
-__all__ = ["SensorFrame"]
+__all__ = ["SensorFrame", "SensorFrameDecodeError"]
+
+
+class SensorFrameDecodeError(ValueError):
+    """A stored sample row holds a value its field cannot have."""
 
 
 @dataclass(slots=True)

@@ -16,6 +16,7 @@ from test_support.history_db_lifecycle import (
 )
 from test_support.history_db_sql import execute_statements
 from test_support.persisted_analysis import make_persisted_analysis
+from test_support.sensor_frames import sensor_frame_from_mapping
 from test_support.web_state import FakeState
 
 from vibesensor.history.history_db import HistoryDB
@@ -24,7 +25,6 @@ from vibesensor.recording.run_metadata import (
 )
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.service import HistoryReportService, PdfRendererFn
 from vibesensor.report.view_model import ReportView

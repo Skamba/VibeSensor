@@ -115,7 +115,7 @@ handling and metric commits, while the pure DSP steps stay in shared helpers:
    ```
 5. A tick computes the strength of the combined spectrum only. Each axis's
    peaks are found when the recorder builds a summary row, to pick its
-   `dominant_axis` (`recording/sample_strength_metrics.py`): the live view
+   `dominant_axis` (`recording/dominant_axis.py`): the live view
    without a recording does a quarter of the strength work per sensor.
 
 ### Key invariants

@@ -8,6 +8,7 @@ from typing import cast
 
 from test_support.core import canonicalize_run_context_metadata
 from test_support.persisted_analysis import make_persisted_analysis
+from test_support.sensor_frames import sensor_frame_from_mapping
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.records import StoredHistoryRun
@@ -15,7 +16,6 @@ from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
 from vibesensor.summary.contracts import AnalysisSummary
 

@@ -33,15 +33,12 @@ default `data/history.db` next to the config file, and
   ("A database this version cannot open" below).
 - `db_projection.py`: row-to-record projection for history list/detail reads.
 - `sample_store.py`: row-serialization helpers for `samples_v2`. Reads decode a batch of rows
-  a column at a time (msgspec decodes each row's `top_peaks` JSON straight into `StrengthPeak`);
-  if any value in the batch is unusual (wrong type, non-finite, malformed peaks) the batch is
-  decoded row by row instead, so results and corrupt-row warnings match the per-row path.
+  a column at a time (msgspec decodes each row's `top_peaks` JSON); an unusual value (another
+  type than its column's) is coerced, and a row holding one that cannot be is skipped and logged.
   The post-analysis reads the fields it analyses of its kept rows, without their peaks, straight
-  into columns (`load_run_sample_columns` -> `SampleColumns`; a batch decoded a column at a time,
-  with the same row-by-row fallback, which skips a row only where one of those fields is corrupt)
-  and then the stored `top_peaks` of only the rows the raw replay does not rebuild, straight
-  into columns (`load_run_peaks_by_id` -> `SamplePeaks`; the same peaks a full row decode
-  keeps, with the same row-by-row fallback).
+  into columns (`load_run_sample_columns` -> `SampleColumns`) and then the stored `top_peaks` of
+  only the rows the raw replay does not rebuild (`load_run_peaks_by_id` -> `SamplePeaks`; the
+  same peaks a full row decode keeps).
 - `raw_capture_store.py`: file-backed raw waveform sidecars next to the DB file.
 
 ## Tables

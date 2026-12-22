@@ -1,24 +1,12 @@
-"""RunMetadata and SensorFrame mapping codecs."""
+"""RunMetadata's mapping codec."""
 
 from __future__ import annotations
 
-from typing import Any
-
-from vibesensor.domain.strength_metrics import StrengthPeak
 from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
     run_metadata_to_json_object,
 )
 from vibesensor.recording.run_metadata_builder import create_run_metadata
-from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import (
-    sensor_frame_from_mapping,
-    sensor_frame_to_json_object,
-)
-
-# ---------------------------------------------------------------------------
-# RunMetadata
-# ---------------------------------------------------------------------------
 
 
 class TestRunMetadata:
@@ -72,87 +60,3 @@ class TestRunMetadata:
         assert rm2.peak_detector_version == "peak-band-rms-v1"
         assert rm2.calibration_profile_id == "noise-floor-p20-v1"
         assert rm2.vehicle_baseline_profile_id == "car-profile-1"
-
-
-# ---------------------------------------------------------------------------
-# SensorFrame
-# ---------------------------------------------------------------------------
-
-
-class TestSensorFrame:
-    def _minimal_record(self, **overrides: Any) -> dict[str, Any]:
-        base: dict[str, Any] = {
-            "run_id": "run1",
-            "timestamp_utc": "2025-01-01T00:00:00Z",
-            "t_s": 0.0,
-            "sensor_id": "aabb",
-            "sensor_name": "front-left",
-            "location_code": "front-left",
-            "speed_kmh": 80.0,
-            "accel_x_g": 0.02,
-            "accel_y_g": 0.01,
-            "accel_z_g": 0.10,
-            "top_peaks": [{"hz": 25.0, "amp": 0.05}],
-            "vibration_strength_db": 20.0,
-        }
-        base.update(overrides)
-        return base
-
-    def _frame(self, **overrides: Any) -> SensorFrame:
-        return sensor_frame_from_mapping(self._minimal_record(**overrides))
-
-    def test_from_dict_basic(self) -> None:
-        sf = self._frame()
-        assert sf.run_id == "run1"
-        assert sf.speed_kmh == 80.0
-        assert sf.accel_x_g == 0.02
-        assert len(sf.top_peaks) == 1
-
-    def test_nan_fields_replaced_with_none(self) -> None:
-        """NaN in numeric fields should be normalized to None."""
-        sf = self._frame(
-            speed_kmh=float("nan"),
-            accel_x_g=float("inf"),
-        )
-        assert sf.speed_kmh is None
-        assert sf.accel_x_g is None
-
-    def test_vibration_strength_db_zero_roundtrip(self) -> None:
-        """0.0 is a valid measurement (signal at noise floor): it is decoded and round-trips."""
-        sf = self._frame(vibration_strength_db=0.0)
-        assert sf.vibration_strength_db == 0.0
-        d = sensor_frame_to_json_object(sf)
-        sf2 = sensor_frame_from_mapping(d)
-        assert sf2.vibration_strength_db == 0.0
-
-    def test_top_peaks_normalized(self) -> None:
-        """Invalid peaks (hz<=0, None amp) are filtered out."""
-        sf = self._frame(
-            top_peaks=[
-                {"hz": 25.0, "amp": 0.05},
-                {"hz": -1.0, "amp": 0.03},  # negative hz
-                {"hz": 30.0, "amp": None},  # None amp
-                {"hz": 0.0, "amp": 0.01},  # zero hz
-            ],
-        )
-        assert len(sf.top_peaks) == 1
-        assert sf.top_peaks[0] == StrengthPeak(hz=25.0, amp=0.05)
-
-    def test_top_peaks_capped_at_10(self) -> None:
-        peaks = [{"hz": float(i + 1), "amp": 0.01} for i in range(20)]
-        sf = self._frame(top_peaks=peaks)
-        assert [peak.hz for peak in sf.top_peaks] == [float(i) for i in range(1, 11)]
-
-    def test_roundtrip(self) -> None:
-        sf = self._frame()
-        d = sensor_frame_to_json_object(sf)
-        sf2 = sensor_frame_from_mapping(d)
-        assert sf2 == sf
-
-    def test_missing_optional_fields(self) -> None:
-        """Minimal record with most fields missing should still parse."""
-        sf = sensor_frame_from_mapping({"run_id": "x"})
-        assert sf.run_id == "x"
-        assert sf.speed_kmh is None
-        assert sf.accel_x_g is None
-        assert sf.top_peaks == ()

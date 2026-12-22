@@ -45,7 +45,7 @@ def _build(
     )
     processor = create_autospec(SignalProcessor, instance=True)
     processor.sensors_with_recent_data.side_effect = lambda ids, max_age_s: ids
-    processor.latest_metrics.return_value = metrics or {"combined": {"strength_metrics": {}}}
+    processor.latest_metrics.return_value = metrics or {"combined": {}}
     processor.latest_sample_xyz.return_value = (0.1, 0.2, 0.3)
     processor.latest_sample_rate_hz.return_value = 416
     processor.latest_analysis_time_range.side_effect = (windows or {}).get

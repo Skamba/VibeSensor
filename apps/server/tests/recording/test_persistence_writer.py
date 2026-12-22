@@ -11,6 +11,7 @@ from threading import RLock
 import pytest
 from test_support.history_db_lifecycle import make_run_metadata, run_samples
 from test_support.obd_runtime import FakeClock
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.persistence_writer import (
@@ -25,7 +26,6 @@ from vibesensor.recording.run_schema import (
     RunRawCaptureFinalize,
 )
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 _START = "2026-01-01T00:00:00Z"
 

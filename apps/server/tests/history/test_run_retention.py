@@ -21,10 +21,10 @@ from test_support.history_db_lifecycle import (
     create_recording_run,
 )
 from test_support.history_db_sql import execute_statements
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.app import composition
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 _RAW_BYTES = 1_000_000
 _DISK_FREE = 50_000_000

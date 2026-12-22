@@ -27,9 +27,9 @@ from test_support.history_db_lifecycle import (
 from test_support.history_db_sql import execute_statements as _execute_statements
 from test_support.history_db_sql import fetch_one as _fetch_one
 from test_support.persisted_analysis import make_persisted_analysis
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 
 def test_append_samples_large_batch_persists_all_rows(db: HistoryDB) -> None:

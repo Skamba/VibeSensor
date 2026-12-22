@@ -9,6 +9,7 @@ import pytest
 from test_support.analysis import run_analysis, sample_columns_of, sample_peaks_of
 from test_support.core import engine_hz, standard_metadata, wheel_hz
 from test_support.findings import make_finding
+from test_support.sensor_frames import sensor_frame_from_mapping
 from test_support.synthetic_samples import make_engine_order_samples, make_sample
 
 from vibesensor.analysis.diagnosis.build import build_diagnosis
@@ -24,7 +25,6 @@ from vibesensor.dsp.vibration_strength import vibration_strength_db_scalar
 from vibesensor.dsp.window_spectrum import tone_line_level_g
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.sample_peaks import SamplePeaks
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 SENSORS = ["front-left", "front-right", "rear-left", "rear-right"]
 
