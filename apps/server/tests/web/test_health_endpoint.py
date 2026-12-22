@@ -94,7 +94,7 @@ def test_health_endpoint_serializes_representative_degraded_snapshot(_health_cli
     state.processing_loop_state.last_failure_message = "worker pool failed"
     state.health_state.mark_failed("gps-speed", "gpsd unavailable")
     state.health_state.record_task_failure("metrics-log", "disk write failed")
-    state.health_state.mark_db_corrupted("row 7 missing from index")
+    state.health_state.db_corruption_detected = True
 
     response = client.get("/api/health")
 

@@ -175,7 +175,7 @@ def build_test_update_manager(repo: Path, **overrides: Any) -> UpdateManager:
         "wifi_ifname": "wlan0",
         "server_port": 80,
         "history_db_path": repo / "history.db",
-        "db_corruption_detected": lambda: False,
+        "history_db_corrupt": False,
         "flash_running": lambda: False,
         "repo_path": str(repo),
         "server_release_fetcher": OfflineReleaseFetcher(),

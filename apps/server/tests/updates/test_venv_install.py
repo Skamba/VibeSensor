@@ -108,7 +108,7 @@ def _installer(
         smoke_config=tmp_path / "config.yaml",
         health_url="http://127.0.0.1:80/api/health",
         history_db_path=history_db_path or tmp_path / "history.db",
-        db_corruption_detected=lambda: db_corrupt,
+        history_db_corrupt=db_corrupt,
     )
     return installer, slots, commands, tracker
 
@@ -272,7 +272,7 @@ async def test_install_reports_a_missing_server_venv_as_an_update_failure(
         smoke_config=tmp_path / "config.yaml",
         health_url="http://127.0.0.1:80/api/health",
         history_db_path=tmp_path / "history.db",
-        db_corruption_detected=lambda: False,
+        history_db_corrupt=False,
     )
 
     with pytest.raises(UpdateReleaseError, match="Could not move") as excinfo:

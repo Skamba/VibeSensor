@@ -11,7 +11,6 @@ import logging
 import shutil
 import sqlite3
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from vibesensor.app.config_schema import AppConfig
@@ -79,20 +78,13 @@ def _render_report_pdf(view: ReportView) -> bytes:
     return render_report_pdf(view)
 
 
-def create_history_db(
-    config: AppConfig,
-    *,
-    corruption_reporter: Callable[[str], None] | None = None,
-) -> HistoryDB:
+def create_history_db(config: AppConfig) -> HistoryDB:
     """Open the history DB, recover cut-off runs and free disk space if it runs low.
 
     A database file this version cannot open is moved aside and replaced by an
     empty one (``history/db_quarantine.py``) instead of failing every start.
     """
-    history = open_history_db(
-        config.storage.history_db_path,
-        corruption_reporter=corruption_reporter,
-    )
+    history = open_history_db(config.storage.history_db_path)
     if history.corruption_detected:
         LOGGER.error(
             "History DB corruption detected at startup; skipping cut-off-run recovery, "
@@ -136,12 +128,11 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     """Construct all services and return the lifecycle and route services."""
     history_db_path = config.storage.history_db_path
     data_dir = history_db_path.parent
-    health_state = RuntimeHealthState()
-    history = create_history_db(
-        config,
-        corruption_reporter=health_state.mark_db_corrupted,
+    history = create_history_db(config)
+    health_state = RuntimeHealthState(
+        db_corruption_detected=history.corruption_detected,
+        history_db_quarantined=list_quarantined_databases(history_db_path),
     )
-    health_state.history_db_quarantined = list_quarantined_databases(history_db_path)
 
     # Speed sources (GPS, OBD) and the selected-source coordination.
     gps_monitor = GPSSpeedMonitor(gps_enabled=config.gps.gps_enabled)
@@ -254,7 +245,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         wifi_ifname=HOTSPOT_IFNAME,
         server_port=config.server.port,
         history_db_path=history_db_path,
-        db_corruption_detected=lambda: health_state.db_corruption_detected,
+        history_db_corrupt=history.corruption_detected,
         flash_running=lambda: esp_flash_manager.running,
     )
     lifecycle = LifecycleRuntime(

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Callable
 from pathlib import Path
 
 from vibesensor.common.command_result import CommandResult
@@ -57,7 +56,7 @@ class ReleaseVenvInstaller:
 
     __slots__ = (
         "_commands",
-        "_db_corruption_detected",
+        "_history_db_corrupt",
         "_health_url",
         "_history_db_path",
         "_slots",
@@ -74,12 +73,12 @@ class ReleaseVenvInstaller:
         smoke_config: Path,
         health_url: str,
         history_db_path: Path,
-        db_corruption_detected: Callable[[], bool],
+        history_db_corrupt: bool,
     ) -> None:
         self._history_db_path = history_db_path
         # The boot check tolerates corruption the running version already
         # reports: going back to it would not repair the database.
-        self._db_corruption_detected = db_corruption_detected
+        self._history_db_corrupt = history_db_corrupt
         self._commands = commands
         self._status = status
         self._slots = slots
@@ -172,7 +171,7 @@ class ReleaseVenvInstaller:
                 slot,
                 health_url=self._health_url,
                 deadline_s=deadline_s,
-                db_corrupt_before=self._db_corruption_detected(),
+                db_corrupt_before=self._history_db_corrupt,
             )
         except OSError as exc:
             raise _slot_error(f"Could not switch to venv slot {slot}", exc) from exc

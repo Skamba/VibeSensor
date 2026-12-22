@@ -52,19 +52,11 @@ def _create_history_db(
 ) -> tuple[object, _RecordingHistoryDB]:
     fake_history = _RecordingHistoryDB(corrupted=corrupted, prune_error=prune_error)
 
-    def _fake_history_db(_path: Path, *, corruption_reporter=None) -> _RecordingHistoryDB:
-        assert corruption_reporter is not None
-        return fake_history
-
-    monkeypatch.setattr(history_composition, "open_history_db", _fake_history_db)
+    monkeypatch.setattr(history_composition, "open_history_db", lambda _path: fake_history)
     config = SimpleNamespace(
         storage=SimpleNamespace(history_db_path=tmp_path / "history.db"),
     )
-    result = history_composition.create_history_db(
-        config,
-        corruption_reporter=lambda _details: None,
-    )
-    return result, fake_history
+    return history_composition.create_history_db(config), fake_history
 
 
 def test_create_history_db_recovers_then_prunes_on_startup(
