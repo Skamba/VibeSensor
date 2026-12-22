@@ -28,7 +28,6 @@ from tests_e2e.e2e_helpers import CAPPED_RECORDING_S, ROOT, api_json
 from vibesensor.simulator.profiles import SIMULATOR_CAR
 from vibesensor.updates.boot_check import not_working_reason
 from vibesensor.updates.isolated_server_runtime import (
-    IsolatedRuntimePaths,
     build_isolated_server_config,
     build_isolated_server_env,
     build_server_subprocess_cmd,
@@ -36,7 +35,6 @@ from vibesensor.updates.isolated_server_runtime import (
 )
 
 _BASE_CONFIG = ROOT / "apps" / "server" / "config.docker.yaml"
-_DATA_SEED_DIR = ROOT / "apps" / "server" / "vibesensor" / "data"
 _HOST = "127.0.0.1"
 _STARTUP_TIMEOUT_S = 60.0
 # Starts of one server whose UDP ports another process bound first (see
@@ -54,7 +52,8 @@ _RESTORABLE_SETTINGS: dict[str, tuple[str, ...]] = {
 
 @dataclass(frozen=True)
 class E2EServer:
-    runtime: IsolatedRuntimePaths
+    runtime_root: Path
+    config_path: Path
     base_url: str
     sim_data_port: int
     sim_control_port: int
@@ -186,10 +185,7 @@ class PowerCut:
         """SIGKILL the server (no Stop, no shutdown) and start it on the same data."""
         os.killpg(self.process.pid, signal.SIGKILL)
         self.process.wait(timeout=10.0)
-        env = build_isolated_server_env(
-            self.server.runtime.root, repo_root=ROOT, extra_env={"VIBESENSOR_SERVE_STATIC": "0"}
-        )
-        self.process = _spawn(self.server, env)
+        self.process = _spawn(self.server, serve_static=False)
         _wait_ready(self.server.base_url, self.process, self.server.log_path)
 
 
@@ -245,41 +241,41 @@ def _start_server(
     config_overrides: dict[str, object] | None,
     serve_static: bool,
 ) -> tuple[E2EServer, subprocess.Popen[str]]:
-    runtime = build_isolated_server_config(
+    config_path = build_isolated_server_config(
         _BASE_CONFIG,
         runtime_root,
         host=_HOST,
         port=http_port,
         udp_data_port=udp_data_port,
         udp_control_port=udp_control_port,
-        data_seed_dir=_DATA_SEED_DIR,
     )
-    config = yaml.safe_load(runtime.config_path.read_text(encoding="utf-8"))
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     # The simulator reports its speed as a GPS receiver on this port.
     config["gps"] = {"gps_enabled": True, "gpsd_port": gps_port}
     config.update(config_overrides or {})
-    runtime.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
-    env = build_isolated_server_env(
-        runtime.root,
-        repo_root=ROOT,
-        extra_env={"VIBESENSOR_SERVE_STATIC": "1" if serve_static else "0"},
-    )
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     server = E2EServer(
-        runtime=runtime,
+        runtime_root=runtime_root,
+        config_path=config_path,
         base_url=f"http://{_HOST}:{http_port}",
         sim_data_port=udp_data_port,
         sim_control_port=udp_control_port,
         sim_gps_port=gps_port,
-        log_path=runtime.root / "server.log",
+        log_path=runtime_root / "server.log",
     )
     server.log_path.write_text("", encoding="utf-8")
-    return server, _spawn(server, env)
+    return server, _spawn(server, serve_static=serve_static)
 
 
-def _spawn(server: E2EServer, env: dict[str, str]) -> subprocess.Popen[str]:
+def _spawn(server: E2EServer, *, serve_static: bool) -> subprocess.Popen[str]:
+    env = {
+        **build_isolated_server_env(server.runtime_root),
+        "VIBESENSOR_REPO_PATH": str(ROOT),
+        "VIBESENSOR_SERVE_STATIC": "1" if serve_static else "0",
+    }
     with server.log_path.open("a", encoding="utf-8") as log_file:
         return subprocess.Popen(
-            build_server_subprocess_cmd(server.runtime.config_path),
+            build_server_subprocess_cmd(server.config_path),
             cwd=str(ROOT),
             env=env,
             stdout=log_file,
@@ -374,6 +370,6 @@ def pytest_runtest_makereport(
         if report.failed and isinstance(server, E2EServer):
             report.sections.append((f"{name} log tail", _tail(server.log_path)))
             report.sections.append(
-                (f"{name} app log tail", _tail(server.runtime.data_dir / "app.log"))
+                (f"{name} app log tail", _tail(server.runtime_root / "data" / "app.log"))
             )
     return report

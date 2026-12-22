@@ -356,7 +356,7 @@ def start_server(config_path, **kwargs):
 
 runtime.start_server_subprocess = start_server
 validation.validate_packaged_static_assets = lambda: Path(".")
-validation.build_release_smoke_config = lambda *args, **kwargs: Path("unused.yaml")
+runtime.build_isolated_server_config = lambda *args, **kwargs: Path("unused.yaml")
 sys.exit(validation.main(
     ["smoke-server", "--config", "unused.yaml", "--port", "9", "--timeout", "100"]
 ))
