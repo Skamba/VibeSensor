@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import sys
 
+import pytest
+
 from tests._paths import REPO_ROOT
 
 _CHECK_PREREQUISITES = REPO_ROOT / "tools" / "dev" / "check_prerequisites.py"
@@ -89,37 +91,30 @@ def test_check_docker_requires_compose_v2_even_if_legacy_binary_exists(monkeypat
     ]
 
 
-def test_check_shellcheck_reports_missing_local_ci_prerequisite(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("installed", "run_result", "expected"),
+    [
+        (False, None, ("WARN", "missing (only for lint)")),
+        (True, (False, "boom\n"), ("WARN", "installed but unhealthy: boom")),
+        (True, (True, "ShellCheck - analysis tool\nversion: 0.10.0\n"), ("OK", "0.10.0")),
+    ],
+)
+def test_check_tool_reports_a_missing_broken_or_installed_tool(
+    monkeypatch, installed, run_result, expected
+) -> None:
     module = _load_module()
+    monkeypatch.setattr(module, "_which", lambda command: command if installed else None)
+    monkeypatch.setattr(module, "_run", lambda _command: run_result)
 
-    monkeypatch.setattr(module, "_which", lambda _command: None)
-
-    result = module._check_shellcheck()
-
-    assert result.name == "shellcheck"
-    assert result.status == "WARN"
-    assert "missing" in result.message
-    assert "local shell-lint CI parity" in result.message
-
-
-def test_check_shellcheck_reports_installed_version(monkeypatch) -> None:
-    module = _load_module()
-
-    monkeypatch.setattr(module, "_which", lambda command: "/usr/bin/shellcheck")
-    monkeypatch.setattr(
-        module,
-        "_run",
-        lambda command: (True, "ShellCheck - shell script analysis tool\nversion: 0.10.0\n"),
-    )
-
-    result = module._check_shellcheck()
-
-    assert (result.name, result.status, result.message) == (
+    result = module._check_tool(
         "shellcheck",
-        "OK",
-        "version: 0.10.0",
+        "shellcheck",
+        problem_status="WARN",
+        missing="missing (only for lint)",
+        version_pattern=r"^version: (.*)$",
     )
-    assert "ShellCheck -" not in result.message
+
+    assert (result.status, result.message) == expected
 
 
 def test_check_python_reports_host_mismatch_before_setup(monkeypatch, tmp_path) -> None:

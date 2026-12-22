@@ -16,7 +16,6 @@ import tomllib
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib import error, request
 
 _STANDARD_ESP32_APP_OFFSET = "0x10000"
 _PARTITION_ENTRY_SIZE = 32
@@ -42,8 +41,6 @@ _CHIP_BY_IMAGE_ID = {
 # The firmware embeds its build version after this marker (kFirmwareVersionTag in
 # firmware/esp/src/runtime_config.h), so the image itself says what it reports.
 _FIRMWARE_VERSION_MARKER = b"VIBESENSOR_FIRMWARE_VERSION="
-_GITHUB_API_BASE = "https://api.github.com"
-GITHUB_API_TIMEOUT_S = 30
 
 # The Pi image is Raspberry Pi OS Lite Trixie armhf (infra/pi-image/pi-gen):
 # CPython 3.13 on a Pi 3 (armv7l, glibc 2.41). PyPI has few armv7l wheels, so
@@ -86,13 +83,6 @@ class ReleaseVersionInfo:
     version: str
     tag: str
     bundle: str
-
-
-@dataclass(frozen=True)
-class ReleaseSummary:
-    id: int
-    tag: str
-    title: str
 
 
 def _run(
@@ -490,101 +480,22 @@ def write_firmware_manifest(
     return manifest_path
 
 
-def select_superseded_releases(
-    releases: list[dict[str, object]],
-    *,
-    current_tag: str,
-    release_title_prefix: str,
-) -> list[ReleaseSummary]:
-    title_prefix = f"{release_title_prefix} "
-    selected: list[ReleaseSummary] = []
-    for release in releases:
-        release_id = release.get("id")
-        if not isinstance(release_id, int):
-            raise SystemExit("Release payload is missing an integer id.")
-        tag = str(release.get("tag_name") or "")
-        title = str(release.get("name") or "")
-        if tag == current_tag or not tag.startswith("server-v"):
-            continue
-        if not title.startswith(title_prefix):
-            continue
-        selected.append(ReleaseSummary(id=release_id, tag=tag, title=title))
-    return selected
-
-
-def _github_token() -> str:
-    token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
-    if not token:
-        raise SystemExit("GH_TOKEN or GITHUB_TOKEN must be set.")
-    return token
-
-
-def _github_request(method: str, repo: str, path: str) -> object | None:
-    api_path = f"/repos/{repo}/{path.lstrip('/')}"
-    req = request.Request(
-        f"{_GITHUB_API_BASE}{api_path}",
-        method=method,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {_github_token()}",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
+def superseded_release_tags(
+    repo: str, *, current_tag: str, release_title_prefix: str
+) -> list[str]:
+    """Tags of the Wheel / ESP releases older than *current_tag*; other releases are kept."""
+    listing = _run(
+        ["gh", "release", "list", "--repo", repo]
+        + ["--limit", "1000", "--json", "tagName,name"],
+        capture_output=True,
     )
-    try:
-        with request.urlopen(req, timeout=GITHUB_API_TIMEOUT_S) as response:
-            payload = response.read().decode("utf-8")
-    except error.HTTPError:
-        raise
-    except TimeoutError as exc:
-        raise SystemExit(
-            f"GitHub API {method} {api_path} timed out after {GITHUB_API_TIMEOUT_S}s."
-        ) from exc
-    except error.URLError as exc:
-        raise SystemExit(
-            f"GitHub API {method} {api_path} failed: {exc.reason}"
-        ) from exc
-    if not payload:
-        return None
-    return json.loads(payload)
-
-
-def _list_releases(repo: str) -> list[dict[str, object]]:
-    releases: list[dict[str, object]] = []
-    page = 1
-    while True:
-        payload = _github_request("GET", repo, f"releases?per_page=100&page={page}")
-        if not isinstance(payload, list):
-            raise SystemExit("Unexpected GitHub releases payload shape.")
-        if not payload:
-            break
-        releases.extend(payload)
-        if len(payload) < 100:
-            break
-        page += 1
-    return releases
-
-
-def cleanup_superseded_releases(
-    repo: str,
-    *,
-    current_tag: str,
-    release_title_prefix: str,
-) -> list[ReleaseSummary]:
-    removed = select_superseded_releases(
-        _list_releases(repo),
-        current_tag=current_tag,
-        release_title_prefix=release_title_prefix,
-    )
-    for release in removed:
-        print(f"Deleting superseded Wheel / ESP release {release.tag}", flush=True)
-        _github_request("DELETE", repo, f"releases/{release.id}")
-        try:
-            _github_request("DELETE", repo, f"git/refs/tags/{release.tag}")
-        except error.HTTPError as exc:
-            if exc.code != 404:
-                raise
-            print(f"Tag {release.tag} was already absent", flush=True)
-    return removed
+    return [
+        release["tagName"]
+        for release in json.loads(listing.stdout)
+        if release["tagName"] != current_tag
+        and release["tagName"].startswith("server-v")
+        and release["name"].startswith(f"{release_title_prefix} ")
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -653,19 +564,17 @@ def main(argv: list[str] | None = None) -> int:
         print(manifest_path, flush=True)
         return 0
 
-    selected = select_superseded_releases(
-        _list_releases(args.repo),
-        current_tag=args.current_tag,
-        release_title_prefix=args.release_title_prefix,
-    )
-    if args.dry_run:
-        print(json.dumps([asdict(release) for release in selected], indent=2))
-        return 0
-    cleanup_superseded_releases(
+    for tag in superseded_release_tags(
         args.repo,
         current_tag=args.current_tag,
         release_title_prefix=args.release_title_prefix,
-    )
+    ):
+        print(f"Superseded Wheel / ESP release {tag}", flush=True)
+        if not args.dry_run:
+            _run(
+                ["gh", "release", "delete", tag, "--repo", args.repo]
+                + ["--yes", "--cleanup-tag"]
+            )
     return 0
 
 

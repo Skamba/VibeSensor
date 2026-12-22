@@ -134,40 +134,23 @@ def _check_node(expected_major: str) -> CheckResult:
     return CheckResult("node", "OK", f"v{actual} (matches .nvmrc)")
 
 
-def _check_npm() -> CheckResult:
-    if _which("npm") is None:
-        return CheckResult("npm", "FAIL", "missing")
-    ok, output = _run(["npm", "--version"])
+def _check_tool(
+    name: str, command: str, *, problem_status: str, missing: str, version_pattern: str
+) -> CheckResult:
+    """Whether *command* is installed and runs; reports the version it prints."""
+
+    if _which(command) is None:
+        return CheckResult(name, problem_status, missing)
+    ok, output = _run([command, "--version"])
     if not ok:
         return CheckResult(
-            "npm", "FAIL", f"unable to read version: {_first_line(output)}"
+            name, problem_status, f"installed but unhealthy: {_first_line(output)}"
         )
-    return CheckResult("npm", "OK", output.strip())
-
-
-def _check_shellcheck() -> CheckResult:
-    if _which("shellcheck") is None:
-        return CheckResult(
-            "shellcheck",
-            "WARN",
-            "missing (required for make shell-lint and local shell-lint CI parity)",
-        )
-    ok, output = _run(["shellcheck", "--version"])
-    if not ok:
-        return CheckResult(
-            "shellcheck",
-            "WARN",
-            f"installed but unhealthy: {_first_line(output)}",
-        )
-    version_line = next(
-        (line for line in output.splitlines() if line.startswith("version:")),
-        _first_line(output),
-    )
-    return CheckResult("shellcheck", "OK", version_line)
+    match = re.search(version_pattern, output, re.IGNORECASE | re.MULTILINE)
+    return CheckResult(name, "OK", match.group(1) if match else _first_line(output))
 
 
 def _check_docker() -> list[CheckResult]:
-    results: list[CheckResult] = []
     if _which("docker") is None:
         return [
             CheckResult(
@@ -177,48 +160,21 @@ def _check_docker() -> list[CheckResult]:
                 "docker compose", "WARN", "unavailable because docker is missing"
             ),
         ]
-
-    results.append(CheckResult("docker", "OK", "installed"))
-
-    compose_ok, compose_output = _run(["docker", "compose", "version"])
-    if compose_ok:
-        results.append(CheckResult("docker compose", "OK", _first_line(compose_output)))
-    else:
-        results.append(
-            CheckResult(
-                "docker compose",
-                "WARN",
-                f"v2 unavailable: {_first_line(compose_output)}",
-            )
-        )
-
-    daemon_ok, daemon_output = _run(["docker", "info"])
-    if daemon_ok:
-        results.append(CheckResult("docker daemon", "OK", "reachable"))
-    else:
-        results.append(
-            CheckResult(
-                "docker daemon",
-                "WARN",
-                f"not reachable: {_first_line(daemon_output)}",
-            )
-        )
-    return results
-
-
-def _check_platformio() -> CheckResult:
-    if _which("pio") is None:
-        return CheckResult(
-            "platformio", "WARN", "missing (only needed for firmware work)"
-        )
-    ok, output = _run(["pio", "--version"])
-    if not ok:
-        return CheckResult(
-            "platformio", "WARN", f"installed but unhealthy: {_first_line(output)}"
-        )
-    match = re.search(r"\bversion\s+([0-9.]+)", output, re.IGNORECASE)
-    version = match.group(1) if match else _first_line(output)
-    return CheckResult("platformio", "OK", version)
+    compose_ok, compose = _run(["docker", "compose", "version"])
+    daemon_ok, daemon = _run(["docker", "info"])
+    return [
+        CheckResult("docker", "OK", "installed"),
+        CheckResult("docker compose", "OK", _first_line(compose))
+        if compose_ok
+        else CheckResult(
+            "docker compose", "WARN", f"v2 unavailable: {_first_line(compose)}"
+        ),
+        CheckResult("docker daemon", "OK", "reachable")
+        if daemon_ok
+        else CheckResult(
+            "docker daemon", "WARN", f"not reachable: {_first_line(daemon)}"
+        ),
+    ]
 
 
 def _print_section(title: str, results: list[CheckResult]) -> None:
@@ -234,11 +190,33 @@ def main() -> int:
     core_results = [
         _check_python(expected_python),
         _check_node(expected_node),
-        _check_npm(),
+        _check_tool(
+            "npm",
+            "npm",
+            problem_status="FAIL",
+            missing="missing",
+            version_pattern=r"([0-9.]+)",
+        ),
     ]
-    local_ci_results = [_check_shellcheck()]
+    local_ci_results = [
+        _check_tool(
+            "shellcheck",
+            "shellcheck",
+            problem_status="WARN",
+            missing="missing (required for make shell-lint and local shell-lint CI parity)",
+            version_pattern=r"^version: (.*)$",
+        )
+    ]
     docker_results = _check_docker()
-    firmware_results = [_check_platformio()]
+    firmware_results = [
+        _check_tool(
+            "platformio",
+            "pio",
+            problem_status="WARN",
+            missing="missing (only needed for firmware work)",
+            version_pattern=r"\bversion\s+([0-9.]+)",
+        )
+    ]
 
     _print_section("Core development prerequisites:", core_results)
     print()

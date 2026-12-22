@@ -10,7 +10,6 @@ import sys
 import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib import error
 
 import pytest
 
@@ -384,188 +383,30 @@ def test_generate_firmware_manifest_refuses_an_image_the_build_does_not_place(
     assert not (firmware_dir / "dist" / "flash.json").exists()
 
 
-def test_cleanup_releases_dry_run_prints_selected_wheel_esp_releases(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_cleanup_releases_deletes_only_older_wheel_esp_releases(
+    monkeypatch: pytest.MonkeyPatch, dry_run: bool
 ) -> None:
     module = _load_main_release_module()
     releases = [
-        {"id": 1, "tag_name": "server-v2026.4.6", "name": "Wheel / ESP release 2026.4.6"},
-        {"id": 2, "tag_name": "server-v2026.4.5", "name": "Wheel / ESP release 2026.4.5"},
-        {"id": 3, "tag_name": "server-v2026.4.4", "name": "Release 2026.4.4"},
-        {"id": 4, "tag_name": "weekly-v2026.4.5", "name": "Weekly image"},
+        {"tagName": "server-v2026.4.6", "name": "Wheel / ESP release 2026.4.6"},
+        {"tagName": "server-v2026.4.5", "name": "Wheel / ESP release 2026.4.5"},
+        {"tagName": "server-v2026.4.4", "name": "Release 2026.4.4"},
+        {"tagName": "weekly-pi-image", "name": "Wheel / ESP release image"},
     ]
+    deleted: list[list[str]] = []
 
-    monkeypatch.setattr(
-        module,
-        "_github_request",
-        lambda method, repo, path: releases if method == "GET" else None,
-    )
+    def _fake_gh(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert command[:2] == ["gh", "release"]
+        if command[2] == "list":
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(releases), stderr="")
+        deleted.append(command[2:])
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    assert (
-        module.main(
-            [
-                "cleanup-releases",
-                "--repo",
-                "Skamba/VibeSensor",
-                "--current-tag",
-                "server-v2026.4.6",
-                "--dry-run",
-            ]
-        )
-        == 0
-    )
+    monkeypatch.setattr(module.subprocess, "run", _fake_gh)
 
-    assert json.loads(capsys.readouterr().out) == [
-        {
-            "id": 2,
-            "tag": "server-v2026.4.5",
-            "title": "Wheel / ESP release 2026.4.5",
-        }
-    ]
+    args = ["cleanup-releases", "--repo", "owner/repo", "--current-tag", "server-v2026.4.6"]
+    assert module.main([*args, "--dry-run"] if dry_run else args) == 0
 
-
-def test_cleanup_releases_reports_missing_tag_and_continues(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    module = _load_main_release_module()
-    deleted_paths: list[str] = []
-    releases = [
-        {"id": 1, "tag_name": "server-v2026.4.6", "name": "Wheel / ESP release 2026.4.6"},
-        {"id": 2, "tag_name": "server-v2026.4.5", "name": "Wheel / ESP release 2026.4.5"},
-        {"id": 3, "tag_name": "server-v2026.4.4", "name": "Release 2026.4.4"},
-    ]
-
-    def _fake_github_request(method: str, repo: str, path: str):
-        del repo
-        if method == "GET":
-            return releases
-        deleted_paths.append(path)
-        if path == "git/refs/tags/server-v2026.4.5":
-            raise error.HTTPError("https://example.invalid", 404, "missing", None, None)
-        return None
-
-    monkeypatch.setattr(module, "_github_request", _fake_github_request)
-
-    assert (
-        module.main(
-            [
-                "cleanup-releases",
-                "--repo",
-                "Skamba/VibeSensor",
-                "--current-tag",
-                "server-v2026.4.6",
-            ]
-        )
-        == 0
-    )
-
-    output = capsys.readouterr().out
-    assert "Deleting superseded Wheel / ESP release server-v2026.4.5" in output
-    assert "Tag server-v2026.4.5 was already absent" in output
-    assert "server-v2026.4.6" not in deleted_paths
-    assert set(deleted_paths) == {"releases/2", "git/refs/tags/server-v2026.4.5"}
-
-
-def test_github_request_uses_timeout_and_returns_json(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = _load_main_release_module()
-    captured: dict[str, object] = {}
-
-    class _FakeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, traceback):
-            return False
-
-        def read(self) -> bytes:
-            return b'{"ok": true}'
-
-    def _fake_urlopen(req, *, timeout):  # type: ignore[no-untyped-def]
-        captured["method"] = req.get_method()
-        captured["url"] = req.full_url
-        captured["timeout"] = timeout
-        return _FakeResponse()
-
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(module.request, "urlopen", _fake_urlopen)
-
-    assert module._github_request("GET", "Skamba/VibeSensor", "releases") == {"ok": True}
-    assert captured == {
-        "method": "GET",
-        "url": "https://api.github.com/repos/Skamba/VibeSensor/releases",
-        "timeout": module.GITHUB_API_TIMEOUT_S,
-    }
-    assert captured["url"].endswith("/releases")
-
-
-def test_github_request_reports_url_errors_with_method_and_path(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = _load_main_release_module()
-
-    def _raise_url_error(req, *, timeout):  # type: ignore[no-untyped-def]
-        del req, timeout
-        raise error.URLError("network unavailable")
-
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(module.request, "urlopen", _raise_url_error)
-
-    with pytest.raises(SystemExit) as exc_info:
-        module._github_request("GET", "Skamba/VibeSensor", "releases")
-
-    assert str(exc_info.value) == (
-        "GitHub API GET /repos/Skamba/VibeSensor/releases failed: network unavailable"
-    )
-
-
-def test_github_request_reports_timeouts_with_method_path_and_limit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = _load_main_release_module()
-
-    def _raise_timeout(req, *, timeout):  # type: ignore[no-untyped-def]
-        del req, timeout
-        raise TimeoutError("timed out")
-
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(module.request, "urlopen", _raise_timeout)
-
-    with pytest.raises(SystemExit) as exc_info:
-        module._github_request(
-            "DELETE",
-            "Skamba/VibeSensor",
-            "git/refs/tags/server-v2026.4.5",
-        )
-
-    assert str(exc_info.value) == (
-        "GitHub API DELETE "
-        "/repos/Skamba/VibeSensor/git/refs/tags/server-v2026.4.5 "
-        "timed out after 30s."
-    )
-
-
-def test_github_request_preserves_http_errors_for_delete_404_tolerance(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = _load_main_release_module()
-    http_error = error.HTTPError("https://example.invalid", 404, "missing", None, None)
-
-    def _raise_http_error(req, *, timeout):  # type: ignore[no-untyped-def]
-        del req, timeout
-        raise http_error
-
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(module.request, "urlopen", _raise_http_error)
-
-    with pytest.raises(error.HTTPError) as exc_info:
-        module._github_request(
-            "DELETE",
-            "Skamba/VibeSensor",
-            "git/refs/tags/server-v2026.4.5",
-        )
-
-    assert exc_info.value is http_error
+    delete = ["delete", "server-v2026.4.5", "--repo", "owner/repo", "--yes", "--cleanup-tag"]
+    assert deleted == ([] if dry_run else [delete])
