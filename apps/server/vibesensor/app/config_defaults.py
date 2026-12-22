@@ -7,10 +7,8 @@ tuning values live as constants in the modules that consume them.
 
 from __future__ import annotations
 
-from copy import deepcopy
-
 from vibesensor.common.json_types import JsonObject
-from vibesensor.recording.lifecycle_state import MAX_RECORDING_DURATION_S
+from vibesensor.recording.run_schema import MAX_RECORDING_DURATION_S
 
 DEFAULT_CONFIG: JsonObject = {
     "ap": {
@@ -36,11 +34,3 @@ DEFAULT_CONFIG: JsonObject = {
     # Isolated test runtimes shorten the cap to exercise the auto-stop path.
     "recording": {"max_duration_s": MAX_RECORDING_DURATION_S},
 }
-
-
-__all__ = ["DEFAULT_CONFIG", "documented_default_config"]
-
-
-def documented_default_config() -> JsonObject:
-    """Return runtime defaults used by config loading and preflight checks."""
-    return deepcopy(DEFAULT_CONFIG)

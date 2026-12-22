@@ -8,10 +8,8 @@ import pytest
 
 from vibesensor.speed.gpsd_message_handler import (
     GpsdReceivers,
-    NormalizedTpvData,
+    TpvReport,
     classify_gpsd_message,
-    read_non_negative_metric,
-    read_tpv_mode,
 )
 
 
@@ -59,7 +57,7 @@ from vibesensor.speed.gpsd_message_handler import (
                 "epv": 3.0,
                 "device": "/dev/ttyS0",
             },
-            NormalizedTpvData(
+            TpvReport(
                 mode=3,
                 speed=12.5,
                 epx=1.0,
@@ -68,18 +66,6 @@ from vibesensor.speed.gpsd_message_handler import (
                 device="/dev/ttyS0",
             ),
             id="tpv_full",
-        ),
-        pytest.param(
-            {"class": "TPV"},
-            NormalizedTpvData(
-                mode=None,
-                speed=None,
-                epx=None,
-                epy=None,
-                epv=None,
-                device=None,
-            ),
-            id="tpv_minimal",
         ),
         pytest.param({"class": "SKY"}, None, id="unsupported_class"),
         pytest.param({"speed": 10.0}, None, id="missing_class"),
@@ -90,58 +76,17 @@ def test_classifies_gpsd_messages(payload: dict[str, object], expected: object) 
 
 
 @pytest.mark.parametrize(
-    ("payload", "expected"),
+    ("fields", "expected"),
     [
-        pytest.param({"mode": 3}, 3, id="valid"),
-        pytest.param({"mode": True}, None, id="bool_rejected"),
-        pytest.param({"mode": 3.0}, None, id="float_rejected"),
-        pytest.param({}, None, id="missing"),
+        pytest.param({}, TpvReport(), id="minimal"),
+        pytest.param({"mode": True, "speed": True, "epx": True}, TpvReport(), id="bools"),
+        pytest.param({"mode": 3.0}, TpvReport(), id="fractional_mode"),
+        pytest.param({"speed": math.nan, "epx": math.nan}, TpvReport(), id="nan"),
+        pytest.param({"speed": math.inf, "epy": math.inf}, TpvReport(), id="infinite"),
+        pytest.param({"epx": -1.0, "epy": 0.0}, TpvReport(epy=0.0), id="negative_error"),
+        pytest.param({"device": ""}, TpvReport(), id="empty_device"),
+        pytest.param({"device": 42}, TpvReport(), id="device_is_no_text"),
     ],
 )
-def test_read_tpv_mode_validates_type(
-    payload: dict[str, object],
-    expected: int | None,
-) -> None:
-    assert read_tpv_mode(payload) == expected
-
-
-@pytest.mark.parametrize(
-    ("payload", "expected"),
-    [
-        pytest.param({"epx": 1.5}, 1.5, id="valid"),
-        pytest.param({"epx": 0.0}, 0.0, id="zero"),
-        pytest.param({"epx": -1.0}, None, id="negative_rejected"),
-        pytest.param({"epx": math.nan}, None, id="nan_rejected"),
-        pytest.param({"epx": math.inf}, None, id="inf_rejected"),
-        pytest.param({"epx": True}, None, id="bool_rejected"),
-        pytest.param({}, None, id="missing"),
-    ],
-)
-def test_read_non_negative_metric_validates_range(
-    payload: dict[str, object],
-    expected: float | None,
-) -> None:
-    assert read_non_negative_metric(payload, "epx") == expected
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        pytest.param({"class": "TPV", "speed": math.nan}, id="speed_nan"),
-        pytest.param({"class": "TPV", "speed": math.inf}, id="speed_inf"),
-        pytest.param({"class": "TPV", "speed": True}, id="speed_bool"),
-        pytest.param({"class": "TPV", "device": ""}, id="empty_device"),
-        pytest.param({"class": "TPV", "device": 42}, id="non_string_device"),
-    ],
-)
-def test_tpv_field_extraction_normalizes_invalid_fields(
-    payload: dict[str, object],
-) -> None:
-    assert classify_gpsd_message(payload) == NormalizedTpvData(
-        mode=None,
-        speed=None,
-        epx=None,
-        epy=None,
-        epv=None,
-        device=None,
-    )
+def test_unusable_tpv_fields_are_missing(fields: dict[str, object], expected: TpvReport) -> None:
+    assert classify_gpsd_message({"class": "TPV", **fields}) == expected

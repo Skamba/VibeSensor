@@ -7,14 +7,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from vibesensor.history.exports import HistoryExportService
+from vibesensor.history.runs import HistoryRunService
 from vibesensor.report.service import HistoryReportPdf, HistoryReportService
+from vibesensor.settings.car_settings import CarSettingsService
+from vibesensor.settings.ui_preferences import UiPreferencesService
 from vibesensor.web.error_boundary import install_http_exception_handlers
 from vibesensor.web.history import create_history_routes
-from vibesensor.web.history_services import (
-    ProjectedHistoryExportService,
-    ProjectedHistoryRunService,
-)
-from vibesensor.web.middleware import install_request_logging_middleware
+from vibesensor.web.middleware import RequestLoggingMiddleware
 
 
 @dataclass
@@ -28,27 +28,26 @@ class _FakeExportDownload:
 
 
 def _history_test_client() -> tuple[TestClient, MagicMock, MagicMock, MagicMock]:
-    run_service = create_autospec(ProjectedHistoryRunService, instance=True)
-    run_service.get_run = AsyncMock(return_value={"run_id": "run-1"})
-    run_service.get_insights = AsyncMock(return_value={"run_id": "run-1", "status": "complete"})
-    run_service.delete_run = AsyncMock(return_value={"run_id": "run-1", "deleted": True})
+    run_service = create_autospec(HistoryRunService, instance=True)
 
     report_service = create_autospec(HistoryReportService, instance=True)
     report_service.build_pdf = AsyncMock(
         return_value=HistoryReportPdf(content=b"%PDF-safe", filename="run-1_report.pdf")
     )
 
-    export_service = create_autospec(ProjectedHistoryExportService, instance=True)
+    export_service = create_autospec(HistoryExportService, instance=True)
     export_service.build_export = AsyncMock(return_value=_FakeExportDownload(filename="run-1.zip"))
 
     app = FastAPI()
     install_http_exception_handlers(app)
-    install_request_logging_middleware(app)
+    app.add_middleware(RequestLoggingMiddleware)
     app.include_router(
         create_history_routes(
             run_service=run_service,
             report_service=report_service,
             export_service=export_service,
+            car_settings=create_autospec(CarSettingsService, instance=True),
+            ui_preferences=create_autospec(UiPreferencesService, instance=True),
         )
     )
     return (

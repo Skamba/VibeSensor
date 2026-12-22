@@ -4,7 +4,6 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { activeView } from "../../app_store";
 import { carCapabilities, type FuelType } from "../../capabilities";
 import { engineLabel, provenanceTier } from "../../car_references";
-import { fmt } from "../../format";
 import { t } from "../../i18n";
 import { useModalDialog } from "../../modal_dialog";
 import { CapabilityList, ProvenanceChip } from "./CapabilityList";
@@ -18,10 +17,11 @@ import {
   DRIVE_LAYOUTS,
   type DriveLayout,
   ENGINE_CHOICES,
-  type EngineChoice,
+  engineProfile,
   FILTER_MIN_OPTIONS,
   fieldRange,
   fieldRangeMessage,
+  gearboxOptions,
   gearboxParts,
   type ManualField,
   matchesFilter,
@@ -33,6 +33,7 @@ import {
   selectionTrail,
   specProvenance,
   summary,
+  tireOptions,
   variantDetail,
   wizardDriveLayout,
   wizardEngine,
@@ -45,10 +46,9 @@ import {
   continueWithManualSpecs,
   editManualInput,
   editTireSize,
-  finishWizard,
   type FocusTarget,
+  finishWizard,
   focusRequest,
-  gearboxOptions,
   goBack,
   isOpen,
   type LibraryOptions,
@@ -56,7 +56,6 @@ import {
   loadCurrentStep,
   manualInputs,
   modelOptions,
-  noGearboxesMessage,
   selectBrand,
   selectDriveLayout,
   selectEngine,
@@ -65,12 +64,9 @@ import {
   selectPowertrain,
   selectTire,
   selectVariant,
-  step,
   submitCustom,
-  tireOptions,
   tireSizeText,
   tireSizeUnreadable,
-  variantOptions,
   wizard,
 } from "./wizard_store";
 
@@ -137,101 +133,70 @@ const EV_RATIO_FIELD = {
   helpKey: "settings.car.reduction_help",
 } as const;
 
-/** Asks the powertrain where the library does not say (or for a saved car). */
-function PowertrainField(props: { value: FuelType; canBeUnknown: boolean }) {
-  return (
-    <div class="field wizard-spec-field">
-      <label htmlFor="wizPowertrain" class="wizard-spec-label">
-        <span>{t("settings.car.powertrain")}</span>
-      </label>
-      <select
-        id="wizPowertrain"
-        value={props.value ?? ""}
-        aria-describedby="wizPowertrainHelp"
-        onChange={(event) =>
-          selectPowertrain((event.currentTarget.value || null) as FuelType)
-        }
-      >
-        {props.canBeUnknown ? (
-          <option value="">{t("settings.car.powertrain.unknown")}</option>
-        ) : null}
-        {POWERTRAINS.map((fuelType) => (
-          <option key={fuelType} value={fuelType}>
-            {t(`settings.car.powertrain.${fuelType.toLowerCase()}`)}
-          </option>
-        ))}
-      </select>
-      <div id="wizPowertrainHelp" class="subtle wizard-field-help">
-        {t("settings.car.powertrain_help")}
-      </div>
-    </div>
-  );
-}
-
-function DriveLayoutField(props: {
-  value: DriveLayout;
-  canBeUnknown: boolean;
+/**
+ * A fact about the car the library does not say (or a saved car's): a picked
+ * value, or "don't know" until one is saved.
+ */
+function ChoiceField(props: {
+  id: string;
+  /** The catalog key of the label; its help is `<labelKey>_help`. */
+  labelKey: string;
+  unknownKey: string;
+  options: Array<{ value: string; label: string }>;
+  value: string | null;
+  saved: unknown;
+  onChoose(value: string | null): void;
 }) {
+  const { id } = props;
   return (
     <div class="field wizard-spec-field">
-      <label htmlFor="wizDriveLayout" class="wizard-spec-label">
-        <span>{t("settings.car.drive_layout")}</span>
+      <label htmlFor={id} class="wizard-spec-label">
+        <span>{t(props.labelKey)}</span>
       </label>
       <select
-        id="wizDriveLayout"
+        id={id}
         value={props.value ?? ""}
-        aria-describedby="wizDriveLayoutHelp"
-        onChange={(event) =>
-          selectDriveLayout((event.currentTarget.value || null) as DriveLayout)
-        }
+        aria-describedby={`${id}Help`}
+        onChange={(event) => props.onChoose(event.currentTarget.value || null)}
       >
-        {props.canBeUnknown ? (
-          <option value="">
-            {t("settings.car.drive_layout.unknown_option")}
-          </option>
-        ) : null}
-        {DRIVE_LAYOUTS.map((layout) => (
-          <option key={layout} value={layout}>
-            {t(`settings.car.drive_layout.${layout}`)}
+        {props.saved ? null : <option value="">{t(props.unknownKey)}</option>}
+        {props.options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
           </option>
         ))}
       </select>
-      <div id="wizDriveLayoutHelp" class="subtle wizard-field-help">
-        {t("settings.car.drive_layout_help")}
+      <div id={`${id}Help`} class="subtle wizard-field-help">
+        {t(`${props.labelKey}_help`)}
       </div>
     </div>
   );
 }
 
-/** Asks the engine where the library does not say (or for a saved car); not for an EV. */
-function EngineField(props: { value: EngineChoice; canBeUnknown: boolean }) {
+function SpecInput(props: {
+  field: ManualField;
+  id: string;
+  placeholder: string;
+  step: string;
+  invalid: boolean;
+  describedBy?: string;
+}) {
+  const { field } = props;
+  const range = fieldRange(field);
   return (
-    <div class="field wizard-spec-field">
-      <label htmlFor="wizEngine" class="wizard-spec-label">
-        <span>{t("settings.car.engine")}</span>
-      </label>
-      <select
-        id="wizEngine"
-        value={props.value ?? ""}
-        aria-describedby="wizEngineHelp"
-        onChange={(event) => selectEngine(event.currentTarget.value || null)}
-      >
-        {props.canBeUnknown ? (
-          <option value="">{t("settings.car.engine.unknown_option")}</option>
-        ) : null}
-        {ENGINE_CHOICES.map((choice) => {
-          const [layout, cylinders] = choice.split("-");
-          return (
-            <option key={choice} value={choice}>
-              {engineLabel({ layout, cylinders: Number(cylinders) }, t)}
-            </option>
-          );
-        })}
-      </select>
-      <div id="wizEngineHelp" class="subtle wizard-field-help">
-        {t("settings.car.engine_help")}
-      </div>
-    </div>
+    <input
+      id={props.id}
+      type="number"
+      inputMode="decimal"
+      placeholder={props.placeholder}
+      min={String(range.min)}
+      max={String(range.max)}
+      step={props.step}
+      value={manualInputs.value[field]}
+      aria-invalid={props.invalid ? "true" : undefined}
+      aria-describedby={props.describedBy}
+      onInput={(event) => editManualInput(field, event.currentTarget.value)}
+    />
   );
 }
 
@@ -283,9 +248,7 @@ function Options(props: {
       {props.error ? (
         <div class="wizard-load-error" role="alert">
           <strong class="wizard-load-error__title">{props.error}</strong>
-          <div class="wizard-load-error__hint">
-            {t("settings.wizard.load_failed_hint")}
-          </div>
+          <div>{t("settings.wizard.load_failed_hint")}</div>
           <div class="wizard-load-error__actions">
             <button
               type="button"
@@ -293,11 +256,11 @@ function Options(props: {
               data-wizard-recovery="retry"
               onClick={() => void loadCurrentStep()}
             >
-              {t("settings.wizard.retry")}
+              {t("settings.load_retry")}
             </button>
             <button
               type="button"
-              class="btn btn--muted"
+              class="btn"
               data-wizard-recovery="manual"
               onClick={() => void continueWithManualSpecs()}
             >
@@ -335,13 +298,14 @@ function Options(props: {
 }
 
 function libraryItems<T>(
-  options: LibraryOptions<T>,
+  { status, options }: LibraryOptions<T>,
+  failedKey: string,
   toItem: (option: T, index: number) => OptionItem,
 ): { message: string | null; error: string | null; items: OptionItem[] } {
   return {
-    message: options.status === "loading" ? options.message : null,
-    error: options.status === "error" ? options.message : null,
-    items: options.status === "ready" ? options.options.map(toItem) : [],
+    message: status === "loading" ? t("settings.wizard.loading") : null,
+    error: status === "error" ? t(failedKey) : null,
+    items: options.map(toItem),
   };
 }
 
@@ -436,8 +400,8 @@ function CustomEntry(props: {
 }
 
 function LibraryMissNote() {
-  const { brand, libraryMiss } = wizard.value;
-  return libraryMiss ? (
+  const { brand, brandNotInLibrary } = wizard.value;
+  return brandNotInLibrary ? (
     <div class="wizard-info-line" role="status">
       {t("settings.wizard.no_library_data", { name: brand })}
     </div>
@@ -450,7 +414,7 @@ function SpecsForm() {
   const refs = specProvenance(state, inputs);
   const editing = state.editing;
   const fromLibrary =
-    tireOptions.value.length > 0 || gearboxOptions.value.length > 0;
+    tireOptions(state).length > 0 || gearboxOptions(state).length > 0;
   const fuelType = wizardFuelType(state);
   const ratioFields = fuelType === "EV" ? [EV_RATIO_FIELD] : RATIO_FIELDS;
   return (
@@ -470,18 +434,45 @@ function SpecsForm() {
         </div>
       </div>
       {asksPowertrain(state) ? (
-        <PowertrainField value={fuelType} canBeUnknown={!editing?.fuelType} />
+        <ChoiceField
+          id="wizPowertrain"
+          labelKey="settings.car.powertrain"
+          unknownKey="settings.car.powertrain.unknown"
+          options={POWERTRAINS.map((value) => ({
+            value,
+            label: t(`settings.car.powertrain.${value.toLowerCase()}`),
+          }))}
+          value={fuelType}
+          saved={editing?.car.fuel_type}
+          onChoose={(value) => selectPowertrain(value as FuelType)}
+        />
       ) : null}
       {asksDriveLayout(state) ? (
-        <DriveLayoutField
+        <ChoiceField
+          id="wizDriveLayout"
+          labelKey="settings.car.drive_layout"
+          unknownKey="settings.car.drive_layout.unknown_option"
+          options={DRIVE_LAYOUTS.map((value) => ({
+            value,
+            label: t(`settings.car.drive_layout.${value}`),
+          }))}
           value={wizardDriveLayout(state)}
-          canBeUnknown={!editing?.driveLayout}
+          saved={editing?.car.drive_layout}
+          onChoose={(value) => selectDriveLayout(value as DriveLayout)}
         />
       ) : null}
       {asksEngine(state) ? (
-        <EngineField
+        <ChoiceField
+          id="wizEngine"
+          labelKey="settings.car.engine"
+          unknownKey="settings.car.engine.unknown_option"
+          options={ENGINE_CHOICES.map((value) => ({
+            value,
+            label: engineLabel(engineProfile(value)),
+          }))}
           value={wizardEngine(state)}
-          canBeUnknown={!editing?.engineProfile}
+          saved={editing?.car.engine_profile}
+          onChoose={selectEngine}
         />
       ) : null}
       <div class="field wizard-spec-field">
@@ -514,25 +505,17 @@ function SpecsForm() {
       </div>
       <div class="settings-subgrid wizard-tire-grid">
         {TIRE_FIELDS.map((input) => {
-          const rangeMessage = fieldRangeMessage(inputs, input.field, fmt, t);
-          const range = fieldRange(input.field);
+          const rangeMessage = fieldRangeMessage(inputs, input.field);
           return (
             <div class="field" key={input.field}>
               <label htmlFor={input.id}>{t(input.labelKey)}</label>
-              <input
+              <SpecInput
+                field={input.field}
                 id={input.id}
-                type="number"
-                inputMode="decimal"
                 placeholder={input.placeholder}
-                min={String(range.min)}
-                max={String(range.max)}
                 step={input.step}
-                value={inputs[input.field]}
-                aria-invalid={rangeMessage ? "true" : undefined}
-                aria-describedby={rangeMessage ? `${input.id}Range` : undefined}
-                onInput={(event) =>
-                  editManualInput(input.field, event.currentTarget.value)
-                }
+                invalid={rangeMessage !== null}
+                describedBy={rangeMessage ? `${input.id}Range` : undefined}
               />
               {rangeMessage ? (
                 <div
@@ -548,8 +531,7 @@ function SpecsForm() {
         })}
       </div>
       {ratioFields.map((input) => {
-        const rangeMessage = fieldRangeMessage(inputs, input.field, fmt, t);
-        const range = fieldRange(input.field);
+        const rangeMessage = fieldRangeMessage(inputs, input.field);
         return (
           <div class="field wizard-spec-field" key={input.field}>
             <label htmlFor={input.id} class="wizard-spec-label">
@@ -557,24 +539,17 @@ function SpecsForm() {
               <ProvenanceChip tier={provenanceTier(refs[input.field])} />
             </label>
             <div class="wizard-ratio-row">
-              <input
+              <SpecInput
+                field={input.field}
                 id={input.id}
-                type="number"
-                inputMode="decimal"
-                placeholder={t("settings.car.ratio_placeholder")}
-                min={String(range.min)}
-                max={String(range.max)}
+                placeholder={t("settings.car.ratio_unknown")}
                 step="0.01"
-                value={inputs[input.field]}
-                aria-invalid={rangeMessage ? "true" : undefined}
-                aria-describedby={`${input.id}Help`}
-                onInput={(event) =>
-                  editManualInput(input.field, event.currentTarget.value)
-                }
+                invalid={rangeMessage !== null}
+                describedBy={`${input.id}Help`}
               />
               <button
                 type="button"
-                class="btn btn--muted wizard-unknown-btn"
+                class="btn wizard-unknown-btn"
                 data-ratio-unknown={input.field}
                 disabled={!inputs[input.field]}
                 onClick={() => clearRatio(input.field)}
@@ -597,23 +572,31 @@ function SpecsForm() {
 }
 
 function Steps() {
-  const current = step.value;
   const state = wizard.value;
-  const brands = libraryItems(brandOptions.value, (brand) => ({
-    label: brand,
-    detail: null,
-    attrs: { "data-value": brand },
-    onSelect: () => void selectBrand(brand),
-  }));
+  const current = state.step;
+  const brands = libraryItems(
+    brandOptions.value,
+    "settings.wizard.load_failed_brands",
+    (brand) => ({
+      label: brand,
+      detail: null,
+      attrs: { "data-value": brand },
+      onSelect: () => void selectBrand(brand),
+    }),
+  );
   // Body type first: the model list spans every body type of the brand.
-  const models = libraryItems(modelOptions.value, (model, index) => ({
-    label: model.model,
-    detail: `${model.type} · ${model.tire_width_mm}/${model.tire_aspect_pct}R${model.rim_in}`,
-    attrs: { "data-idx": String(index) },
-    onSelect: () => void selectModel(index),
-  }));
-  const tires = tireOptions.value;
-  const gearboxes = gearboxOptions.value;
+  const models = libraryItems(
+    modelOptions.value,
+    "settings.wizard.load_failed_models",
+    (model, index) => ({
+      label: model.model,
+      detail: `${model.type} · ${model.tire_width_mm}/${model.tire_aspect_pct}R${model.rim_in}`,
+      attrs: { "data-idx": String(index) },
+      onSelect: () => void selectModel(model),
+    }),
+  );
+  const tires = tireOptions(state);
+  const gearboxes = gearboxOptions(state);
   return (
     <>
       <div id="wizardStep0" class="wizard-step" hidden={current !== 0}>
@@ -646,14 +629,14 @@ function Steps() {
         <CustomEntry
           kind="model"
           labelKey={
-            state.libraryMiss
+            state.brandNotInLibrary
               ? "settings.car.custom_model"
               : "settings.car.or_custom_model"
           }
           maxLength={64}
           placeholder={t("settings.car.custom_model_placeholder")}
           intro={
-            state.libraryMiss ? null : (
+            state.brandNotInLibrary ? null : (
               <>
                 <strong class="wizard-branch-label">
                   {t("settings.car.manual_branch_title")}
@@ -674,12 +657,14 @@ function Steps() {
         <Options
           id="wizardVariantList"
           list
-          items={variantOptions.value.map((variant, index) => ({
-            label: variant.name,
-            detail: variantDetail(variant),
-            attrs: { "data-idx": String(index) },
-            onSelect: () => void selectVariant(index),
-          }))}
+          items={(state.selectedModel?.variants ?? []).map(
+            (variant, index) => ({
+              label: variant.name,
+              detail: variantDetail(variant),
+              attrs: { "data-idx": String(index) },
+              onSelect: () => void selectVariant(variant),
+            }),
+          )}
         />
       </div>
       <div id="wizardStep3" class="wizard-step" hidden={current !== SPECS_STEP}>
@@ -690,15 +675,15 @@ function Steps() {
               id="wizardTireList"
               items={tires.map((tire, index) => ({
                 label: tire.name,
-                detail: formatCarLibraryTireOption(tire, fmt),
+                detail: formatCarLibraryTireOption(tire),
                 selected: tire === state.selectedTire,
                 attrs: { "data-tire-idx": String(index) },
-                onSelect: () => selectTire(index),
+                onSelect: () => selectTire(tire),
               }))}
             />
           </div>
         ) : null}
-        {gearboxes.length || noGearboxesMessage.value ? (
+        {tires.length || gearboxes.length ? (
           <div class="wizard-library-picks">
             <h3 class="wizard-section-title">
               {t("settings.car.step_gearbox")}
@@ -706,14 +691,16 @@ function Steps() {
             <Options
               id="wizardGearboxList"
               list
-              message={noGearboxesMessage.value}
+              message={
+                gearboxes.length ? null : t("settings.wizard.no_gearboxes")
+              }
               items={gearboxes.map((gearbox, index) => ({
                 label: gearbox.name,
                 detail: null,
-                parts: gearboxParts(gearbox, fmt, t),
+                parts: gearboxParts(gearbox),
                 selected: gearbox === state.selectedGearbox,
                 attrs: { "data-idx": String(index) },
-                onSelect: () => selectGearbox(index),
+                onSelect: () => selectGearbox(gearbox),
               }))}
             />
           </div>
@@ -744,27 +731,28 @@ export function CarWizard() {
   }, [open, current]);
 
   // A request made while Settings is still opening waits until it is visible.
-  const appliedFocus = useRef(0);
+  const appliedFocus = useRef<typeof request>(null);
   const viewVisible = activeView.value === "settingsView";
   useLayoutEffect(() => {
-    if (!request || request.seq === appliedFocus.current || !card.current) {
+    if (!request || request === appliedFocus.current || !card.current) {
       return;
     }
     for (const selector of FOCUS_SELECTORS[request.target]) {
       const element = card.current.querySelector<HTMLElement>(selector);
       if (element?.offsetParent) {
         element.focus();
-        appliedFocus.current = request.seq;
+        appliedFocus.current = request;
         return;
       }
     }
   }, [request, viewVisible]);
 
-  const view = summary(state, inputs, fmt, t);
+  const fuelType = wizardFuelType(state);
+  const view = summary(state, inputs);
   const trail = selectionTrail(state).join(" · ");
   const capabilities =
     current === SPECS_STEP
-      ? carCapabilities(specProvenance(state, inputs), wizardFuelType(state))
+      ? carCapabilities(specProvenance(state, inputs), fuelType)
       : null;
   return (
     <dialog
@@ -782,7 +770,7 @@ export function CarWizard() {
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: see above. */}
       <div
         id="wizardBackdrop"
-        class="wizard-backdrop"
+        class="app-modal-backdrop"
         hidden={!open}
         onClick={closeWizard}
       />
@@ -798,13 +786,13 @@ export function CarWizard() {
           <div class="wizard-header__top">
             <strong id="wizardTitle">
               {editing
-                ? t("settings.car.edit_title", { name: editing.name })
+                ? t("settings.car.edit_title", { name: editing.car.name })
                 : t("settings.car.add_title")}
             </strong>
             <button
               id="wizardCloseBtn"
               type="button"
-              class="btn btn--muted wizard-close"
+              class="btn wizard-close"
               aria-label={t("settings.car.wizard_close")}
               onClick={closeWizard}
             >
@@ -812,7 +800,7 @@ export function CarWizard() {
             </button>
           </div>
           {editing || current === 0 ? (
-            <div class="subtle wizard-header__intro">
+            <div class="subtle">
               {t(
                 editing
                   ? "settings.car.edit_intro"
@@ -823,7 +811,7 @@ export function CarWizard() {
           {editing ? null : (
             <div class="wizard-progress">
               <div id="wizardProgressText" class="wizard-progress-text">
-                {progressText(current, t)}
+                {progressText(current)}
               </div>
               {trail ? (
                 <div id="wizardTrail" class="wizard-trail" title={trail}>
@@ -879,11 +867,11 @@ export function CarWizard() {
                 <CapabilityList
                   id="wizardCapabilities"
                   capabilities={capabilities}
-                  fuelType={wizardFuelType(state)}
+                  fuelType={fuelType}
                 />
                 <div class="subtle wizard-capabilities__obd">
                   {t(
-                    wizardFuelType(state) === "EV"
+                    fuelType === "EV"
                       ? "capabilities.obd_hint_ev"
                       : "capabilities.obd_hint",
                   )}
@@ -920,13 +908,13 @@ export function CarWizard() {
             class="subtle wizard-nav__status"
             aria-live="polite"
           >
-            {actionHint(state, inputs, gearboxOptions.value.length, t)}
+            {actionHint(state, inputs)}
           </div>
           <div class="wizard-nav__actions">
             <button
               id="wizardBackBtn"
               type="button"
-              class="btn btn--muted"
+              class="btn"
               hidden={current === 0 || Boolean(editing)}
               onClick={() => void goBack()}
             >
@@ -937,7 +925,7 @@ export function CarWizard() {
               type="button"
               class="btn btn--success"
               hidden={current !== SPECS_STEP}
-              disabled={!(current === SPECS_STEP && canFinish(state, inputs))}
+              disabled={!canFinish(state, inputs)}
               aria-describedby="wizardActionHint"
               onClick={() => void finishWizard()}
             >

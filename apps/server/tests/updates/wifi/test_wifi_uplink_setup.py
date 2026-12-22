@@ -2,43 +2,33 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from test_support.update_status import build_update_status_harness
 from updates._update_manager_test_helpers import FakeRunner
 
+from vibesensor.common.exceptions import UpdateTransportError
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
-from vibesensor.updates.transport.failures import UpdateTransportStepError
-from vibesensor.updates.wifi.wifi_config import build_default_wifi_config
 from vibesensor.updates.wifi.wifi_uplink_setup import (
-    UpdateUplinkProvisioner,
+    UpdateWifiUplink,
     psk_passwd_file,
     ssid_security_modes,
 )
 
 
-def _build_uplink_provisioner(
-    tmp_path: Path,
-    *,
-    uplink_connect_retries: int = 3,
-    uplink_rescan_delay_s: float = 0.0,
-) -> tuple[UpdateUplinkProvisioner, FakeRunner, UpdateStatusTracker]:
+@pytest.fixture(autouse=True)
+def _no_rescan_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("vibesensor.updates.wifi.wifi_uplink_setup.UPLINK_RESCAN_DELAY_S", 0.0)
+
+
+def _build_uplink(tmp_path: Path) -> tuple[UpdateWifiUplink, FakeRunner, UpdateStatusTracker]:
     runner = FakeRunner()
     status = build_update_status_harness(tmp_path / "state.json")
-    commands = UpdateCommandExecutor(runner=runner)
-    provisioner = UpdateUplinkProvisioner(
-        commands=commands,
-        status=status,
-        config=replace(
-            build_default_wifi_config(ap_con_name="VibeSensor-AP", wifi_ifname="wlan0"),
-            uplink_connect_retries=uplink_connect_retries,
-            uplink_rescan_delay_s=uplink_rescan_delay_s,
-        ),
-    )
-    return provisioner, runner, status
+    commands = UpdateCommandExecutor(runner=runner, status=status)
+    uplink = UpdateWifiUplink(commands=commands, status=status, wifi_ifname="wlan0")
+    return uplink, runner, status
 
 
 def _nmcli_terse(ssid: str, security: str) -> str:
@@ -64,18 +54,18 @@ def test_a_secured_network_is_recognised_whatever_its_ssid_contains(ssid: str) -
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ssid", ["HomeNet", "Home\\Net\\"])
-async def test_prepare_uplink_connection_requires_password_for_secured_network(
+async def test_connect_requires_password_for_secured_network(
     tmp_path: Path,
     ssid: str,
 ) -> None:
-    provisioner, runner, _status = _build_uplink_provisioner(tmp_path)
+    uplink, runner, _status = _build_uplink(tmp_path)
     runner.set_response("dev wifi list", 0, _nmcli_terse(ssid, "WPA2 WPA3") + "\n")
 
     with pytest.raises(
-        UpdateTransportStepError,
+        UpdateTransportError,
         match="Wi-Fi password required for secured network",
     ):
-        await provisioner.prepare_uplink_connection(ssid, "")
+        await uplink.connect(ssid, "")
 
     assert not [args for args, _ in runner.calls if "connect" in args or "add" in args]
 
@@ -84,7 +74,7 @@ async def test_prepare_uplink_connection_requires_password_for_secured_network(
 async def test_only_stale_uplink_profiles_are_deleted_before_a_new_one_is_made(
     tmp_path: Path,
 ) -> None:
-    provisioner, runner, _status = _build_uplink_provisioner(tmp_path)
+    uplink, runner, _status = _build_uplink(tmp_path)
     # nmcli -t -f UUID,NAME: a profile name's ":" is escaped as "\\:".
     runner.set_response(
         "UUID,NAME",
@@ -92,7 +82,7 @@ async def test_only_stale_uplink_profiles_are_deleted_before_a_new_one_is_made(
         "u-1:VibeSensor-Uplink\nu-2:VibeSensor-AP\nu-3:VibeSensor-Uplink\\:old\nu-4:VibeSensor-Uplink\n",
     )
 
-    await provisioner.prepare_uplink_connection("OpenNet", "")
+    await uplink.connect("OpenNet", "")
 
     deleted = [
         args[-1]
@@ -109,7 +99,7 @@ def test_psk_passwd_file_escapes_what_nmcli_would_unescape_or_strip() -> None:
 
 @pytest.mark.asyncio
 async def test_wifi_password_reaches_nmcli_through_memory_never_argv(tmp_path: Path) -> None:
-    provisioner, runner, _status = _build_uplink_provisioner(tmp_path)
+    uplink, runner, _status = _build_uplink(tmp_path)
     # nmcli (here: a real reader of the same path) opens the passwd-file while
     # the command runs; afterwards the descriptor is closed.
     seen: list[str] = []
@@ -122,8 +112,7 @@ async def test_wifi_password_reaches_nmcli_through_memory_never_argv(tmp_path: P
 
     runner.run = reading_run
 
-    await provisioner.prepare_uplink_connection("HomeNet", "example-psk")
-    await provisioner.bring_uplink_up("HomeNet", "example-psk")
+    await uplink.connect("HomeNet", "example-psk")
 
     assert all("example-psk" not in arg for args, _ in runner.calls for arg in args)
     configure, up = (args for args, _ in runner.calls[-2:])
@@ -136,10 +125,9 @@ async def test_wifi_password_reaches_nmcli_through_memory_never_argv(tmp_path: P
 
 @pytest.mark.asyncio
 async def test_open_network_is_brought_up_without_a_passwd_file(tmp_path: Path) -> None:
-    provisioner, runner, _status = _build_uplink_provisioner(tmp_path)
+    uplink, runner, _status = _build_uplink(tmp_path)
 
-    await provisioner.prepare_uplink_connection("Cafe", "")
-    await provisioner.bring_uplink_up("Cafe", "")
+    await uplink.connect("Cafe", "")
 
     configure, up = (args for args, _ in runner.calls[-2:])
     assert "wifi-sec.key-mgmt" not in configure
@@ -147,26 +135,26 @@ async def test_open_network_is_brought_up_without_a_passwd_file(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
-async def test_bring_uplink_up_retries_ssid_not_found_then_succeeds(
+async def test_connect_retries_ssid_not_found_then_succeeds(
     tmp_path: Path,
 ) -> None:
-    provisioner, runner, tracker = _build_uplink_provisioner(tmp_path)
+    uplink, runner, tracker = _build_uplink(tmp_path)
     runner.set_response_sequence(
         "connection up VibeSensor-Uplink",
         (10, "", "Error: No network with SSID 'TestNet' found.\n"),
         (0, "", ""),
     )
 
-    await provisioner.bring_uplink_up("TestNet", "pass1234")
+    await uplink.connect("TestNet", "pass1234")
 
     assert any("rescanning and retrying" in line for line in tracker.status.log_tail)
 
 
 @pytest.mark.asyncio
-async def test_bring_uplink_up_fails_immediately_for_non_retryable_error(
+async def test_connect_fails_immediately_for_non_retryable_error(
     tmp_path: Path,
 ) -> None:
-    provisioner, runner, _status = _build_uplink_provisioner(tmp_path)
+    uplink, runner, _status = _build_uplink(tmp_path)
     runner.set_response(
         "connection up VibeSensor-Uplink",
         10,
@@ -175,19 +163,19 @@ async def test_bring_uplink_up_fails_immediately_for_non_retryable_error(
     )
 
     with pytest.raises(
-        UpdateTransportStepError,
+        UpdateTransportError,
         match="Failed to connect to Wi-Fi 'TestNet'",
     ) as exc_info:
-        await provisioner.bring_uplink_up("TestNet", "pass1234")
+        await uplink.connect("TestNet", "pass1234")
 
     assert exc_info.value.detail == "Error: Connection activation failed"
 
 
 @pytest.mark.asyncio
-async def test_bring_uplink_up_exhausts_retryable_ssid_not_found_error(
+async def test_connect_exhausts_retryable_ssid_not_found_error(
     tmp_path: Path,
 ) -> None:
-    provisioner, runner, tracker = _build_uplink_provisioner(tmp_path, uplink_connect_retries=2)
+    uplink, runner, tracker = _build_uplink(tmp_path)
     runner.set_response(
         "connection up VibeSensor-Uplink",
         10,
@@ -196,10 +184,10 @@ async def test_bring_uplink_up_exhausts_retryable_ssid_not_found_error(
     )
 
     with pytest.raises(
-        UpdateTransportStepError,
+        UpdateTransportError,
         match="Failed to connect to Wi-Fi 'TestNet'",
     ) as exc_info:
-        await provisioner.bring_uplink_up("TestNet", "pass1234")
+        await uplink.connect("TestNet", "pass1234")
 
     assert exc_info.value.detail == "Error: No network with SSID 'TestNet' found.\n"
     assert any("rescanning and retrying" in line for line in tracker.status.log_tail)

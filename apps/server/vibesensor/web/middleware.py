@@ -1,12 +1,12 @@
+"""ASGI middleware: request log, same-origin mutations, and the captive portal."""
+
 from __future__ import annotations
 
 import ipaddress
 import logging
-import sys
 from time import perf_counter
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -16,7 +16,6 @@ from vibesensor.common.operational_errors import OperationalError
 from vibesensor.common.structured_logging import (
     REQUEST_ID_HEADER,
     bind_request_id,
-    current_request_id,
     log_extra,
     reset_request_id,
 )
@@ -105,15 +104,8 @@ class LocalMutationSafetyMiddleware:
 
         headers = Headers(scope=scope)
         host = headers.get("host")
-        origin = headers.get("origin")
-        referer = headers.get("referer")
-        if origin is not None:
-            allowed = _same_origin_header_matches_host(origin, host)
-        elif referer is not None:
-            allowed = _same_origin_header_matches_host(referer, host)
-        else:
-            allowed = True
-        if allowed:
+        source = headers.get("origin", headers.get("referer"))
+        if source is None or _same_origin_header_matches_host(source, host):
             await self.app(scope, receive, send)
             return
 
@@ -193,63 +185,44 @@ class RequestLoggingMiddleware:
 
         headers = Headers(scope=scope)
         request_id, token = bind_request_id(headers.get(REQUEST_ID_HEADER))
-        scope_state = scope.setdefault("state", {})
-        if isinstance(scope_state, dict):
-            scope_state["request_id"] = request_id
-
         started_at = perf_counter()
         status_code = 500
-        request_completed = False
-        response_started = False
         method = str(scope.get("method") or "")
         path = str(scope.get("path") or "")
 
         async def _send_with_request_id(message: Message) -> None:
-            nonlocal status_code, response_started
+            nonlocal status_code
             if message["type"] == "http.response.start":
-                response_started = True
                 status_code = int(message["status"])
-                resolved_request_id = request_id or current_request_id()
-                if resolved_request_id is not None:
-                    MutableHeaders(scope=message)[REQUEST_ID_HEADER] = resolved_request_id
+                MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
+
+        def duration_ms() -> float:
+            return round((perf_counter() - started_at) * 1000.0, 3)
 
         try:
             await self.app(scope, receive, _send_with_request_id)
-            request_completed = True
-        finally:
-            duration_ms = round((perf_counter() - started_at) * 1000.0, 3)
-            active_error = sys.exc_info()[1]
-            if active_error is None and request_completed:
-                LOGGER.log(
-                    _request_log_level(method.upper(), status_code, duration_ms),
-                    "http_request",
-                    extra=log_extra(
-                        event="http_request",
-                        method=method,
-                        path=path,
-                        status_code=status_code,
-                        duration_ms=duration_ms,
-                    ),
-                )
-            elif active_error is not None:
-                _log_request_failure(
-                    exc=active_error,
+        except BaseException as exc:
+            _log_request_failure(
+                exc=exc,
+                method=method,
+                path=path,
+                status_code=status_code,
+                duration_ms=duration_ms(),
+            )
+            raise
+        else:
+            elapsed_ms = duration_ms()
+            LOGGER.log(
+                _request_log_level(method.upper(), status_code, elapsed_ms),
+                "http_request",
+                extra=log_extra(
+                    event="http_request",
                     method=method,
                     path=path,
                     status_code=status_code,
-                    duration_ms=duration_ms,
-                )
+                    duration_ms=elapsed_ms,
+                ),
+            )
+        finally:
             reset_request_id(token)
-
-
-def install_request_logging_middleware(app: FastAPI) -> None:
-    app.add_middleware(RequestLoggingMiddleware)
-
-
-def install_local_mutation_safety_middleware(app: FastAPI) -> None:
-    app.add_middleware(LocalMutationSafetyMiddleware)
-
-
-def install_captive_portal_middleware(app: FastAPI) -> None:
-    app.add_middleware(CaptivePortalMiddleware)

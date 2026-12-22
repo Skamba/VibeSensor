@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from vibesensor.dsp.fft_analysis import axis_peaks_from_spectrum
+from vibesensor.dsp.vibration_strength import compute_vibration_strength_db
 from vibesensor.live.processor import SignalProcessor
 
 
@@ -27,7 +27,6 @@ def test_processing_scales_to_g_detrends_dc_and_tracks_peak() -> None:
         return SignalProcessor(
             sample_rate_hz=sample_rate_hz,
             waveform_seconds=8,
-            waveform_display_hz=100,
             fft_n=fft_n,
             spectrum_max_hz=200,
             accel_scale_g_per_lsb=accel_scale_g_per_lsb,
@@ -44,23 +43,18 @@ def test_processing_scales_to_g_detrends_dc_and_tracks_peak() -> None:
 
     metrics = scaled.compute_metrics("c1", sample_rate_hz=sample_rate_hz)
     reference_metrics = reference.compute_metrics("c1", sample_rate_hz=sample_rate_hz)
-    x_peak = max(
-        axis_peaks_from_spectrum(freq_slice=metrics["x"]["freq"], amp_slice=metrics["x"]["amp"]),
-        key=lambda peak: peak["amp"],
+    x_peak, reference_peak = (
+        compute_vibration_strength_db(
+            freq_hz=result.spectrum.combined.freq_hz,
+            combined_spectrum_amp_g_values=result.spectrum.axis_amp_g[0],
+        )
+        for result in (metrics, reference_metrics)
     )
-    reference_peak = max(
-        axis_peaks_from_spectrum(
-            freq_slice=reference_metrics["x"]["freq"], amp_slice=reference_metrics["x"]["amp"]
-        ),
-        key=lambda peak: peak["amp"],
-    )
-    assert abs(x_peak["hz"] - 20.0) < 1.0
+    assert abs(x_peak["top_peaks"][0]["hz"] - 20.0) < 1.0
     # Scaled to g and with the offset removed, the LSB input matches the g input
     # (up to int16 quantization).
-    assert x_peak["amp"] == pytest.approx(reference_peak["amp"], rel=0.05)
-    combined = metrics["combined"]
-    peaks = combined["peaks"]
-    assert peaks
+    assert x_peak["peak_amp_g"] == pytest.approx(reference_peak["peak_amp_g"], rel=0.05)
+    peaks = metrics.spectrum.strength["top_peaks"]
     assert any(abs(float(peak["hz"]) - 20.0) < 1.0 for peak in peaks)
 
 
@@ -70,7 +64,6 @@ def test_processing_combined_strength_top_peaks_includes_eight_candidates() -> N
     processor = SignalProcessor(
         sample_rate_hz=sample_rate_hz,
         waveform_seconds=8,
-        waveform_display_hz=100,
         fft_n=fft_n,
         spectrum_max_hz=200,
     )
@@ -82,7 +75,7 @@ def test_processing_combined_strength_top_peaks_includes_eight_candidates() -> N
     processor.ingest("c1", samples, sample_rate_hz=sample_rate_hz)
 
     metrics = processor.compute_metrics("c1", sample_rate_hz=sample_rate_hz)
-    top_peaks = metrics["combined"]["strength_metrics"]["top_peaks"]
+    top_peaks = metrics.spectrum.strength["top_peaks"]
     assert sorted(float(peak["hz"]) for peak in top_peaks) == pytest.approx(freqs, abs=0.3)
 
 
@@ -93,7 +86,6 @@ def test_latest_spectra_hand_the_live_order_reads_each_computed_sensors_spectrum
     processor = SignalProcessor(
         sample_rate_hz=sample_rate_hz,
         waveform_seconds=8,
-        waveform_display_hz=100,
         fft_n=fft_n,
         spectrum_max_hz=200,
     )
@@ -108,7 +100,7 @@ def test_latest_spectra_hand_the_live_order_reads_each_computed_sensors_spectrum
 
     assert list(spectra) == ["c1"]
     live = spectra["c1"]
-    strength = metrics["combined"]["strength_metrics"]
+    strength = metrics.spectrum.strength
     # The same combined spectrum the live ``spectra`` payload shows.
     shown = processor.multi_spectrum_payload(["c1"])
     assert np.allclose(live.spectrum.freq_hz, shown["freq"])
@@ -131,7 +123,6 @@ def test_sensors_with_recent_data_filters_stale() -> None:
     processor = SignalProcessor(
         sample_rate_hz=800,
         waveform_seconds=8,
-        waveform_display_hz=100,
         fft_n=1024,
         spectrum_max_hz=200,
     )
@@ -159,7 +150,6 @@ def test_ingest_not_blocked_during_compute() -> None:
     processor = SignalProcessor(
         sample_rate_hz=sample_rate_hz,
         waveform_seconds=8,
-        waveform_display_hz=100,
         fft_n=fft_n,
         spectrum_max_hz=200,
     )
@@ -196,14 +186,13 @@ def test_ingest_not_blocked_during_compute() -> None:
             ingest.join(timeout=2.0)
 
     assert ingested_during_compute, "ingest waited for the FFT computation"
-    assert processor.latest_metrics("c1"), "the parked compute still completed"
+    assert processor.latest_metrics("c1") is not None, "the parked compute still completed"
 
 
 def test_intake_stats_tracks_samples_and_compute() -> None:
     processor = SignalProcessor(
         sample_rate_hz=800,
         waveform_seconds=8,
-        waveform_display_hz=100,
         fft_n=1024,
         spectrum_max_hz=200,
     )
@@ -235,7 +224,6 @@ def test_spectrum_min_hz_excludes_low_frequency_bins() -> None:
     processor = SignalProcessor(
         sample_rate_hz=sample_rate_hz,
         waveform_seconds=8,
-        waveform_display_hz=100,
         fft_n=fft_n,
         spectrum_min_hz=min_hz,
         spectrum_max_hz=200,
@@ -248,7 +236,7 @@ def test_spectrum_min_hz_excludes_low_frequency_bins() -> None:
     processor.ingest("c1", samples, sample_rate_hz=sample_rate_hz)
 
     metrics = processor.compute_metrics("c1", sample_rate_hz=sample_rate_hz)
-    combined_peaks = metrics.get("combined", {}).get("peaks", [])
+    combined_peaks = metrics.spectrum.strength["top_peaks"]
     # No peak should be below spectrum_min_hz.
     for peak in combined_peaks:
         assert float(peak["hz"]) >= min_hz, f"Peak at {peak['hz']} Hz is below {min_hz} Hz cutoff"
@@ -263,7 +251,6 @@ def test_spectrum_min_hz_zero_allows_all_frequencies() -> None:
     processor = SignalProcessor(
         sample_rate_hz=sample_rate_hz,
         waveform_seconds=8,
-        waveform_display_hz=100,
         fft_n=fft_n,
         spectrum_min_hz=0.0,
         spectrum_max_hz=200,
@@ -275,6 +262,6 @@ def test_spectrum_min_hz_zero_allows_all_frequencies() -> None:
     processor.ingest("c1", samples, sample_rate_hz=sample_rate_hz)
 
     metrics = processor.compute_metrics("c1", sample_rate_hz=sample_rate_hz)
-    combined_peaks = metrics.get("combined", {}).get("peaks", [])
+    combined_peaks = metrics.spectrum.strength["top_peaks"]
     # With min_hz=0, the 2 Hz peak should appear.
     assert any(abs(float(p["hz"]) - 2.0) < 1.0 for p in combined_peaks)

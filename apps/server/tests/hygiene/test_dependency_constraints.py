@@ -2,33 +2,21 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+from test_support.scripts import load_script
 
 from tests._paths import REPO_ROOT
 
 _MAIN_RELEASE_SCRIPT = REPO_ROOT / "tools" / "release" / "main_release.py"
 _CONSTRAINTS = REPO_ROOT / "apps" / "server" / "constraints.txt"
 _PYPROJECT = REPO_ROOT / "apps" / "server" / "pyproject.toml"
-
-
-def _load_main_release_module():
-    spec = importlib.util.spec_from_file_location(
-        "main_release_for_constraints", _MAIN_RELEASE_SCRIPT
-    )
-    assert spec is not None and spec.loader is not None, f"Unable to load {_MAIN_RELEASE_SCRIPT}"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def _pins(text: str) -> dict[str, str]:
@@ -66,10 +54,9 @@ def test_update_constraints_writes_the_pi_resolution_and_checks_the_host_install
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = _load_main_release_module()
-    server_dir = tmp_path / "apps" / "server"
-    server_dir.mkdir(parents=True)
-    (server_dir / "pyproject.toml").write_text(
+    module = load_script(_MAIN_RELEASE_SCRIPT)
+    monkeypatch.setattr(module, "SERVER_DIR", tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
         '[project]\ndependencies = ["numpy>=2"]\n'
         '[project.optional-dependencies]\nesp = ["pyserial>=3"]\n',
         encoding="utf-8",
@@ -94,9 +81,9 @@ def test_update_constraints_writes_the_pi_resolution_and_checks_the_host_install
     monkeypatch.setattr(module.subprocess, "run", _fake_run)
     monkeypatch.setattr(module.sys, "executable", "/fake/python")
 
-    assert module.main(["update-constraints", "--repo-root", str(tmp_path)]) == 0
+    module.main(["update-constraints"])
 
-    output = server_dir / "constraints.txt"
+    output = tmp_path / "constraints.txt"
     assert capsys.readouterr().out.strip() == str(output)
     assert _pins(output.read_text(encoding="utf-8")) == {"numpy": "2.5.5", "pyserial": "3.5"}
     pi_resolve, host_check = commands
@@ -106,4 +93,4 @@ def test_update_constraints_writes_the_pi_resolution_and_checks_the_host_install
     assert "linux_armv7l" not in host_check
     assert "https://www.piwheels.org/simple" not in host_check
     assert host_check[host_check.index("--constraint") + 1] == str(output)
-    assert host_check[-1] == f"{server_dir}[dev,esp]"
+    assert host_check[-1] == f"{tmp_path}[dev,esp]"

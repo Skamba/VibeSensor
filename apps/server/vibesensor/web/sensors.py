@@ -10,16 +10,15 @@ from fastapi import APIRouter, HTTPException
 from vibesensor.domain.locations import all_locations
 from vibesensor.ingest.protocol_messages import sensor_id_mac
 from vibesensor.ingest.sensor_payloads import snapshot_for_api
-from vibesensor.settings.location_assignment_validator import (
+from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
+from vibesensor.settings.sensor_settings import (
     LocationConflictError,
     UnknownLocationError,
 )
-from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 from vibesensor.web._helpers import (
     OpenAPIResponses,
     normalize_sensor_id_or_400,
 )
-from vibesensor.web.error_boundary import http_exception_for_value_error
 from vibesensor.web.models.sensors import (
     IdentifyRequest,
     IdentifyResponse,
@@ -116,18 +115,18 @@ def create_sensor_routes(
         if record is None:
             raise HTTPException(status_code=404, detail="Sensor not found")
         try:
-            stored = await asyncio.to_thread(
+            await asyncio.to_thread(
                 sensor_settings.assign_sensor_location,
                 normalized_sensor_id,
                 req.location_code,
             )
         except UnknownLocationError as exc:
-            raise http_exception_for_value_error(exc, status_code=400) from exc
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except LocationConflictError as exc:
-            raise http_exception_for_value_error(exc, status_code=409) from exc
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         name, location_code = resolve_sensor_presentation(
             sensor_id=normalized_sensor_id,
-            sensors_by_mac=stored,
+            sensors_by_mac=sensor_settings.get_sensors(),
             fallback_name=record.name,
         )
         return SetSensorLocationResponse(

@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from vibesensor.ingest.protocol_validator import SENSOR_ID_BYTES, validate_sensor_id
-from vibesensor.ingest.protocol_wire import SENSOR_ID_OFFSET
+from vibesensor.domain.sensor import normalize_sensor_id
+from vibesensor.ingest.protocol_wire import SENSOR_ID_BYTES, SENSOR_ID_OFFSET
 
 
 @dataclass(slots=True)
@@ -71,16 +71,13 @@ def extract_sensor_id_hex(data: bytes) -> str | None:
     return data[SENSOR_ID_OFFSET:end].hex()
 
 
-def sensor_id_mac(sensor_id: bytes | str) -> str:
-    """Return *sensor_id* formatted as a colon-separated MAC address string."""
-    raw = parse_sensor_id(sensor_id) if isinstance(sensor_id, str) else sensor_id
-    validate_sensor_id(raw)
-    return ":".join(f"{b:02x}" for b in raw)
+def validate_sensor_id(sensor_id: bytes) -> None:
+    """Raise if *sensor_id* is not exactly 6 bytes."""
+    if len(sensor_id) != SENSOR_ID_BYTES:
+        raise ValueError(f"sensor_id must be {SENSOR_ID_BYTES} bytes, got {len(sensor_id)}")
 
 
-def parse_sensor_id(sensor_id_text: str) -> bytes:
-    """Parse a hex or colon-separated MAC string into 6 bytes."""
-    compact = sensor_id_text.replace(":", "").strip().lower()
-    if len(compact) != 12:
-        raise ValueError("sensor_id must be 12 hex chars")
-    return bytes.fromhex(compact)
+def sensor_id_mac(sensor_id: str) -> str:
+    """Return a hex *sensor_id* as a colon-separated MAC address."""
+    normalized = normalize_sensor_id(sensor_id)
+    return ":".join(normalized[start : start + 2] for start in range(0, len(normalized), 2))

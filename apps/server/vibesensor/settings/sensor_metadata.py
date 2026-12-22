@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from vibesensor.domain.sensor import normalize_sensor_id
-from vibesensor.settings.sensor_config import SensorConfigPayload
+from vibesensor.settings.sensor_config import SensorConfig
 
 __all__ = ["resolve_sensor_presentation"]
 
@@ -13,7 +13,7 @@ __all__ = ["resolve_sensor_presentation"]
 def resolve_sensor_presentation(
     *,
     sensor_id: str,
-    sensors_by_mac: Mapping[str, SensorConfigPayload],
+    sensors_by_mac: Mapping[str, SensorConfig],
     fallback_name: str,
 ) -> tuple[str, str]:
     """Return the display name and location code of *sensor_id*.
@@ -31,7 +31,5 @@ def resolve_sensor_presentation(
     sensor = sensors_by_mac.get(normalized_sensor_id)
     if sensor is None:
         return fallback_name, ""
-
-    raw_name = str(sensor.get("name") or "").strip()
-    resolved_name = fallback_name if not raw_name or raw_name == normalized_sensor_id else raw_name
-    return resolved_name, str(sensor.get("location_code") or "").strip()
+    name = fallback_name if sensor.name in ("", normalized_sensor_id) else sensor.name
+    return name, sensor.location_code

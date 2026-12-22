@@ -5,8 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from vibesensor.app.config_paths import REPO_DIR
-
 __all__ = [
     "APConfig",
     "AppConfig",
@@ -18,7 +16,7 @@ __all__ = [
 ]
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class APConfig:
     """Operator-owned Wi-Fi access-point settings (SSID and PSK).
 
@@ -30,19 +28,15 @@ class APConfig:
     psk: str
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class ServerConfig:
     """HTTP server bind host and port configuration."""
 
     host: str
     port: int
 
-    def __post_init__(self) -> None:
-        if not isinstance(self.port, int) or not (1 <= self.port <= 65535):
-            raise ValueError(f"ServerConfig.port must be 1–65535, got {self.port!r}")
 
-
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class UDPConfig:
     """UDP data and control socket bind configuration."""
 
@@ -51,14 +45,8 @@ class UDPConfig:
     control_host: str
     control_port: int
 
-    def __post_init__(self) -> None:
-        for name in ("data_port", "control_port"):
-            val = getattr(self, name)
-            if not isinstance(val, int) or not (1 <= val <= 65535):
-                raise ValueError(f"UDPConfig.{name} must be 1–65535, got {val!r}")
 
-
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class StorageConfig:
     """Writable runtime file locations (history DB and application log)."""
 
@@ -66,7 +54,7 @@ class StorageConfig:
     app_log_path: Path | None
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class GPSConfig:
     """GPS enable flag and gpsd port (gpsd runs on the Pi itself, ``127.0.0.1``)."""
 
@@ -74,14 +62,14 @@ class GPSConfig:
     gpsd_port: int
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class RecordingConfig:
     """Recording auto-stop cap (30 minutes outside isolated test runtimes)."""
 
     max_duration_s: float
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class AppConfig:
     """Full application configuration assembled from the YAML config file."""
 
@@ -92,4 +80,3 @@ class AppConfig:
     gps: GPSConfig
     recording: RecordingConfig
     config_path: Path
-    repo_dir: Path = REPO_DIR

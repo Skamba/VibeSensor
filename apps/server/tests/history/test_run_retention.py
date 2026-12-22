@@ -21,10 +21,10 @@ from test_support.history_db_lifecycle import (
     create_recording_run,
 )
 from test_support.history_db_sql import execute_statements
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.app import composition
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 _RAW_BYTES = 1_000_000
 _DISK_FREE = 50_000_000
@@ -127,7 +127,7 @@ def _start(db_path: Path, monkeypatch: pytest.MonkeyPatch, *, free_bytes: int) -
         lambda _path: usage._replace(free=free_bytes),
     )
     config = SimpleNamespace(storage=SimpleNamespace(history_db_path=db_path))
-    return composition.create_history_db(config, corruption_reporter=lambda _details: None)
+    return composition.create_history_db(config)
 
 
 def test_a_month_old_run_is_kept_at_startup_while_the_disk_has_room(

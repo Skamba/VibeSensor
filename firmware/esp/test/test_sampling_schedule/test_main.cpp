@@ -264,7 +264,6 @@ void test_poll_interval_varies_within_bounds() {
   }
   // A fixed read cadence imprints a spectral line (#507/#508).
   TEST_ASSERT_TRUE(distinct.size() > 1000);
-  TEST_ASSERT_EQUAL_UINT32(10000, timing::sampling_poll_interval_us(rng, 10000, 0));
 }
 
 // A sensor at `sensor_rate_hz` sampling a tone; its samples go through the

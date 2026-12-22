@@ -17,10 +17,9 @@ from typing import TYPE_CHECKING
 from vibesensor.common.exceptions import UpdateCleanupError, UpdateReleaseError
 from vibesensor.updates.artifact_validation import sha256_file
 from vibesensor.updates.models import UpdatePhase
-from vibesensor.updates.releases.models import ReleaseInfo
 
 if TYPE_CHECKING:
-    from vibesensor.updates.releases.release_fetcher import ServerReleaseFetcher
+    from vibesensor.updates.releases.release_fetcher import ReleaseInfo, ServerReleaseFetcher
     from vibesensor.updates.status.tracker import UpdateStatusTracker
 
 _DOWNLOADING = UpdatePhase.downloading.value
@@ -30,7 +29,6 @@ _DOWNLOADING = UpdatePhase.downloading.value
 class StagedServerRelease:
     """Downloaded and verified release, ready to install offline."""
 
-    release: ReleaseInfo
     wheel_path: Path
     wheelhouse_dir: Path
 
@@ -104,7 +102,6 @@ class ServerReleaseStager:
                 )
                 wheelhouse_dir = await self._extract(archive, staging_dir / "wheelhouse")
                 yield StagedServerRelease(
-                    release=release,
                     wheel_path=wheel_path,
                     wheelhouse_dir=wheelhouse_dir,
                 )

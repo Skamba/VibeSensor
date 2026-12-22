@@ -2,22 +2,47 @@ import { computed, signal } from "@preact/signals";
 
 import { getSensorLocations } from "./api/sensors";
 import { defaultLocationCodes } from "./constants";
-import { sensorLayout } from "./sensor_layout";
-import { assignedLocation } from "./sensor_locations";
 import type {
-  AdaptedSensor,
-  RotationalSpeeds,
-  SpectrumFrameData,
-} from "./transport/live_models";
+  StrengthMetricsPayload,
+  WsRotationalSpeeds,
+  WsSensorInfo,
+} from "./contracts/ws_payload_types";
+import {
+  assignedLocation,
+  sensorLabel,
+  sensorLayout,
+} from "./sensor_locations";
 import type { WsUiState } from "./ws";
 
 /** Live data shared by the dashboard, sensors, and spectrum pages. */
 
-export const sensors = signal<AdaptedSensor[]>([]);
+export type LiveSensor = WsSensorInfo;
+export type RotationalSpeeds = WsRotationalSpeeds;
+
+export interface SensorSpectrum {
+  freq: number[];
+  /** Amplitude in g per frequency. */
+  combined: number[];
+  /** The dominant peak in mg on the report's scale (a tone's peak, the axes as a vector). */
+  peak_mg: number;
+  strength_metrics: StrengthMetricsPayload;
+}
+
+export interface LiveSpectra {
+  /** Identifies the frame, so an unchanged one is not drawn again. */
+  fingerprint: string | null;
+  /** By sensor id. */
+  sensors: Record<string, SensorSpectrum>;
+}
+
+export const sensors = signal<LiveSensor[]>([]);
 export const selectedSensorId = signal<string | null>(null);
 export const speedMps = signal<number | null>(null);
 export const rotationalSpeeds = signal<RotationalSpeeds | null>(null);
-export const spectra = signal<SpectrumFrameData>({ sensors: {} });
+export const spectra = signal<LiveSpectra>({
+  fingerprint: null,
+  sensors: {},
+});
 
 /** Link to the server's live feed (also set by demo mode). */
 export const wsState = signal<WsUiState>("connecting");
@@ -40,8 +65,13 @@ const locationCodes = signal<string[]>(defaultLocationCodes.slice());
 export const runsChanged = signal(0);
 
 /** The sensor's assigned location code, or "" while it is unplaced. */
-export function locationOf(sensor: AdaptedSensor): string {
+export function locationOf(sensor: LiveSensor): string {
   return assignedLocation(sensor, locationCodes.value);
+}
+
+/** How Live names a sensor (see `sensorLabel`). */
+export function labelOf(sensor: LiveSensor): string {
+  return sensorLabel(sensor, locationOf(sensor));
 }
 
 /** The layout of the connected sensors that have a location. */

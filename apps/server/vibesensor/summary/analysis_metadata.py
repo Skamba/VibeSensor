@@ -1,20 +1,14 @@
-"""Typed report-facing view of persisted analysis metadata."""
+"""The persisted ``analysis_metadata`` block."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Required, TypedDict
 
 from pydantic import ConfigDict, with_config
 
-from vibesensor.common.scalars import coerce_count, text_or_none
-
 __all__ = [
     "AnalysisMetadataPayload",
-    "ReportAnalysisMetadata",
     "SensorMountProfilePayload",
-    "report_analysis_metadata_from_mapping",
 ]
 
 # Unknown keys are ignored, so analyses stored by other versions keep validating.
@@ -89,53 +83,3 @@ class AnalysisMetadataPayload(TypedDict, total=False):
     vehicle_baseline_profile_id: str
     sensor_mount_profiles: list[SensorMountProfilePayload]
     fallback_reasons: list[str]
-
-
-@dataclass(frozen=True, slots=True)
-class ReportAnalysisMetadata:
-    """Typed report boundary object for stable persisted analysis metadata keys."""
-
-    present: bool
-    raw_backed_sample_count: int
-    raw_capture_available: bool | None
-    raw_capture_finalize_status: str | None
-    raw_capture_loss_policy_severity: str | None
-    raw_capture_mode: str | None
-
-    @property
-    def has_fatal_raw_capture_loss(self) -> bool:
-        return self.raw_capture_loss_policy_severity == "fatal"
-
-    @property
-    def is_summary_only_capture(self) -> bool:
-        return self.raw_capture_mode == "summary_only" or (
-            self.raw_capture_mode is None and self.raw_backed_sample_count <= 0
-        )
-
-
-def report_analysis_metadata_from_mapping(
-    raw: Mapping[str, object] | None,
-) -> ReportAnalysisMetadata:
-    return ReportAnalysisMetadata(
-        present=raw is not None,
-        raw_backed_sample_count=_count(raw, "raw_backed_sample_count"),
-        raw_capture_available=_optional_bool(raw, "raw_capture_available"),
-        raw_capture_finalize_status=_text(raw, "raw_capture_finalize_status"),
-        raw_capture_loss_policy_severity=_text(raw, "raw_capture_loss_policy_severity"),
-        raw_capture_mode=_text(raw, "raw_capture_mode"),
-    )
-
-
-def _text(raw: Mapping[str, object] | None, key: str) -> str | None:
-    return text_or_none(raw.get(key)) if raw is not None else None
-
-
-def _count(raw: Mapping[str, object] | None, key: str) -> int:
-    return coerce_count(raw.get(key)) if raw is not None else 0
-
-
-def _optional_bool(raw: Mapping[str, object] | None, key: str) -> bool | None:
-    if raw is None:
-        return None
-    value = raw.get(key)
-    return value if isinstance(value, bool) else None

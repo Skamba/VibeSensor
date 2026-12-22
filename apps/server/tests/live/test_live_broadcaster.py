@@ -14,13 +14,12 @@ from test_support.ws_hub import build_broadcaster, sent_json, sent_json_sequence
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.sensor_payloads import SensorApiRow
 from vibesensor.live import broadcaster as broadcaster_module
-from vibesensor.live.broadcaster import ERROR_PAYLOAD_TEXT
+from vibesensor.live.broadcaster import ERROR_PAYLOAD_TEXT, BroadcastTickLoopFailure
 from vibesensor.live.payload_types import (
     SCHEMA_VERSION,
     LiveWsPayload,
     RotationalSpeedsPayload,
 )
-from vibesensor.live.runtime_failures import BroadcastTickLoopFailure
 
 
 def _sensor_row(sensor_id: str, name: str) -> SensorApiRow:

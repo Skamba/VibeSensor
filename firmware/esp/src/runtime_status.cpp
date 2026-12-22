@@ -5,16 +5,7 @@
 #include "runtime_config.h"
 
 namespace vibesensor::runtime {
-namespace {
-
-bool sampling_error_is_newer(const RuntimeStatus& runtime_status,
-                             const SamplingStatusSnapshot& sampling_status) {
-  return static_cast<int32_t>(sampling_status.last_error_ms - runtime_status.last_error_ms) > 0;
-}
-
-}  // namespace
-
-void set_last_error(RuntimeStatus& status, uint8_t error_code) {
+void set_last_error(RuntimeStatus& status, ErrorCode error_code) {
   status.last_error_code = error_code;
   status.last_error_ms = millis();
 }
@@ -29,7 +20,8 @@ void report_runtime_status(RuntimeStatus& status,
   }
   status.last_status_report_ms = now_ms;
 
-  const bool sampling_error_newer = sampling_error_is_newer(status, sampling);
+  const bool sampling_error_newer =
+      static_cast<int32_t>(sampling.last_error_ms - status.last_error_ms) > 0;
   const uint8_t last_error_code =
       sampling_error_newer ? sampling.last_error_code : status.last_error_code;
   const uint32_t last_error_ms =
@@ -64,7 +56,7 @@ void report_runtime_status(RuntimeStatus& status,
       static_cast<unsigned long>(sampling.sensor_no_data_reinits),
       static_cast<unsigned long>(sampling.sampling_handoff_overflow_drops),
       static_cast<unsigned>(sampling.sample_handoff_size),
-      static_cast<unsigned>(sampling.sample_handoff_capacity),
+      static_cast<unsigned>(kSampleHandoffQueueSamples),
       static_cast<unsigned>(sampling.last_fifo_entries),
       static_cast<unsigned long>(sampling.sensor_samples_total),
       static_cast<unsigned long>(sampling.samples_total),

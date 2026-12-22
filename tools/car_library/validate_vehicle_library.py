@@ -12,10 +12,7 @@ from __future__ import annotations
 
 import sys
 
-from car_library_validation import ensure_valid_vehicle_configurations
-from car_library_validation.source_evidence import (
-    ensure_valid_vehicle_configuration_source_evidence,
-)
+from car_library_validation import ensure_valid_vehicle_library
 
 from vibesensor.settings.vehicle_configurations import load_vehicle_configurations
 
@@ -26,8 +23,7 @@ def main() -> int:
         print("No bundled vehicle configurations found.", file=sys.stderr)
         return 1
     try:
-        ensure_valid_vehicle_configurations(configs)
-        ensure_valid_vehicle_configuration_source_evidence(configs)
+        ensure_valid_vehicle_library(configs)
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1

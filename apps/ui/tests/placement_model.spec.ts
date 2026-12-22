@@ -1,6 +1,7 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { defaultLocationCodes } from "../src/constants";
+import type { LiveSensor } from "../src/live_store";
 import {
   placementModel,
   placesOnTap,
@@ -9,12 +10,12 @@ import {
   shortSensorId,
   spotLabel,
 } from "../src/pages/sensors/placement_model";
-import type { AdaptedSensor } from "../src/transport/live_models";
 
-function sensor(
-  id: string,
-  fields: Partial<AdaptedSensor> = {},
-): AdaptedSensor {
+vi.mock("../src/i18n", async (original) =>
+  (await import("./echo_i18n")).withEchoT(await original()),
+);
+
+function sensor(id: string, fields: Partial<LiveSensor> = {}): LiveSensor {
   return {
     id,
     name: id,
@@ -33,7 +34,7 @@ function sensor(
   };
 }
 
-const codeOf = (sensor: AdaptedSensor) => sensor.location_code ?? "";
+const codeOf = (sensor: LiveSensor) => sensor.location_code ?? "";
 
 test("the diagram has one spot per server location and no two share a cell", () => {
   expect(SPOTS.map((spot) => spot.code).sort()).toEqual(
@@ -52,12 +53,11 @@ test("the diagram has one spot per server location and no two share a cell", () 
 });
 
 test("narrow spots get a short label, the rest the location's own label", () => {
-  const t = (key: string) => key;
-  expect(spotLabel("driver_seat", t)).toBe("settings.sensors.spot.driver_seat");
-  expect(spotLabel("front_left_wheel", t)).toBe(
+  expect(spotLabel("driver_seat")).toBe("settings.sensors.spot.driver_seat");
+  expect(spotLabel("front_left_wheel")).toBe(
     "settings.sensors.spot.front_left_wheel",
   );
-  expect(spotLabel("trunk", t)).toBe("location.trunk");
+  expect(spotLabel("trunk")).toBe("location.trunk");
 });
 
 test("unplaced sensors are listed; the next connected one is selected by default", () => {

@@ -11,7 +11,7 @@ from vibesensor.common.operational_errors import ServiceUnavailableError
 from vibesensor.common.structured_logging import REQUEST_ID_HEADER
 from vibesensor.settings.services import build_settings_services
 from vibesensor.web.error_boundary import install_http_exception_handlers
-from vibesensor.web.middleware import _request_log_level, install_request_logging_middleware
+from vibesensor.web.middleware import RequestLoggingMiddleware, _request_log_level
 from vibesensor.web.settings.preferences import create_ui_preferences_routes
 
 
@@ -23,7 +23,7 @@ def test_request_logging_middleware_sets_response_header_and_logs_request(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     app = FastAPI()
-    install_request_logging_middleware(app)
+    app.add_middleware(RequestLoggingMiddleware)
 
     @app.get("/ping")
     async def ping() -> dict[str, bool]:
@@ -63,7 +63,7 @@ def test_request_log_level_keeps_mutations_errors_and_slow_requests(
 
 def test_request_id_flows_into_settings_audit_logs(caplog: pytest.LogCaptureFixture) -> None:
     app = FastAPI()
-    install_request_logging_middleware(app)
+    app.add_middleware(RequestLoggingMiddleware)
     app.include_router(create_ui_preferences_routes(build_settings_services().ui_preferences))
 
     with caplog.at_level(logging.INFO):
@@ -92,7 +92,7 @@ def test_request_id_flows_into_settings_audit_logs(caplog: pytest.LogCaptureFixt
 
 def test_unhandled_errors_keep_request_id_in_logs(caplog: pytest.LogCaptureFixture) -> None:
     app = FastAPI()
-    install_request_logging_middleware(app)
+    app.add_middleware(RequestLoggingMiddleware)
 
     @app.get("/boom")
     async def boom() -> dict[str, bool]:
@@ -116,7 +116,7 @@ class _Payload(BaseModel):
 def _handled_error_app() -> FastAPI:
     app = FastAPI()
     install_http_exception_handlers(app)
-    install_request_logging_middleware(app)
+    app.add_middleware(RequestLoggingMiddleware)
 
     @app.get("/dependency-down")
     async def dependency_down() -> dict[str, bool]:

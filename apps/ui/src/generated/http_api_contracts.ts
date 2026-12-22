@@ -737,7 +737,7 @@ export interface components {
          * What the run checked, could not check, or the car does not have, and the car
          * references behind the checks, worded as in the PDF.
          *
-         * Built by ``vibesensor.report.view_model.build_history_checks``.
+         * Built by ``vibesensor.report.source_checks.build_history_checks``.
          */
         HistoryChecksResponse: {
             checked: components["schemas"]["HistoryCheckLineResponse"][];
@@ -899,7 +899,7 @@ export interface components {
         /**
          * Page 1 of the PDF report, localized: the owner's verdict and what to do next.
          *
-         * Built by ``vibesensor.report.view_model.build_owner_page``, the same
+         * Built by ``vibesensor.report.owner_page.build_owner_page``, the same
          * function the PDF draws page 1 from; History renders it as is.
          */
         HistoryOwnerPageResponse: {
@@ -1199,7 +1199,7 @@ export interface components {
             speed_min_kmh: number | null;
             start_t_s: number | null;
         };
-        PostAnalysisLifecycleState: "pending" | "running" | "ready" | "degraded";
+        PostAnalysisLifecycleState: "pending" | "ready" | "degraded";
         /** The Pi's supply voltage and SoC temperature, as ``/api/health`` reports them. */
         PowerSnapshot: {
             hottest_state_seen: "unknown" | "normal" | "warm" | "hot";
@@ -1211,7 +1211,7 @@ export interface components {
         RawCaptureFinalizeStatus: "completed" | "not_configured" | "enqueue_timeout" | "timeout" | "failed";
         RawCaptureLossPolicySeverity: "ok" | "warn" | "degraded" | "fatal";
         ReadinessCheckKey: "sensors_ready" | "reference_ready" | "speed_stable" | "capture_ready";
-        ReadinessReason: "sensors_ready" | "no_live_sensors" | "sensor_locations_missing" | "frame_loss_high" | "sensor_timing_unreliable" | "recent_frame_loss" | "limited_sensor_coverage" | "reference_ready" | "active_car_missing" | "speed_source_missing" | "speed_source_not_live" | "speed_source_fallback_active" | "speed_sample_missing" | "speed_sample_stale" | "obd_rpm_missing" | "obd_rpm_stale" | "speed_stable" | "speed_too_low" | "speed_stabilizing" | "speed_variation_high" | "capture_ready" | "capture_blocked" | "ready_with_warnings";
+        ReadinessReason: "sensors_ready" | "no_live_sensors" | "sensor_locations_missing" | "frame_loss_high" | "sensor_timing_unreliable" | "recent_frame_loss" | "limited_sensor_coverage" | "reference_ready" | "active_car_missing" | "speed_source_not_live" | "speed_source_fallback_active" | "speed_sample_missing" | "speed_sample_stale" | "obd_rpm_missing" | "obd_rpm_stale" | "speed_stable" | "speed_too_low" | "speed_stabilizing" | "speed_variation_high" | "capture_ready" | "capture_blocked" | "ready_with_warnings";
         /** Which order families the active car can test; informational, never blocks capture. */
         RecordingCaptureCapabilitiesResponse: {
             driveline: components["schemas"]["DrivelineCapability"];
@@ -1276,7 +1276,7 @@ export interface components {
         ResolvedSpeedSource: "gps" | "obd2" | "manual" | "fallback_manual" | "none";
         RpmSourceValue: "measured" | "estimated_top_gear" | "none";
         RunFinalizationStageStatus: "ok" | "skipped" | "degraded" | "failed";
-        RunLifecycleStage: "recording" | "post_analysis_pending" | "post_analysis_running" | "post_analysis_ready" | "post_analysis_degraded";
+        RunLifecycleStage: "recording" | "post_analysis_pending" | "post_analysis_ready" | "post_analysis_degraded";
         /** Health snapshot dict returned by ``RunRecorder.health_snapshot()``. */
         RunRecorderHealthSnapshot: {
             analysis_active_run_id: string | null;

@@ -11,15 +11,15 @@ from pathlib import Path
 import pytest
 from test_support.update_status import build_update_status_harness
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.updates.runner import (
-    CommandExecutionResult,
     CommandRunner,
     UpdateCommandExecutor,
 )
 
 
 class _StaticRunner(CommandRunner):
-    def __init__(self, *, response: CommandExecutionResult) -> None:
+    def __init__(self, *, response: CommandResult) -> None:
         self.calls: list[tuple[list[str], float, dict[str, str] | None, bool]] = []
         self._response = response
 
@@ -30,9 +30,9 @@ class _StaticRunner(CommandRunner):
         timeout: float = 30,
         env: dict[str, str] | None = None,
         privileged: bool = False,
-    ) -> tuple[int, str, str]:
+    ) -> CommandResult:
         self.calls.append((list(args), timeout, env, privileged))
-        return (self._response.returncode, self._response.stdout, self._response.stderr)
+        return self._response
 
 
 class _BlockingStream:
@@ -77,16 +77,17 @@ class _CancellableProcess:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("privileged", [False, True], ids=["plain", "privileged-unprefixed"])
 async def test_update_command_executor_forwards_the_command_and_returns_its_result(
-    privileged: bool,
+    tmp_path: Path, privileged: bool
 ) -> None:
-    runner = _StaticRunner(response=CommandExecutionResult(returncode=0, stdout="ok\n", stderr=""))
-    executor = UpdateCommandExecutor(runner=runner)
+    runner = _StaticRunner(response=CommandResult(returncode=0, stdout="ok\n", stderr=""))
+    status = build_update_status_harness(tmp_path / "state.json")
+    executor = UpdateCommandExecutor(runner=runner, status=status)
 
     result = await executor.run(
         ["nmcli", "connection", "up", "x"], phase="checking", timeout=5, privileged=privileged
     )
 
-    assert result == CommandExecutionResult(returncode=0, stdout="ok\n", stderr="")
+    assert result == CommandResult(returncode=0, stdout="ok\n", stderr="")
     assert runner.calls == [(["nmcli", "connection", "up", "x"], 5, None, privileged)]
 
 
@@ -130,7 +131,7 @@ async def test_the_executor_logs_the_redacted_command_its_output_and_exit_code(
 ) -> None:
     status = build_update_status_harness(tmp_path / "state.json")
     runner = _StaticRunner(
-        response=CommandExecutionResult(
+        response=CommandResult(
             returncode=7,
             stdout="stdout line\n",
             stderr="psk=mysecretpassword\n",
@@ -176,7 +177,7 @@ async def test_a_password_cut_by_the_output_cap_does_not_leak(tmp_path: Path, st
     status.track_secret(password)
     output = "x" * 480 + password + "\n"
     runner = _StaticRunner(
-        response=CommandExecutionResult(
+        response=CommandResult(
             returncode=0,
             stdout=output if stream == "stdout" else "",
             stderr=output if stream == "stderr" else "",
@@ -284,9 +285,9 @@ async def test_command_runner_bounds_stdout_and_stderr_capture(
 
     result = await CommandRunner().run([sys.executable, "-c", script], timeout=5)
 
-    assert result[0] == 0
-    assert result[1] == "[output truncated to last 16 bytes]\n" + ("A" * 11) + "-tail"
-    assert result[2] == "[output truncated to last 16 bytes]\n" + ("B" * 11) + "-tail"
+    assert result.returncode == 0
+    assert result.stdout == "[output truncated to last 16 bytes]\n" + ("A" * 11) + "-tail"
+    assert result.stderr == "[output truncated to last 16 bytes]\n" + ("B" * 11) + "-tail"
 
 
 @pytest.mark.asyncio
@@ -355,7 +356,7 @@ def start_server(config_path, **kwargs):
 
 runtime.start_server_subprocess = start_server
 validation.validate_packaged_static_assets = lambda: Path(".")
-validation.build_release_smoke_config = lambda *args, **kwargs: Path("unused.yaml")
+runtime.build_isolated_server_config = lambda *args, **kwargs: Path("unused.yaml")
 sys.exit(validation.main(
     ["smoke-server", "--config", "unused.yaml", "--port", "9", "--timeout", "100"]
 ))
@@ -396,7 +397,7 @@ async def test_stopping_the_smoke_validator_stops_its_server(
         with pytest.raises(asyncio.CancelledError):
             await task
     else:
-        assert (await task)[0] == 124
+        assert (await task).returncode == 124
 
     for _ in range(100):
         if not _process_is_running(server_pid):

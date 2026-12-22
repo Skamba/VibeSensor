@@ -1,8 +1,8 @@
 #include <unity.h>
 
 #include "../../src/runtime_queue.cpp"
-#include "../../src/runtime_sample_handoff.cpp"
 #include "../../src/runtime_sampling.cpp"
+#include "../native_support/frame_queue_helpers.h"
 
 namespace fake_adxl {
 size_t fifo_entries = 0;
@@ -30,60 +30,34 @@ void reset() {
 }  // namespace fake_adxl
 
 ADXL345::ADXL345(TwoWire& wire, uint8_t i2c_addr, int sda_pin, int scl_pin, uint8_t rate_code)
-    : wire_(wire),
-      i2c_addr_(i2c_addr),
-      sda_pin_(sda_pin),
-      scl_pin_(scl_pin),
-      rate_code_(rate_code),
-      available_(false) {}
+    : wire_(wire), i2c_addr_(i2c_addr), sda_pin_(sda_pin), scl_pin_(scl_pin), rate_code_(rate_code) {}
 
-bool ADXL345::begin(FailureKind* failure_kind) {
+bool ADXL345::begin() {
   fake_adxl::begin_calls++;
-  available_ = fake_adxl::begin_ok;
-  if (failure_kind != nullptr) {
-    *failure_kind = fake_adxl::begin_ok ? FailureKind::kNone : FailureKind::kDeviceIdRead;
-  }
   return fake_adxl::begin_ok;
 }
 
-bool ADXL345::recover_bus(FailureKind* failure_kind) {
+ADXL345::FailureKind ADXL345::recover_bus() {
   fake_adxl::recover_calls++;
-  if (failure_kind != nullptr) {
-    *failure_kind = fake_adxl::recover_failure;
-  }
-  return fake_adxl::recover_failure == FailureKind::kNone;
+  return fake_adxl::recover_failure;
 }
 
-bool ADXL345::available() const { return available_; }
-
-bool ADXL345::read_fifo_entries(size_t* entries, FailureKind* failure_kind) {
+ADXL345::FailureKind ADXL345::read_fifo_entries(size_t* entries) {
   *entries = 0;
   if (fake_adxl::status_failures > 0) {
     fake_adxl::status_failures--;
-    if (failure_kind != nullptr) {
-      *failure_kind = FailureKind::kFifoStatusRead;
-    }
-    return false;
-  }
-  if (failure_kind != nullptr) {
-    *failure_kind = FailureKind::kNone;
+    return FailureKind::kFifoStatusRead;
   }
   *entries = fake_adxl::fifo_entries;
-  return true;
+  return FailureKind::kNone;
 }
 
-size_t ADXL345::read_fifo_samples(int16_t* xyz, size_t count, FailureKind* failure_kind) {
-  if (failure_kind != nullptr) {
-    *failure_kind = FailureKind::kNone;
-  }
+ADXL345::FailureKind ADXL345::read_fifo_samples(int16_t* xyz, size_t count, size_t* samples_read) {
+  FailureKind failure = FailureKind::kNone;
   if (fake_adxl::data_failures > 0) {
     fake_adxl::data_failures--;
-    if (fake_adxl::data_failure_after < count) {
-      count = fake_adxl::data_failure_after;
-    }
-    if (failure_kind != nullptr) {
-      *failure_kind = FailureKind::kFifoDataRead;
-    }
+    count = fake_adxl::data_failure_after;
+    failure = FailureKind::kFifoDataRead;
   }
   // A sensor at rest: constant acceleration on every axis.
   for (size_t i = 0; i < count; ++i) {
@@ -92,51 +66,11 @@ size_t ADXL345::read_fifo_samples(int16_t* xyz, size_t count, FailureKind* failu
     xyz[i * 3 + 2] = 256;
   }
   fake_adxl::fifo_entries -= count;
-  return count;
+  *samples_read = count;
+  return failure;
 }
 
-bool ADXL345::read_reg(uint8_t, uint8_t*) { return false; }
-
-bool ADXL345::write_reg(uint8_t, uint8_t) { return false; }
-
-bool ADXL345::read_multi(uint8_t, uint8_t*, size_t) { return false; }
-
-namespace {
-
-using vibesensor::runtime::DataFrame;
-using vibesensor::runtime::FrameQueueState;
-using vibesensor::runtime::PendingSample;
-using vibesensor::runtime::RuntimeStatus;
 using vibesensor::runtime::SamplingState;
-
-FrameQueueState make_queue_state(DataFrame* frames, size_t capacity) {
-  FrameQueueState state{};
-  state.queue = frames;
-  state.capacity = capacity;
-  return state;
-}
-
-void expect_xyz_sample(const DataFrame& frame,
-                       uint16_t sample_index,
-                       int16_t expected_x,
-                       int16_t expected_y,
-                       int16_t expected_z) {
-  const size_t offset = static_cast<size_t>(sample_index) * vibesensor::runtime::kAxesPerSample;
-  TEST_ASSERT_EQUAL_INT16(expected_x, frame.xyz[offset + 0]);
-  TEST_ASSERT_EQUAL_INT16(expected_y, frame.xyz[offset + 1]);
-  TEST_ASSERT_EQUAL_INT16(expected_z, frame.xyz[offset + 2]);
-}
-
-void enqueue_sample(SamplingState& state, uint64_t due_us, int16_t base) {
-  PendingSample sample{};
-  sample.sample_us = due_us;
-  sample.x = base;
-  sample.y = static_cast<int16_t>(base + 1);
-  sample.z = static_cast<int16_t>(base + 2);
-  TEST_ASSERT_TRUE(vibesensor::runtime::enqueue_pending_sample(state.handoff, sample));
-}
-
-}  // namespace
 
 void setUp() {
   arduino_test::reset_time();
@@ -148,16 +82,15 @@ void setUp() {
   fake_adxl::reset();
 }
 
-void test_service_sample_handoff_builds_frame_and_updates_snapshot() {
+void test_service_sample_handoff_builds_frame() {
   SamplingState sampling_state;
-  vibesensor::runtime::initialize_sample_handoff(
-      sampling_state.handoff, sampling_state.handoff_storage, vibesensor::runtime::kSampleHandoffQueueSamples);
   DataFrame frames[2] = {};
   FrameQueueState queue_state = make_queue_state(frames, 2);
   RuntimeStatus status{};
 
   for (uint16_t i = 0; i < vibesensor::runtime::kFrameSamples; ++i) {
-    enqueue_sample(sampling_state, 1000 + i, static_cast<int16_t>(10 + i));
+    TEST_ASSERT_TRUE(vibesensor::runtime::enqueue_pending_sample(
+        sampling_state.handoff, make_sample(1000 + i, static_cast<int16_t>(10 + i))));
   }
 
   vibesensor::runtime::service_sample_handoff(sampling_state, queue_state, status, 25);
@@ -174,23 +107,12 @@ void test_service_sample_handoff_builds_frame_and_updates_snapshot() {
                     last_sample,
                     static_cast<int16_t>(last_sample + 1),
                     static_cast<int16_t>(last_sample + 2));
-
-  const vibesensor::runtime::SamplingStatusSnapshot snapshot =
-      vibesensor::runtime::snapshot_sampling_status(sampling_state);
-  TEST_ASSERT_EQUAL_UINT16(0, snapshot.sample_handoff_size);
-  TEST_ASSERT_EQUAL_UINT16(
-      vibesensor::runtime::kSampleHandoffQueueSamples, snapshot.sample_handoff_capacity);
 }
 
 void prepare_polling(SamplingState& state) {
-  vibesensor::runtime::initialize_sample_handoff(
-      state.handoff, state.handoff_storage, vibesensor::runtime::kSampleHandoffQueueSamples);
   state.sample_clock = vibesensor::sample_timing::make_sample_clock(800);
   vibesensor::sample_timing::resampler_init(state.resampler, 800);
   state.sensor_ok = true;
-  state.sensor_consecutive_errors = 0;
-  state.last_sensor_reinit_ms = 0;
-  fake_adxl::fifo_entries = 0;
 }
 
 void poll_at(SamplingState& state, uint64_t esp_time_us, size_t fifo_entries) {
@@ -415,7 +337,7 @@ void test_a_failed_drain_is_retried_then_recovered_over_the_bus() {
 
   TEST_ASSERT_EQUAL_UINT32(1, fake_adxl::recover_calls);
   TEST_ASSERT_EQUAL_UINT32(0, fake_adxl::fifo_entries);
-  TEST_ASSERT_EQUAL_UINT8(0, sampling_state.sensor_consecutive_errors);
+  TEST_ASSERT_EQUAL_UINT32(0, sampling_state.sensor_consecutive_errors);
   const vibesensor::runtime::SamplingStatusSnapshot snapshot =
       vibesensor::runtime::snapshot_sampling_status(sampling_state);
   TEST_ASSERT_EQUAL_UINT32(8, snapshot.sensor_samples_total);
@@ -454,14 +376,14 @@ void test_repeated_failed_polls_reinit_the_sensor_once_per_cooldown() {
 
   for (uint8_t poll = 1; poll < vibesensor::runtime::kSensorReinitErrorThreshold; ++poll) {
     poll_at(sampling_state, 100000 + poll * 10000ULL, 8);
-    TEST_ASSERT_EQUAL_UINT8(poll, sampling_state.sensor_consecutive_errors);
+    TEST_ASSERT_EQUAL_UINT32(poll, sampling_state.sensor_consecutive_errors);
   }
   TEST_ASSERT_EQUAL_UINT32(0, fake_adxl::begin_calls);
 
   poll_at(sampling_state, 200000, 8);
   TEST_ASSERT_EQUAL_UINT32(1, fake_adxl::begin_calls);
   TEST_ASSERT_TRUE(sampling_state.sensor_ok);
-  TEST_ASSERT_EQUAL_UINT8(0, sampling_state.sensor_consecutive_errors);
+  TEST_ASSERT_EQUAL_UINT32(0, sampling_state.sensor_consecutive_errors);
   vibesensor::runtime::SamplingStatusSnapshot snapshot =
       vibesensor::runtime::snapshot_sampling_status(sampling_state);
   TEST_ASSERT_EQUAL_UINT32(vibesensor::runtime::kSensorReinitErrorThreshold,
@@ -486,6 +408,23 @@ void test_repeated_failed_polls_reinit_the_sensor_once_per_cooldown() {
   arduino_test::set_millis(10000 + vibesensor::runtime::kSensorReinitCooldownMs);
   poll_at(sampling_state, 400000, 8);
   TEST_ASSERT_EQUAL_UINT32(2, fake_adxl::begin_calls);
+}
+
+// The cooldown is measured across the millis() wrap.
+void test_the_reinit_cooldown_spans_the_millis_wrap() {
+  SamplingState sampling_state;
+  prepare_polling(sampling_state);
+  fake_adxl::status_failures = 1000;
+  sampling_state.sensor_consecutive_errors = vibesensor::runtime::kSensorReinitErrorThreshold;
+  sampling_state.last_sensor_reinit_ms = 0U - 1000U;
+
+  arduino_test::set_millis(vibesensor::runtime::kSensorReinitCooldownMs - 1001U);
+  poll_at(sampling_state, 100000, 8);
+  TEST_ASSERT_EQUAL_UINT32(0, fake_adxl::begin_calls);
+
+  arduino_test::set_millis(vibesensor::runtime::kSensorReinitCooldownMs - 1000U);
+  poll_at(sampling_state, 110000, 8);
+  TEST_ASSERT_EQUAL_UINT32(1, fake_adxl::begin_calls);
 }
 
 // A bus recovery that finds another device forces a re-init at once; a
@@ -615,13 +554,13 @@ void test_handoff_overflow_marks_a_gap_and_starts_a_new_frame() {
       8, vibesensor::runtime::snapshot_sampling_status(sampling_state).sampling_handoff_overflow_drops);
   vibesensor::runtime::service_sample_handoff(sampling_state, queue_state, status, 0);
   // 49 + 160 samples: two more full frames, 49 samples building.
-  TEST_ASSERT_EQUAL_UINT32(3, vibesensor::runtime::frame_queue_size(queue_state));
+  TEST_ASSERT_EQUAL_UINT32(3, queue_state.size);
   TEST_ASSERT_EQUAL_UINT16(49, queue_state.build_count);
   const uint64_t last_delivered_us = queue_state.build_t0_us + 48 * 1250ULL;
 
   poll_at(sampling_state, 100000 + (41 * 10000), 8);
   vibesensor::runtime::service_sample_handoff(sampling_state, queue_state, status, 0);
-  TEST_ASSERT_EQUAL_UINT32(4, vibesensor::runtime::frame_queue_size(queue_state));
+  TEST_ASSERT_EQUAL_UINT32(4, queue_state.size);
   TEST_ASSERT_EQUAL_UINT16(49, frames[3].sample_count);
   TEST_ASSERT_EQUAL_UINT16(8, queue_state.build_count);
   // The new frame starts after the 8 dropped samples, on the same grid.
@@ -630,7 +569,7 @@ void test_handoff_overflow_marks_a_gap_and_starts_a_new_frame() {
 
 int main(int argc, char** argv) {
   UNITY_BEGIN();
-  RUN_TEST(test_service_sample_handoff_builds_frame_and_updates_snapshot);
+  RUN_TEST(test_service_sample_handoff_builds_frame);
   RUN_TEST(test_poll_drains_fifo_and_publishes_samples_on_the_real_time_grid);
   RUN_TEST(test_fifo_overflow_counts_lost_samples_and_starts_a_new_frame);
   RUN_TEST(test_a_poll_40_ms_late_counts_the_few_samples_the_fifo_lost);
@@ -642,6 +581,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_a_failed_drain_is_retried_then_recovered_over_the_bus);
   RUN_TEST(test_samples_before_a_partial_drain_failure_are_kept);
   RUN_TEST(test_repeated_failed_polls_reinit_the_sensor_once_per_cooldown);
+  RUN_TEST(test_the_reinit_cooldown_spans_the_millis_wrap);
   RUN_TEST(test_a_sensor_identity_failure_forces_a_reinit_and_retries_after_cooldown);
   RUN_TEST(test_handoff_overflow_marks_a_gap_and_starts_a_new_frame);
   RUN_TEST(test_a_sensor_that_answers_but_makes_no_samples_is_reinitialised);

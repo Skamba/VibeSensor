@@ -62,33 +62,26 @@ def elm_response_has_no_data(response_text: str) -> bool:
     return any(marker in upper for marker in _NO_DATA_MARKERS)
 
 
-def _normalized_hex_payload(response_text: str) -> str:
-    return _HEX_RE.sub("", response_text.upper())
-
-
 def parse_pid_010d_speed_kmh(response_text: str) -> float | None:
     """Parse PID ``010D`` (vehicle speed) from a normalized ELM response."""
-    if elm_response_has_no_data(response_text):
-        return None
-    payload = _normalized_hex_payload(response_text)
-    marker = "410D"
-    index = payload.find(marker)
-    if index < 0 or len(payload) < index + len(marker) + 2:
-        return None
-    return float(int(payload[index + len(marker) : index + len(marker) + 2], 16))
+    raw_value = _pid_value(response_text, marker="410D", hex_digits=2)
+    return None if raw_value is None else float(raw_value)
 
 
 def parse_pid_010c_rpm(response_text: str) -> float | None:
     """Parse PID ``010C`` (engine RPM) from a normalized ELM response."""
+    raw_value = _pid_value(response_text, marker="410C", hex_digits=4)
+    return None if raw_value is None else raw_value / 4.0
+
+
+def _pid_value(response_text: str, *, marker: str, hex_digits: int) -> int | None:
+    """The number in the *hex_digits* after *marker*, which echoes the requested PID."""
     if elm_response_has_no_data(response_text):
         return None
-    payload = _normalized_hex_payload(response_text)
-    marker = "410C"
-    index = payload.find(marker)
-    if index < 0 or len(payload) < index + len(marker) + 4:
+    _, found, rest = _HEX_RE.sub("", response_text.upper()).partition(marker)
+    if not found or len(rest) < hex_digits:
         return None
-    raw_value = int(payload[index + len(marker) : index + len(marker) + 4], 16)
-    return float(raw_value) / 4.0
+    return int(rest[:hex_digits], 16)
 
 
 class Elm327Session:

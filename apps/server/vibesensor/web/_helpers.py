@@ -18,8 +18,7 @@ __all__ = [
 ]
 
 type OpenAPIResponses = dict[int | str, dict[str, Any]]
-_CAR_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-_RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
 def normalize_sensor_id_or_400(sensor_id: str) -> str:
@@ -32,14 +31,14 @@ def normalize_sensor_id_or_400(sensor_id: str) -> str:
 
 def normalize_run_id_or_400(run_id: str) -> str:
     """Validate a history run identifier or raise HTTP 400."""
-    if _RUN_ID_RE.fullmatch(run_id) and ".." not in run_id:
+    if _ID_RE.fullmatch(run_id) and ".." not in run_id:
         return run_id
     raise HTTPException(status_code=400, detail="Invalid run identifier")
 
 
 def normalize_car_id_or_400(car_id: str) -> str:
     """Validate a car configuration identifier or raise HTTP 400."""
-    if _CAR_ID_RE.fullmatch(car_id):
+    if _ID_RE.fullmatch(car_id):
         return car_id
     raise HTTPException(status_code=400, detail="Invalid car identifier")
 

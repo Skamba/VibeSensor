@@ -15,10 +15,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 from test_support.history_db_lifecycle import create_recording_run
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.history.history_db import INTERRUPTED_WITHOUT_DATA_ERROR, HistoryDB
 from vibesensor.recording.raw_capture import RawCaptureChunk, RawCaptureSensorClockSync
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 _START = "2026-01-01T00:00:00+00:00"
 _RUN_START_MONOTONIC_US = 5_000_000
@@ -91,8 +91,7 @@ def test_a_run_cut_off_before_stop_is_recovered_for_analysis(tmp_path: Path) -> 
     manifest = run.raw_capture_manifest
     assert manifest is not None
     assert manifest.run_start_monotonic_us == _RUN_START_MONOTONIC_US
-    sensor = manifest.sensor_manifest("sensor-a")
-    assert sensor is not None
+    (sensor,) = manifest.sensors
     assert (sensor.sample_count, sensor.chunk_count, sensor.bytes_written) == (16, 4, 96)
     assert sensor.clock_sync == _SYNC
     assert sensor.sample_rate_hz == 800

@@ -9,11 +9,10 @@ import pytest
 from test_support.history_db_lifecycle import create_recording_run, run_samples
 from test_support.history_db_lifecycle import make_analysis_summary as _analysis
 from test_support.history_db_sql import execute_statements, fetch_one
-from test_support.persisted_analysis import make_persisted_analysis
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.recording.sensor_frame_fields import (
-    sensor_frame_from_mapping,
     sensor_frame_to_json_object,
 )
 
@@ -162,7 +161,7 @@ def test_v2_record_then_export_roundtrip(db: HistoryDB) -> None:
     assert db.get_run("run-full").status.value == "analyzing"
 
     analysis = _analysis("run-full", score=42)
-    db.store_analysis("run-full", make_persisted_analysis(analysis))
+    db.store_analysis("run-full", analysis)
     assert db.get_run("run-full").status.value == "complete"
 
     all_samples = run_samples(db, "run-full")

@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 from test_support.analysis import run_analysis
 from test_support.history_db_lifecycle import create_recording_run
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.report_record_builders import report_sample
 
 from vibesensor.domain.run_status import RunStatus
@@ -29,7 +28,7 @@ def _store_complete_run(db: HistoryDB, run_id: str) -> None:
         ],
         language="en",
     )
-    db.store_analysis(run_id, make_persisted_analysis(dict(summary)))
+    db.store_analysis(run_id, dict(summary))
 
 
 def _write_db_with_outdated_run(tmp_path: Path) -> Path:
@@ -76,7 +75,7 @@ def test_outdated_analyses_are_cleared_and_requeued(tmp_path: Path) -> None:
         assert current is not None
         assert current.status == RunStatus.COMPLETE
         assert current.analysis is not None
-        assert current.analysis.payload["diagnosis"]["verdict"] in {
+        assert current.analysis["diagnosis"]["verdict"] in {
             "fault",
             "weak_evidence",
             "no_fault",

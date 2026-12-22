@@ -45,6 +45,23 @@ _RECENT_DROP_COUNTERS = (
     "parse_errors",
 )
 
+_SUBSYSTEMS = (
+    "runtime",
+    "database",
+    "processing",
+    "ingest",
+    "raw_capture",
+    "recorder",
+    "post_analysis",
+    "websocket",
+    "updates",
+    "firmware",
+    "hotspot_network",
+    "root_side",
+    "power",
+)
+"""The subsystems ``/api/health`` lists, in its order; some have no condition yet."""
+
 
 @dataclass(frozen=True, slots=True)
 class SubsystemHealth:
@@ -72,22 +89,18 @@ def recent_data_loss_reasons(recent_loss: Mapping[str, int]) -> list[str]:
     return reasons
 
 
-def _subsystem(
-    *,
-    unhealthy: list[str] | None = None,
-    degraded: list[str] | None = None,
-) -> SubsystemHealth:
-    unhealthy_reasons = unhealthy or []
-    degraded_reasons = degraded or []
-    if unhealthy_reasons:
-        return SubsystemHealth("unhealthy", [*unhealthy_reasons, *degraded_reasons])
-    if degraded_reasons:
-        return SubsystemHealth("degraded", degraded_reasons)
-    return SubsystemHealth()
+@dataclass(frozen=True, slots=True)
+class _Condition:
+    """One thing that may be wrong, and where it shows."""
 
-
-def _active(*conditions: tuple[str, bool]) -> list[str]:
-    return [reason for reason, active in conditions if active]
+    active: bool
+    reason: str
+    status: Literal["warn", "degraded"] | None = None
+    """What it makes the overall status; ``None`` for what stays out of it."""
+    subsystem: str | None = None
+    health: Literal["degraded", "unhealthy"] = "degraded"
+    code: str | None = None
+    """The subsystem's reason code where it is not *reason*."""
 
 
 def evaluate_health(
@@ -107,114 +120,140 @@ def evaluate_health(
     *sensor_timing_states* are the timing states of the active sensors.
     """
     processing_ok = loop_state.processing_state == ProcessingHealth.OK
-    data_loss_reasons = recent_data_loss_reasons(recent_loss)
-    # (reason, active, is an error). Order is part of the API: tools read the list.
-    conditions: list[tuple[str, bool, bool]] = [
-        (
-            f"startup_state:{health_state.startup_state}",
+    # The order is part of the API: tools read the reasons as lists.
+    conditions = [
+        _Condition(
             health_state.startup_state != "ready",
-            True,
+            f"startup_state:{health_state.startup_state}",
+            "degraded",
+            "runtime",
+            "unhealthy",
+            code="startup_not_ready",
         ),
-        ("startup_error", bool(health_state.startup_error), True),
-        ("background_task_failures", bool(health_state.background_task_failures), True),
-        ("startup_warnings", bool(health_state.startup_warnings), False),
-        ("db_corruption_detected", health_state.db_corruption_detected, True),
-        (f"processing_state:{loop_state.processing_state}", not processing_ok, True),
-        ("processing_failures", loop_state.processing_failure_count > 0, False),
-        (
-            f"processing_failure:{loop_state.last_failure_category}",
+        _Condition(
+            bool(health_state.startup_error), "startup_error", "degraded", "runtime", "unhealthy"
+        ),
+        _Condition(
+            bool(health_state.background_task_failures),
+            "background_task_failures",
+            "degraded",
+            "runtime",
+            "unhealthy",
+        ),
+        _Condition(bool(health_state.startup_warnings), "startup_warnings", "warn", "runtime"),
+        _Condition(
+            health_state.db_corruption_detected,
+            "db_corruption_detected",
+            "degraded",
+            "database",
+            "unhealthy",
+        ),
+        _Condition(
+            bool(health_state.history_db_quarantined),
+            "history_db_quarantined",
+            subsystem="database",
+        ),
+        _Condition(
+            not processing_ok,
+            f"processing_state:{loop_state.processing_state}",
+            "degraded",
+            "processing",
+            "unhealthy",
+            code="processing_state_not_ok",
+        ),
+        _Condition(
+            loop_state.processing_failure_count > 0, "processing_failures", "warn", "processing"
+        ),
+        _Condition(
             bool(loop_state.last_failure_category),
-            False,
+            f"processing_failure:{loop_state.last_failure_category}",
+            "warn",
+            "processing",
+            code="processing_failure_category",
         ),
-        ("sample_rate_mismatch", bool(loop_state.sample_rate_mismatch_logged), False),
-        ("frame_size_mismatch", bool(loop_state.frame_size_mismatch_logged), False),
-        *((reason, True, False) for reason in data_loss_reasons),
-        ("persistence_write_error", bool(persistence["write_error"]), True),
-        ("persistence_samples_dropped", persistence["samples_dropped"] > 0, False),
-        ("analyzing_runs_present", persistence["analyzing_run_count"] > 0, False),
-        ("last_analysis_failed", bool(persistence["last_completed_run_error"]), False),
+        _Condition(
+            bool(loop_state.sample_rate_mismatch_logged),
+            "sample_rate_mismatch",
+            "warn",
+            "processing",
+        ),
+        _Condition(
+            bool(loop_state.frame_size_mismatch_logged),
+            "frame_size_mismatch",
+            "warn",
+            "processing",
+        ),
+        *(
+            _Condition(True, reason, "warn", "ingest")
+            for reason in recent_data_loss_reasons(recent_loss)
+        ),
+        _Condition(
+            bool(persistence["write_error"]),
+            "persistence_write_error",
+            "degraded",
+            "recorder",
+            "unhealthy",
+        ),
+        _Condition(
+            persistence["samples_dropped"] > 0, "persistence_samples_dropped", "warn", "recorder"
+        ),
+        _Condition(
+            persistence["analyzing_run_count"] > 0,
+            "analyzing_runs_present",
+            "warn",
+            "post_analysis",
+        ),
+        _Condition(
+            bool(persistence["last_completed_run_error"]),
+            "last_analysis_failed",
+            "warn",
+            "post_analysis",
+            "unhealthy",
+        ),
         # A sensor whose stamps fall behind real time, or that delivers samples at
         # another rate than it declares, records data analysis cannot use.
         *(
-            (f"sensor_{state}", state in sensor_timing_states, False)
+            _Condition(state in sensor_timing_states, f"sensor_{state}", "warn")
             for state in DEGRADED_TIMING_STATES
         ),
-        ("raw_capture_dropped_chunks", raw_capture.dropped_chunks > 0, False),
-        ("raw_capture_write_errors", raw_capture.write_error_chunks > 0, True),
-        (
-            f"raw_capture_pressure:{raw_capture.pressure_state}",
+        _Condition(
+            raw_capture.dropped_chunks > 0, "raw_capture_dropped_chunks", "warn", "raw_capture"
+        ),
+        _Condition(
+            raw_capture.write_error_chunks > 0,
+            "raw_capture_write_errors",
+            "degraded",
+            "raw_capture",
+            "unhealthy",
+        ),
+        _Condition(
             raw_capture.pressure_state != "ok",
-            False,
+            f"raw_capture_pressure:{raw_capture.pressure_state}",
+            "warn",
+            "raw_capture",
+            code="raw_capture_pressure",
         ),
+        _Condition(sensor_firmware_outdated, "sensor_firmware_outdated", subsystem="firmware"),
+        _Condition(root_side_outdated, "root_side_outdated", subsystem="root_side"),
+        _Condition(power["undervoltage_seen"], "undervoltage_seen", subsystem="power"),
+        _Condition(power["hottest_state_seen"] == "hot", "overheated_seen", subsystem="power"),
     ]
-    degradation_reasons = [reason for reason, active, _is_error in conditions if active]
-    has_error = any(active and is_error for _reason, active, is_error in conditions)
-    status: Literal["ok", "warn", "degraded"] = "ok"
-    if degradation_reasons:
-        status = "degraded" if has_error else "warn"
-
-    subsystems = {
-        "runtime": _subsystem(
-            unhealthy=_active(
-                ("startup_not_ready", health_state.startup_state != "ready"),
-                ("startup_error", bool(health_state.startup_error)),
-                ("background_task_failures", bool(health_state.background_task_failures)),
-            ),
-            degraded=_active(("startup_warnings", bool(health_state.startup_warnings))),
-        ),
-        "database": _subsystem(
-            unhealthy=_active(("db_corruption_detected", health_state.db_corruption_detected)),
-            degraded=_active(
-                ("history_db_quarantined", bool(health_state.history_db_quarantined)),
-            ),
-        ),
-        "processing": _subsystem(
-            unhealthy=_active(("processing_state_not_ok", not processing_ok)),
-            degraded=_active(
-                ("processing_failures", loop_state.processing_failure_count > 0),
-                ("processing_failure_category", bool(loop_state.last_failure_category)),
-                ("sample_rate_mismatch", bool(loop_state.sample_rate_mismatch_logged)),
-                ("frame_size_mismatch", bool(loop_state.frame_size_mismatch_logged)),
-            ),
-        ),
-        "ingest": _subsystem(degraded=data_loss_reasons),
-        "raw_capture": _subsystem(
-            unhealthy=_active(("raw_capture_write_errors", raw_capture.write_error_chunks > 0)),
-            degraded=_active(
-                ("raw_capture_dropped_chunks", raw_capture.dropped_chunks > 0),
-                ("raw_capture_pressure", raw_capture.pressure_state != "ok"),
-            ),
-        ),
-        "recorder": _subsystem(
-            unhealthy=_active(("persistence_write_error", bool(persistence["write_error"]))),
-            degraded=_active(
-                ("persistence_samples_dropped", persistence["samples_dropped"] > 0),
-            ),
-        ),
-        "post_analysis": _subsystem(
-            unhealthy=_active(
-                ("last_analysis_failed", bool(persistence["last_completed_run_error"])),
-            ),
-            degraded=_active(
-                ("analyzing_runs_present", persistence["analyzing_run_count"] > 0),
-            ),
-        ),
-        "websocket": _subsystem(),
-        "updates": _subsystem(),
-        "firmware": _subsystem(
-            degraded=_active(("sensor_firmware_outdated", sensor_firmware_outdated)),
-        ),
-        "hotspot_network": _subsystem(),
-        "root_side": _subsystem(degraded=_active(("root_side_outdated", root_side_outdated))),
-        "power": _subsystem(
-            degraded=_active(
-                ("undervoltage_seen", power["undervoltage_seen"]),
-                ("overheated_seen", power["hottest_state_seen"] == "hot"),
-            ),
-        ),
-    }
+    active = [condition for condition in conditions if condition.active]
+    statuses = {condition.status for condition in active}
     return HealthVerdict(
-        status=status,
-        degradation_reasons=degradation_reasons,
-        subsystems=subsystems,
+        status="degraded" if "degraded" in statuses else "warn" if "warn" in statuses else "ok",
+        degradation_reasons=[c.reason for c in active if c.status is not None],
+        subsystems={
+            name: _subsystem_health([c for c in active if c.subsystem == name])
+            for name in _SUBSYSTEMS
+        },
     )
+
+
+def _subsystem_health(active: list[_Condition]) -> SubsystemHealth:
+    """The worst of a subsystem's *active* conditions, that kind's reason codes first."""
+    if not active:
+        return SubsystemHealth()
+    unhealthy = [c.code or c.reason for c in active if c.health == "unhealthy"]
+    degraded = [c.code or c.reason for c in active if c.health == "degraded"]
+    return SubsystemHealth("unhealthy" if unhealthy else "degraded", unhealthy + degraded)

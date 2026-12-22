@@ -132,7 +132,7 @@ class TestRecordingStatusEndpoint:
                     CaptureReadinessCheck(
                         check_key="reference_ready",
                         state="fail",
-                        reason_key="speed_source_missing",
+                        reason_key="speed_source_not_live",
                     ),
                     CaptureReadinessCheck(
                         check_key="capture_ready",
@@ -156,7 +156,7 @@ class TestRecordingStatusEndpoint:
                 {
                     "check_key": "reference_ready",
                     "state": "fail",
-                    "reason_key": "speed_source_missing",
+                    "reason_key": "speed_source_not_live",
                     "details": {},
                 },
                 {

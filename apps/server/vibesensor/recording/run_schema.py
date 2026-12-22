@@ -18,6 +18,7 @@ __all__ = [
     "FFT_WINDOW_TYPE",
     "GUIDED_PHASES",
     "GuidedPhaseName",
+    "MAX_RECORDING_DURATION_S",
     "RunGuidedPhase",
     "PEAK_PICKER_METHOD",
     "RawCaptureFinalizeStatus",
@@ -29,6 +30,9 @@ __all__ = [
     "RunSensorMetadata",
     "RunStartClock",
 ]
+
+MAX_RECORDING_DURATION_S = 30 * 60.0
+"""Recordings stop automatically after 30 minutes (keeps post-analysis within Pi memory)."""
 
 FFT_WINDOW_TYPE = "hann"
 PEAK_PICKER_METHOD = "canonical_strength_metrics_module"
@@ -171,7 +175,7 @@ class RunMetadata:
     fft_window_type: str | None
     peak_picker_method: str
     accel_scale_g_per_lsb: float | None
-    incomplete_for_order_analysis: bool
+    incomplete_for_order_analysis: bool = False
     analysis_settings: AnalysisSettingsSnapshot = field(default_factory=AnalysisSettingsSnapshot)
     car: RunCarMetadata | None = None
     sensor_snapshots: tuple[RunSensorMetadata, ...] = field(default_factory=tuple)

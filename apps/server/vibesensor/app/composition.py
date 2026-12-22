@@ -11,14 +11,13 @@ import logging
 import shutil
 import sqlite3
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 
 from vibesensor.app.config_schema import AppConfig
 from vibesensor.app.lifecycle import LifecycleRuntime
 from vibesensor.clock.browser_clock import BrowserClockCorrector
 from vibesensor.clock.run_times import RunTimeCorrector
+from vibesensor.common.process_settings import load_update_env_settings
 from vibesensor.dsp.constants import (
     FFT_N,
     FFT_UPDATE_HZ,
@@ -26,7 +25,6 @@ from vibesensor.dsp.constants import (
     SPECTRUM_MAX_HZ,
     SPECTRUM_MIN_HZ,
     WAVEFORM_BUFFER_SECONDS,
-    WAVEFORM_DISPLAY_HZ,
 )
 from vibesensor.health.state import RuntimeHealthState
 from vibesensor.history.db_quarantine import list_quarantined_databases, open_history_db
@@ -38,10 +36,9 @@ from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB, SENSOR_MODEL
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
-from vibesensor.live.broadcaster import LiveBroadcaster
+from vibesensor.live.broadcaster import UI_HEAVY_PUSH_HZ, UI_PUSH_HZ, LiveBroadcaster
 from vibesensor.live.processing_loop import ProcessingLoop, ProcessingLoopState
 from vibesensor.live.processor import SignalProcessor
-from vibesensor.live.ui_constants import UI_HEAVY_PUSH_HZ, UI_PUSH_HZ
 from vibesensor.live.ws_payload_projection import LiveWsPayloadProjector
 from vibesensor.power.monitor import PowerMonitor
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
@@ -52,11 +49,8 @@ from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.speed.obd.service import ObdService
 from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
+from vibesensor.updates.firmware.firmware_cache import FirmwareCache
 from vibesensor.updates.runtime import build_update_manager
-from vibesensor.web.history_services import (
-    ProjectedHistoryExportService,
-    ProjectedHistoryRunService,
-)
 from vibesensor.web.router import WebServices
 
 LOGGER = logging.getLogger(__name__)
@@ -84,20 +78,13 @@ def _render_report_pdf(view: ReportView) -> bytes:
     return render_report_pdf(view)
 
 
-def create_history_db(
-    config: AppConfig,
-    *,
-    corruption_reporter: Callable[[str], None] | None = None,
-) -> HistoryDB:
+def create_history_db(config: AppConfig) -> HistoryDB:
     """Open the history DB, recover cut-off runs and free disk space if it runs low.
 
     A database file this version cannot open is moved aside and replaced by an
     empty one (``history/db_quarantine.py``) instead of failing every start.
     """
-    history = open_history_db(
-        config.storage.history_db_path,
-        corruption_reporter=corruption_reporter,
-    )
+    history = open_history_db(config.storage.history_db_path)
     if history.corruption_detected:
         LOGGER.error(
             "History DB corruption detected at startup; skipping cut-off-run recovery, "
@@ -118,7 +105,7 @@ def create_history_db(
             len(recovered_runs),
             ", ".join(recovered_runs),
         )
-    data_dir = Path(config.storage.history_db_path).parent
+    data_dir = config.storage.history_db_path.parent
     try:
         pruned_runs = history.prune_oldest_runs_for_free_space(
             RUN_HISTORY_MIN_FREE_BYTES,
@@ -137,29 +124,14 @@ def create_history_db(
     return history
 
 
-def _boot_state_path(config: AppConfig, name: str) -> Path | None:
-    """Per-boot state lives next to the history DB (none for an in-memory DB)."""
-    db_path = config.storage.history_db_path
-    if str(db_path) == ":memory:":
-        return None
-    return Path(db_path).parent / name
-
-
-def _history_db_file(config: AppConfig) -> Path | None:
-    """The history DB's file (none for an in-memory DB)."""
-    db_path = config.storage.history_db_path
-    return None if str(db_path) == ":memory:" else Path(db_path)
-
-
 def build_runtime(config: AppConfig) -> AppRuntime:
     """Construct all services and return the lifecycle and route services."""
-    health_state = RuntimeHealthState()
-    history = create_history_db(
-        config,
-        corruption_reporter=health_state.mark_db_corrupted,
-    )
-    health_state.history_db_quarantined = list_quarantined_databases(
-        Path(config.storage.history_db_path)
+    history_db_path = config.storage.history_db_path
+    data_dir = history_db_path.parent
+    history = create_history_db(config)
+    health_state = RuntimeHealthState(
+        db_corruption_detected=history.corruption_detected,
+        history_db_quarantined=list_quarantined_databases(history_db_path),
     )
 
     # Speed sources (GPS, OBD) and the selected-source coordination.
@@ -175,7 +147,6 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     processor = SignalProcessor(
         sample_rate_hz=SAMPLE_RATE_HZ,
         waveform_seconds=WAVEFORM_BUFFER_SECONDS,
-        waveform_display_hz=WAVEFORM_DISPLAY_HZ,
         fft_n=FFT_N,
         spectrum_min_hz=SPECTRUM_MIN_HZ,
         spectrum_max_hz=SPECTRUM_MAX_HZ,
@@ -201,6 +172,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     esp_flash_manager = EspFlashManager(
         wifi_ssid=config.ap.ssid,
         wifi_psk=config.ap.psk,
+        firmware_cache=FirmwareCache(load_update_env_settings().firmware_cache_dir),
         update_running=lambda: update_manager.holds_off_flash,
     )
     ws_broadcaster = LiveBroadcaster(
@@ -220,7 +192,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
     )
     browser_clock = BrowserClockCorrector(
         recording=lambda: run_recorder.enabled,
-        state_path=_boot_state_path(config, "clock_state.json"),
+        state_path=data_dir / "clock_state.json",
         after_report=lambda: run_times.correct(),
     )
     run_times = RunTimeCorrector(
@@ -228,7 +200,7 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         clock_trusted=browser_clock.clock_trusted,
         time_zone=lambda: settings.ui_preferences.time_zone,
     )
-    power_monitor = PowerMonitor(state_path=_boot_state_path(config, "power_state.json"))
+    power_monitor = PowerMonitor(state_path=data_dir / "power_state.json")
     run_recorder = RunRecorder(
         RunRecorderConfig(
             sensor_model=SENSOR_MODEL,
@@ -272,13 +244,13 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         ap_con_name=HOTSPOT_CON_NAME,
         wifi_ifname=HOTSPOT_IFNAME,
         server_port=config.server.port,
-        history_db_path=_history_db_file(config),
-        db_corruption_detected=lambda: health_state.db_corruption_detected,
+        history_db_path=history_db_path,
+        history_db_corrupt=history.corruption_detected,
         flash_running=lambda: esp_flash_manager.running,
     )
     lifecycle = LifecycleRuntime(
         health_state=health_state,
-        history_db_path=config.storage.history_db_path,
+        history_db_path=history_db_path,
         udp_data_host=config.udp.data_host,
         udp_data_port=config.udp.data_port,
         registry=registry,
@@ -312,20 +284,15 @@ def build_runtime(config: AppConfig) -> AppRuntime:
         speed_source_settings=settings.speed_source_settings,
         speed_source=speed_source,
         obd=obd,
-        run_service=ProjectedHistoryRunService(
-            HistoryRunService(history),
-            current_car_reader=settings.car_settings,
-            speed_unit=lambda: settings.ui_preferences.speed_unit,
-        ),
+        run_service=HistoryRunService(history),
         report_service=HistoryReportService(
             history,
             pdf_renderer=_render_report_pdf,
             time_zone=lambda: settings.ui_preferences.time_zone,
             speed_unit=lambda: settings.ui_preferences.speed_unit,
         ),
-        export_service=ProjectedHistoryExportService(
-            HistoryExportService(history),
-            time_zone=lambda: settings.ui_preferences.time_zone,
+        export_service=HistoryExportService(
+            history, time_zone=lambda: settings.ui_preferences.time_zone
         ),
         update_manager=update_manager,
         esp_flash_manager=esp_flash_manager,

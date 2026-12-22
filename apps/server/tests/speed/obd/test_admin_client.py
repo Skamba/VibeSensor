@@ -4,17 +4,17 @@ import json
 
 import pytest
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.operational_errors import ExternalCommandError
-from vibesensor.common.privileged_helper import PrivilegedResult
 from vibesensor.speed.obd.admin_client import PAIR_TIMEOUT_S, ObdAdminClient
 
 
 def test_scan_devices_sends_helper_args_and_parses_json() -> None:
     calls: list[tuple[list[str], int]] = []
 
-    def runner(argv: list[str], timeout_s: int) -> PrivilegedResult:
+    def runner(argv: list[str], timeout_s: int) -> CommandResult:
         calls.append((argv, timeout_s))
-        return PrivilegedResult(
+        return CommandResult(
             returncode=0,
             stdout=json.dumps(
                 {
@@ -45,9 +45,9 @@ def test_scan_devices_sends_helper_args_and_parses_json() -> None:
 
 def test_pair_device_raises_operational_error_from_helper_json() -> None:
 
-    def runner(argv: list[str], timeout_s: int) -> PrivilegedResult:
+    def runner(argv: list[str], timeout_s: int) -> CommandResult:
         del argv, timeout_s
-        return PrivilegedResult(
+        return CommandResult(
             returncode=1,
             stdout=json.dumps({"error": "Bluetooth OBD pairing failed"}),
             stderr="",
@@ -60,9 +60,9 @@ def test_pair_device_raises_operational_error_from_helper_json() -> None:
 
 
 def test_scan_devices_reports_helper_launch_failure_with_its_stderr() -> None:
-    def runner(argv: list[str], timeout_s: int) -> PrivilegedResult:
+    def runner(argv: list[str], timeout_s: int) -> CommandResult:
         del argv, timeout_s
-        return PrivilegedResult(
+        return CommandResult(
             returncode=1,
             stdout="",
             stderr="Missing expected virtualenv interpreter",
@@ -79,9 +79,9 @@ def test_scan_devices_reports_helper_launch_failure_with_its_stderr() -> None:
 
 def test_scan_devices_still_reports_invalid_json_when_stdout_is_malformed() -> None:
 
-    def runner(argv: list[str], timeout_s: int) -> PrivilegedResult:
+    def runner(argv: list[str], timeout_s: int) -> CommandResult:
         del argv, timeout_s
-        return PrivilegedResult(
+        return CommandResult(
             returncode=0,
             stdout="Traceback (most recent call last):",
             stderr="",
@@ -96,10 +96,10 @@ def test_scan_devices_still_reports_invalid_json_when_stdout_is_malformed() -> N
 def test_a_helper_timeout_reads_as_a_timeout_not_as_missing_helpers() -> None:
     calls: list[tuple[list[str], int]] = []
 
-    def runner(argv: list[str], timeout_s: int) -> PrivilegedResult:
+    def runner(argv: list[str], timeout_s: int) -> CommandResult:
         calls.append((argv, timeout_s))
         # The privileged helper's answer when the wrapper outlives its timeout.
-        return PrivilegedResult(124, "", f"Command timed out after {timeout_s}s")
+        return CommandResult(124, "", f"Command timed out after {timeout_s}s")
 
     client = ObdAdminClient(runner=runner)
 

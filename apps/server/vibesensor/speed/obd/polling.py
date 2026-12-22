@@ -1,4 +1,8 @@
-"""PID polling and cadence helpers for Bluetooth OBD speed monitoring."""
+"""PID requests to the OBD adapter and how often to make them.
+
+Engine RPM is polled as fast as the adapter keeps up with; vehicle speed is
+polled alongside it at a lower rate.
+"""
 
 from __future__ import annotations
 
@@ -16,24 +20,17 @@ from vibesensor.speed.obd.elm327 import (
 
 __all__ = [
     "ObdPidFailureKind",
-    "ObdPidPollResult",
+    "ObdPidRead",
     "ObdPollPlan",
     "ObdPollResult",
     "ObdPollingCadence",
-    "ObdPollingSnapshot",
     "execute_poll_plan",
 ]
 
-_ADAPTIVE_POLL_INTERVALS_S = (0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75)
-_MIN_REQUEST_TIMEOUT_S = 0.2
-_MAX_RPM_REQUEST_TIMEOUT_S = 2.0
-_MAX_SPEED_REQUEST_TIMEOUT_S = 0.75
-_SPEED_COMPANION_INTERVAL_MULTIPLIER = 4.0
-_MIN_SPEED_COMPANION_INTERVAL_S = 0.5
-_MAX_SPEED_COMPANION_INTERVAL_S = 1.5
-_REQUEST_RTT_EMA_WEIGHT = 0.25
-_RPM_INTERVAL_EMA_WEIGHT = 0.25
+_RPM_INTERVALS_S = (0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75)
+"""RPM poll intervals, fastest first: a failed or slow poll moves one step down."""
 _STABLE_POLLS_TO_SPEED_UP = 6
+_EMA_WEIGHT = 0.25
 _FATAL_TRANSPORT_MARKERS = (
     "closed the rfcomm socket",
     "session is not connected",
@@ -43,30 +40,9 @@ _FATAL_TRANSPORT_MARKERS = (
     "host is down",
 )
 
-MonotonicFn = Callable[[], float]
-PidParser = Callable[[str], float | None]
-
-
-def _normalized_poll_interval_s(value: float) -> float:
-    return max(0.2, float(value))
-
-
-def _adaptive_interval_steps(max_interval_s: float) -> tuple[float, ...]:
-    normalized = _normalized_poll_interval_s(max_interval_s)
-    steps = tuple(step for step in _ADAPTIVE_POLL_INTERVALS_S if step <= normalized)
-    if not steps:
-        return (normalized,)
-    if steps[-1] != normalized:
-        return (*steps, normalized)
-    return steps
-
-
-def _update_ema(current: float | None, sample: float, *, weight: float) -> float:
-    return sample if current is None else ((1.0 - weight) * current) + (weight * sample)
-
 
 class ObdPidFailureKind(StrEnum):
-    """Typed failure categories for individual PID requests."""
+    """Why a PID request gave no value."""
 
     TIMEOUT = "timeout"
     TRANSPORT = "transport"
@@ -76,71 +52,109 @@ class ObdPidFailureKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class ObdPidPollResult:
+class ObdPidRead:
+    """One PID request: its value, or why there is none."""
+
     value: float | None
-    raw_response: str | None
-    error: str | None
-    duration_s: float | None
-    executed: bool
-    started_at_s: float | None = None
+    started_at_s: float
+    duration_s: float
+    raw_response: str | None = None
+    error: str | None = None
     failure_kind: ObdPidFailureKind | None = None
 
-    @classmethod
-    def skipped(cls) -> ObdPidPollResult:
-        return cls(
-            value=None,
-            raw_response=None,
-            error=None,
-            duration_s=None,
-            executed=False,
-        )
-
     @property
-    def timed_out(self) -> bool:
-        return self.failure_kind is ObdPidFailureKind.TIMEOUT
-
-    @property
-    def no_data(self) -> bool:
-        return self.failure_kind is ObdPidFailureKind.NO_DATA
-
-    @property
-    def fatal_transport(self) -> bool:
-        return self.failure_kind is ObdPidFailureKind.FATAL_TRANSPORT
+    def completed_at_s(self) -> float:
+        return self.started_at_s + self.duration_s
 
 
 @dataclass(frozen=True, slots=True)
 class ObdPollResult:
-    rpm: ObdPidPollResult
-    speed: ObdPidPollResult
+    """The PID reads of one poll; ``None`` for a PID that was not requested."""
+
+    rpm: ObdPidRead | None = None
+    speed: ObdPidRead | None = None
+
+    @property
+    def reads(self) -> tuple[ObdPidRead, ...]:
+        return tuple(read for read in (self.rpm, self.speed) if read is not None)
 
     @property
     def raw_response(self) -> str | None:
-        raw_parts = [part for part in (self.rpm.raw_response, self.speed.raw_response) if part]
-        return " | ".join(raw_parts) if raw_parts else None
+        return " | ".join(read.raw_response for read in self.reads if read.raw_response) or None
+
+    @property
+    def error(self) -> str | None:
+        return next((read.error for read in self.reads if read.error), None)
 
     @property
     def connection_lost(self) -> bool:
-        return self.rpm.fatal_transport or self.speed.fatal_transport
+        return any(read.failure_kind is ObdPidFailureKind.FATAL_TRANSPORT for read in self.reads)
 
 
 @dataclass(frozen=True, slots=True)
 class ObdPollPlan:
-    rpm_due: bool
-    speed_due: bool
-    rpm_timeout_s: float
-    speed_timeout_s: float
+    """The request timeout of each PID that is due; ``None`` when it is not."""
+
+    rpm_timeout_s: float | None
+    speed_timeout_s: float | None
 
 
-@dataclass(frozen=True, slots=True)
-class ObdPollingSnapshot:
-    rpm_target_interval_ms: int
-    rpm_effective_hz: float | None
-    request_rtt_ms: float | None
-    timeout_count: int
-    error_count: int
-    poll_mode: str
-    backoff_active: bool
-    last_raw_response: str | None
+def execute_poll_plan(
+    session: Elm327Session, *, plan: ObdPollPlan, monotonic: Callable[[], float]
+) -> ObdPollResult:
+    """Request the due PIDs; a failed RPM request skips the speed request."""
+    rpm: ObdPidRead | None = None
+    speed: ObdPidRead | None = None
+    if plan.rpm_timeout_s is not None:
+        rpm = _request_pid(
+            session, "010C", "RPM", parse_pid_010c_rpm, plan.rpm_timeout_s, monotonic
+        )
+    if plan.speed_timeout_s is not None and (rpm is None or rpm.error is None):
+        speed = _request_pid(
+            session, "010D", "speed", parse_pid_010d_speed_kmh, plan.speed_timeout_s, monotonic
+        )
+    return ObdPollResult(rpm=rpm, speed=speed)
+
+
+def _request_pid(
+    session: Elm327Session,
+    command: str,
+    label: str,
+    parse: Callable[[str], float | None],
+    timeout_s: float,
+    monotonic: Callable[[], float],
+) -> ObdPidRead:
+    started_at_s = monotonic()
+    raw_response: str | None = None
+    value: float | None = None
+    error: str | None = None
+    failure_kind: ObdPidFailureKind | None = None
+    try:
+        raw_response = session.request(command, timeout_s=timeout_s)
+    except ObdTransportError as exc:
+        failure_kind = _transport_failure_kind(str(exc))
+        error = (
+            f"Timed out waiting for PID {command} response"
+            if failure_kind is ObdPidFailureKind.TIMEOUT
+            else f"PID {command} request failed: {exc}"
+        )
+    duration_s = max(0.0, monotonic() - started_at_s)
+    if raw_response is not None:
+        value = parse(raw_response)
+        if value is None and elm_response_has_no_data(raw_response):
+            failure_kind = ObdPidFailureKind.NO_DATA
+            error = f"ECU returned no {label} data for PID {command}"
+        elif value is None:
+            failure_kind = ObdPidFailureKind.PARSE_ERROR
+            error = f"Unexpected {label} response for PID {command}: {raw_response or '<empty>'}"
+    return ObdPidRead(
+        value=value,
+        started_at_s=started_at_s,
+        duration_s=duration_s,
+        raw_response=raw_response,
+        error=error,
+        failure_kind=failure_kind,
+    )
 
 
 def _transport_failure_kind(error: str) -> ObdPidFailureKind:
@@ -152,285 +166,100 @@ def _transport_failure_kind(error: str) -> ObdPidFailureKind:
     return ObdPidFailureKind.TRANSPORT
 
 
-def _request_pid(
-    session: Elm327Session,
-    *,
-    command: str,
-    timeout_s: float,
-    parser: PidParser,
-    no_data_message: str,
-    parse_error_message: str,
-    monotonic: MonotonicFn,
-) -> ObdPidPollResult:
-    started_at_s = monotonic()
-    try:
-        raw_response = session.request(command, timeout_s=timeout_s)
-    except ObdTransportError as exc:
-        duration_s = max(0.0, monotonic() - started_at_s)
-        raw_error = str(exc)
-        failure_kind = _transport_failure_kind(raw_error)
-        error = (
-            f"Timed out waiting for PID {command} response"
-            if failure_kind is ObdPidFailureKind.TIMEOUT
-            else f"PID {command} request failed: {raw_error}"
-        )
-        return ObdPidPollResult(
-            value=None,
-            raw_response=None,
-            error=error,
-            duration_s=duration_s,
-            executed=True,
-            started_at_s=started_at_s,
-            failure_kind=failure_kind,
-        )
-
-    duration_s = max(0.0, monotonic() - started_at_s)
-    value = parser(raw_response)
-    no_data = elm_response_has_no_data(raw_response)
-    if value is not None:
-        return ObdPidPollResult(
-            value=value,
-            raw_response=raw_response,
-            error=None,
-            duration_s=duration_s,
-            executed=True,
-            started_at_s=started_at_s,
-        )
-
-    failure_kind = ObdPidFailureKind.NO_DATA if no_data else ObdPidFailureKind.PARSE_ERROR
-    error = (
-        no_data_message
-        if failure_kind is ObdPidFailureKind.NO_DATA
-        else parse_error_message.format(response=raw_response or "<empty>")
-    )
-    return ObdPidPollResult(
-        value=None,
-        raw_response=raw_response,
-        error=error,
-        duration_s=duration_s,
-        executed=True,
-        started_at_s=started_at_s,
-        failure_kind=failure_kind,
-    )
-
-
-def execute_poll_plan(
-    session: Elm327Session,
-    *,
-    plan: ObdPollPlan,
-    monotonic: MonotonicFn,
-) -> ObdPollResult:
-    rpm = (
-        _request_pid(
-            session,
-            command="010C",
-            timeout_s=plan.rpm_timeout_s,
-            parser=parse_pid_010c_rpm,
-            no_data_message="ECU returned no RPM data for PID 010C",
-            parse_error_message="Unexpected RPM response for PID 010C: {response}",
-            monotonic=monotonic,
-        )
-        if plan.rpm_due
-        else ObdPidPollResult.skipped()
-    )
-    speed = (
-        _request_pid(
-            session,
-            command="010D",
-            timeout_s=plan.speed_timeout_s,
-            parser=parse_pid_010d_speed_kmh,
-            no_data_message="ECU returned no speed data for PID 010D",
-            parse_error_message="Unexpected speed response for PID 010D: {response}",
-            monotonic=monotonic,
-        )
-        if plan.speed_due and not (rpm.executed and rpm.error is not None)
-        else ObdPidPollResult.skipped()
-    )
-    return ObdPollResult(rpm=rpm, speed=speed)
-
-
 class ObdPollingCadence:
-    """Own the adaptive RPM cadence, backoff, and poll metrics."""
+    """When to poll next in one adapter session, and that session's poll metrics."""
 
-    __slots__ = (
-        "_adaptive_interval_steps",
-        "_avg_request_rtt_s",
-        "_effective_rpm_interval_s",
-        "_error_count",
-        "_last_raw_response",
-        "_last_rpm_poll_started_at",
-        "_rpm_interval_index",
-        "_rpm_next_poll_at",
-        "_rpm_stable_poll_count",
-        "_speed_degraded",
-        "_speed_next_poll_at",
-        "_timeout_count",
-    )
-
-    def __init__(self, *, max_interval_s: float) -> None:
-        self._adaptive_interval_steps = _adaptive_interval_steps(max_interval_s)
-        self._avg_request_rtt_s: float | None = None
+    def __init__(self) -> None:
+        self.timeout_count = 0
+        self.error_count = 0
+        self.last_raw_response: str | None = None
+        self._request_rtt_s: float | None = None
         self._effective_rpm_interval_s: float | None = None
-        self._last_rpm_poll_started_at: float | None = None
-        self._rpm_interval_index = 0
-        self._rpm_next_poll_at: float | None = None
-        self._rpm_stable_poll_count = 0
+        self._last_rpm_poll_at: float | None = None
+        self._interval_index = 0
+        self._stable_polls = 0
         self._speed_degraded = False
-        self._speed_next_poll_at: float | None = None
-        self._timeout_count = 0
-        self._error_count = 0
-        self._last_raw_response: str | None = None
+        self._next_rpm_at = 0.0
+        self._next_speed_at = 0.0
 
-    def prepare_poll(self, *, now: float) -> ObdPollPlan:
-        rpm_due = self._rpm_next_poll_at is None or now >= self._rpm_next_poll_at
-        speed_due = self._speed_next_poll_at is None or now >= self._speed_next_poll_at
+    @property
+    def rpm_interval_s(self) -> float:
+        return _RPM_INTERVALS_S[self._interval_index]
+
+    @property
+    def rpm_effective_hz(self) -> float | None:
+        interval_s = self._effective_rpm_interval_s
+        return None if interval_s is None else round(1.0 / interval_s, 2)
+
+    @property
+    def request_rtt_ms(self) -> float | None:
+        return None if self._request_rtt_s is None else round(self._request_rtt_s * 1000.0, 1)
+
+    @property
+    def backoff_active(self) -> bool:
+        return self._interval_index > 0
+
+    @property
+    def poll_mode(self) -> str:
+        mode = "rpm_only" if self._speed_degraded else "rpm_priority"
+        return f"{mode}_backoff" if self.backoff_active else mode
+
+    def next_wait_s(self, now_s: float) -> float:
+        return max(0.0, min(self._next_rpm_at, self._next_speed_at) - now_s)
+
+    def plan_poll(self, now_s: float) -> ObdPollPlan:
+        interval_s = self.rpm_interval_s
         return ObdPollPlan(
-            rpm_due=rpm_due,
-            speed_due=speed_due,
-            rpm_timeout_s=self._rpm_request_timeout_s(),
-            speed_timeout_s=self._speed_request_timeout_s(),
+            rpm_timeout_s=(
+                _clamped(interval_s * 4.0, 0.2, 2.0) if now_s >= self._next_rpm_at else None
+            ),
+            speed_timeout_s=(
+                _clamped(interval_s * 2.0, 0.2, 0.75) if now_s >= self._next_speed_at else None
+            ),
         )
 
-    def apply_result(self, result: ObdPollResult, *, now: float) -> None:
-        self._record_pid_metrics(result.rpm)
-        self._record_pid_metrics(result.speed)
-        self._record_rpm_cadence(result.rpm)
-        self._adapt_rpm_interval(result.rpm)
-        current_target_interval_s = self._current_rpm_target_interval_s()
-        if result.rpm.executed and result.rpm.started_at_s is not None:
-            self._rpm_next_poll_at = result.rpm.started_at_s + current_target_interval_s
-        elif self._rpm_next_poll_at is None:
-            self._rpm_next_poll_at = now
-        if result.speed.executed and result.speed.started_at_s is not None:
-            self._speed_next_poll_at = (
-                result.speed.started_at_s + self._speed_companion_interval_s()
+    def record(self, result: ObdPollResult) -> None:
+        """Take one poll's timings and failures into account for the next."""
+        self.last_raw_response = result.raw_response
+        for read in result.reads:
+            self._request_rtt_s = _moving_average(self._request_rtt_s, read.duration_s)
+            if read.failure_kind is ObdPidFailureKind.TIMEOUT:
+                self.timeout_count += 1
+            elif read.failure_kind not in (None, ObdPidFailureKind.NO_DATA):
+                self.error_count += 1
+        if result.rpm is not None:
+            if self._last_rpm_poll_at is not None:
+                self._effective_rpm_interval_s = _moving_average(
+                    self._effective_rpm_interval_s,
+                    max(0.001, result.rpm.started_at_s - self._last_rpm_poll_at),
+                )
+            self._last_rpm_poll_at = result.rpm.started_at_s
+            self._adapt_interval(result.rpm)
+            self._next_rpm_at = result.rpm.started_at_s + self.rpm_interval_s
+        if result.speed is not None:
+            self._speed_degraded = result.speed.value is None
+            self._next_speed_at = result.speed.started_at_s + _clamped(
+                self.rpm_interval_s * 4.0, 0.5, 1.5
             )
-        elif self._speed_next_poll_at is None:
-            self._speed_next_poll_at = now
-        if result.speed.value is not None:
-            self._speed_degraded = False
-        elif result.speed.executed and (result.speed.error is not None or result.speed.no_data):
-            self._speed_degraded = True
-        self._last_raw_response = result.raw_response
 
-    def next_wait_s(self, *, now: float) -> float:
-        due_times = [
-            due for due in (self._rpm_next_poll_at, self._speed_next_poll_at) if due is not None
-        ]
-        if not due_times:
-            return 0.0
-        return max(0.0, min(due_times) - now)
-
-    def reset(self, *, now: float) -> None:
-        self._avg_request_rtt_s = None
-        self._effective_rpm_interval_s = None
-        self._last_rpm_poll_started_at = None
-        self._rpm_interval_index = 0
-        self._rpm_next_poll_at = now
-        self._rpm_stable_poll_count = 0
-        self._speed_degraded = False
-        self._speed_next_poll_at = now
-        self._timeout_count = 0
-        self._error_count = 0
-        self._last_raw_response = None
-
-    def snapshot(self) -> ObdPollingSnapshot:
-        return ObdPollingSnapshot(
-            rpm_target_interval_ms=int(round(self._current_rpm_target_interval_s() * 1000.0)),
-            rpm_effective_hz=(
-                None
-                if self._effective_rpm_interval_s is None or self._effective_rpm_interval_s <= 0
-                else round(1.0 / self._effective_rpm_interval_s, 2)
-            ),
-            request_rtt_ms=(
-                None
-                if self._avg_request_rtt_s is None
-                else round(self._avg_request_rtt_s * 1000.0, 1)
-            ),
-            timeout_count=self._timeout_count,
-            error_count=self._error_count,
-            poll_mode=(
-                f"{'rpm_only' if self._speed_degraded else 'rpm_priority'}_backoff"
-                if self._rpm_interval_index > 0
-                else ("rpm_only" if self._speed_degraded else "rpm_priority")
-            ),
-            backoff_active=self._rpm_interval_index > 0,
-            last_raw_response=self._last_raw_response,
-        )
-
-    def _record_pid_metrics(self, result: ObdPidPollResult) -> None:
-        if not result.executed:
+    def _adapt_interval(self, rpm: ObdPidRead) -> None:
+        """Slow down at once when the adapter falls behind; speed up after a stable while."""
+        if rpm.error is not None or rpm.duration_s > self.rpm_interval_s:
+            self._interval_index = min(self._interval_index + 1, len(_RPM_INTERVALS_S) - 1)
+            self._stable_polls = 0
             return
-        if result.duration_s is not None:
-            self._avg_request_rtt_s = _update_ema(
-                self._avg_request_rtt_s,
-                result.duration_s,
-                weight=_REQUEST_RTT_EMA_WEIGHT,
-            )
-        if result.failure_kind is None:
+        self._stable_polls += 1
+        if self._interval_index == 0 or self._stable_polls < _STABLE_POLLS_TO_SPEED_UP:
             return
-        if result.failure_kind is ObdPidFailureKind.TIMEOUT:
-            self._timeout_count += 1
-        elif result.failure_kind is not ObdPidFailureKind.NO_DATA:
-            self._error_count += 1
+        rtt_s = rpm.duration_s if self._request_rtt_s is None else self._request_rtt_s
+        if rtt_s <= _RPM_INTERVALS_S[self._interval_index - 1] * 0.9:
+            self._interval_index -= 1
+            self._stable_polls = 0
 
-    def _record_rpm_cadence(self, result: ObdPidPollResult) -> None:
-        if not result.executed or result.started_at_s is None:
-            return
-        if self._last_rpm_poll_started_at is not None:
-            interval_s = max(0.001, result.started_at_s - self._last_rpm_poll_started_at)
-            self._effective_rpm_interval_s = _update_ema(
-                self._effective_rpm_interval_s,
-                interval_s,
-                weight=_RPM_INTERVAL_EMA_WEIGHT,
-            )
-        self._last_rpm_poll_started_at = result.started_at_s
 
-    def _adapt_rpm_interval(self, result: ObdPidPollResult) -> None:
-        if not result.executed:
-            return
-        target_interval_s = self._current_rpm_target_interval_s()
-        should_backoff = (
-            result.error is not None
-            or result.no_data
-            or (result.duration_s is not None and result.duration_s > target_interval_s)
-        )
-        if should_backoff:
-            if self._rpm_interval_index < len(self._adaptive_interval_steps) - 1:
-                self._rpm_interval_index += 1
-            self._rpm_stable_poll_count = 0
-            return
-        self._rpm_stable_poll_count += 1
-        if self._rpm_interval_index <= 0 or self._rpm_stable_poll_count < _STABLE_POLLS_TO_SPEED_UP:
-            return
-        faster_interval_s = self._adaptive_interval_steps[self._rpm_interval_index - 1]
-        reference_rtt_s = (
-            self._avg_request_rtt_s if self._avg_request_rtt_s is not None else result.duration_s
-        )
-        if reference_rtt_s is not None and reference_rtt_s <= (faster_interval_s * 0.9):
-            self._rpm_interval_index -= 1
-            self._rpm_stable_poll_count = 0
+def _clamped(value: float, low: float, high: float) -> float:
+    return min(high, max(low, value))
 
-    def _current_rpm_target_interval_s(self) -> float:
-        return self._adaptive_interval_steps[self._rpm_interval_index]
 
-    def _speed_companion_interval_s(self) -> float:
-        return min(
-            _MAX_SPEED_COMPANION_INTERVAL_S,
-            max(
-                _MIN_SPEED_COMPANION_INTERVAL_S,
-                self._current_rpm_target_interval_s() * _SPEED_COMPANION_INTERVAL_MULTIPLIER,
-            ),
-        )
-
-    def _rpm_request_timeout_s(self) -> float:
-        return min(
-            _MAX_RPM_REQUEST_TIMEOUT_S,
-            max(_MIN_REQUEST_TIMEOUT_S, self._current_rpm_target_interval_s() * 4.0),
-        )
-
-    def _speed_request_timeout_s(self) -> float:
-        return min(
-            _MAX_SPEED_REQUEST_TIMEOUT_S,
-            max(_MIN_REQUEST_TIMEOUT_S, self._current_rpm_target_interval_s() * 2.0),
-        )
+def _moving_average(current: float | None, sample: float) -> float:
+    return sample if current is None else (1.0 - _EMA_WEIGHT) * current + _EMA_WEIGHT * sample

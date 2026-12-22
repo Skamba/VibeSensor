@@ -19,17 +19,20 @@ from test_support.ingest_pipeline import (
 )
 from test_support.pdf import extract_pdf_text
 from test_support.power import unknown_power
+from test_support.speed import manual_speed, observed_speed
 from test_support.udp_transports import DiscardTransport
 
+from vibesensor.dsp.constants import FFT_UPDATE_HZ
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_packing import pack_hello
 from vibesensor.ingest.protocol_parsing import parse_hello
 from vibesensor.ingest.registry import STREAM_START_GRACE_S, SensorRegistry
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
-from vibesensor.live.processing_loop import ProcessingLoopState, ProcessingTickRunner
+from vibesensor.live.processing_loop import ProcessingLoop, ProcessingLoopState
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.view_model import QualityCheck, ReportView, build_report_view
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.web.health_snapshot import build_system_health_snapshot
 
@@ -90,8 +93,8 @@ def _stream_start_mono(registry: SensorRegistry, sensor: _SensorConfig) -> float
     return record.stream_start_mono
 
 
-def _run_tick(runner: ProcessingTickRunner) -> int:
-    return anyio.run(lambda: runner.run(sync_clock=False))
+def _run_tick(loop: ProcessingLoop) -> int:
+    return anyio.run(lambda: loop.run_tick(sync_clock=False))
 
 
 def _run_suitability_state(analysis: dict[str, object], check_key: str) -> str | None:
@@ -117,18 +120,18 @@ def _run_pipeline(
 ) -> _PipelineArtifacts:
     registry = SensorRegistry()
     processor = build_processor()
-    gps_monitor = GPSSpeedMonitor(gps_enabled=False)
+    speed_source = observed_speed(GPSSpeedMonitor(gps_enabled=False))
     logger = build_recorder(
         registry=registry,
         processor=processor,
-        gps_monitor=gps_monitor,
+        speed_source=speed_source,
         history_db=history_db,
         # Recording needs placed sensors: each sensor's location code.
         sensor_metadata_reader=SimpleNamespace(
             get_sensors=lambda: {
-                sensor.sensor_id.hex(): {
-                    "location_code": f"{sensor.location}_wheel".replace("-", "_")
-                }
+                sensor.sensor_id.hex(): SensorConfig(
+                    location_code=f"{sensor.location}_wheel".replace("-", "_")
+                )
                 for sensor in sensors
             }
         ),
@@ -136,8 +139,9 @@ def _run_pipeline(
     proto = DataDatagramProtocol(registry=registry, processor=processor, queue_maxsize=256)
     proto.connection_made(DiscardTransport())
     loop_state = ProcessingLoopState()
-    tick_runner = ProcessingTickRunner(
+    loop = ProcessingLoop(
         state=loop_state,
+        fft_update_hz=FFT_UPDATE_HZ,
         sample_rate_hz=SAMPLE_RATE_HZ,
         fft_n=FRAME_N,
         registry=registry,
@@ -158,9 +162,7 @@ def _run_pipeline(
             speed_kmh = 20.0 + (80.0 * step / 34.0)
         else:
             speed_kmh = 100.0 - (60.0 * (step - 35) / 34.0)
-        gps_monitor.apply_speed_source_settings(
-            effective_speed_kmh=speed_kmh, manual_source_selected=True
-        )
+        speed_source.apply_settings(manual_speed(speed_kmh))
 
         for sensor in sensors:
             sensor_id = sensor.sensor_id.hex()
@@ -171,10 +173,10 @@ def _run_pipeline(
                 seq=seq_by_sensor[sensor_id],
                 wheel_hz=wheel_hz(speed_kmh),
             )
-            proto._process_datagram(packet, ("127.0.0.1", 5005))
+            proto._process_datagram(packet, ("127.0.0.1", 5005), received_mono_s=time.monotonic())
             seq_by_sensor[sensor_id] += 1
 
-        _run_tick(tick_runner)
+        _run_tick(loop)
         logger.flush_tick()
 
     logger.stop_recording()
@@ -186,7 +188,7 @@ def _run_pipeline(
     analysis = run.analysis
     assert analysis is not None
 
-    report_view = build_report_view(analysis.payload, run.metadata)
+    report_view = build_report_view(analysis, run.metadata)
     pdf_bytes = render_report_pdf(report_view)
     health = build_system_health_snapshot(
         loop_state,

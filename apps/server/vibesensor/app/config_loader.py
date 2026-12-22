@@ -9,7 +9,6 @@ from pathlib import Path
 import yaml
 
 from vibesensor.app.config_defaults import DEFAULT_CONFIG
-from vibesensor.app.config_paths import SERVER_DIR
 from vibesensor.app.config_schema import (
     APConfig,
     AppConfig,
@@ -22,9 +21,12 @@ from vibesensor.app.config_schema import (
 from vibesensor.common.json_types import JsonObject, is_json_object
 from vibesensor.common.json_utils import deep_merge
 
-__all__ = ["load_config"]
+__all__ = ["SERVER_DIR", "load_config"]
 
 LOGGER = logging.getLogger("vibesensor.app.settings")
+
+SERVER_DIR = Path(__file__).resolve().parents[2]
+"""Root of the ``apps/server/`` package tree."""
 
 
 def _require_config_section(raw: object, section_name: str) -> JsonObject:

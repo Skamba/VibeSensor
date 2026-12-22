@@ -1,46 +1,36 @@
-"""Order-analysis orchestration above focused matching, rescue, scoring, and assembly helpers."""
+"""Test a drive for every rotation order and state the ones it holds as findings."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
-import numpy.typing as npt
 
-from vibesensor.analysis._reference_resolution import (
-    ESTIMATED_RPM_SOURCE,
-    NOT_MEASURED_RPM_SOURCES,
-)
-from vibesensor.analysis._types import PhaseLabels
+from vibesensor.analysis._reference_resolution import measured_rpm
+from vibesensor.analysis._sensor_locations import locations_connected_throughout_run
 from vibesensor.analysis.constants import (
     MIN_ORDER_TRACKING_SLOPE,
-    ORDER_MIN_CONFIDENCE,
+    WHEEL_ALIAS_SHARED_PEAK_FRACTION,
 )
 from vibesensor.analysis.drive_table import DriveTable
 from vibesensor.analysis.orders.brake_attribution import as_brake_finding, only_while_braking
-from vibesensor.analysis.orders.finding_builder import (
-    assemble_order_finding,
-)
 from vibesensor.analysis.orders.fixed_tones import (
     fixed_tones,
     ringing_tones,
     without_fixed_tones,
 )
 from vibesensor.analysis.orders.heuristics import suppress_engine_aliases
+from vibesensor.analysis.orders.match_accumulator import OrderMatchAccumulator
 from vibesensor.analysis.orders.match_rate import (
     compute_effective_match_rate,
     order_min_match_rate,
 )
 from vibesensor.analysis.orders.matching import (
-    OrderMatchAccumulator,
-    drive_facts,
-    fft_bin_hz,
-    is_harmonic_of,
     match_samples_for_hypothesis,
     matched_peaks_for_hypothesis,
-    peak_table,
 )
+from vibesensor.analysis.orders.order_line import is_harmonic_of
 from vibesensor.analysis.orders.physics import (
     WHEEL_HARMONIC_HYPOTHESES,
     OrderHypothesis,
@@ -48,13 +38,12 @@ from vibesensor.analysis.orders.physics import (
     order_hypotheses,
     reference_columns,
 )
-from vibesensor.analysis.orders.scoring import (
-    OrderFindingBuildContext,
-    score_order_finding,
-)
-from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
-from vibesensor.analysis.orders.tracking import frequency_tracking_slope, window_duration_s
-from vibesensor.domain.finding import Finding as DomainFinding
+from vibesensor.analysis.orders.scoring import score_order_finding
+from vibesensor.analysis.orders.tracking import frequency_tracking_slope
+from vibesensor.analysis.orders.windows import drive_facts, peak_table
+from vibesensor.analysis.run_data_preparation import PreparedRunData
+from vibesensor.domain.driving_segment import DrivingPhase
+from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.order_match import trend_moves
 from vibesensor.dsp.fixed_tones import RingingTone
@@ -68,6 +57,8 @@ _MULTI_LOCATION_SPLIT_DOMINANCE = 2.0
 # Floor for dominance ratio when computing the secondary-location confidence
 # scale factor. Prevents division by values at or below 1.0.
 _MIN_DOMINANCE_FOR_SCALE = 1.01
+# The sources whose orders are placed from the road speed.
+_ROAD_SPEED_SOURCES = (VibrationSource.WHEEL_TIRE, VibrationSource.DRIVELINE)
 
 
 def _shared_fraction(
@@ -77,24 +68,9 @@ def _shared_fraction(
     return len(peaks & other) / len(peaks) if peaks else 0.0
 
 
-def _rpm_measured(table: DriveTable) -> npt.NDArray[np.bool_]:
-    """The samples carrying a measured engine RPM (an engine order is placed from it)."""
-    measured_source = np.array(
-        [
-            source.strip().lower() not in NOT_MEASURED_RPM_SOURCES
-            for source in table.engine_rpm_sources
-        ],
-        dtype=np.bool_,
-    )
-    return (
-        table.has_engine_rpm & (table.engine_rpm > 0) & measured_source[table.engine_rpm_source_of]
-    )
-
-
-def _measured_rpm(match: OrderMatchAccumulator) -> bool:
+def _on_measured_rpm(match: OrderMatchAccumulator) -> bool:
     """The engine order was placed from measured RPM, never from an estimate."""
-    sources = match.ref_sources - {"missing"}
-    return bool(sources) and ESTIMATED_RPM_SOURCE not in sources
+    return match.estimated_rpm_share == 0.0
 
 
 def _rides_on(match: OrderMatchAccumulator, others: Sequence[OrderMatchAccumulator]) -> bool:
@@ -125,10 +101,9 @@ def _rides_on(match: OrderMatchAccumulator, others: Sequence[OrderMatchAccumulat
         on_others[shared] = True
         others_on_match += int(shared.size)
         others_points += len(other.matches)
-    fraction = ORDER_CONFIDENCE_SETTINGS.wheel_alias_shared_peak_fraction
     return (
-        int(np.count_nonzero(on_others)) / len(windows) >= fraction
-        and others_on_match / others_points < fraction
+        int(np.count_nonzero(on_others)) / len(windows) >= WHEEL_ALIAS_SHARED_PEAK_FRACTION
+        and others_on_match / others_points < WHEEL_ALIAS_SHARED_PEAK_FRACTION
     )
 
 
@@ -139,139 +114,106 @@ def _rides_on_another_order(
     road_orders: Sequence[OrderMatchAccumulator],
 ) -> bool:
     """With measured RPM, a road-speed order riding on an engine order, or the other way round."""
-    if hypothesis.suspected_source in (VibrationSource.WHEEL_TIRE, VibrationSource.DRIVELINE):
+    if hypothesis.suspected_source in _ROAD_SPEED_SOURCES:
         return _rides_on(match, measured_engines)
-    if hypothesis.suspected_source is VibrationSource.ENGINE and _measured_rpm(match):
+    if hypothesis.suspected_source is VibrationSource.ENGINE and _on_measured_rpm(match):
         return _rides_on(match, road_orders)
     return False
 
 
 @dataclass(frozen=True, slots=True)
-class OrderAnalysisRequest:
-    """Typed inputs for one order-analysis pass across a prepared sample set."""
+class _Candidate:
+    """An order the drive holds enough of to be a finding."""
 
-    context: RunMetadata
-    samples: SampleColumns
-    # The same samples as a drive table.
-    table: DriveTable
-    speed_sufficient: bool
-    steady_speed: bool
-    speed_steadiness: float
-    speed_constancy: float
-    tire_circumference_m: float | None
-    engine_ref_sufficient: bool
-    raw_sample_rate_hz: float | None
-    connected_locations: Collection[str]
-    lang: str
-    per_sample_phases: PhaseLabels | None = None
+    hypothesis: OrderHypothesis
+    match: OrderMatchAccumulator
+    finding: Finding
+    # The share of its matched peaks a wheel order matched too.
+    wheel_shared_fraction: float
+
+    @property
+    def source(self) -> VibrationSource:
+        return self.hypothesis.suspected_source
+
+    @property
+    def on_wheel_peaks(self) -> bool:
+        return self.wheel_shared_fraction >= WHEEL_ALIAS_SHARED_PEAK_FRACTION
 
 
-def _split_multi_location_findings(
-    findings: list[tuple[float, DomainFinding]],
-) -> list[tuple[float, DomainFinding]]:
-    """Create per-location findings when a hypothesis matches at multiple strong corners.
+def _split_multi_location_findings(findings: Sequence[Finding]) -> list[Finding]:
+    """*findings*, and a wheel order's second corner where it is nearly as strong as the first.
 
-    If a wheel/tire finding has alternative locations stored in its hotspot
-    and the dominance ratio is below ``_MULTI_LOCATION_SPLIT_DOMINANCE``,
-    a secondary finding is emitted for each alternative location that differs
-    from the primary. The secondary finding receives a confidence scaled by
-    ``1 / dominance_ratio`` so the weaker corner ranks below the stronger one
-    while still surfacing in the findings list.
-
-    A near tie (an ambiguous hotspot) is not split: its finding already names
-    both corners ("ambiguous location: A / B"), and they are its only
-    alternatives, so a split could only repeat one of them on its own.
+    The second corner's finding comes under a dominance of
+    ``_MULTI_LOCATION_SPLIT_DOMINANCE``, its confidence and ranking scaled by
+    ``1 / dominance`` so it ranks below the first. A near tie (an ambiguous
+    hotspot) is not split: its finding already names both corners.
     """
-    result: list[tuple[float, DomainFinding]] = list(findings)
-    for score, finding in findings:
-        if finding.suspected_source is not VibrationSource.WHEEL_TIRE:
-            continue
+    result = list(findings)
+    for finding in findings:
         hotspot = finding.location
-        if hotspot is None or hotspot.ambiguous:
+        dominance = finding.dominance_ratio
+        if (
+            finding.suspected_source is not VibrationSource.WHEEL_TIRE
+            or hotspot is None
+            or hotspot.ambiguous
+            or dominance is None
+            or dominance >= _MULTI_LOCATION_SPLIT_DOMINANCE
+        ):
             continue
-        dom = finding.dominance_ratio
-        if dom is None or dom >= _MULTI_LOCATION_SPLIT_DOMINANCE:
-            continue
-        primary = (finding.strongest_location or "").strip().lower()
-        for alt_loc in hotspot.alternative_locations:
-            alt_norm = alt_loc.strip().lower()
-            if not alt_norm or alt_norm == primary:
-                continue
-            scale = 1.0 / max(dom, _MIN_DOMINANCE_FOR_SCALE)
-            alt_hotspot = replace(
-                hotspot,
-                strongest_location=alt_loc,
-                alternative_locations=(),
-            )
-            alt_finding = replace(
+        scale = 1.0 / max(dominance, _MIN_DOMINANCE_FOR_SCALE)
+        result += [
+            replace(
                 finding,
-                strongest_location=alt_loc,
-                confidence=(finding.effective_confidence * scale),
-                ranking_score=score * scale,
-                location=alt_hotspot,
+                strongest_location=location,
+                confidence=finding.effective_confidence * scale,
+                ranking_score=finding.ranking_score * scale,
+                location=replace(hotspot, strongest_location=location, alternative_locations=()),
             )
-            result.append((score * scale, alt_finding))
+            for location in hotspot.alternative_locations
+        ]
     return result
 
 
 class OrderAnalysisSession:
     """Coordinates hypothesis testing across samples to produce order findings."""
 
-    __slots__ = (
-        "_context",
-        "_samples",
-        "_table",
-        "_speed_sufficient",
-        "_steady_speed",
-        "_speed_steadiness",
-        "_speed_constancy",
-        "_tire_circumference_m",
-        "_engine_ref_sufficient",
-        "_raw_sample_rate_hz",
-        "_connected_locations",
-        "_lang",
-        "_per_sample_phases",
-        "_speed_following_peaks",
-        "_order_reference_spec",
-        "_speed_moves",
-        "_speed_following_tones",
-        "_references",
-        "_facts",
-    )
-
-    def __init__(self, request: OrderAnalysisRequest) -> None:
-        self._context = request.context
-        self._samples = request.samples
-        self._table = table = request.table
-        self._speed_sufficient = request.speed_sufficient
-        self._steady_speed = request.steady_speed
-        self._speed_steadiness = request.speed_steadiness
-        self._speed_constancy = request.speed_constancy
-        self._tire_circumference_m = request.tire_circumference_m
-        self._engine_ref_sufficient = request.engine_ref_sufficient
-        self._raw_sample_rate_hz = request.raw_sample_rate_hz
-        self._connected_locations = set(request.connected_locations)
-        self._lang = request.lang
-        self._per_sample_phases = request.per_sample_phases
-        self._order_reference_spec = request.context.order_reference_spec
-        moving = table.timed & table.has_speed & (table.speed_kmh > 0)
+    def __init__(
+        self,
+        *,
+        context: RunMetadata,
+        samples: SampleColumns,
+        # The same samples as a drive table, and their driving phases.
+        table: DriveTable,
+        per_sample_phases: Sequence[DrivingPhase],
+        # The speeds and steadiness of the whole run.
+        prepared: PreparedRunData,
+        engine_ref_sufficient: bool,
+    ) -> None:
+        self._context = context
+        self._samples = samples
+        self._table = table
+        self._per_sample_phases = per_sample_phases
+        self._prepared = prepared
+        self._engine_ref_sufficient = engine_ref_sufficient
+        self._connected_locations = locations_connected_throughout_run(samples)
+        moving = ~np.isnan(table.t_s) & table.moving
         self._speed_moves = trend_moves(
             zip(table.t_s[moving].tolist(), table.speed_kmh[moving].tolist(), strict=True)
         )
-        self._facts = drive_facts(table, request.context, request.per_sample_phases)
+        self._facts = drive_facts(table, context, per_sample_phases)
         self._references: dict[str, ReferenceColumns] = {}
         # A hypothesis placed from the speed is matched without the sensors'
         # fixed-frequency tones; an engine order placed from measured RPM may
         # ring steadily while the speed changes, so it keeps every peak.
         tones = fixed_tones(table)
         road_peaks = without_fixed_tones(table, tones)
-        rpm_measured = _rpm_measured(table)
+        rpm_measured = measured_rpm(table) & (table.engine_rpm > 0)
         self._speed_following_peaks = {
             "road": peak_table(table, road_peaks),
             "engine": peak_table(table, road_peaks | rpm_measured[table.peak_row]),
         }
         # The order-tracked reads skip only the tones that ring as a line.
-        ringing = ringing_tones(table, tones, window_duration_s(self._context))
+        ringing = ringing_tones(table, tones, self._facts.window_s)
         self._speed_following_tones: dict[str, list[tuple[RingingTone, ...]]] = {
             "road": ringing,
             "engine": [
@@ -280,16 +222,51 @@ class OrderAnalysisSession:
             ],
         }
 
-    def analyze(self) -> list[DomainFinding]:
+    def analyze(self) -> list[Finding]:
         """Run all hypothesis tests and return suppressed, ranked findings."""
-        if self._raw_sample_rate_hz is None or self._raw_sample_rate_hz <= 0:
+        if not self._context.raw_sample_rate_hz or self._context.raw_sample_rate_hz <= 0:
             return []
 
-        matches = [
-            (hypothesis, self._match_hypothesis(hypothesis))
-            for hypothesis in order_hypotheses(self._context.engine_profile)
-            if self._should_test(hypothesis)
+        candidates = self._candidates(
+            [
+                (hypothesis, self._match_hypothesis(hypothesis))
+                for hypothesis in order_hypotheses(self._context.engine_profile)
+                if self._should_test(hypothesis)
+            ]
+        )
+        measured_engines = [
+            candidate.match
+            for candidate in candidates
+            if candidate.source is VibrationSource.ENGINE and _on_measured_rpm(candidate.match)
         ]
+        road_orders = [
+            candidate.match for candidate in candidates if candidate.source in _ROAD_SPEED_SOURCES
+        ]
+        findings = [
+            candidate.finding
+            for candidate in candidates
+            # A driveline order turns locked to the wheel's rhythm; with its
+            # peaks the wheel's own comb, nothing of it is its own.
+            if not (candidate.source is VibrationSource.DRIVELINE and candidate.on_wheel_peaks)
+            and not _rides_on_another_order(
+                candidate.hypothesis, candidate.match, measured_engines, road_orders
+            )
+        ]
+        return suppress_engine_aliases(
+            _split_multi_location_findings(findings),
+            wheel_locked_engine_keys=frozenset(
+                candidate.hypothesis.key
+                for candidate in candidates
+                if candidate.source is VibrationSource.ENGINE
+                and candidate.on_wheel_peaks
+                and candidate.match.estimated_rpm_share == 1.0
+            ),
+        )
+
+    def _candidates(
+        self, matches: Sequence[tuple[OrderHypothesis, OrderMatchAccumulator]]
+    ) -> list[_Candidate]:
+        """The matched orders with enough evidence, each with how much of it is a wheel order's."""
         wheel_peaks = frozenset().union(
             *(
                 match.matched_peaks
@@ -303,71 +280,21 @@ class OrderAnalysisSession:
         # four-stroke's half order can turn once per wheel turn, so a comb of
         # its own orders is judged on that evidence and the neutral coast-down.
         comb_peaks = wheel_peaks | self._wheel_harmonic_peaks(matches)
-        evaluated: list[tuple[OrderHypothesis, OrderMatchAccumulator, tuple[float, DomainFinding]]]
-        evaluated = []
-        wheel_locked_engine_keys: set[str] = set()
-        comb_driveline_keys: set[str] = set()
+        candidates: list[_Candidate] = []
         for hypothesis, match in matches:
-            measured_engine = (
-                hypothesis.suspected_source is VibrationSource.ENGINE and _measured_rpm(match)
-            )
-            wheel_shared_fraction = (
-                _shared_fraction(
+            source = hypothesis.suspected_source
+            shared_fraction = 0.0
+            if source is not VibrationSource.WHEEL_TIRE:
+                measured_engine = source is VibrationSource.ENGINE and _on_measured_rpm(match)
+                shared_fraction = _shared_fraction(
                     match.matched_peaks, wheel_peaks if measured_engine else comb_peaks
                 )
-                if hypothesis.suspected_source is not VibrationSource.WHEEL_TIRE
-                else 0.0
+            finding = self._evaluate_hypothesis(
+                hypothesis, match, wheel_shared_fraction=shared_fraction
             )
-            result = self._evaluate_hypothesis(
-                hypothesis, match, wheel_shared_fraction=wheel_shared_fraction
-            )
-            if result is None:
-                continue
-            evaluated.append((hypothesis, match, result))
-            if (
-                hypothesis.suspected_source is VibrationSource.ENGINE
-                and wheel_shared_fraction
-                >= ORDER_CONFIDENCE_SETTINGS.wheel_alias_shared_peak_fraction
-                and match.ref_sources == {ESTIMATED_RPM_SOURCE}
-            ):
-                wheel_locked_engine_keys.add(hypothesis.key)
-            # A driveline order turns locked to the wheel's rhythm; with its
-            # peaks the wheel's own comb, nothing of it is its own.
-            if (
-                hypothesis.suspected_source is VibrationSource.DRIVELINE
-                and wheel_shared_fraction
-                >= ORDER_CONFIDENCE_SETTINGS.wheel_alias_shared_peak_fraction
-            ):
-                comb_driveline_keys.add(hypothesis.key)
-
-        measured_engines = [
-            match
-            for hypothesis, match, _result in evaluated
-            if hypothesis.suspected_source is VibrationSource.ENGINE and _measured_rpm(match)
-        ]
-        road_orders = (
-            [
-                match
-                for hypothesis, match, _result in evaluated
-                if hypothesis.suspected_source
-                in (VibrationSource.WHEEL_TIRE, VibrationSource.DRIVELINE)
-            ]
-            if measured_engines
-            else []
-        )
-        findings = _split_multi_location_findings(
-            [
-                result
-                for hypothesis, match, result in evaluated
-                if not _rides_on_another_order(hypothesis, match, measured_engines, road_orders)
-                and hypothesis.key not in comb_driveline_keys
-            ]
-        )
-        return suppress_engine_aliases(
-            findings,
-            wheel_locked_engine_keys=frozenset(wheel_locked_engine_keys),
-            min_confidence=ORDER_MIN_CONFIDENCE,
-        )
+            if finding is not None:
+                candidates.append(_Candidate(hypothesis, match, finding, shared_fraction))
+        return candidates
 
     def _wheel_harmonic_peaks(
         self, matches: Sequence[tuple[OrderHypothesis, OrderMatchAccumulator]]
@@ -385,14 +312,12 @@ class OrderAnalysisSession:
         if fundamentals is None or not fundamentals.heard.any():
             return frozenset()
         fundamentals = fundamentals.take(fundamentals.heard)
-        bin_hz = fft_bin_hz(self._context)
         peaks: set[tuple[int, float]] = set()
         for hypothesis in WHEEL_HARMONIC_HYPOTHESES:
             sample, peak_hz = matched_peaks_for_hypothesis(
                 self._speed_following_peaks["road"],
                 self._speed_following_tones["road"],
                 hypothesis,
-                self._context,
                 self._reference_hz(hypothesis.order_label_base),
                 self._facts,
             )
@@ -403,7 +328,7 @@ class OrderAnalysisSession:
                 peak_hz[at],
                 fundamentals.matched_hz[fundamental_at],
                 int(hypothesis.order),
-                bin_hz,
+                self._facts.bin_hz,
             )
             peaks.update(
                 zip(common[harmonic].tolist(), peak_hz[at][harmonic].tolist(), strict=True)
@@ -412,20 +337,9 @@ class OrderAnalysisSession:
 
     def _should_test(self, hypothesis: OrderHypothesis) -> bool:
         """Whether to test this hypothesis given available references."""
-        spec = self._order_reference_spec
-        if hypothesis.key.startswith("wheel_"):
-            return self._speed_sufficient and (
-                (spec is not None and spec.supports_wheel_reference)
-                or (self._tire_circumference_m is not None and self._tire_circumference_m > 0)
-            )
-        if hypothesis.key.startswith("driveshaft_"):
-            return self._speed_sufficient and (
-                (spec is not None and spec.supports_driveshaft_reference)
-                or (self._tire_circumference_m is not None and self._tire_circumference_m > 0)
-            )
-        if hypothesis.key.startswith("engine_"):
+        if hypothesis.suspected_source is VibrationSource.ENGINE:
             return self._engine_ref_sufficient
-        return True
+        return self._prepared.speed_sufficient and self._context.tire_circumference_m is not None
 
     def _match_hypothesis(self, hypothesis: OrderHypothesis) -> OrderMatchAccumulator:
         engine = hypothesis.suspected_source is VibrationSource.ENGINE
@@ -433,20 +347,15 @@ class OrderAnalysisSession:
             self._speed_following_peaks["engine" if engine else "road"],
             self._speed_following_tones["engine" if engine else "road"],
             hypothesis,
-            self._context,
             self._reference_hz(hypothesis.order_label_base),
             self._facts,
-            self._per_sample_phases is not None
-            and len(self._per_sample_phases) == self._table.size,
         )
 
     def _reference_hz(self, order_label_base: str) -> ReferenceColumns:
         """Each sample's ``reference_columns`` for the orders of one rotation, worked out once."""
         references = self._references.get(order_label_base)
         if references is None:
-            references = reference_columns(
-                order_label_base, self._table, self._context, self._tire_circumference_m
-            )
+            references = reference_columns(order_label_base, self._table, self._context)
             self._references[order_label_base] = references
         return references
 
@@ -456,8 +365,8 @@ class OrderAnalysisSession:
         match: OrderMatchAccumulator,
         *,
         wheel_shared_fraction: float,
-    ) -> tuple[float, DomainFinding] | None:
-        """Evaluate and assemble a finding for one matched hypothesis.
+    ) -> Finding | None:
+        """The finding of one matched hypothesis, if it holds enough evidence.
 
         *wheel_shared_fraction* is the share of an engine or driveline order's
         matched peaks a wheel order matched too: from half, its frequency cannot
@@ -465,11 +374,11 @@ class OrderAnalysisSession:
         """
         if not match.is_eligible(
             feature_interval_s=self._context.feature_interval_s,
-            steady_speed=self._steady_speed,
+            steady_speed=self._prepared.speed_stats["steady_speed"],
         ):
             return None
 
-        min_match_rate = order_min_match_rate(self._speed_constancy)
+        min_match_rate = order_min_match_rate(self._prepared.speed_constancy)
 
         effective_match_rate, focused_speed_band, per_location_dominant = (
             compute_effective_match_rate(
@@ -499,38 +408,20 @@ class OrderAnalysisSession:
             # past; that tone stays a (persistent) peak finding of its own.
             return None
 
-        build_context = OrderFindingBuildContext(
+        finding = score_order_finding(
+            hypothesis,
+            match,
             effective_match_rate=effective_match_rate,
             focused_speed_band=focused_speed_band,
             per_location_dominant=per_location_dominant,
-            match_rate=match.match_rate,
             min_match_rate=min_match_rate,
-            constancy=self._speed_constancy,
-            steadiness=self._speed_steadiness,
+            constancy=self._prepared.speed_constancy,
+            steadiness=self._prepared.speed_steadiness,
             connected_locations=self._connected_locations,
-            lang=self._lang,
             wheel_shared_fraction=wheel_shared_fraction,
-        )
-        score = score_order_finding(
-            hypothesis,
-            match,
-            context=build_context,
-        )
-
-        ranking_score, finding = assemble_order_finding(
-            hypothesis,
-            match,
-            context=build_context,
-            score=score,
         )
         if hypothesis.suspected_source is VibrationSource.WHEEL_TIRE and only_while_braking(
             match, self._samples, self._per_sample_phases
         ):
             finding = as_brake_finding(finding, match.braking_sensor_levels)
-        return ranking_score, finding
-
-
-def build_order_findings(request: OrderAnalysisRequest) -> list[DomainFinding]:
-    """Build order-tracking findings by testing all hypotheses."""
-    session = OrderAnalysisSession(request)
-    return session.analyze()
+        return finding

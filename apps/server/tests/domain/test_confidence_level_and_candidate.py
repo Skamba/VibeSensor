@@ -7,7 +7,6 @@ from test_support.findings import make_finding
 
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import ConfidenceLevel, VibrationSource
-from vibesensor.domain.run_capture import RunCapture
 from vibesensor.domain.test_run import TestRun
 
 
@@ -57,8 +56,8 @@ def test_candidate_skips_noise_transients_and_unsurfaced_findings() -> None:
     faint = make_finding(finding_id="F003", confidence=0.1)
     real = make_finding(finding_id="F004", confidence=0.6)
     findings = (noise, transient, faint, real)
-    run = TestRun(capture=RunCapture(run_id="r"), findings=findings, top_causes=findings)
+    run = TestRun(findings=findings, top_causes=findings)
     assert run.diagnosis_candidate is real
 
-    quiet = TestRun(capture=RunCapture(run_id="r"), findings=(noise,), top_causes=(noise,))
+    quiet = TestRun(findings=(noise,), top_causes=(noise,))
     assert quiet.diagnosis_candidate is None

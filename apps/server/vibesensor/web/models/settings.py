@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from vibesensor.domain.speed_source import SpeedSourceKind
-from vibesensor.settings.analysis_settings_schema import analysis_setting_range
+from vibesensor.settings.analysis_settings import analysis_setting_range
 from vibesensor.settings.settings_types import LanguageCode, SpeedUnitCode
 from vibesensor.speed.speed_source_config import ResolvedSpeedSource
 from vibesensor.web.models.base import FrozenBase

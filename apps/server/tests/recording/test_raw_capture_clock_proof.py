@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,9 +11,9 @@ from test_support.history_db_lifecycle import create_recording_run
 
 from vibesensor.ingest.protocol_messages import AckMessage, DataMessage, HelloMessage
 from vibesensor.ingest.registry import SensorRegistry
-from vibesensor.recording import recorder as recorder_module
+from vibesensor.recording import raw_capture_clock_proof
+from vibesensor.recording.raw_capture_clock_proof import sensor_clock_proof
 from vibesensor.recording.raw_capture_writer import RunRawCaptureWriter
-from vibesensor.recording.recorder import _snapshot_raw_capture_sensor_sync
 
 _SENSOR_ID = "aabbccddeeff"
 _START_S = 1_000.0
@@ -31,7 +30,9 @@ class _Clock:
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     """The server's monotonic clock as the clock-proof snapshot reads it."""
     fake = _Clock(_START_S)
-    monkeypatch.setattr(recorder_module, "time", SimpleNamespace(monotonic=lambda: fake.now_s))
+    monkeypatch.setattr(
+        raw_capture_clock_proof, "time", SimpleNamespace(monotonic=lambda: fake.now_s)
+    )
     return fake
 
 
@@ -47,7 +48,6 @@ def _registry() -> SensorRegistry:
             firmware_version="fw",
         ),
         ("10.4.0.2", 50000),
-        now=1.0,
         now_mono=_START_S - 2.0,
     )
     return registry
@@ -115,7 +115,7 @@ def test_the_proof_names_why_a_sync_does_not_place_the_sensor(
     if sync_age_s is not None:
         _sync_with_round_trip(registry, at_s=clock.now_s - sync_age_s, round_trip_us=round_trip_us)
 
-    proof = _snapshot_raw_capture_sensor_sync(registry, (_SENSOR_ID,))[_SENSOR_ID]
+    proof = sensor_clock_proof(registry, _SENSOR_ID)
 
     assert proof.proof_state == expected_proof
     assert proof.clock_domain == (
@@ -125,7 +125,7 @@ def test_the_proof_names_why_a_sync_does_not_place_the_sensor(
 
 
 def test_a_sensor_the_registry_no_longer_holds_has_no_proof(clock: _Clock) -> None:
-    proof = _snapshot_raw_capture_sensor_sync(SensorRegistry(), (_SENSOR_ID,))[_SENSOR_ID]
+    proof = sensor_clock_proof(SensorRegistry(), _SENSOR_ID)
 
     assert (proof.proof_state, proof.clock_domain) == ("missing_registry_record", "unverified")
 
@@ -148,7 +148,7 @@ def test_a_fresh_sync_does_not_prove_timestamps_the_timing_guard_flagged(
     clock.now_s = last_arrival_s + 0.5
     complete_clock_sync(registry, _SENSOR_ID, now_mono_s=clock.now_s - 0.5)
 
-    proof = _snapshot_raw_capture_sensor_sync(registry, (_SENSOR_ID,))[_SENSOR_ID]
+    proof = sensor_clock_proof(registry, _SENSOR_ID)
 
     assert proof.proof_state == expected_proof
 
@@ -157,10 +157,7 @@ def _capture_writer(history_db, registry: SensorRegistry) -> RunRawCaptureWriter
     create_recording_run(history_db, "run")
     writer = RunRawCaptureWriter(
         history_db=history_db,
-        logger=logging.getLogger(__name__),
-        sensor_sync_snapshotter=lambda sensor_ids: _snapshot_raw_capture_sensor_sync(
-            registry, sensor_ids
-        ),
+        clock_proof=lambda sensor_id: sensor_clock_proof(registry, sensor_id),
     )
     writer.start_run("run", run_start_monotonic_us=int(_START_S * 1_000_000))
     return writer
@@ -202,7 +199,7 @@ def test_a_sensor_that_went_quiet_before_stop_keeps_the_proof_of_its_last_chunk(
     clock.now_s += quiet_before_stop_s
     registry.evict_stale(now_mono=clock.now_s)
 
-    result = writer.finalize_run("run")
+    result = writer.finalize_run()
     assert writer.shutdown(timeout_s=2.0)
 
     assert result.manifest is not None
@@ -224,7 +221,7 @@ def test_a_sensor_whose_sync_went_stale_while_it_streamed_fails_the_proof(
     last_chunk_s = clock.now_s
     clock.now_s += 61.0
 
-    result = writer.finalize_run("run")
+    result = writer.finalize_run()
     assert writer.shutdown(timeout_s=2.0)
 
     assert result.manifest is not None

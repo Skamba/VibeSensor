@@ -11,14 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Callable
 from pathlib import Path
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.exceptions import UpdateReleaseError
 from vibesensor.updates.artifact_validation import versions_match, wheel_artifact_problem
 from vibesensor.updates.boot_check import HEALTH_DEADLINE_S
 from vibesensor.updates.models import UpdatePhase
-from vibesensor.updates.runner import CommandExecutionResult, UpdateCommandExecutor
+from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.venv_slots import VenvSlots
 
@@ -35,14 +35,14 @@ history database before the server answers. An estimate for a slow SD card, not 
 measurement; it only has to be low enough that a healthy start is never reverted."""
 
 
-def boot_deadline_s(history_db_path: Path | None) -> float:
+def boot_deadline_s(history_db_path: Path) -> float:
     """How long the boot check waits for the new version: longer for a large history DB.
 
     The smoke test runs on an empty database, so its timeout says nothing about
     the startup check of the real one.
     """
     try:
-        db_bytes = history_db_path.stat().st_size if history_db_path is not None else 0
+        db_bytes = history_db_path.stat().st_size
     except OSError:
         db_bytes = 0
     return HEALTH_DEADLINE_S + db_bytes / QUICK_CHECK_BYTES_PER_S
@@ -56,7 +56,7 @@ class ReleaseVenvInstaller:
 
     __slots__ = (
         "_commands",
-        "_db_corruption_detected",
+        "_history_db_corrupt",
         "_health_url",
         "_history_db_path",
         "_slots",
@@ -72,13 +72,13 @@ class ReleaseVenvInstaller:
         slots: VenvSlots,
         smoke_config: Path,
         health_url: str,
-        history_db_path: Path | None = None,
-        db_corruption_detected: Callable[[], bool] = lambda: False,
+        history_db_path: Path,
+        history_db_corrupt: bool,
     ) -> None:
         self._history_db_path = history_db_path
         # The boot check tolerates corruption the running version already
         # reports: going back to it would not repair the database.
-        self._db_corruption_detected = db_corruption_detected
+        self._history_db_corrupt = history_db_corrupt
         self._commands = commands
         self._status = status
         self._slots = slots
@@ -171,7 +171,7 @@ class ReleaseVenvInstaller:
                 slot,
                 health_url=self._health_url,
                 deadline_s=deadline_s,
-                db_corrupt_before=self._db_corruption_detected(),
+                db_corrupt_before=self._history_db_corrupt,
             )
         except OSError as exc:
             raise _slot_error(f"Could not switch to venv slot {slot}", exc) from exc
@@ -200,7 +200,7 @@ class ReleaseVenvInstaller:
         *,
         failure: str,
         timeout: float = 30.0,
-    ) -> CommandExecutionResult:
+    ) -> CommandResult:
         result = await self._commands.run(args, phase=_INSTALLING, timeout=timeout)
         if result.returncode != 0:
             raise UpdateReleaseError(

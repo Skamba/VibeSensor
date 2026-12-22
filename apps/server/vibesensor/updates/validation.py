@@ -7,11 +7,7 @@ import shutil
 from pathlib import Path
 
 from vibesensor.common.exceptions import UpdatePreparationError
-from vibesensor.updates.models import (
-    UpdateRequest,
-    UpdateTransport,
-    UpdateValidationConfig,
-)
+from vibesensor.updates.models import UpdateRequest, UpdateTransport
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.venv_slots import VenvSlots
@@ -43,7 +39,7 @@ async def validate_prerequisites(
     *,
     commands: UpdateCommandExecutor,
     status: UpdateStatusTracker,
-    config: UpdateValidationConfig,
+    slots: VenvSlots,
     request: UpdateRequest,
 ) -> None:
     """Validate tool availability, privilege access, slot state, and disk space."""
@@ -63,16 +59,15 @@ async def validate_prerequisites(
             privileged=True,
         )
         if result.returncode != 0:
-            reason = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
             raise _fail_validation(
                 "Insufficient privileges",
                 (
-                    f"The privileged helper could not run updater commands ({reason}). "
+                    "The privileged helper could not run updater commands "
+                    f"({result.failure_reason}). "
                     "In dev/Docker environments, hotspot management is not available."
                 ),
             )
 
-    slots = VenvSlots(config.venv_root)
     pending = slots.pending_boot()
     if pending is not None and pending.candidate == slots.active_slot():
         raise _fail_validation(
@@ -81,16 +76,12 @@ async def validate_prerequisites(
         )
 
     try:
-        disk_check_path = _disk_check_path(config.venv_root)
-        free_bytes = shutil.disk_usage(disk_check_path).free
-        if free_bytes < config.min_free_disk_bytes:
-            free_mb = free_bytes // (1024 * 1024)
-            min_mb = config.min_free_disk_bytes // (1024 * 1024)
-            raise _fail_validation(
-                f"Insufficient disk space: {free_mb} MiB free, {min_mb} MiB required",
-            )
+        free_bytes = shutil.disk_usage(_disk_check_path(slots.root)).free
     except OSError as exc:
+        raise _fail_validation("Could not verify free disk space", str(exc)) from exc
+    if free_bytes < MIN_FREE_DISK_BYTES:
+        mib = 1024 * 1024
         raise _fail_validation(
-            "Could not verify free disk space",
-            str(exc),
-        ) from exc
+            f"Insufficient disk space: {free_bytes // mib} MiB free, "
+            f"{MIN_FREE_DISK_BYTES // mib} MiB required",
+        )

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,24 +19,22 @@ from test_support.update_status import build_update_status_harness
 
 from vibesensor.common.exceptions import UpdateError
 from vibesensor.updates.job import UpdateJob
-from vibesensor.updates.models import UpdateRequest, UpdateTransport, UpdateValidationConfig
+from vibesensor.updates.models import UpdateRequest
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.usb_status import UsbInternetStatusService
 from vibesensor.updates.validation import validate_prerequisites
-from vibesensor.updates.wifi.wifi_config import UPLINK_CONNECTION_NAME, build_default_wifi_config
-from vibesensor.updates.wifi.wifi_hotspot_recovery import UpdateHotspotRecovery
-from vibesensor.updates.wifi.wifi_uplink_setup import UpdateUplinkProvisioner
+from vibesensor.updates.venv_slots import VenvSlots
+from vibesensor.updates.wifi.wifi_hotspot_recovery import UpdateHotspot
+from vibesensor.updates.wifi.wifi_uplink_setup import UPLINK_CONNECTION_NAME, UpdateWifiUplink
 
 _WRAPPER = Path(__file__).resolve().parents[2] / "root-helpers" / "vibesensor_update_allowlist.sh"
-_CONFIG = replace(
-    build_default_wifi_config(ap_con_name="VibeSensor-AP", wifi_ifname="wlan0"),
-    uplink_rescan_delay_s=0,
-    hotspot_restore_delay_s=0,
-)
 
 
-async def _record_privileged_commands(tmp_path: Path) -> list[list[str]]:
+async def _record_privileged_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> list[list[str]]:
     """Drive every updater path that sends a root command; return those commands."""
+    monkeypatch.setattr("vibesensor.updates.wifi.wifi_uplink_setup.UPLINK_RESCAN_DELAY_S", 0)
     runner = FakeRunner()
     status = build_update_status_harness(tmp_path / "state.json")
     commands = UpdateCommandExecutor(runner=runner, status=status)
@@ -46,41 +43,41 @@ async def _record_privileged_commands(tmp_path: Path) -> list[list[str]]:
         await validate_prerequisites(
             commands=commands,
             status=status,
-            config=UpdateValidationConfig(venv_root=tmp_path / "venv", min_free_disk_bytes=1),
-            request=UpdateRequest(transport=UpdateTransport.wifi, ssid="Home", password=""),
+            slots=VenvSlots(tmp_path / "venv"),
+            request=UpdateRequest("Home"),
         )
 
-    uplink = UpdateUplinkProvisioner(commands=commands, status=status, config=_CONFIG)
+    uplink = UpdateWifiUplink(commands=commands, status=status, wifi_ifname="wlan0")
     # A stale uplink profile to delete, and a first connect that misses the SSID.
     runner.set_response("UUID,NAME", 0, f"0b5e-uuid:{UPLINK_CONNECTION_NAME}\n")
     runner.set_response_sequence(
         "connection up VibeSensor-Uplink", (10, "", "Error: No network with SSID 'Home'")
     )
-    await uplink.prepare_uplink_connection("Home", "")  # open network: scan first
-    await uplink.prepare_uplink_connection("Home", "secret-password")
-    await uplink.bring_uplink_up("Home", "")
-    await uplink.bring_uplink_up("Home", "secret-password")
+    await uplink.connect("Home", "")  # open network: scan first
+    await uplink.connect("Home", "secret-password")
     runner.set_response("connection modify", 4, "", "Error: invalid property")
     with pytest.raises(UpdateError):
-        await uplink.prepare_uplink_connection("Home", "secret-password")
+        await uplink.connect("Home", "secret-password")
 
-    hotspot = UpdateHotspotRecovery(commands=commands, status=status, config=_CONFIG)
-    await hotspot.stop_hotspot()
-    await hotspot.restore_hotspot()
+    hotspot = UpdateHotspot(commands=commands, status=status, ap_con_name="VibeSensor-AP")
+    await hotspot.stop()
+    await hotspot.restore()
 
-    await UsbInternetStatusService(runner=runner)._activate_interface("usb0")
+    usb0 = tmp_path / "net" / "usb0"
+    usb0.mkdir(parents=True)
+    (usb0 / "device").symlink_to(tmp_path / "devices" / "usb1")
+    await UsbInternetStatusService(runner=runner, sys_class_net=usb0.parent).snapshot()
 
     runner.set_response("systemd-run", 1, "", "Failed to start transient timer unit")
     job = UpdateJob(
         status=status,
         commands=commands,
-        transport=None,  # type: ignore[arg-type]
+        transports={},
         release_fetcher=None,  # type: ignore[arg-type]
         stager=None,  # type: ignore[arg-type]
         firmware_refresher=None,  # type: ignore[arg-type]
         installer=None,  # type: ignore[arg-type]
         slots=None,  # type: ignore[arg-type]
-        validation_config=None,  # type: ignore[arg-type]
         repo=tmp_path,
     )
     assert await job._schedule_restart()
@@ -97,8 +94,10 @@ def _fake_tools(bin_dir: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_every_root_command_the_updater_sends_passes_the_allowlist(tmp_path: Path) -> None:
-    privileged = await _record_privileged_commands(tmp_path)
+async def test_every_root_command_the_updater_sends_passes_the_allowlist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    privileged = await _record_privileged_commands(tmp_path, monkeypatch)
     distinct = sorted({tuple(args) for args in privileged})
     passwd_file = f"/proc/{os.getpid()}/fd/"
     # The full set, so the drive above stays complete as the updater changes.

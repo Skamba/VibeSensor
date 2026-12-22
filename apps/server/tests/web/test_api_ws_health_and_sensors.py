@@ -15,6 +15,7 @@ from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.sensor_payloads import snapshot_for_api
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.settings.sensor_settings import SensorSettingsService
 from vibesensor.settings.services import build_settings_services
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
@@ -116,7 +117,7 @@ def test_identify_sensor_status(
 ) -> None:
     if known:
         sensor_rig.registry.update_from_hello(
-            _hello("aabbccddeeff"), ("10.4.0.2", 9010), 1.0, now_mono=1.0
+            _hello("aabbccddeeff"), ("10.4.0.2", 9010), now_mono=1.0
         )
     sensor_rig.control_plane.send_identify.return_value = send_result
 
@@ -149,9 +150,7 @@ def test_identify_rejects_durations_outside_100ms_to_60s(
 
 
 def test_set_sensor_location_persists_canonical_name_and_location(sensor_rig: _SensorRig) -> None:
-    sensor_rig.registry.update_from_hello(
-        _hello("001122334455"), ("10.4.0.2", 9010), 1.0, now_mono=1.0
-    )
+    sensor_rig.registry.update_from_hello(_hello("001122334455"), ("10.4.0.2", 9010), now_mono=1.0)
 
     with TestClient(sensor_rig.app()) as client:
         response = client.post(
@@ -163,7 +162,7 @@ def test_set_sensor_location_persists_canonical_name_and_location(sensor_rig: _S
     assert response.json()["name"] == "Front Left Wheel"
     assert response.json()["location_code"] == "front_left_wheel"
     assert sensor_rig.settings.get_sensors() == {
-        "001122334455": {"name": "Front Left Wheel", "location_code": "front_left_wheel"}
+        "001122334455": SensorConfig(name="Front Left Wheel", location_code="front_left_wheel")
     }
     listed = snapshot_for_api(sensor_rig.registry, sensor_metadata_reader=sensor_rig.settings)
     assert [(row["name"], row["location_code"]) for row in listed] == [
@@ -173,9 +172,7 @@ def test_set_sensor_location_persists_canonical_name_and_location(sensor_rig: _S
 
 def test_set_sensor_location_maps_location_conflict_to_409(sensor_rig: _SensorRig) -> None:
     for sensor_hex in ("001122334455", "001122334466"):
-        sensor_rig.registry.update_from_hello(
-            _hello(sensor_hex), ("10.4.0.2", 9010), 1.0, now_mono=1.0
-        )
+        sensor_rig.registry.update_from_hello(_hello(sensor_hex), ("10.4.0.2", 9010), now_mono=1.0)
 
     with TestClient(sensor_rig.app()) as client:
         first = client.post(
@@ -191,9 +188,7 @@ def test_set_sensor_location_maps_location_conflict_to_409(sensor_rig: _SensorRi
 
 
 def test_set_sensor_location_maps_unknown_location_to_400(sensor_rig: _SensorRig) -> None:
-    sensor_rig.registry.update_from_hello(
-        _hello("001122334455"), ("10.4.0.2", 9010), 1.0, now_mono=1.0
-    )
+    sensor_rig.registry.update_from_hello(_hello("001122334455"), ("10.4.0.2", 9010), now_mono=1.0)
 
     with TestClient(sensor_rig.app()) as client:
         response = client.post(
@@ -206,9 +201,7 @@ def test_set_sensor_location_maps_unknown_location_to_400(sensor_rig: _SensorRig
 
 
 def test_remove_sensor_forgets_the_sensor(sensor_rig: _SensorRig) -> None:
-    sensor_rig.registry.update_from_hello(
-        _hello("001122334455"), ("10.4.0.2", 9010), 1.0, now_mono=1.0
-    )
+    sensor_rig.registry.update_from_hello(_hello("001122334455"), ("10.4.0.2", 9010), now_mono=1.0)
 
     with TestClient(sensor_rig.app()) as client:
         response = client.delete("/api/sensors/00:11:22:33:44:55")
@@ -245,7 +238,7 @@ def test_offline_sensor_with_a_stored_location_is_listed_and_removable(
 
 def test_clearing_a_location_shows_the_advertised_name_again(sensor_rig: _SensorRig) -> None:
     sensor_rig.registry.update_from_hello(
-        _hello("001122334455", name="node-7"), ("10.4.0.2", 9010), 1.0, now_mono=1.0
+        _hello("001122334455", name="node-7"), ("10.4.0.2", 9010), now_mono=1.0
     )
 
     with TestClient(sensor_rig.app()) as client:
@@ -265,9 +258,7 @@ def test_clearing_a_location_shows_the_advertised_name_again(sensor_rig: _Sensor
 
 def test_remove_sensor_releases_location_for_replacement_sensor(sensor_rig: _SensorRig) -> None:
     for sensor_hex in ("001122334455", "001122334466"):
-        sensor_rig.registry.update_from_hello(
-            _hello(sensor_hex), ("10.4.0.2", 9010), 1.0, now_mono=1.0
-        )
+        sensor_rig.registry.update_from_hello(_hello(sensor_hex), ("10.4.0.2", 9010), now_mono=1.0)
 
     with TestClient(sensor_rig.app()) as client:
         assigned = client.post(
@@ -280,8 +271,8 @@ def test_remove_sensor_releases_location_for_replacement_sensor(sensor_rig: _Sen
 
     assert (assigned.status_code, removed.status_code, replacement.status_code) == (200, 200, 200)
     sensors = sensor_rig.settings.get_sensors()
-    assert sensors["001122334455"]["location_code"] == ""
-    assert sensors["001122334466"]["location_code"] == "front_left_wheel"
+    assert sensors["001122334455"].location_code == ""
+    assert sensors["001122334466"].location_code == "front_left_wheel"
 
 
 def test_get_sensors_keeps_retained_stale_sensor_but_marks_it_disconnected(
@@ -292,9 +283,8 @@ def test_get_sensors_keeps_retained_stale_sensor_but_marks_it_disconnected(
     try:
         registry = SensorRegistry(live_ttl_seconds=5.0, retention_ttl_seconds=30.0)
         registry.update_from_hello(
-            _hello("001122334455", name="sensor"), ("10.4.0.2", 9010), now=1.0, now_mono=1.0
+            _hello("001122334455", name="sensor"), ("10.4.0.2", 9010), now_mono=1.0
         )
-        monkeypatch.setattr("vibesensor.ingest.registry.time.time", lambda: 9.0)
         monkeypatch.setattr("vibesensor.ingest.registry.time.monotonic", lambda: 9.0)
         app = _sensor_routes_app(
             registry,
@@ -327,10 +317,7 @@ def test_get_sensors_overlays_canonical_settings_metadata_after_restart(
         )
         settings_store = build_settings_services(store=db.settings_store()).sensor_settings
         registry = SensorRegistry()
-        registry.update_from_hello(
-            _hello("001122334455"), ("10.4.0.2", 9010), now=1.0, now_mono=1.0
-        )
-        monkeypatch.setattr("vibesensor.ingest.registry.time.time", lambda: 1.0)
+        registry.update_from_hello(_hello("001122334455"), ("10.4.0.2", 9010), now_mono=1.0)
         monkeypatch.setattr("vibesensor.ingest.registry.time.monotonic", lambda: 1.0)
         app = _sensor_routes_app(
             registry, create_autospec(UDPControlPlane, instance=True), settings_store
@@ -362,7 +349,6 @@ def test_get_sensors_compares_each_sensor_firmware_with_the_bundled_build(
         sensor_rig.registry.update_from_hello(
             _hello(sensor_hex, firmware_version=firmware_version),
             ("10.4.0.2", 9010),
-            now=1.0,
             now_mono=1.0,
         )
 

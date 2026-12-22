@@ -1,4 +1,4 @@
-"""Reference-finding helpers for diagnostics orchestration."""
+"""The findings that say which reference of the order analysis a run is missing."""
 
 from __future__ import annotations
 
@@ -7,115 +7,49 @@ import numpy as np
 from vibesensor.analysis._reference_resolution import effective_engine_rpm
 from vibesensor.analysis.constants import SPEED_COVERAGE_MIN_PCT
 from vibesensor.analysis.drive_table import DriveTable
-from vibesensor.domain.finding import Finding as DomainFinding
+from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import FindingKind, VibrationSource
 from vibesensor.recording.run_schema import RunMetadata
 
-__all__ = [
-    "SPEED_REFERENCE_FINDING_ID",
-    "_reference_missing_finding",
-    "build_reference_findings",
-    "engine_reference_coverage_pct",
-    "has_engine_reference",
-]
+__all__ = ["SPEED_REFERENCE_FINDING_ID", "build_reference_findings"]
 
 # The run had too little road speed (live speed missing, or the car stood still)
 # to place any road-speed order: the order analysis compared none.
 SPEED_REFERENCE_FINDING_ID = "REF_SPEED"
 
 
-def _reference_missing_finding(
-    *,
-    finding_id: str,
-    suspected_source: VibrationSource,
-    kind: FindingKind = FindingKind.REFERENCE,
-) -> DomainFinding:
-    """Build a bare reference-gap finding with the standard diagnostics shape."""
-    return DomainFinding(
-        finding_id=finding_id,
-        suspected_source=suspected_source,
-        confidence=None,
-        kind=kind,
-    )
-
-
 def build_reference_findings(
-    *,
-    context: RunMetadata,
-    table: DriveTable,
-    speed_sufficient: bool,
-    tire_circumference_m: float | None,
-    raw_sample_rate_hz: float | None,
-) -> tuple[list[DomainFinding], bool]:
-    """Build reference-missing findings and return engine reference sufficiency."""
-    findings: list[DomainFinding] = []
-    if not speed_sufficient:
-        findings.append(
-            _reference_missing_finding(
-                finding_id=SPEED_REFERENCE_FINDING_ID,
-                suspected_source=VibrationSource.UNKNOWN,
-            ),
-        )
-
-    if speed_sufficient and not (tire_circumference_m and tire_circumference_m > 0):
-        findings.append(
-            _reference_missing_finding(
-                finding_id="REF_WHEEL",
-                suspected_source=VibrationSource.WHEEL_TIRE,
-            ),
-        )
-
+    *, context: RunMetadata, table: DriveTable, speed_sufficient: bool
+) -> tuple[list[Finding], bool]:
+    """A finding for each missing reference, and whether the engine orders can be tested."""
     # An EV has no engine: its motor turns at the driveshaft order (the final
     # drive is the motor-to-wheel reduction), so engine orders are not tested.
-    engine_ref_sufficient = not context.electric and has_engine_reference(
-        table,
-        context=context,
-        tire_circumference_m=tire_circumference_m,
-    )
-    if not engine_ref_sufficient and not context.electric:
-        findings.append(
-            _reference_missing_finding(
-                finding_id="REF_ENGINE",
-                suspected_source=VibrationSource.ENGINE,
-            ),
+    engine_sufficient = not context.electric and _engine_rpm_covers(table, context)
+    missing = {
+        SPEED_REFERENCE_FINDING_ID: not speed_sufficient,
+        "REF_WHEEL": speed_sufficient and context.tire_circumference_m is None,
+        "REF_ENGINE": not engine_sufficient and not context.electric,
+        "REF_SAMPLE_RATE": not context.raw_sample_rate_hz or context.raw_sample_rate_hz <= 0,
+    }
+    sources = {
+        "REF_WHEEL": VibrationSource.WHEEL_TIRE,
+        "REF_ENGINE": VibrationSource.ENGINE,
+    }
+    findings = [
+        Finding(
+            finding_id=finding_id,
+            suspected_source=sources.get(finding_id, VibrationSource.UNKNOWN),
+            kind=FindingKind.REFERENCE,
         )
-
-    if raw_sample_rate_hz is None or raw_sample_rate_hz <= 0:
-        findings.append(
-            _reference_missing_finding(
-                finding_id="REF_SAMPLE_RATE",
-                suspected_source=VibrationSource.UNKNOWN,
-            ),
-        )
-    return findings, engine_ref_sufficient
+        for finding_id, is_missing in missing.items()
+        if is_missing
+    ]
+    return findings, engine_sufficient
 
 
-def engine_reference_coverage_pct(
-    table: DriveTable,
-    *,
-    context: RunMetadata,
-    tire_circumference_m: float | None,
-) -> float:
-    """The share of the samples with an engine RPM over 0 (``effective_engine_rpm``), in %."""
+def _engine_rpm_covers(table: DriveTable, context: RunMetadata) -> bool:
+    """Enough of the samples have an engine RPM (``effective_engine_rpm``)."""
     if not table.size:
-        return 0.0
-    engine = effective_engine_rpm(table, context, tire_circumference_m)
-    engine_ref_count = int(np.count_nonzero(engine.known & (engine.rpm > 0)))
-    return engine_ref_count / table.size * 100.0
-
-
-def has_engine_reference(
-    table: DriveTable,
-    *,
-    context: RunMetadata,
-    tire_circumference_m: float | None,
-) -> bool:
-    """Return whether the engine reference coverage is sufficient."""
-    return bool(
-        engine_reference_coverage_pct(
-            table,
-            context=context,
-            tire_circumference_m=tire_circumference_m,
-        )
-        >= SPEED_COVERAGE_MIN_PCT
-    )
+        return False
+    known = int(np.count_nonzero(~np.isnan(effective_engine_rpm(table, context).rpm)))
+    return known / table.size * 100.0 >= SPEED_COVERAGE_MIN_PCT

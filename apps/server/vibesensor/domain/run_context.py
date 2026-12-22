@@ -18,19 +18,3 @@ class RunContextSnapshot:
 
     analysis_settings: AnalysisSettingsSnapshot = field(default_factory=AnalysisSettingsSnapshot)
     car: CarSnapshot | None = None
-
-    @property
-    def has_car_context(self) -> bool:
-        return self.car is not None
-
-    @property
-    def active_car_id(self) -> str | None:
-        return self.car.car_id if self.car is not None else None
-
-    @property
-    def car_name(self) -> str | None:
-        return self.car.name if self.car is not None else None
-
-    @property
-    def car_type(self) -> str | None:
-        return self.car.car_type if self.car is not None else None

@@ -3,16 +3,14 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from test_support.recorder import StubRawCapture, record_tick, started_run, started_run_with_sample
 
-from tests.recording.test_metrics_log_helpers import (
-    _started_snapshot,
-    _started_snapshot_with_sample,
-)
 from vibesensor.history.history_db import HistoryDB
+from vibesensor.recording.raw_capture import RawCaptureLossStats
+from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult
 
 
 def test_stop_recording_continues_when_raw_capture_finalize_degrades(
@@ -21,29 +19,25 @@ def test_stop_recording_continues_when_raw_capture_finalize_degrades(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult
-
     scheduled: list[str] = []
-    logger = make_logger(history_db=history_db)
-    snapshot = _started_snapshot_with_sample(logger)
+    logger = make_logger()
+    run = started_run_with_sample(logger)
     # Raw-capture fault injection is the narrow private seam needed to prove
     # recorder finalization behavior for degraded/late capture outcomes.
-    logger.raw_capture = SimpleNamespace(
-        finalize_run=lambda run_id, *, sensor_losses=None: RawCaptureFinalizeResult(
+    logger.raw_capture = StubRawCapture(
+        RawCaptureFinalizeResult(
             status="timeout",
             error="raw capture finalize timed out",
             queue_depth=3,
-        ),
-        shutdown=lambda timeout_s=5.0: True,
-        written_sample_count=0,
+        )
     )
     monkeypatch.setattr(logger.post_analysis, "schedule", scheduled.append)
 
-    with caplog.at_level(logging.WARNING, logger="vibesensor.recording.recorder"):
+    with caplog.at_level(logging.WARNING, logger="vibesensor.recording.finalize_stages"):
         status = logger.stop_recording()
 
     assert status.enabled is False
-    stored = history_db.get_run(snapshot.run_id)
+    stored = history_db.get_run(run.run_id)
     assert stored is not None
     assert stored.end_time_utc is not None
     metadata = stored.metadata
@@ -55,7 +49,45 @@ def test_stop_recording_continues_when_raw_capture_finalize_degrades(
     assert metadata.raw_capture_finalize.queue_depth == 3
     assert metadata.raw_capture_finalize.error_summary == "raw capture finalize timed out"
     assert scheduled == []
-    assert "raw_capture_finalize_degraded" in caplog.text
+    (degraded,) = [record for record in caplog.records if hasattr(record, "stage_name")]
+    assert degraded.event == "run_finalize_stage_result"
+    assert (degraded.stage_name, degraded.stage_status) == ("FinalizeRawCaptureStage", "degraded")
+    assert degraded.diagnostic_context["queue_depth"] == 3
+
+
+def test_packets_the_ingest_queue_dropped_during_the_run_are_raw_capture_losses(
+    make_logger,
+) -> None:
+    logger = make_logger()
+    sensor = logger.registry.get("aabbccddee01")
+    sensor.server_queue_drops = 2
+    logger.start_recording()
+    logger.raw_capture = StubRawCapture(RawCaptureFinalizeResult(status="completed"))
+    sensor.server_queue_drops = 5
+
+    logger.stop_recording()
+
+    assert logger.raw_capture.sensor_losses == {
+        "aabbccddee01": RawCaptureLossStats(udp_ingest_queue_drop_count=3)
+    }
+
+
+def test_a_finalize_step_that_raises_is_logged_as_failed(
+    make_logger, caplog: pytest.LogCaptureFixture
+) -> None:
+    logger = make_logger()
+    logger.start_recording()
+    logger.raw_capture = StubRawCapture(RuntimeError("raw finalize boom"))
+
+    with caplog.at_level(logging.INFO), pytest.raises(RuntimeError, match="raw finalize boom"):
+        logger.stop_recording()
+
+    stages = [record for record in caplog.records if hasattr(record, "stage_name")]
+    assert [(stage.stage_name, stage.stage_status) for stage in stages] == [
+        ("FlushPendingRowsStage", "skipped"),
+        ("FinalizeRawCaptureStage", "failed"),
+    ]
+    assert stages[-1].diagnostic_context["error_message"] == "raw finalize boom"
 
 
 class _DelegatingHistoryDB:
@@ -107,19 +139,6 @@ class _ZeroAppendHistoryDB(_DelegatingHistoryDB):
             "raw_capture_finalize_unsettled",
         ),
         (
-            # Not queued yet (the writer's queue was full): the writer finalizes it
-            # once there is room, and its late result queues the analysis.
-            lambda repository: repository,
-            "enqueue_timeout",
-            {
-                "FlushPendingRowsStage": "skipped",
-                "FinalizeRawCaptureStage": "degraded",
-                "FinalizePersistenceStage": "ok",
-                "ResolvePostAnalysisCandidateStage": "skipped",
-            },
-            "raw_capture_finalize_unsettled",
-        ),
-        (
             _FinalizeSkippedHistoryDB,
             "completed",
             {
@@ -147,32 +166,27 @@ class _ZeroAppendHistoryDB(_DelegatingHistoryDB):
 )
 def test_stop_recording_persists_finalization_stages_in_history_metadata(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
     history_db_factory,
     raw_capture_status: str,
     expected_statuses: dict[str, str],
     expected_resolve_reason: str,
 ) -> None:
-    from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult
-
-    history_db = HistoryDB(tmp_path / "history.db")
     logger = make_logger(history_db=history_db_factory(history_db))
-    snapshot = _started_snapshot_with_sample(logger)
-    logger.raw_capture = SimpleNamespace(
-        finalize_run=lambda run_id, *, sensor_losses=None: RawCaptureFinalizeResult(
+    run = started_run_with_sample(logger)
+    logger.raw_capture = StubRawCapture(
+        RawCaptureFinalizeResult(
             status=raw_capture_status,
             error=("raw capture finalize timed out" if raw_capture_status == "timeout" else None),
             queue_depth=(3 if raw_capture_status == "timeout" else None),
-        ),
-        shutdown=lambda timeout_s=5.0: True,
-        written_sample_count=0,
+        )
     )
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda run_id: None)
 
     logger.stop_recording()
 
-    stored_metadata = history_db.get_run_metadata(snapshot.run_id)
+    stored_metadata = history_db.get_run_metadata(run.run_id)
     assert stored_metadata is not None
     stage_by_name = {stage.stage_name: stage for stage in stored_metadata.finalization_stages}
     assert [stage.stage_name for stage in stored_metadata.finalization_stages] == list(
@@ -187,39 +201,32 @@ def test_stop_recording_persists_finalization_stages_in_history_metadata(
     assert stored_metadata.raw_capture_finalize.status == raw_capture_status
 
 
-@pytest.mark.parametrize("pending_status", ["timeout", "enqueue_timeout"])
 def test_late_raw_capture_finalize_schedules_post_analysis_after_metadata_update(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
-    pending_status: str,
 ) -> None:
-    from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult
-
-    history_db = HistoryDB(tmp_path / "history.db")
     scheduled: list[str] = []
-    logger = make_logger(history_db=history_db)
-    snapshot = _started_snapshot_with_sample(logger)
+    logger = make_logger()
+    run = started_run_with_sample(logger)
     # Raw-capture fault injection keeps the test on recorder finalization
     # behavior without running the asynchronous raw writer.
-    logger.raw_capture = SimpleNamespace(
-        finalize_run=lambda run_id, *, sensor_losses=None: RawCaptureFinalizeResult(
-            status=pending_status,
+    logger.raw_capture = StubRawCapture(
+        RawCaptureFinalizeResult(
+            status="timeout",
             error="raw capture finalize timed out",
-        ),
-        shutdown=lambda timeout_s=5.0: True,
-        written_sample_count=0,
+        )
     )
     monkeypatch.setattr(logger.post_analysis, "schedule", scheduled.append)
 
     logger.stop_recording()
-    logger._handle_late_raw_capture_finalize_result(
-        snapshot.run_id,
+    logger._handle_late_raw_capture_finalize(
+        run.run_id,
         RawCaptureFinalizeResult(status="completed"),
     )
 
-    assert scheduled == [snapshot.run_id]
-    stored_metadata = history_db.get_run_metadata(snapshot.run_id)
+    assert scheduled == [run.run_id]
+    stored_metadata = history_db.get_run_metadata(run.run_id)
     assert stored_metadata is not None
     assert stored_metadata.raw_capture_finalize is not None
     assert stored_metadata.raw_capture_finalize.status == "completed"
@@ -230,32 +237,28 @@ def test_permanent_raw_capture_finalize_failure_schedules_with_degraded_metadata
     history_db,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from vibesensor.recording.raw_capture_writer import RawCaptureFinalizeResult
-
     scheduled: list[str] = []
-    logger = make_logger(history_db=history_db)
-    snapshot = _started_snapshot_with_sample(logger)
+    logger = make_logger()
+    run = started_run_with_sample(logger)
     # Raw-capture fault injection keeps the test focused on degraded metadata
     # and scheduling behavior instead of raw writer internals.
-    logger.raw_capture = SimpleNamespace(
-        finalize_run=lambda run_id, *, sensor_losses=None: RawCaptureFinalizeResult(
+    logger.raw_capture = StubRawCapture(
+        RawCaptureFinalizeResult(
             status="failed",
             error="raw capture finalize failed",
             queue_depth=0,
-        ),
-        shutdown=lambda timeout_s=5.0: True,
-        written_sample_count=0,
+        )
     )
     monkeypatch.setattr(logger.post_analysis, "schedule", scheduled.append)
 
     logger.stop_recording()
 
-    metadata = history_db.get_run_metadata(snapshot.run_id)
+    metadata = history_db.get_run_metadata(run.run_id)
     assert metadata is not None
     assert metadata.raw_capture_finalize is not None
     assert metadata.raw_capture_finalize.status == "failed"
     assert metadata.raw_capture_finalize.error_summary == "raw capture finalize failed"
-    assert scheduled == [snapshot.run_id]
+    assert scheduled == [run.run_id]
 
 
 def test_stop_during_the_first_flush_create_run_still_finalizes_the_run(
@@ -281,12 +284,8 @@ def test_stop_during_the_first_flush_create_run_still_finalizes_the_run(
     logger = make_logger(history_db=_FlushPausesAfterCreate(history_db))
     scheduled: list[str] = []
     logger.post_analysis.schedule = scheduled.append
-    snapshot = _started_snapshot(logger)
-    flush = threading.Thread(
-        target=logger._sample_flush.append_records,
-        args=(snapshot.run_id, snapshot.start_time_utc, snapshot.start_mono_s),
-        name="first-flush",
-    )
+    run = started_run(logger)
+    flush = threading.Thread(target=record_tick, args=(logger,), name="first-flush")
     flush.start()
     try:
         assert row_written.wait(timeout=5.0)
@@ -295,17 +294,17 @@ def test_stop_during_the_first_flush_create_run_still_finalizes_the_run(
         release_flush.set()
         flush.join(timeout=5.0)
 
-    stored = history_db.get_run(snapshot.run_id)
+    stored = history_db.get_run(run.run_id)
     assert stored is not None
     assert stored.status == "analyzing"
     assert stored.end_time_utc is not None
-    assert scheduled == [snapshot.run_id]
+    assert scheduled == [run.run_id]
     assert logger.status().write_error is None
 
 
 def test_a_run_whose_history_finalize_fails_is_recovered_for_analysis_on_the_next_start(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import sqlite3
@@ -314,9 +313,8 @@ def test_a_run_whose_history_finalize_fails_is_recovered_for_analysis_on_the_nex
         def finalize_run(self, run_id: str, end_time_utc: str, metadata=None) -> bool:
             raise sqlite3.OperationalError("database or disk is full")
 
-    history_db = HistoryDB(tmp_path / "history.db")
     logger = make_logger(history_db=_FinalizeFails(history_db))
-    snapshot = _started_snapshot_with_sample(logger)
+    run = started_run_with_sample(logger)
     scheduled: list[str] = []
     monkeypatch.setattr(logger.post_analysis, "schedule", scheduled.append)
 
@@ -324,7 +322,7 @@ def test_a_run_whose_history_finalize_fails_is_recovered_for_analysis_on_the_nex
 
     assert status.enabled is False
     assert scheduled == []
-    stored = history_db.get_run(snapshot.run_id)
+    stored = history_db.get_run(run.run_id)
     assert stored is not None
     assert stored.status == "recording"
     # The run keeps the record of why it was not analysed at Stop.
@@ -335,14 +333,13 @@ def test_a_run_whose_history_finalize_fails_is_recovered_for_analysis_on_the_nex
     assert resolve.diagnostic_context["reason"] == "persistence_finalize_unsettled"
 
     # The next start finishes it from its saved samples, like a run cut off by power loss.
-    assert history_db.recover_interrupted_runs() == [snapshot.run_id]
-    recovered = history_db.get_run(snapshot.run_id)
+    assert history_db.recover_interrupted_runs() == [run.run_id]
+    recovered = history_db.get_run(run.run_id)
     assert recovered is not None
     assert recovered.status == "analyzing"
     assert recovered.end_time_utc is not None
     assert recovered.metadata.interrupted is True
     assert recovered.metadata.finalization_stages == stored.metadata.finalization_stages
-    history_db.close()
 
 
 def test_a_raw_finalize_done_just_as_stop_stops_waiting_counts_as_finished(
@@ -365,8 +362,8 @@ def test_a_raw_finalize_done_just_as_stop_stops_waiting_counts_as_finished(
             self.done = _DoneJustAfterTheWaitTimesOut()
 
     monkeypatch.setattr(raw_capture_writer, "_FinalizeRequest", _Request)
-    logger = make_logger(history_db=history_db)
-    run_id = _started_snapshot_with_sample(logger).run_id
+    logger = make_logger()
+    run_id = started_run_with_sample(logger).run_id
     scheduled: list[tuple[str, str]] = []
     monkeypatch.setattr(
         logger.post_analysis,
@@ -400,12 +397,14 @@ def test_recording_on_a_write_disabled_db_writes_no_raw_capture(
 
     from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 
-    history_db = HistoryDB(create_corrupted_history_db(tmp_path))
+    data_dir = tmp_path / "damaged"
+    data_dir.mkdir()
+    history_db = HistoryDB(create_corrupted_history_db(data_dir))
     try:
         assert history_db.corruption_detected
         diagnostics = IngestDiagnosticsCollector()
         logger = make_logger(history_db=history_db, ingest_diagnostics=diagnostics)
-        snapshot = _started_snapshot(logger)
+        run = started_run(logger)
         logger.raw_capture.capture_raw_samples(
             sensor_id="aabbccddee01",
             sample_rate_hz=800,
@@ -416,7 +415,7 @@ def test_recording_on_a_write_disabled_db_writes_no_raw_capture(
         logger.stop_recording()
 
         assert logger.raw_capture.shutdown(timeout_s=5.0) is True
-        assert not (tmp_path / "raw-runs" / snapshot.run_id).exists()
+        assert not (data_dir / "raw-runs" / run.run_id).exists()
         assert diagnostics.raw_capture_snapshot().write_error_chunks == 0
     finally:
         history_db.close()

@@ -9,7 +9,6 @@
 .car-list-table {
   width: 100%;
   border-collapse: collapse;
-  margin-top: 0;
   font-size: 0.88rem;
 }
 .car-list-table th {
@@ -110,10 +109,8 @@
   font-weight: 700;
 }
 .car-row__detail {
-  line-height: 1.4;
-}
-.car-row__detail {
   max-width: 30rem;
+  line-height: 1.4;
   font-size: 0.82rem;
 }
 .car-row__setup {

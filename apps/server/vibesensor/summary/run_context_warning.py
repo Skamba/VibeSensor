@@ -1,17 +1,17 @@
-"""Shared warning contracts and normalization helpers for run-context concerns."""
+"""Run warnings: language-neutral ``warnings`` rows of the stored analysis."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Literal
 
-from vibesensor.common.json_types import JsonValue, is_json_object
+from vibesensor.common.json_types import JsonSchemaNestedValue
 from vibesensor.common.json_utils import i18n_ref
 from vibesensor.domain.order_reference import (
     order_reference_mapping_from_spec,
     order_reference_spec_from_mapping,
 )
+from vibesensor.summary.contracts import SummaryWarningResponse
 
 if TYPE_CHECKING:
     from vibesensor.domain.car import CarSnapshot
@@ -33,149 +33,74 @@ WARNING_CODE_POWER_UNDERVOLTAGE = "power_undervoltage"
 WARNING_CODE_POWER_OVERHEATED = "power_overheated"
 WARNING_CODE_RECORDING_INTERRUPTED = "recording_interrupted"
 WARNING_CODE_SENSOR_LOOSE_MOUNT = "sensor_loose_mount"
-WarningSeverity = Literal["warn", "error"]
 
 
-@dataclass(frozen=True, slots=True)
-class RunContextWarning:
-    """App-level warning model shared by diagnostics and history workflows."""
-
-    code: str
-    severity: WarningSeverity
-    applies_to: str
-    title: JsonValue
-    detail: JsonValue | None = None
-
-
-type RunContextWarningsInput = Sequence[RunContextWarning | JsonValue] | None
-
-
-def build_summary_warnings(
-    metadata: Mapping[str, object],
+def run_context_warning(
+    code: str,
+    text_key: str,
     *,
-    reference_complete: bool,
-) -> list[RunContextWarning]:
-    """Build language-neutral trust warnings stored with the analysis summary."""
-    warnings: list[RunContextWarning] = []
-    if not reference_complete or bool(metadata.get("incomplete_for_order_analysis")):
+    applies_to: str,
+    severity: Literal["warn", "error"] = "warn",
+    title: Mapping[str, JsonSchemaNestedValue] | None = None,
+    detail: Mapping[str, JsonSchemaNestedValue] | None = None,
+) -> SummaryWarningResponse:
+    """A warning worded by ``RUN_CONTEXT_WARNING_<text_key>_TITLE`` and ``_DETAIL``.
+
+    *title* and *detail* are the values those texts are filled in with.
+    """
+    key = f"RUN_CONTEXT_WARNING_{text_key}"
+    return {
+        "code": code,
+        "severity": severity,
+        "applies_to": applies_to,
+        "title": {**i18n_ref(f"{key}_TITLE"), **(title or {})},
+        "detail": {**i18n_ref(f"{key}_DETAIL"), **(detail or {})},
+    }
+
+
+def build_summary_warnings(metadata: RunMetadata) -> list[SummaryWarningResponse]:
+    """What *metadata* itself warns of: an incomplete car reference, or the Pi's power."""
+    warnings: list[SummaryWarningResponse] = []
+    if not metadata.reference_complete or metadata.incomplete_for_order_analysis:
         warnings.append(
-            RunContextWarning(
-                code=WARNING_CODE_REFERENCE_CONTEXT_INCOMPLETE,
-                severity="warn",
+            run_context_warning(
+                WARNING_CODE_REFERENCE_CONTEXT_INCOMPLETE,
+                "REFERENCE_INCOMPLETE",
                 applies_to="order_analysis",
-                title=i18n_ref("RUN_CONTEXT_WARNING_REFERENCE_INCOMPLETE_TITLE"),
-                detail=i18n_ref("RUN_CONTEXT_WARNING_REFERENCE_INCOMPLETE_DETAIL"),
             )
         )
     # The Pi's supply dipped or it overheated while recording (power/monitor.py).
-    power_issues = metadata.get("power_issues")
     for issue, code in (
         ("undervoltage", WARNING_CODE_POWER_UNDERVOLTAGE),
         ("overheated", WARNING_CODE_POWER_OVERHEATED),
     ):
-        if isinstance(power_issues, list) and issue in power_issues:
-            key = f"RUN_CONTEXT_WARNING_POWER_{issue.upper()}"
-            warnings.append(
-                RunContextWarning(
-                    code=code,
-                    severity="warn",
-                    applies_to="run",
-                    title=i18n_ref(f"{key}_TITLE"),
-                    detail=i18n_ref(f"{key}_DETAIL"),
-                )
-            )
+        if issue in metadata.power_issues:
+            warnings.append(run_context_warning(code, f"POWER_{issue.upper()}", applies_to="run"))
     return warnings
 
 
-def normalize_run_context_warnings(
-    warnings: RunContextWarningsInput,
-) -> list[RunContextWarning]:
-    """Return normalized warning models from stored domain objects or JSON-shaped payloads."""
-    if warnings is None:
-        return []
-    normalized: list[RunContextWarning] = []
-    for warning in warnings:
-        if isinstance(warning, RunContextWarning):
-            normalized.append(warning)
-            continue
-        if not is_json_object(warning):
-            continue
-        normalized.append(
-            RunContextWarning(
-                code=str(warning.get("code") or ""),
-                severity=cast(WarningSeverity, str(warning.get("severity") or "warn")),
-                applies_to=str(warning.get("applies_to") or "order_analysis"),
-                title=warning.get("title"),
-                detail=warning.get("detail"),
-            )
-        )
-    return normalized
-
-
-def add_current_context_warnings(
-    warnings: RunContextWarningsInput,
-    *,
-    metadata: RunMetadata | None,
-    current_active_car_snapshot: CarSnapshot | None,
-) -> list[RunContextWarning]:
-    """Return warning models enriched with any current-context warning."""
-    normalized = normalize_run_context_warnings(warnings)
-    dynamic_warning = _build_car_settings_changed_warning(
-        metadata,
-        current_active_car_snapshot=current_active_car_snapshot,
-    )
-    if dynamic_warning is not None and dynamic_warning.code not in {
-        warning.code for warning in normalized
-    }:
-        normalized.append(dynamic_warning)
-    return normalized
-
-
-def _build_car_settings_changed_warning(
-    metadata: RunMetadata | None,
-    *,
-    current_active_car_snapshot: CarSnapshot | None,
-) -> RunContextWarning | None:
-    if current_active_car_snapshot is None or metadata is None:
-        return None
+def car_settings_changed_warning(
+    metadata: RunMetadata, active_car: CarSnapshot | None
+) -> SummaryWarningResponse | None:
+    """Warn when *active_car* does not have the settings the run was recorded with."""
     recorded_car = metadata.car
-    recorded_settings = _normalized_recorded_order_reference(metadata)
-    if recorded_car is None:
+    if active_car is None or recorded_car is None:
         return None
-    if recorded_settings == _normalized_current_car_settings(current_active_car_snapshot):
+    recorded = metadata.order_reference_spec
+    current = order_reference_spec_from_mapping(active_car.aspects)
+    if (recorded and order_reference_mapping_from_spec(recorded)) == (
+        current and order_reference_mapping_from_spec(current)
+    ):
         return None
-    return RunContextWarning(
-        code=WARNING_CODE_CAR_SETTINGS_CHANGED,
-        severity="warn",
+    return run_context_warning(
+        WARNING_CODE_CAR_SETTINGS_CHANGED,
+        "CAR_SETTINGS_CHANGED",
         applies_to="order_analysis",
-        title={"_i18n_key": "RUN_CONTEXT_WARNING_CAR_SETTINGS_CHANGED_TITLE"},
         detail={
-            "_i18n_key": "RUN_CONTEXT_WARNING_CAR_SETTINGS_CHANGED_DETAIL",
             "run_car": _car_label(recorded_car.name, recorded_car.car_type),
-            "current_car": _car_label(
-                current_active_car_snapshot.name,
-                current_active_car_snapshot.car_type,
-            ),
+            "current_car": _car_label(active_car.name, active_car.car_type),
         },
     )
-
-
-def _normalized_recorded_order_reference(
-    metadata: RunMetadata,
-) -> tuple[tuple[str, float | str], ...]:
-    spec = metadata.order_reference_spec
-    if spec is None:
-        return ()
-    return tuple(sorted(order_reference_mapping_from_spec(spec).items()))
-
-
-def _normalized_current_car_settings(
-    snapshot: CarSnapshot,
-) -> tuple[tuple[str, float | str], ...]:
-    spec = order_reference_spec_from_mapping(snapshot.aspects)
-    if spec is None:
-        return ()
-    return tuple(sorted(order_reference_mapping_from_spec(spec).items()))
 
 
 def _car_label(name_value: str | None, car_type_value: str | None) -> str:

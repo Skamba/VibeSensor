@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
@@ -14,7 +15,6 @@ from vibesensor.web._helpers import (
     normalize_mac_or_400,
 )
 from vibesensor.web.error_boundary import (
-    http_exception_for_value_error,
     route_errors_to_http,
 )
 from vibesensor.web.models.settings import (
@@ -23,11 +23,7 @@ from vibesensor.web.models.settings import (
     ObdScanResponse,
     ObdStatusResponse,
 )
-from vibesensor.web.settings.presentation import (
-    obd_pair_response,
-    obd_scan_response,
-    obd_status_response,
-)
+from vibesensor.web.obd_status_presentation import obd_debug_hint
 
 if TYPE_CHECKING:
     from vibesensor.ingest.registry import ExpectedFrameLoss, SensorRegistry
@@ -85,7 +81,7 @@ def create_obd_admin_routes(
 
         with bluetooth_radio_busy("bluetooth_scan"):
             devices = await asyncio.to_thread(obd.scan_obd_devices)
-        return obd_scan_response(devices)
+        return ObdScanResponse.model_validate({"devices": devices}, from_attributes=True)
 
     @router.post(
         "/api/settings/obd/pair",
@@ -102,23 +98,20 @@ def create_obd_admin_routes(
                 normalized_mac,
             )
         try:
-            persisted = await asyncio.to_thread(
+            config = await asyncio.to_thread(
                 speed_source_settings.update_speed_source,
-                {
-                    "obdDeviceMac": device.mac_address,
-                    "obdDeviceName": device.name,
-                },
+                obd_device_mac=device.mac_address,
+                obd_device_name=device.name,
             )
         except ValueError as exc:
-            raise http_exception_for_value_error(exc, status_code=400) from exc
-        return obd_pair_response(
-            configured_device_mac=str(persisted.get("obdDeviceMac") or device.mac_address),
-            configured_device_name=(
-                str(persisted.get("obdDeviceName"))
-                if persisted.get("obdDeviceName") not in (None, "")
-                else device.name
-            ),
-            snapshot=device,
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return ObdPairResponse(
+            configured_device_mac=config.obd_device_mac or device.mac_address,
+            configured_device_name=config.obd_device_name or device.name,
+            paired=device.paired,
+            trusted=device.trusted,
+            connected=device.connected,
+            rfcomm_channel=device.rfcomm_channel,
         )
 
     @router.get("/api/settings/obd/status", response_model=ObdStatusResponse)
@@ -128,6 +121,8 @@ def create_obd_admin_routes(
         with route_errors_to_http():
             await asyncio.to_thread(obd.refresh_obd_status)
             snapshot = await asyncio.to_thread(speed_source.obd_status)
-        return obd_status_response(snapshot)
+        return ObdStatusResponse.model_validate(
+            {**dataclasses.asdict(snapshot), "debug_hint": obd_debug_hint(snapshot)}
+        )
 
     return router

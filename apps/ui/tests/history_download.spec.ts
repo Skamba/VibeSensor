@@ -2,11 +2,11 @@ import { expect, test } from "vitest";
 
 import { NetworkError } from "../src/api/http";
 import { errorMessage } from "../src/app_store";
+import { t } from "../src/i18n";
 import {
   downloadFile,
   filenameFromDisposition,
 } from "../src/pages/history/download";
-import { t } from "../src/i18n";
 import { route, stubFetch } from "./fetch_stub";
 
 const fetchStub = stubFetch();

@@ -12,7 +12,7 @@ from vibesensor.settings.services import build_settings_services
 def test_set_language_logs_audit_record(caplog: pytest.LogCaptureFixture) -> None:
     services = build_settings_services()
 
-    with caplog.at_level(logging.INFO, logger="vibesensor.settings.ui_preferences"):
+    with caplog.at_level(logging.INFO, logger="vibesensor.settings.settings_persistence"):
         services.ui_preferences.set_language("nl")
 
     record = next(
@@ -29,7 +29,7 @@ def test_set_language_logs_audit_record(caplog: pytest.LogCaptureFixture) -> Non
 def test_add_car_logs_audit_record(caplog: pytest.LogCaptureFixture) -> None:
     services = build_settings_services()
 
-    with caplog.at_level(logging.INFO, logger="vibesensor.settings.car_settings"):
+    with caplog.at_level(logging.INFO, logger="vibesensor.settings.settings_persistence"):
         created = services.car_settings.add_car({"name": "Track Car", "type": "coupe"})
 
     record = next(

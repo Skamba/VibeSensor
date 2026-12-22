@@ -9,13 +9,13 @@ from fastapi.testclient import TestClient
 
 from vibesensor.common.operational_errors import ServiceUnavailableError
 from vibesensor.web.error_boundary import install_http_exception_handlers
-from vibesensor.web.middleware import install_request_logging_middleware
+from vibesensor.web.middleware import RequestLoggingMiddleware
 
 
 def _app_with_endpoint(endpoint):
     app = FastAPI()
     install_http_exception_handlers(app)
-    install_request_logging_middleware(app)
+    app.add_middleware(RequestLoggingMiddleware)
     app.get("/")(endpoint)
     return app
 

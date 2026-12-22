@@ -6,65 +6,39 @@ the packaged JSON (see ``tests/settings/test_car_library_validation.py``).
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
-from car_library_validation._allowlist import (
-    filter_allowlisted_issues,
-    load_car_library_validation_allowlist,
+from car_library_validation._rules import (
+    CarLibraryValidationIssue,
+    validate_duplicates,
+    validate_row,
 )
-from car_library_validation._common import CarLibraryValidationIssue
-from car_library_validation._exact import (
-    validate_vehicle_configuration,
-    validate_vehicle_configuration_duplicates,
-)
-from car_library_validation._legacy import validate_legacy_entry
+from car_library_validation.source_evidence import validate_source_evidence
 from vibesensor.domain.vehicle_configuration import VehicleConfiguration
 
 __all__ = [
     "CarLibraryValidationIssue",
-    "ensure_valid_car_library_rows",
-    "ensure_valid_vehicle_configurations",
+    "ensure_valid_vehicle_library",
     "load_car_library_validation_allowlist",
-    "validate_car_library_rows",
     "validate_vehicle_configurations",
 ]
 
+_ALLOWLIST_FILE = Path(__file__).resolve().parent / "data" / "allowlist.json"
 
-def ensure_valid_car_library_rows(
-    rows: Sequence[Mapping[str, object]],
-    *,
-    allowlist: Mapping[tuple[str, str], str] | None = None,
-) -> None:
-    """Raise ``ValueError`` when legacy car-library rows fail validation."""
 
-    issues = validate_car_library_rows(rows, allowlist=allowlist)
+def ensure_valid_vehicle_library(configs: Sequence[VehicleConfiguration]) -> None:
+    """Raise ``ValueError`` listing the issues when a row breaks a rule or cites no source."""
+
+    issues = [
+        *validate_vehicle_configurations(configs),
+        *validate_source_evidence(configs),
+    ]
     if issues:
-        raise ValueError(_format_issue_summary("car library", issues))
-
-
-def ensure_valid_vehicle_configurations(
-    configs: Sequence[VehicleConfiguration],
-    *,
-    allowlist: Mapping[tuple[str, str], str] | None = None,
-) -> None:
-    """Raise ``ValueError`` when exact vehicle configuration rows fail validation."""
-
-    issues = validate_vehicle_configurations(configs, allowlist=allowlist)
-    if issues:
-        raise ValueError(_format_issue_summary("vehicle configurations", issues))
-
-
-def validate_car_library_rows(
-    rows: Sequence[Mapping[str, object]],
-    *,
-    allowlist: Mapping[tuple[str, str], str] | None = None,
-) -> tuple[CarLibraryValidationIssue, ...]:
-    """Return all validation issues for grouped car-picker rows."""
-
-    issues: list[CarLibraryValidationIssue] = []
-    for entry in rows:
-        validate_legacy_entry(entry, issues)
-    return filter_allowlisted_issues(issues, allowlist)
+        lines = [f"Invalid vehicle library: {len(issues)} issue(s)"]
+        lines.extend(f"- [{issue.rule}] {issue.message}" for issue in issues)
+        raise ValueError("\n".join(lines))
 
 
 def validate_vehicle_configurations(
@@ -72,21 +46,24 @@ def validate_vehicle_configurations(
     *,
     allowlist: Mapping[tuple[str, str], str] | None = None,
 ) -> tuple[CarLibraryValidationIssue, ...]:
-    """Return all validation issues for exact vehicle configuration rows."""
+    """Every issue the allowlist (default: the documented one) does not excuse."""
 
-    issues: list[CarLibraryValidationIssue] = []
-    for config in configs:
-        validate_vehicle_configuration(config, issues)
-    validate_vehicle_configuration_duplicates(configs, issues)
-    return filter_allowlisted_issues(issues, allowlist)
+    if allowlist is None:
+        allowlist = load_car_library_validation_allowlist()
+    issues = [issue for config in configs for issue in validate_row(config)]
+    issues.extend(validate_duplicates(configs))
+    return tuple(
+        issue for issue in issues if (issue.rule, issue.entity) not in allowlist
+    )
 
 
-def _format_issue_summary(
-    label: str, issues: Sequence[CarLibraryValidationIssue]
-) -> str:
-    lines = [f"Invalid {label}: {len(issues)} issue(s)"]
-    lines.extend(f"- [{issue.rule}] {issue.message}" for issue in issues[:10])
-    remaining = len(issues) - 10
-    if remaining > 0:
-        lines.append(f"- ... and {remaining} more")
-    return "\n".join(lines)
+def load_car_library_validation_allowlist() -> dict[tuple[str, str], str]:
+    """The documented exceptions: ``(rule, entity)`` to the reason, which is required."""
+
+    allowlist: dict[tuple[str, str], str] = {}
+    for row in json.loads(_ALLOWLIST_FILE.read_text(encoding="utf-8"))["allowances"]:
+        key = (row["rule"], row["entity"])
+        if key in allowlist or not row["reason"].strip():
+            raise ValueError(f"{_ALLOWLIST_FILE}: {key} is repeated or gives no reason")
+        allowlist[key] = row["reason"]
+    return allowlist

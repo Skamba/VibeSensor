@@ -1,82 +1,24 @@
-"""Guard explicit LF policies for high-value tracked text formats."""
+"""Shell, unit and source files check out with LF on Windows too: a CRLF breaks them on the Pi."""
 
 from __future__ import annotations
 
-import fnmatch
 import subprocess
-from pathlib import Path
 
 from tests._paths import REPO_ROOT
 
-_REQUIRED_LF_PATTERNS = (
-    "*.sh",
-    "*.service",
-    "*.timer",
-    "*.yml",
-    "*.yaml",
-    "*.py",
-    "*.ts",
-    "*.tsx",
-    "*.mjs",
-    "*.json",
-    "*.jsonc",
-    "*.css",
-    "*.html",
-    "*.md",
-    "*.cpp",
-    "*.h",
-    "*.ini",
-    "*.toml",
-    "Dockerfile*",
-    "Makefile",
-)
+_SUFFIXES = "sh service timer yml yaml py ts tsx mjs json jsonc css html md cpp h ini toml".split()
 
 
-def _tracked_files() -> list[str]:
-    result = subprocess.run(
-        ["git", "ls-files"],
+def test_text_files_check_out_with_lf() -> None:
+    paths = [*(f"x.{suffix}" for suffix in _SUFFIXES), "apps/ui/Dockerfile.dev", "Makefile"]
+
+    attributes = subprocess.run(
+        ["git", "check-attr", "text", "eol", "--", *paths],
         cwd=REPO_ROOT,
         check=True,
         capture_output=True,
         text=True,
-    )
-    return [line for line in result.stdout.splitlines() if line]
+    ).stdout
 
-
-def _gitattributes() -> dict[str, set[str]]:
-    attributes: dict[str, set[str]] = {}
-    for line in (REPO_ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        pattern, *tokens = stripped.split()
-        attributes[pattern] = set(tokens)
-    return attributes
-
-
-def _matches(pattern: str, path: str) -> bool:
-    return fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(Path(path).name, pattern)
-
-
-def test_high_value_text_patterns_have_explicit_lf_policy() -> None:
-    attributes = _gitattributes()
-
-    missing_or_weak = [
-        pattern
-        for pattern in _REQUIRED_LF_PATTERNS
-        if not {"text", "eol=lf"}.issubset(attributes.get(pattern, set()))
-    ]
-
-    assert missing_or_weak == []
-
-
-def test_required_lf_patterns_cover_tracked_files() -> None:
-    tracked_files = _tracked_files()
-
-    stale_patterns = [
-        pattern
-        for pattern in _REQUIRED_LF_PATTERNS
-        if not any(_matches(pattern, path) for path in tracked_files)
-    ]
-
-    assert stale_patterns == []
+    expected = [line for path in paths for line in (f"{path}: text: set", f"{path}: eol: lf")]
+    assert attributes.splitlines() == expected

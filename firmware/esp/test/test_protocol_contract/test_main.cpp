@@ -11,10 +11,10 @@ namespace fixture = vibesensor::test_support;
 
 template <size_t N>
 void expect_packet_matches_fixture(const std::array<uint8_t, N>& expected,
-                                   const std::array<uint8_t, N>& actual,
+                                   const uint8_t* actual,
                                    size_t len) {
   TEST_ASSERT_EQUAL_UINT32(expected.size(), len);
-  TEST_ASSERT_EQUAL_UINT8_ARRAY(expected.data(), actual.data(), expected.size());
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expected.data(), actual, expected.size());
 }
 
 void test_pack_hello_matches_python_fixture() {
@@ -27,9 +27,8 @@ void test_pack_hello_matches_python_fixture() {
                                             fixture::kHelloFrameSamples,
                                             fixture::kHelloName,
                                             fixture::kHelloFirmwareVersion,
-                                            fixture::kHelloQueueOverflowDrops,
-                                            fixture::kHelloCapabilities);
-  expect_packet_matches_fixture(fixture::kHelloPacket, packet, len);
+                                            fixture::kHelloQueueOverflowDrops);
+  expect_packet_matches_fixture(fixture::kHelloPacket, packet.data(), len);
 }
 
 // Strings longer than the 32-byte HELLO fields: both codecs keep the first 32 bytes.
@@ -43,12 +42,11 @@ void test_pack_hello_truncates_long_strings_like_python() {
                                             fixture::kHelloFrameSamples,
                                             fixture::kHelloLongName,
                                             fixture::kHelloLongFirmwareVersion,
-                                            fixture::kHelloLongQueueOverflowDrops,
-                                            fixture::kHelloCapabilities);
-  expect_packet_matches_fixture(fixture::kHelloLongPacket, packet, len);
+                                            fixture::kHelloLongQueueOverflowDrops);
+  expect_packet_matches_fixture(fixture::kHelloLongPacket, packet.data(), len);
 }
 
-void test_pack_functions_refuse_a_buffer_one_byte_short() {
+void test_pack_hello_and_data_refuse_a_buffer_one_byte_short() {
   std::array<uint8_t, 128> packet = {};
   TEST_ASSERT_EQUAL_UINT32(0,
                            vibesensor::pack_hello(packet.data(),
@@ -58,7 +56,8 @@ void test_pack_functions_refuse_a_buffer_one_byte_short() {
                                                   fixture::kHelloSampleRateHz,
                                                   fixture::kHelloFrameSamples,
                                                   fixture::kHelloName,
-                                                  fixture::kHelloFirmwareVersion));
+                                                  fixture::kHelloFirmwareVersion,
+                                                  fixture::kHelloQueueOverflowDrops));
   TEST_ASSERT_EQUAL_UINT32(0,
                            vibesensor::pack_data(packet.data(),
                                                  fixture::kDataPacket.size() - 1,
@@ -67,19 +66,6 @@ void test_pack_functions_refuse_a_buffer_one_byte_short() {
                                                  fixture::kDataT0Us,
                                                  fixture::kDataSamples.data(),
                                                  fixture::kDataSampleCount));
-  TEST_ASSERT_EQUAL_UINT32(0,
-                           vibesensor::pack_ack(packet.data(),
-                                                fixture::kAckPacket.size() - 1,
-                                                fixture::kAckSensorId.data(),
-                                                fixture::kAckCmdSeq,
-                                                fixture::kAckStatus));
-  TEST_ASSERT_EQUAL_UINT32(0,
-                           vibesensor::pack_ack_sync_clock(packet.data(),
-                                                           fixture::kSyncClockAckPacket.size() - 1,
-                                                           fixture::kCommandSensorId.data(),
-                                                           fixture::kSyncClockCmdSeq,
-                                                           fixture::kSyncClockAckReceiveUs,
-                                                           fixture::kSyncClockAckSendUs));
 }
 
 void test_parse_hello_ack_matches_python_fixture() {
@@ -98,69 +84,46 @@ void test_pack_data_matches_python_fixture() {
                                            fixture::kDataT0Us,
                                            fixture::kDataSamples.data(),
                                            fixture::kDataSampleCount);
-  expect_packet_matches_fixture(fixture::kDataPacket, packet, len);
+  expect_packet_matches_fixture(fixture::kDataPacket, packet.data(), len);
 }
 
 void test_parse_identify_matches_python_fixture() {
-  uint8_t cmd_id = 0;
-  uint32_t cmd_seq = 0;
-  uint16_t identify_duration_ms = 0;
-  const bool ok = vibesensor::parse_cmd(fixture::kIdentifyPacket.data(),
-                                        fixture::kIdentifyPacket.size(),
-                                        fixture::kCommandSensorId.data(),
-                                        &cmd_id,
-                                        &cmd_seq,
-                                        &identify_duration_ms,
-                                        nullptr);
-  TEST_ASSERT_TRUE(ok);
-  TEST_ASSERT_EQUAL_UINT8(vibesensor::kCmdIdentify, cmd_id);
-  TEST_ASSERT_EQUAL_UINT32(fixture::kIdentifyCmdSeq, cmd_seq);
-  TEST_ASSERT_EQUAL_UINT16(fixture::kIdentifyDurationMs, identify_duration_ms);
+  vibesensor::Command cmd;
+  TEST_ASSERT_TRUE(vibesensor::parse_cmd(fixture::kIdentifyPacket.data(),
+                                         fixture::kIdentifyPacket.size(),
+                                         fixture::kCommandSensorId.data(),
+                                         &cmd));
+  TEST_ASSERT_EQUAL_UINT8(vibesensor::kCmdIdentify, cmd.id);
+  TEST_ASSERT_EQUAL_UINT32(fixture::kIdentifyCmdSeq, cmd.seq);
+  TEST_ASSERT_EQUAL_UINT16(fixture::kIdentifyDurationMs, cmd.identify_duration_ms);
 }
 
 void test_parse_sync_clock_matches_python_fixture() {
-  uint8_t cmd_id = 0;
-  uint32_t cmd_seq = 0;
-  uint16_t identify_duration_ms = 0;
-  uint64_t server_time_us = 0;
-  int64_t applied_offset_us = 0;
-  uint32_t round_trip_us = 0;
-  const bool ok = vibesensor::parse_cmd(fixture::kSyncClockPacket.data(),
-                                        fixture::kSyncClockPacket.size(),
-                                        fixture::kCommandSensorId.data(),
-                                        &cmd_id,
-                                        &cmd_seq,
-                                        &identify_duration_ms,
-                                        &server_time_us,
-                                        &applied_offset_us,
-                                        &round_trip_us);
-  TEST_ASSERT_TRUE(ok);
-  TEST_ASSERT_EQUAL_UINT8(vibesensor::kCmdSyncClock, cmd_id);
-  TEST_ASSERT_EQUAL_UINT32(fixture::kSyncClockCmdSeq, cmd_seq);
-  TEST_ASSERT_EQUAL_UINT64(fixture::kSyncClockServerTimeUs, server_time_us);
-  TEST_ASSERT_EQUAL_INT64(fixture::kSyncClockAppliedOffsetUs, applied_offset_us);
-  TEST_ASSERT_EQUAL_UINT32(fixture::kSyncClockRoundTripUs, round_trip_us);
+  vibesensor::Command cmd;
+  TEST_ASSERT_TRUE(vibesensor::parse_cmd(fixture::kSyncClockPacket.data(),
+                                         fixture::kSyncClockPacket.size(),
+                                         fixture::kCommandSensorId.data(),
+                                         &cmd));
+  TEST_ASSERT_EQUAL_UINT8(vibesensor::kCmdSyncClock, cmd.id);
+  TEST_ASSERT_EQUAL_UINT32(fixture::kSyncClockCmdSeq, cmd.seq);
+  TEST_ASSERT_EQUAL_INT64(fixture::kSyncClockAppliedOffsetUs, cmd.applied_offset_us);
+  TEST_ASSERT_EQUAL_UINT32(fixture::kSyncClockRoundTripUs, cmd.round_trip_us);
 }
 
 void test_pack_sync_clock_ack_matches_python_fixture() {
-  std::array<uint8_t, fixture::kSyncClockAckPacket.size()> packet = {};
-  const size_t len = vibesensor::pack_ack_sync_clock(packet.data(),
-                                                     packet.size(),
+  uint8_t packet[vibesensor::kAckSyncClockBytes] = {};
+  const size_t len = vibesensor::pack_ack_sync_clock(packet,
                                                      fixture::kCommandSensorId.data(),
                                                      fixture::kSyncClockCmdSeq,
                                                      fixture::kSyncClockAckReceiveUs,
-                                                     fixture::kSyncClockAckSendUs,
-                                                     0);
+                                                     fixture::kSyncClockAckSendUs);
   expect_packet_matches_fixture(fixture::kSyncClockAckPacket, packet, len);
 }
 
 void test_pack_ack_matches_python_fixture() {
-  std::array<uint8_t, fixture::kAckPacket.size()> packet = {};
-  const size_t len = vibesensor::pack_ack(packet.data(),
-                                          packet.size(),
-                                          fixture::kAckSensorId.data(),
-                                          fixture::kAckCmdSeq,
-                                          fixture::kAckStatus);
+  uint8_t packet[vibesensor::kAckBytes] = {};
+  const size_t len = vibesensor::pack_ack(
+      packet, fixture::kAckSensorId.data(), fixture::kAckCmdSeq, fixture::kAckStatus);
   expect_packet_matches_fixture(fixture::kAckPacket, packet, len);
 }
 
@@ -181,22 +144,9 @@ std::array<uint8_t, N> with_byte(const std::array<uint8_t, N>& packet, size_t in
   return copy;
 }
 
-bool parse_cmd_packet(const uint8_t* data, size_t len, uint8_t* cmd_id = nullptr) {
-  uint8_t ignored_cmd_id = 0;
-  uint32_t cmd_seq = 0;
-  uint16_t identify_ms = 0;
-  uint64_t server_time_us = 0;
-  int64_t offset_us = 0;
-  uint32_t round_trip_us = 0;
-  return vibesensor::parse_cmd(data,
-                               len,
-                               fixture::kCommandSensorId.data(),
-                               cmd_id != nullptr ? cmd_id : &ignored_cmd_id,
-                               &cmd_seq,
-                               &identify_ms,
-                               &server_time_us,
-                               &offset_us,
-                               &round_trip_us);
+bool parse_cmd_packet(const uint8_t* data, size_t len) {
+  vibesensor::Command ignored;
+  return vibesensor::parse_cmd(data, len, fixture::kCommandSensorId.data(), &ignored);
 }
 
 // The server's commands, altered the ways a parser must refuse.
@@ -218,11 +168,14 @@ void test_parse_cmd_rejects_other_sensors_versions_types_and_short_packets() {
 // A command id the firmware does not know parses, so the firmware can answer
 // it with a failure status (2) instead of staying silent.
 void test_parse_cmd_accepts_an_unknown_command_id() {
-  uint8_t cmd_id = 0;
+  vibesensor::Command cmd;
   const std::array<uint8_t, fixture::kIdentifyPacket.size()> unknown =
       with_byte(fixture::kIdentifyPacket, 8, 0x7F);
-  TEST_ASSERT_TRUE(parse_cmd_packet(unknown.data(), vibesensor::kCmdHeaderBytes, &cmd_id));
-  TEST_ASSERT_EQUAL_UINT8(0x7F, cmd_id);
+  TEST_ASSERT_TRUE(vibesensor::parse_cmd(unknown.data(),
+                                         vibesensor::kCmdHeaderBytes,
+                                         fixture::kCommandSensorId.data(),
+                                         &cmd));
+  TEST_ASSERT_EQUAL_UINT8(0x7F, cmd.id);
 }
 
 void test_parse_data_ack_rejects_other_sensors_and_short_packets_but_allows_trailing_bytes() {
@@ -256,7 +209,7 @@ int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_pack_hello_matches_python_fixture);
   RUN_TEST(test_pack_hello_truncates_long_strings_like_python);
-  RUN_TEST(test_pack_functions_refuse_a_buffer_one_byte_short);
+  RUN_TEST(test_pack_hello_and_data_refuse_a_buffer_one_byte_short);
   RUN_TEST(test_parse_hello_ack_matches_python_fixture);
   RUN_TEST(test_pack_data_matches_python_fixture);
   RUN_TEST(test_parse_identify_matches_python_fixture);

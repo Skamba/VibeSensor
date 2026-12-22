@@ -1,4 +1,4 @@
-"""Which sensor location an order finding points at (``summarize_order_match_locations``).
+"""Which sensor location an order finding points at (``locate_order``).
 
 Edge cases the simulator benchmark does not reach: a cabin sensor reading the
 wheel order louder than the wheel sensor, two corners within a near tie, and
@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_support.analysis import matched_windows, summarize_mappings
+from test_support.analysis import matched_windows, order_match, summarize_mappings
 from test_support.core import (
     ALL_WHEEL_SENSORS,
     standard_metadata,
@@ -18,15 +18,11 @@ from test_support.core import (
 )
 from test_support.synthetic_samples import make_sample
 
-from vibesensor.analysis.location_analysis import summarize_order_match_locations
-from vibesensor.analysis.orders.matching import OrderMatchAccumulator
+from vibesensor.analysis.location_analysis import OrderLocation, locate_order
 from vibesensor.analysis.orders.physics import order_hypotheses
-from vibesensor.analysis.orders.scoring import (
-    OrderFindingBuildContext,
-    OrderFindingScore,
-    score_order_finding,
-)
-from vibesensor.domain.locations import is_wheel_location
+from vibesensor.analysis.orders.scoring import score_order_finding
+from vibesensor.domain.finding import Finding
+from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.order_match import OrderMatchObservation, SensorOrderLevel
 
 
@@ -43,6 +39,16 @@ def _obs(
     )
 
 
+def _located(
+    matches: list[OrderMatchObservation], suspected_source: VibrationSource | None = None
+) -> OrderLocation:
+    location = locate_order(
+        matched_windows(matches, [0.0] * len(matches)), suspected_source=suspected_source
+    )
+    assert location is not None
+    return location
+
+
 def test_wheel_order_points_at_the_wheel_sensor_even_when_a_seat_reads_louder() -> None:
     matches = [
         obs
@@ -53,12 +59,9 @@ def test_wheel_order_points_at_the_wheel_sensor_even_when_a_seat_reads_louder() 
         )
     ]
 
-    _, result = summarize_order_match_locations(
-        matched_windows(matches, [0.0] * len(matches)), lang="en", suspected_source="wheel/tire"
-    )
+    location = _located(matches, VibrationSource.WHEEL_TIRE)
 
-    assert result is not None
-    assert is_wheel_location(result.top_location), result.top_location
+    assert location.hotspot.strongest_location == "Front Left"
 
 
 def test_near_tie_between_two_corners_is_reported_as_ambiguous() -> None:
@@ -69,25 +72,13 @@ def test_near_tie_between_two_corners_is_reported_as_ambiguous() -> None:
         _obs(86.0, 0.0103, "Rear Left"),
     ]
 
-    sentence, result = summarize_order_match_locations(
-        matched_windows(matches, [0.0] * len(matches)), lang="en"
-    )
+    location = _located(matches)
 
-    assert result is not None
-    assert result.ambiguous_location
-    assert result.display_location == "ambiguous location: Rear Right / Rear Left"
-    assert list(result.hotspot.alternative_locations) == ["Rear Right", "Rear Left"]
-    assert result.localization_confidence < 0.4
-    assert isinstance(sentence, dict)
-    assert "ambiguous location" in str(sentence.get("location", ""))
-
-
-def _located(matches: list[OrderMatchObservation]) -> str:
-    _, result = summarize_order_match_locations(
-        matched_windows(matches, [0.0] * len(matches)), lang="en"
-    )
-    assert result is not None
-    return result.top_location
+    assert location.hotspot.ambiguous
+    assert location.display_location == "ambiguous location: Rear Right / Rear Left"
+    assert location.hotspot.alternative_locations == ("Rear Right", "Rear Left")
+    assert location.hotspot.localization_confidence is not None
+    assert location.hotspot.localization_confidence < 0.4
 
 
 @pytest.mark.parametrize(
@@ -114,7 +105,8 @@ def test_a_short_loud_stretch_does_not_name_the_location_over_the_drive(
         for obs in (_obs(112.0 + i, 0.06, "Rear Right"), _obs(112.0, 0.01, "Front Left"))
     ]
 
-    assert _located([*stretch, *drive] if stretch_first else [*drive, *stretch]) == "Front Left"
+    location = _located([*stretch, *drive] if stretch_first else [*drive, *stretch])
+    assert location.hotspot.strongest_location == "Front Left"
 
 
 def test_a_sensor_another_sensor_corroborates_outranks_a_lone_louder_one() -> None:
@@ -140,7 +132,7 @@ def test_a_sensor_another_sensor_corroborates_outranks_a_lone_louder_one() -> No
         )
     ]
 
-    assert _located(matches) == "Front Left"
+    assert _located(matches).hotspot.strongest_location == "Front Left"
 
 
 def test_matches_far_off_the_order_weigh_less_in_the_location() -> None:
@@ -154,7 +146,7 @@ def test_matches_far_off_the_order_weigh_less_in_the_location() -> None:
         )
     ]
 
-    assert _located(matches) == "Front Left"
+    assert _located(matches).hotspot.strongest_location == "Front Left"
 
 
 def test_a_wheel_sensor_that_drops_out_and_rejoins_does_not_move_the_fault() -> None:
@@ -180,12 +172,7 @@ def test_a_wheel_sensor_that_drops_out_and_rejoins_does_not_move_the_fault() -> 
                     strength_floor_amp_g=0.003,
                 ),
             )
-    summary = summarize_mappings(
-        standard_metadata(),
-        samples,
-        lang="en",
-        file_name="rejoin_test",
-    )
+    summary = summarize_mappings(standard_metadata(), samples, lang="en")
     assert {"findings", "top_causes", "most_likely_origin", "phase_info", "run_suitability"} <= (
         summary.keys()
     )
@@ -209,7 +196,7 @@ def _tracked_score(
     matched_at: tuple[str, ...],
     levels: dict[str, tuple[float, float]],
     heard_locations: tuple[str, ...],
-) -> OrderFindingScore:
+) -> Finding:
     """Score an order matched 20 times at each of *matched_at*, tracked at *levels*.
 
     *levels*: location -> (level, read) in g, every sensor's floor 30 mg.
@@ -228,38 +215,28 @@ def _tracked_score(
         for location in matched_at
         for window in range(20)
     ]
-    match = OrderMatchAccumulator(
-        possible=20 * len(levels),
-        matches=matched_windows(points, [0.004] * len(points)),
-        ref_sources={"speed+tire"},
-        possible_by_speed_bin={},
-        matched_by_speed_bin={},
-        possible_by_phase={},
-        matched_by_phase={},
+    match = order_match(
+        matched_windows(points, [0.004] * len(points)),
         possible_by_location=dict.fromkeys(levels, 20),
         matched_by_location=dict.fromkeys(matched_at, 20),
-        has_phases=False,
-        compliance=1.0,
         heard_locations=frozenset(heard_locations),
-        corroboration=float(len(heard_locations)),
         sensor_levels=tuple(
             SensorOrderLevel(location, level, 0.03, windows=20, read_g=read)
             for location, (level, read) in levels.items()
         ),
     )
-    context = OrderFindingBuildContext(
+    return score_order_finding(
+        next(h for h in order_hypotheses() if h.key == hypothesis_key),
+        match,
         effective_match_rate=1.0,
         focused_speed_band=None,
         per_location_dominant=False,
-        match_rate=1.0,
         min_match_rate=0.25,
         constancy=0.0,
         steadiness=0.0,
         connected_locations=set(levels),
-        lang="en",
+        wheel_shared_fraction=0.0,
     )
-    hypothesis = next(h for h in order_hypotheses() if h.key == hypothesis_key)
-    return score_order_finding(hypothesis, match, context=context)
 
 
 def test_a_wheel_order_no_wheel_sensor_hears_is_not_put_at_a_wheel_by_its_floor_reads() -> None:

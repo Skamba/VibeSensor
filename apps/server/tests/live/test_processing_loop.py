@@ -23,12 +23,11 @@ from vibesensor.live.processing_loop import (
     ProcessingFailureCategory,
     ProcessingHealth,
     ProcessingLoop,
+    ProcessingLoopFailure,
     ProcessingLoopState,
     ProcessingTickFailure,
-    ProcessingTickRunner,
 )
 from vibesensor.live.processor import SignalProcessor
-from vibesensor.live.runtime_failures import ProcessingLoopFailure
 
 # ---------------------------------------------------------------------------
 # Minimal stubs
@@ -115,28 +114,6 @@ def _make_loop(
     return loop, state
 
 
-def _make_tick_runner(
-    *,
-    processor: Any = None,
-    registry: Any = None,
-    sample_rate_hz: int = 800,
-    fft_n: int = 2048,
-    control_plane: Any = None,
-) -> tuple[ProcessingTickRunner, ProcessingLoopState]:
-    state = ProcessingLoopState()
-    proc = processor if processor is not None else _StubProcessor()
-    reg = registry if registry is not None else _StubRegistry()
-    runner = ProcessingTickRunner(
-        state=state,
-        sample_rate_hz=sample_rate_hz,
-        fft_n=fft_n,
-        registry=reg,
-        processor=proc,
-        control_plane=control_plane,
-    )
-    return runner, state
-
-
 # ---------------------------------------------------------------------------
 # Run helper for one-loop public-behavior tests
 # ---------------------------------------------------------------------------
@@ -165,7 +142,8 @@ async def _capture_first_delay(
     monotonic_points: tuple[float, float],
 ) -> float:
     captured_delays: list[float] = []
-    monotonic_values = iter(monotonic_points)
+    # The loop reads the clock once before its first tick.
+    monotonic_values = iter((monotonic_points[0], *monotonic_points))
     final_value = monotonic_points[-1]
 
     async def _recording_sleep(delay: float) -> None:
@@ -275,7 +253,7 @@ class TestProcessingLoopFailureTracking:
 
     @pytest.mark.asyncio
     async def test_failure_message_is_truncated_at_limit(self) -> None:
-        """Long exception messages are truncated to _MAX_FAILURE_MESSAGE_LEN."""
+        """Long exception messages are cut off to fit a status line."""
         long_msg = "x" * 300
         mock_proc = create_autospec(SignalProcessor, instance=True)
         mock_proc.sensors_with_recent_data.return_value = []
@@ -288,31 +266,17 @@ class TestProcessingLoopFailureTracking:
         await _run_loop(loop, max_ticks=1)
 
         assert state.last_failure_message is not None
-        # Cut to _MAX_FAILURE_MESSAGE_LEN (240) with the ellipsis included.
+        # Cut to 240 characters with the ellipsis included.
         assert state.last_failure_message == "x" * 237 + "..."
 
 
 # ---------------------------------------------------------------------------
-# Tick-runner mismatch detection and public loop cadence tests
+# One tick, and the cadence of the loop
 # ---------------------------------------------------------------------------
 
 
 class TestProcessingLoopMismatchDetection:
     """Verify sync-clock handling and mismatch tracking without loop private methods."""
-
-    @pytest.mark.asyncio
-    async def test_sync_clock_uses_control_plane_broadcaster(self) -> None:
-        """Sync-clock ticks use the public ProcessingTickRunner seam."""
-        processor = _StubProcessor()
-        control_plane = _StubControlPlane()
-        runner, _state = _make_tick_runner(
-            processor=processor,
-            control_plane=control_plane,
-        )
-
-        await runner.run(sync_clock=True)
-
-        assert control_plane.broadcast_calls == 1
 
     @pytest.mark.asyncio
     async def test_a_prompt_ack_to_the_periodic_sync_is_matched(self) -> None:
@@ -357,15 +321,14 @@ class TestProcessingLoopMismatchDetection:
                     assert handled.wait(2.0)
 
         plane.transport = _AnsweringTransport()  # type: ignore[assignment]
-        runner, _state = _make_tick_runner(registry=registry, control_plane=plane)
+        processing, _state = _make_loop(registry=registry, control_plane=plane)
 
-        await runner.run(sync_clock=True)
+        await processing.run_tick(sync_clock=True)
         await asyncio.sleep(0)
 
         record = registry.get("aabbccddeeff")
         assert record is not None
-        assert record.pending_sync_cmd_seq is None
-        assert record.sync_offset_us is not None
+        assert record.clock.estimate is not None
 
 
 class TestProcessingLoopCadence:
@@ -476,72 +439,30 @@ class TestProcessingLoopCadence:
         assert min(spacings) >= CLOCK_SYNC_INTERVAL_S, broadcast_times
 
     @pytest.mark.asyncio
-    async def test_sample_rate_mismatch_logged_once(self) -> None:
-        """Sample-rate mismatch for a sensor is recorded in state exactly once."""
-        mismatched = _StubRecord(sample_rate_hz=400, frame_samples=1024)
-        registry = _StubRegistry(sensors={"sess_a": mismatched})
-        processor = _StubProcessor()
-        runner, state = _make_tick_runner(
-            processor=processor,
-            registry=registry,
-            sample_rate_hz=800,
-        )
+    @pytest.mark.parametrize(
+        ("record", "rate_logged", "frame_logged"),
+        [
+            pytest.param(_StubRecord(800, 2048), set(), set(), id="as-configured"),
+            pytest.param(_StubRecord(400, 1024), {"s"}, set(), id="other-rate"),
+            pytest.param(_StubRecord(800, 4096), set(), {"s"}, id="frame-over-the-fft-block"),
+        ],
+    )
+    async def test_a_sensor_unlike_the_configuration_is_logged_once(
+        self,
+        record: _StubRecord,
+        rate_logged: set[str],
+        frame_logged: set[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        processing, state = _make_loop(registry=_StubRegistry({"s": record}))
 
-        await runner.run(sync_clock=False)
-        await runner.run(sync_clock=False)
+        with caplog.at_level("WARNING"):
+            await processing.run_tick(sync_clock=False)
+            await processing.run_tick(sync_clock=False)
 
-        assert "sess_a" in state.sample_rate_mismatch_logged
-        assert len(state.sample_rate_mismatch_logged) == 1
-
-    @pytest.mark.asyncio
-    async def test_matching_sample_rate_not_logged(self) -> None:
-        """Sensors whose sample_rate_hz matches the config are not flagged."""
-        matching = _StubRecord(sample_rate_hz=800, frame_samples=1024)
-        registry = _StubRegistry(sensors={"sess_b": matching})
-        processor = _StubProcessor()
-        runner, state = _make_tick_runner(
-            processor=processor,
-            registry=registry,
-            sample_rate_hz=800,
-        )
-
-        await runner.run(sync_clock=False)
-
-        assert len(state.sample_rate_mismatch_logged) == 0
-
-    @pytest.mark.asyncio
-    async def test_frame_size_mismatch_logged_once(self) -> None:
-        """Frame-size larger than fft_n is recorded in state exactly once."""
-        oversized = _StubRecord(sample_rate_hz=800, frame_samples=4096)
-        registry = _StubRegistry(sensors={"sess_c": oversized})
-        processor = _StubProcessor()
-        runner, state = _make_tick_runner(
-            processor=processor,
-            registry=registry,
-            fft_n=2048,
-        )
-
-        await runner.run(sync_clock=False)
-        await runner.run(sync_clock=False)
-
-        assert "sess_c" in state.frame_size_mismatch_logged
-        assert len(state.frame_size_mismatch_logged) == 1
-
-    @pytest.mark.asyncio
-    async def test_frame_size_within_fft_n_not_logged(self) -> None:
-        """Frame-size at or below fft_n is not flagged."""
-        fine = _StubRecord(sample_rate_hz=800, frame_samples=2048)
-        registry = _StubRegistry(sensors={"sess_d": fine})
-        processor = _StubProcessor()
-        runner, state = _make_tick_runner(
-            processor=processor,
-            registry=registry,
-            fft_n=2048,
-        )
-
-        await runner.run(sync_clock=False)
-
-        assert len(state.frame_size_mismatch_logged) == 0
+        assert state.sample_rate_mismatch_logged == rate_logged
+        assert state.frame_size_mismatch_logged == frame_logged
+        assert len(caplog.records) == len(rate_logged | frame_logged)
 
 
 class TestProcessingLoopCleanup:
@@ -569,13 +490,13 @@ class TestProcessingLoopCleanup:
 
         registry = _RefreshingRegistry()
         processor = _StubProcessor(fail_count=1)
-        runner, _state = _make_tick_runner(
+        processing, _state = _make_loop(
             processor=processor,
             registry=registry,
         )
 
         with pytest.raises(ProcessingTickFailure, match="stub compute_all failure") as exc_info:
-            await runner.run(sync_clock=False)
+            await processing.run_tick(sync_clock=False)
 
         assert exc_info.value.category is ProcessingFailureCategory.COMPUTE_ALL
         assert processor.compute_call_args == [
@@ -604,12 +525,12 @@ class TestProcessingLoopCleanup:
 
         registry = _DisappearingRegistry()
         processor = _StubProcessor()
-        runner, _state = _make_tick_runner(
+        processing, _state = _make_loop(
             processor=processor,
             registry=registry,
         )
 
-        await runner.run(sync_clock=False)
+        await processing.run_tick(sync_clock=False)
 
         assert processor.compute_call_args == [
             (
@@ -633,9 +554,7 @@ async def test_an_evicted_sensor_leaves_the_ingest_diagnostics_too() -> None:
     from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 
     registry = SensorRegistry()
-    processor = SignalProcessor(
-        sample_rate_hz=800, waveform_seconds=8, waveform_display_hz=100, fft_n=1024
-    )
+    processor = SignalProcessor(sample_rate_hz=800, waveform_seconds=8, fft_n=1024)
     diagnostics = IngestDiagnosticsCollector()
     proto = DataDatagramProtocol(registry, processor, ingest_diagnostics=diagnostics)
     long_ago_s = time.monotonic() - 1_000.0  # past the registry's 120 s retention
@@ -646,8 +565,9 @@ async def test_an_evicted_sensor_leaves_the_ingest_diagnostics_too() -> None:
             ("10.4.0.9", 1),
             received_mono_s=received_s,
         )
-    runner = ProcessingTickRunner(
+    processing = ProcessingLoop(
         state=ProcessingLoopState(),
+        fft_update_hz=4,
         sample_rate_hz=800,
         fft_n=1024,
         registry=registry,
@@ -655,7 +575,7 @@ async def test_an_evicted_sensor_leaves_the_ingest_diagnostics_too() -> None:
         ingest_diagnostics=diagnostics,
     )
 
-    await runner.run(sync_clock=False)
+    await processing.run_tick(sync_clock=False)
 
     assert [snapshot.sensor_id for snapshot in registry.sensor_snapshots()] == ["0000000000bb"]
     assert sorted(diagnostics.sensor_snapshots()) == ["0000000000bb"]

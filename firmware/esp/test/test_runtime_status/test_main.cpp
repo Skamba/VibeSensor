@@ -36,7 +36,7 @@ void test_status_line_reports_the_newest_error_of_either_task() {
   RuntimeStatus status{};
   status.queue_overflow_drops = 5;
   arduino_test::set_millis(4000);
-  vibesensor::runtime::set_last_error(status, 12);
+  vibesensor::runtime::set_last_error(status, vibesensor::runtime::kErrorRetransmitDrop);
   SamplingStatusSnapshot sampling{};
   sampling.last_error_code = 2;
   sampling.last_error_ms = 3000;

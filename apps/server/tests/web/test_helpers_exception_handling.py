@@ -15,11 +15,7 @@ from vibesensor.common.exceptions import (
     VibeSensorError,
 )
 from vibesensor.common.operational_errors import OperationalError, ServiceUnavailableError
-from vibesensor.web.error_boundary import (
-    http_exception_for_value_error,
-    http_status_for_analysis_not_ready_error,
-    route_errors_to_http,
-)
+from vibesensor.web.error_boundary import route_errors_to_http
 
 
 @pytest.mark.parametrize(
@@ -31,14 +27,11 @@ from vibesensor.web.error_boundary import (
         (lambda: ServiceUnavailableError("service down"), 503),
         (lambda: VibeSensorError("generic domain error"), 500),
         (lambda: OperationalError("operational failure"), 500),
-    ],
-    ids=[
-        "configuration-error",
-        "protocol-error",
-        "update-conflict",
-        "service-unavailable",
-        "vibesensor-base",
-        "operational-base",
+        (lambda: AnalysisNotReadyError("wait", status="in_progress"), 409),
+        (lambda: AnalysisNotReadyError("wait", status="active"), 409),
+        (lambda: AnalysisNotReadyError("failed", status="error"), 422),
+        (lambda: AnalysisNotReadyError("missing", status="unavailable"), 422),
+        (lambda: AnalysisNotReadyError("odd", status="unexpected"), 500),
     ],
 )
 def test_route_error_boundary_maps_known_errors(
@@ -52,38 +45,12 @@ def test_route_error_boundary_maps_known_errors(
     assert exc_info.value.status_code == expected_status_code
 
 
-def test_an_unhandled_value_error_is_a_sanitized_500() -> None:
-    """A route that wants a 4xx for a ValueError catches it itself.
-
-    It raises ``http_exception_for_value_error`` inside the boundary.
-    """
+def test_an_unexpected_error_is_a_sanitized_500_whose_traceback_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     with pytest.raises(HTTPException) as exc_info:
         with route_errors_to_http():
             raise ValueError("internal detail")
 
     assert (exc_info.value.status_code, exc_info.value.detail) == (500, "Internal Server Error")
-    exc = http_exception_for_value_error(ValueError("not a number"), status_code=400)
-    assert exc.status_code == 400
-    assert exc.detail == "not a number"
-
-
-@pytest.mark.parametrize(
-    ("status", "expected_status_code"),
-    [
-        ("in_progress", 409),
-        ("active", 409),
-        ("error", 422),
-        ("unavailable", 422),
-        ("unexpected", 500),
-    ],
-)
-def test_analysis_not_ready_status_mapping_is_explicit(
-    status: str,
-    expected_status_code: int,
-) -> None:
-    assert (
-        http_status_for_analysis_not_ready_error(
-            AnalysisNotReadyError("analysis unavailable", status=status),
-        )
-        == expected_status_code
-    )
+    assert "ValueError: internal detail" in caplog.text

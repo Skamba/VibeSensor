@@ -1,14 +1,11 @@
-This file is the canonical AI guidance entrypoint and short index. Preserve guardrails when shortening; move area rules to narrower files, do not drop them.
+Entry point for AI agents: repo-wide rules and where to find the rest. When you shorten it, keep the guardrails; move area rules to the area file instead of dropping them.
 
-## Guidance stack
-- Start here for repo invariants and validation routing.
-- Shared workflow, docs, PR, CI, and safety rules live in `.github/instructions/general.instructions.md`.
-- Backend rules: `.github/instructions/backend.instructions.md`; updater rules: `.github/instructions/backend-updates.instructions.md`.
-- Frontend rules: `.github/instructions/frontend.instructions.md`; firmware rules: `.github/instructions/firmware.instructions.md`.
-- Pi image rules: `.github/instructions/pi-image.instructions.md`; backend test rules: `.github/instructions/tests.instructions.md`.
-- Product behaviour for the car wizard, speed source, readiness, diagnosis source checks, and report/History wording follows the principles in `docs/user_journeys.md`; open gaps are tracked in `docs/user_journey_gaps.md`.
-- Use `docs/ai/repo-map.md` only when `rg`, file names, imports, and tests do not reveal ownership.
-- Do not add more files under `docs/ai/`. Design docs under `docs/designs/` must declare `Status: Active`, `Historical`, or `Superseded`; only Active docs are current guidance.
+## Where the rules are
+- Every task: `.github/instructions/general.instructions.md` (workflow, docs, safety).
+- By area, in `.github/instructions/`: `backend`, `backend-updates` (the updater), `frontend`, `firmware`, `pi-image`, `tests` (`*.instructions.md`; each names its paths in `applyTo`).
+- Commands, test placement and CI jobs: `docs/testing.md`. Documentation index: `docs/README.md`.
+- Car wizard, speed source, readiness, source checks and report/History wording follow the principles in `docs/user_journeys.md`; open gaps are in `docs/user_journey_gaps.md`.
+- `docs/ai/repo-map.md` says who owns what; open it only when `rg`, file names, imports and tests do not. Do not add more files under `docs/ai/`.
 
 ## Repo invariants
 - VibeSensor contains a Python backend (`apps/server/`), TypeScript/Vite UI (`apps/ui/`), ESP32 firmware (`firmware/esp/`), and Raspberry Pi image build (`infra/pi-image/`).
@@ -29,20 +26,11 @@ This file is the canonical AI guidance entrypoint and short index. Preserve guar
 - Summary/run/settings codecs live with the feature that owns the data (`summary/`, `recording/`, `settings/`); do not rebuild payload-driven business logic in report/history/web consumers.
 - Package dependencies are enforced by the one import-linter layers contract in `apps/server/pyproject.toml`, top to bottom: `cli`/`simulator` > `app` > `web` > `analysis` > `report` > `history` > `summary` > `health` > `recording` > `live` > `ingest`/`dsp` > `power`/`settings`/`updates`/`hotspot` > `clock`/`speed` > `domain`/`common`. A package imports only packages below it, so the live path never imports post-run packages and `report` never imports `analysis`. Its `ignore_imports` lists the one known cycle (recording reusing analysis for post-analysis and the guided-test rules); do not add to it. Annotation-only imports are exempt.
 
-## Validation router
-- Cleanup: `make clean` removes fast regenerated build/test outputs; `make pristine` removes ignored generated/cache/runtime outputs and then requires `make setup` for native dev.
-- Run `make ci` before pushing (lint, type checks, backend tests, UI unit tests). Use ACT only when GitHub workflow or Docker parity is needed.
-- Docs or instruction-only changes need no local gate.
-- Backend source: `make lint`, `make typecheck-backend`, and targeted `pytest -q apps/server/tests/<module>/`; broad synthetic matrices use `make test-diagnostic-matrix`.
-- Backend API/contracts/shared UI constants: add `make sync-contracts` and `make ui-typecheck`.
-- Frontend logic/contracts/composition: `make ui-typecheck`; add `cd apps/ui && npm run build`, `npm run test:unit`, or `npm run test:smoke` when the changed seam requires it.
-- Firmware: `cd firmware/esp && pio run`; for protocol/native parity add `python tools/firmware/generate_protocol_contract_fixtures.py --check` and `cd firmware/esp && pio test -e native`.
-- Pi image: use the narrow path, `BUILD_MODE=app ./infra/pi-image/pi-gen/build.sh` or `BUILD_MODE=image ./infra/pi-image/pi-gen/build.sh`; use `./infra/pi-image/pi-gen/validate-image.sh [artifact]` to validate an existing artifact.
-- Do not use ACT for `.github/workflows/weekly-pi-image.yml`; it requires GitHub's `ubuntu-24.04-arm` runner label, which is intentionally not mapped in `.actrc`.
-- Full command details, ACT limits, test placement, and CI job notes live in `docs/testing.md`.
+## Validation
+- Run the check that matches the change while you work (`docs/testing.md`, "Which check for which change") and `make ci` before pushing.
+- Documentation or instruction-only changes need no local gate.
 
 ## PR/CI flow
 - Branch from latest `main`, open a PR to `main`, and watch checks with `gh pr checks <PR_NUMBER> --watch`; merge with `gh pr merge --squash` once green unless the user explicitly wants watch-only.
 - Inspect failing annotations, failing test names, and concise log tails; do not paste full CI logs into context.
-- Fix failures caused by the branch, push, and re-watch until required CI is green and the PR is merged. Do not merge on red required checks; document unrelated/flaky blockers.
-- Prefer squash merge unless repo convention or user instruction says otherwise.
+- Fix failures caused by the branch, push, and re-watch until required CI is green and the PR is merged. Do not merge on red required checks; document unrelated or flaky blockers.

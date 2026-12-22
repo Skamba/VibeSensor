@@ -6,7 +6,7 @@ import errno
 import logging
 import os
 import shutil
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
@@ -46,25 +46,47 @@ RAW_CAPTURE_DIR_NAME = "raw-runs"
 _DECLARED_SAMPLE_RATE_ALIGNMENT_TOLERANCE = 0.01
 
 
-@dataclass(slots=True)
-class _OpenSensorStream:
+@dataclass(slots=True, kw_only=True)
+class _SensorFiles:
+    """One sensor's data and index files, and the chunks they hold."""
+
     sensor_id: str
-    sample_rate_hz: int
+    declared_sample_rate_hz: int
     data_path: Path
     index_path: Path
-    # Unbuffered, so every chunk reaches the OS as it is written and a server
-    # crash loses nothing; a power cut loses what was not yet synced.
-    data_handle: BinaryIO
-    index_handle: BinaryIO
-    # The files' sizes after the last stored chunk: a failed chunk is cut back to
-    # them. Not the handles' positions, which a cut leaves past the end.
-    data_file_bytes: int = 0
-    index_file_bytes: int = 0
     sample_count: int = 0
     chunk_count: int = 0
     bytes_written: int = 0
     first_t0_us: int | None = None
     last_t0_us: int | None = None
+
+    def count_chunk(self, *, sample_count: int, t0_us: int) -> None:
+        self.sample_count += sample_count
+        self.chunk_count += 1
+        self.bytes_written += sample_count * _BYTES_PER_SAMPLE
+        if self.first_t0_us is None:
+            self.first_t0_us = t0_us
+        self.last_t0_us = t0_us
+
+
+@dataclass(slots=True, kw_only=True)
+class _OpenSensorFiles(_SensorFiles):
+    """The files of a sensor still recording.
+
+    The handles are unbuffered, so every chunk reaches the OS as it is written
+    and a server crash loses nothing; a power cut loses what was not yet synced.
+    """
+
+    data_handle: BinaryIO
+    index_handle: BinaryIO
+    # The files' sizes after the last stored chunk: a failed chunk is cut back to
+    # them. Not the handles' positions, which a cut leaves past the end.
+    data_file_bytes: int
+    index_file_bytes: int
+
+    def close(self) -> None:
+        self.data_handle.close()
+        self.index_handle.close()
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,21 +108,6 @@ class _RecordingCheckpoint(JsonContract):
     sensors: tuple[_CheckpointSensor, ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class _SensorFiles:
-    """One sensor's finished data and index files, as the manifest describes them."""
-
-    sensor_id: str
-    declared_sample_rate_hz: int
-    data_path: Path
-    index_path: Path
-    sample_count: int
-    chunk_count: int
-    bytes_written: int
-    first_t0_us: int | None
-    last_t0_us: int | None
-
-
 class HistoryRawCaptureStore:
     """Store raw waveform artifacts in deterministic per-run directories."""
 
@@ -110,24 +117,23 @@ class HistoryRawCaptureStore:
         self._data_dir = data_dir
         self._base_dir = data_dir / RAW_CAPTURE_DIR_NAME
         self._lock = RLock()
-        self._open_runs: dict[str, dict[str, _OpenSensorStream]] = {}
+        self._open_runs: dict[str, dict[str, _OpenSensorFiles]] = {}
 
     def append_chunk(self, run_id: str, chunk: RawCaptureChunk) -> None:
         with self._lock:
             stream = self._ensure_stream(run_id, chunk.sensor_id, chunk.sample_rate_hz)
-            if stream.sample_rate_hz != chunk.sample_rate_hz:
+            if stream.declared_sample_rate_hz != chunk.sample_rate_hz:
                 raise ValueError(
                     f"raw capture sample-rate mismatch for {chunk.sensor_id}: "
-                    f"{stream.sample_rate_hz} != {chunk.sample_rate_hz}"
+                    f"{stream.declared_sample_rate_hz} != {chunk.sample_rate_hz}"
                 )
-            byte_offset = stream.bytes_written
             index_line = (
                 safe_json_dumps(
                     RawCaptureChunkIndex(
                         sample_start=stream.sample_count,
                         sample_count=chunk.sample_count,
                         t0_us=chunk.t0_us,
-                        byte_offset=byte_offset,
+                        byte_offset=stream.bytes_written,
                     ).to_json_object()
                 )
                 + "\n"
@@ -145,11 +151,7 @@ class HistoryRawCaptureStore:
                 raise
             stream.data_file_bytes += len(chunk.samples_i16le)
             stream.index_file_bytes += len(index_line)
-            stream.sample_count += chunk.sample_count
-            stream.chunk_count += 1
-            stream.bytes_written += len(chunk.samples_i16le)
-            stream.first_t0_us = chunk.t0_us if stream.first_t0_us is None else stream.first_t0_us
-            stream.last_t0_us = chunk.t0_us
+            stream.count_chunk(sample_count=chunk.sample_count, t0_us=chunk.t0_us)
 
     def finalize_run(
         self,
@@ -164,27 +166,11 @@ class HistoryRawCaptureStore:
         if not streams:
             self.delete_run_artifacts(run_id)
             return None
-        sensors: list[_SensorFiles] = []
-        for sensor_id in sorted(streams):
-            stream = streams[sensor_id]
-            stream.data_handle.close()
-            stream.index_handle.close()
-            sensors.append(
-                _SensorFiles(
-                    sensor_id=stream.sensor_id,
-                    declared_sample_rate_hz=stream.sample_rate_hz,
-                    data_path=stream.data_path,
-                    index_path=stream.index_path,
-                    sample_count=stream.sample_count,
-                    chunk_count=stream.chunk_count,
-                    bytes_written=stream.bytes_written,
-                    first_t0_us=stream.first_t0_us,
-                    last_t0_us=stream.last_t0_us,
-                )
-            )
+        for stream in streams.values():
+            stream.close()
         return self._write_manifest(
             run_id,
-            sensors,
+            [streams[sensor_id] for sensor_id in sorted(streams)],
             run_start_monotonic_us=run_start_monotonic_us,
             sensor_clock_sync=sensor_clock_sync,
             sensor_losses=sensor_losses,
@@ -214,7 +200,7 @@ class HistoryRawCaptureStore:
                 sensors=tuple(
                     _CheckpointSensor(
                         sensor_id=sensor_id,
-                        sample_rate_hz=streams[sensor_id].sample_rate_hz,
+                        sample_rate_hz=streams[sensor_id].declared_sample_rate_hz,
                         clock_sync=(sensor_clock_sync or {}).get(sensor_id),
                     )
                     for sensor_id in sorted(streams)
@@ -273,61 +259,48 @@ class HistoryRawCaptureStore:
     def _write_manifest(
         self,
         run_id: str,
-        sensors: list[_SensorFiles],
+        sensors: Sequence[_SensorFiles],
         *,
         run_start_monotonic_us: int | None,
         sensor_clock_sync: Mapping[str, RawCaptureSensorClockSync] | None,
         sensor_losses: Mapping[str, RawCaptureLossStats] | None,
     ) -> RawCaptureManifest:
         sensor_manifests: list[RawCaptureSensorManifest] = []
-        sensor_loss_rows: list[RawCaptureSensorLossStats] = []
-        total_samples = 0
-        total_bytes = 0
-        total_losses = RawCaptureLossStats()
         for sensor in sensors:
-            (
-                sample_rate_hz,
-                declared_sample_rate_hz,
-                sample_rate_proof_state,
-            ) = _derive_sensor_sample_rate(
+            sample_rate_hz, proof_state = _prove_sample_rate(
                 sensor.declared_sample_rate_hz, _load_chunk_table(sensor.index_path)
             )
-            sensor_manifest = RawCaptureSensorManifest(
-                sensor_id=sensor.sensor_id,
-                sample_rate_hz=sample_rate_hz,
-                data_file=sensor.data_path.name,
-                index_file=sensor.index_path.name,
-                sample_count=sensor.sample_count,
-                chunk_count=sensor.chunk_count,
-                bytes_written=sensor.bytes_written,
-                first_t0_us=sensor.first_t0_us,
-                last_t0_us=sensor.last_t0_us,
-                clock_sync=(sensor_clock_sync or {}).get(sensor.sensor_id),
-                declared_sample_rate_hz=declared_sample_rate_hz,
-                sample_rate_proof_state=sample_rate_proof_state,
-            )
-            sensor_manifests.append(sensor_manifest)
-            total_samples += sensor_manifest.sample_count
-            total_bytes += sensor_manifest.bytes_written
-        if sensor_losses:
-            for sensor_id in sorted(sensor_losses):
-                losses = sensor_losses[sensor_id]
-                if losses.total_loss_event_count <= 0:
-                    continue
-                sensor_loss_rows.append(
-                    RawCaptureSensorLossStats(sensor_id=sensor_id, losses=losses)
+            sensor_manifests.append(
+                RawCaptureSensorManifest(
+                    sensor_id=sensor.sensor_id,
+                    sample_rate_hz=sample_rate_hz,
+                    data_file=sensor.data_path.name,
+                    index_file=sensor.index_path.name,
+                    sample_count=sensor.sample_count,
+                    chunk_count=sensor.chunk_count,
+                    bytes_written=sensor.bytes_written,
+                    first_t0_us=sensor.first_t0_us,
+                    last_t0_us=sensor.last_t0_us,
+                    clock_sync=(sensor_clock_sync or {}).get(sensor.sensor_id),
+                    declared_sample_rate_hz=sensor.declared_sample_rate_hz or None,
+                    sample_rate_proof_state=proof_state,
                 )
-                total_losses = total_losses.merged(losses)
+            )
+        sensor_loss_rows = [
+            RawCaptureSensorLossStats(sensor_id=sensor_id, losses=losses)
+            for sensor_id, losses in sorted((sensor_losses or {}).items())
+            if losses.total_loss_event_count > 0
+        ]
         manifest = RawCaptureManifest(
             run_id=run_id,
             relative_dir=str(Path(RAW_CAPTURE_DIR_NAME) / run_id),
             sensors=tuple(sensor_manifests),
-            total_samples=total_samples,
-            total_bytes=total_bytes,
+            total_samples=sum(sensor.sample_count for sensor in sensors),
+            total_bytes=sum(sensor.bytes_written for sensor in sensors),
             created_at=utc_now_iso(),
             run_start_monotonic_us=run_start_monotonic_us,
             sensor_losses=tuple(sensor_loss_rows),
-            losses=total_losses,
+            losses=sum((row.losses for row in sensor_loss_rows), RawCaptureLossStats()),
         )
         run_dir = self.run_dir(run_id)
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -361,10 +334,8 @@ class HistoryRawCaptureStore:
     def delete_run_artifacts(self, run_id: str) -> None:
         with self._lock:
             streams = self._open_runs.pop(run_id, None)
-        if streams:
-            for stream in streams.values():
-                stream.data_handle.close()
-                stream.index_handle.close()
+        for stream in (streams or {}).values():
+            stream.close()
         shutil.rmtree(self.run_dir(run_id), ignore_errors=True)
 
     def close(self) -> None:
@@ -377,8 +348,7 @@ class HistoryRawCaptureStore:
             open_runs, self._open_runs = self._open_runs, {}
         for streams in open_runs.values():
             for stream in streams.values():
-                stream.data_handle.close()
-                stream.index_handle.close()
+                stream.close()
 
     def has_run_artifacts(self, run_id: str) -> bool:
         return self.run_dir(run_id).exists()
@@ -399,7 +369,7 @@ class HistoryRawCaptureStore:
         run_id: str,
         sensor_id: str,
         sample_rate_hz: int,
-    ) -> _OpenSensorStream:
+    ) -> _OpenSensorFiles:
         run_streams = self._open_runs.setdefault(run_id, {})
         existing = run_streams.get(sensor_id)
         if existing is not None:
@@ -414,9 +384,9 @@ class HistoryRawCaptureStore:
         except BaseException:
             data_handle.close()
             raise
-        stream = _OpenSensorStream(
+        stream = _OpenSensorFiles(
             sensor_id=sensor_id,
-            sample_rate_hz=sample_rate_hz,
+            declared_sample_rate_hz=sample_rate_hz,
             data_path=data_path,
             index_path=index_path,
             data_handle=data_handle,
@@ -445,43 +415,29 @@ def _truncate_after_failed_write(handle: BinaryIO, size: int) -> None:
         LOGGER.warning("Could not cut %s back after a failed write", handle.name, exc_info=True)
 
 
-def _derive_sensor_sample_rate(
-    declared_rate_hz: int,
-    chunks: RawCaptureChunkTable,
-) -> tuple[int, int | None, RawCaptureSampleRateProofState]:
-    declared_sample_rate_hz = declared_rate_hz if declared_rate_hz > 0 else None
+def _prove_sample_rate(
+    declared_rate_hz: int, chunks: RawCaptureChunkTable
+) -> tuple[int, RawCaptureSampleRateProofState]:
+    """The rate the chunk times show, and how it was established.
+
+    A rate within tolerance of the declared one (0: none known) is taken as that one.
+    """
     # Chronological like the replay timeline, so a reordered chunk is not a step.
     order = np.lexsort((chunks.sample_start, chunks.t0_us))
-    t0_us = chunks.t0_us[order]
     previous_counts = chunks.sample_count[order][:-1]
-    delta_t_us = np.diff(t0_us)
+    delta_t_us = np.diff(chunks.t0_us[order])
     steps = (previous_counts > 0) & (delta_t_us > 0)
-    observed_rates_hz: list[float] = (
-        (previous_counts[steps] * 1_000_000.0) / delta_t_us[steps]
-    ).tolist()
-    if not observed_rates_hz:
-        if declared_sample_rate_hz is not None:
-            return declared_sample_rate_hz, declared_sample_rate_hz, "declared_only"
-        return 0, None, "missing"
-
-    representative_rate_hz = _rounded_median(observed_rates_hz)
-    if representative_rate_hz <= 0:
-        if declared_sample_rate_hz is not None:
-            return declared_sample_rate_hz, declared_sample_rate_hz, "declared_only"
-        return 0, None, "missing"
-
+    observed_rates_hz = (previous_counts[steps] * 1_000_000.0) / delta_t_us[steps]
     # A dropped chunk or a sensor clock step breaks a chunk-to-chunk step; the
     # median ignores it, and the replay timeline splits there and skips only the
     # windows that cross it.
-    if declared_sample_rate_hz is not None:
-        declared_delta = abs(representative_rate_hz - declared_sample_rate_hz) / max(
-            1,
-            declared_sample_rate_hz,
-        )
-        if declared_delta <= _DECLARED_SAMPLE_RATE_ALIGNMENT_TOLERANCE:
-            representative_rate_hz = declared_sample_rate_hz
-
-    return representative_rate_hz, declared_sample_rate_hz, "observed_consistent"
+    observed_hz = round(float(np.median(observed_rates_hz))) if observed_rates_hz.size else 0
+    if observed_hz <= 0:
+        return declared_rate_hz, "declared_only" if declared_rate_hz else "missing"
+    tolerance_hz = _DECLARED_SAMPLE_RATE_ALIGNMENT_TOLERANCE * declared_rate_hz
+    if declared_rate_hz and abs(observed_hz - declared_rate_hz) <= tolerance_hz:
+        return declared_rate_hz, "observed_consistent"
+    return observed_hz, "observed_consistent"
 
 
 def _load_checkpoint(path: Path) -> _RecordingCheckpoint:
@@ -512,11 +468,14 @@ def _recover_sensor_files(
     Truncates the data file to those chunks and rewrites the index without the
     lines after them, so the files agree with the manifest built from them.
     """
+    files = _SensorFiles(
+        sensor_id=sensor_id,
+        declared_sample_rate_hz=declared_sample_rate_hz,
+        data_path=data_path,
+        index_path=index_path,
+    )
     data_bytes = data_path.stat().st_size if data_path.is_file() else 0
     kept_lines: list[bytes] = []
-    sample_count = 0
-    first_t0_us: int | None = None
-    last_t0_us: int | None = None
     with index_path.open("rb") as handle:
         for line in handle:
             try:
@@ -525,33 +484,20 @@ def _recover_sensor_files(
                 break
             chunk_end_bytes = (row.sample_start + row.sample_count) * _BYTES_PER_SAMPLE
             if (
-                row.sample_start != sample_count
+                row.sample_start != files.sample_count
                 or row.sample_count <= 0
                 or chunk_end_bytes > data_bytes
             ):
                 break
             kept_lines.append(line if line.endswith(b"\n") else line + b"\n")
-            sample_count += row.sample_count
-            first_t0_us = row.t0_us if first_t0_us is None else first_t0_us
-            last_t0_us = row.t0_us
+            files.count_chunk(sample_count=row.sample_count, t0_us=row.t0_us)
     if not kept_lines:
         return None
-    bytes_written = sample_count * _BYTES_PER_SAMPLE
-    if data_bytes != bytes_written:
+    if data_bytes != files.bytes_written:
         with data_path.open("r+b") as handle:
-            handle.truncate(bytes_written)
+            handle.truncate(files.bytes_written)
     index_path.write_bytes(b"".join(kept_lines))
-    return _SensorFiles(
-        sensor_id=sensor_id,
-        declared_sample_rate_hz=declared_sample_rate_hz,
-        data_path=data_path,
-        index_path=index_path,
-        sample_count=sample_count,
-        chunk_count=len(kept_lines),
-        bytes_written=bytes_written,
-        first_t0_us=first_t0_us,
-        last_t0_us=last_t0_us,
-    )
+    return files
 
 
 class _ChunkIndexRow(msgspec.Struct):
@@ -598,11 +544,3 @@ def _map_sensor_samples(data_path: Path) -> np.ndarray:
         return np.empty((0, _AXIS_COUNT), dtype=np.int16)
     mapped = np.memmap(data_path, dtype=np.dtype("<i2"), mode="r")
     return mapped.reshape(-1, _AXIS_COUNT).view(np.ndarray)
-
-
-def _rounded_median(values: list[float]) -> int:
-    ordered = sorted(values)
-    middle = len(ordered) // 2
-    if len(ordered) % 2 == 1:
-        return int(round(ordered[middle]))
-    return int(round((ordered[middle - 1] + ordered[middle]) / 2.0))

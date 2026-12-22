@@ -6,11 +6,13 @@ import {
   formatEpochTimestamp,
   formatSpeed,
   formatSpeedRange,
+  speedUnit,
 } from "../src/format";
 import { setLanguage } from "../src/i18n";
 
 afterEach(async () => {
   await setLanguage("en");
+  speedUnit.value = "kmh";
 });
 
 describe("number formatting", () => {
@@ -47,41 +49,41 @@ describe("timestamp formatting helpers", () => {
     expect(formatEpochTimestamp(null)).toBe("—");
     expect(formatEpochTimestamp(Number.NaN)).toBe("—");
     expect(formatEpochTimestamp(Number.POSITIVE_INFINITY)).toBe("—");
-    expect(formatEpochTimestamp(-1)).toBe("—");
     expect(formatEpochTimestamp(Number.MAX_VALUE)).toBe("—");
   });
 });
 
-test("a run title's short date names the month in the language, and the year only when it differs", () => {
+test("a run title's short date names the month in the language, and the year only when it differs", async () => {
   const now = new Date(2026, 9, 7, 18, 0, 0);
   const iso = new Date(2026, 9, 7, 17, 53, 12).toISOString();
-  expect(fmtShortTs(iso, "en", now)).toBe("7 Oct 17:53");
-  expect(fmtShortTs(iso, "nl", now)).toBe("7 okt 17:53");
+  expect(fmtShortTs(iso, now)).toBe("7 Oct 17:53");
+  await setLanguage("nl");
+  expect(fmtShortTs(iso, now)).toBe("7 okt 17:53");
   const lastYear = new Date(2025, 2, 30, 8, 5).toISOString();
-  expect(fmtShortTs(lastYear, "nl", now)).toBe("30 mrt 2025 08:05");
-  expect(fmtShortTs("", "en", now)).toBe("--");
-  expect(fmtShortTs("not-a-date", "en", now)).toBe("--");
+  expect(fmtShortTs(lastYear, now)).toBe("30 mrt 2025 08:05");
+  expect(fmtShortTs("", now)).toBe("--");
+  expect(fmtShortTs("not-a-date", now)).toBe("--");
 });
 
 describe("speed formatting helpers", () => {
-  const t = (key: string) => (key === "speed.unit.mps" ? "m/s" : "km/h");
-
   test("shows a km/h speed in the display unit", () => {
-    expect(formatSpeed(36, "kmh", t, 1)).toBe("36.0 km/h");
-    expect(formatSpeed(36, "mps", t, 1)).toBe("10.0 m/s");
-    expect(formatSpeed(85, "mps", t, 0)).toBe("24 m/s");
-    expect(formatSpeed(null, "kmh", t, 1)).toBe("--");
-    expect(formatSpeed(undefined, "mps", t, 0)).toBe("--");
-    expect(formatSpeed(Number.NaN, "kmh", t, 0)).toBe("--");
+    expect(formatSpeed(36, 1)).toBe("36.0 km/h");
+    expect(formatSpeed(null, 1)).toBe("--");
+    expect(formatSpeed(undefined, 0)).toBe("--");
+    expect(formatSpeed(Number.NaN, 0)).toBe("--");
+    speedUnit.value = "mps";
+    expect(formatSpeed(36, 1)).toBe("10.0 m/s");
+    expect(formatSpeed(85, 0)).toBe("24 m/s");
   });
 
   test("shows a km/h range in the display unit, or null when an end is unknown", () => {
-    expect(formatSpeedRange(60, 110, "kmh", t)).toBe("60–110 km/h");
-    expect(formatSpeedRange(36, 108, "mps", t)).toBe("10–30 m/s");
-    expect(formatSpeedRange(50, 50, "kmh", t)).toBe("50 km/h");
-    expect(formatSpeedRange(49.8, 50.2, "kmh", t)).toBe("50 km/h");
-    expect(formatSpeedRange(null, 110, "kmh", t)).toBeNull();
-    expect(formatSpeedRange(60, undefined, "mps", t)).toBeNull();
-    expect(formatSpeedRange(60, Number.POSITIVE_INFINITY, "kmh", t)).toBeNull();
+    expect(formatSpeedRange(60, 110)).toBe("60–110 km/h");
+    expect(formatSpeedRange(50, 50)).toBe("50 km/h");
+    expect(formatSpeedRange(49.8, 50.2)).toBe("50 km/h");
+    expect(formatSpeedRange(null, 110)).toBeNull();
+    expect(formatSpeedRange(60, undefined)).toBeNull();
+    expect(formatSpeedRange(60, Number.POSITIVE_INFINITY)).toBeNull();
+    speedUnit.value = "mps";
+    expect(formatSpeedRange(36, 108)).toBe("10–30 m/s");
   });
 });

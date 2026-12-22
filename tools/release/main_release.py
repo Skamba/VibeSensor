@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
-"""Helpers for the main-release workflow's extracted release steps."""
+"""The steps of the main-release workflow, and `make update-constraints`."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
 import tarfile
 import tempfile
 import tomllib
-from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
-from urllib import error, request
+
+SERVER_DIR = Path(__file__).resolve().parents[2] / "apps" / "server"
 
 _STANDARD_ESP32_APP_OFFSET = "0x10000"
 _PARTITION_ENTRY_SIZE = 32
@@ -42,8 +41,6 @@ _CHIP_BY_IMAGE_ID = {
 # The firmware embeds its build version after this marker (kFirmwareVersionTag in
 # firmware/esp/src/runtime_config.h), so the image itself says what it reports.
 _FIRMWARE_VERSION_MARKER = b"VIBESENSOR_FIRMWARE_VERSION="
-_GITHUB_API_BASE = "https://api.github.com"
-GITHUB_API_TIMEOUT_S = 30
 
 # The Pi image is Raspberry Pi OS Lite Trixie armhf (infra/pi-image/pi-gen):
 # CPython 3.13 on a Pi 3 (armv7l, glibc 2.41). PyPI has few armv7l wheels, so
@@ -64,12 +61,6 @@ PI_PLATFORMS = (
     "linux_armv7l",
 )
 WHEELHOUSE_INDEXES = ("https://pypi.org/simple", "https://www.piwheels.org/simple")
-# Exact versions of the server's runtime dependencies (and the `esp` extra).
-# CI, `make setup`, the Docker image and the Pi wheelhouse all install with
-# this file, so the set a release ships is the set the tests ran against.
-# Refresh it with `make update-constraints`.
-CONSTRAINTS_RELATIVE_PATH = Path("apps") / "server" / "constraints.txt"
-CONSTRAINTS_FILE = Path(__file__).resolve().parents[2] / CONSTRAINTS_RELATIVE_PATH
 _CONSTRAINTS_HEADER = """\
 # Exact versions of the server's runtime dependencies (and the `esp` extra),
 # resolved for the Pi (CPython 3.13, armv7l; PyPI + piwheels) and checked to
@@ -81,87 +72,34 @@ _CONSTRAINTS_HEADER = """\
 """
 
 
-@dataclass(frozen=True)
-class ReleaseVersionInfo:
-    version: str
-    tag: str
-    bundle: str
-
-
-@dataclass(frozen=True)
-class ReleaseSummary:
-    id: int
-    tag: str
-    title: str
-
-
 def _run(
     command: list[str], *, cwd: Path | None = None, capture_output: bool = False
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        command,
-        cwd=None if cwd is None else str(cwd),
-        check=True,
-        text=True,
-        capture_output=capture_output,
+        command, cwd=cwd, check=True, text=True, capture_output=capture_output
     )
 
 
-def _repo_root(raw_path: str | None) -> Path:
-    if raw_path is not None:
-        return Path(raw_path).resolve()
-    return Path(__file__).resolve().parents[2]
+def next_release_version(today: date, release_tags: list[str]) -> str:
+    """``Y.M.D`` for the day's first release, then ``Y.M.D.1``, ``Y.M.D.2``, ..."""
+    base = f"{today.year}.{today.month}.{today.day}"
+    pattern = re.compile(rf"server-v{re.escape(base)}(?:\.(\d+))?")
+    released = [
+        int(match[1] or 0) for tag in release_tags if (match := pattern.fullmatch(tag))
+    ]
+    return f"{base}.{max(released) + 1}" if released else base
 
 
-def _release_date(now: datetime | None = None) -> str:
-    current = now or datetime.now(UTC)
-    return f"{current.year}.{current.month}.{current.day}"
-
-
-def _git_release_tags(repo_root: Path) -> list[str]:
-    result = _run(
-        ["git", "tag", "-l", "server-v*"],
-        cwd=repo_root,
-        capture_output=True,
-    )
-    return [line for line in result.stdout.splitlines() if line]
-
-
-def compute_release_version_info(
-    repo_root: Path,
-    *,
-    now: datetime | None = None,
-    existing_tags: list[str] | None = None,
-) -> ReleaseVersionInfo:
-    base_version = _release_date(now)
-    prefix = f"server-v{base_version}"
-    max_suffix: int | None = None
-    for tag in (
-        existing_tags if existing_tags is not None else _git_release_tags(repo_root)
-    ):
-        if not tag.startswith(prefix):
-            continue
-        suffix = tag[len(prefix) :]
-        if suffix == "":
-            candidate = 0
-        elif re.fullmatch(r"\.\d+", suffix):
-            candidate = int(suffix[1:])
-        else:
-            continue
-        max_suffix = candidate if max_suffix is None else max(max_suffix, candidate)
-    version = base_version if max_suffix is None else f"{base_version}.{max_suffix + 1}"
-    return ReleaseVersionInfo(
-        version=version,
-        tag=f"server-v{version}",
-        bundle=f"vibesensor-fw-v{version}.zip",
-    )
-
-
-def write_github_output(output_path: Path, version_info: ReleaseVersionInfo) -> None:
-    with output_path.open("a", encoding="utf-8") as handle:
-        handle.write(f"version={version_info.version}\n")
-        handle.write(f"tag={version_info.tag}\n")
-        handle.write(f"bundle={version_info.bundle}\n")
+def compute_version(github_output: Path) -> None:
+    """Write the version of the release to build, its tag and its firmware bundle name."""
+    tags = _run(
+        ["git", "tag", "-l", "server-v*"], cwd=SERVER_DIR, capture_output=True
+    ).stdout.splitlines()
+    version = next_release_version(datetime.now(UTC).date(), tags)
+    with github_output.open("a", encoding="utf-8") as handle:
+        handle.write(f"version={version}\n")
+        handle.write(f"tag=server-v{version}\n")
+        handle.write(f"bundle=vibesensor-fw-v{version}.zip\n")
 
 
 def stamp_version_file(version_file: Path, version: str, commit: str) -> None:
@@ -173,19 +111,14 @@ def stamp_version_file(version_file: Path, version: str, commit: str) -> None:
     )
 
 
-def build_server_wheel(repo_root: Path, version: str) -> Path:
-    version_file = repo_root / "apps" / "server" / "vibesensor" / "_version.py"
-    version_file.parent.mkdir(parents=True, exist_ok=True)
-    commit = _run(
-        ["git", "rev-parse", "HEAD"], cwd=repo_root, capture_output=True
-    ).stdout
-    stamp_version_file(version_file, version, commit.strip())
-    _run(
-        [sys.executable, "-m", "pip", "install", "--upgrade", "pip", "build"],
-        cwd=repo_root,
+def build_server_wheel(version: str) -> Path:
+    commit = _run(["git", "rev-parse", "HEAD"], cwd=SERVER_DIR, capture_output=True)
+    stamp_version_file(
+        SERVER_DIR / "vibesensor" / "_version.py", version, commit.stdout.strip()
     )
-    _run([sys.executable, "-m", "build", "--wheel", "apps/server/"], cwd=repo_root)
-    wheels = sorted((repo_root / "apps" / "server" / "dist").glob("*.whl"))
+    _run([sys.executable, "-m", "pip", "install", "--upgrade", "pip", "build"])
+    _run([sys.executable, "-m", "build", "--wheel", str(SERVER_DIR)])
+    wheels = sorted((SERVER_DIR / "dist").glob("*.whl"))
     if not wheels:
         raise SystemExit("No wheel produced under apps/server/dist.")
     return wheels[-1]
@@ -219,14 +152,14 @@ def _wheelhouse_index_args() -> list[str]:
     ]
 
 
-def _runtime_requirements(repo_root: Path) -> list[str]:
+def _runtime_requirements() -> list[str]:
     """The server's runtime dependencies plus the `esp` extra the Pi installs."""
-    pyproject = repo_root / "apps" / "server" / "pyproject.toml"
-    project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+    pyproject = (SERVER_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    project = tomllib.loads(pyproject)["project"]
     return [*project["dependencies"], *project["optional-dependencies"]["esp"]]
 
 
-def update_constraints(repo_root: Path) -> Path:
+def update_constraints() -> Path:
     """Pin the runtime dependencies to what the Pi resolves today.
 
     The Pi's indexes carry fewer versions than PyPI, so the Pi resolution
@@ -235,9 +168,7 @@ def update_constraints(repo_root: Path) -> Path:
     dev tool caps a runtime dependency: give the runtime dependency the same
     cap in `pyproject.toml` and run this again.
     """
-    requirements = _runtime_requirements(repo_root)
-    server_dir = repo_root / "apps" / "server"
-    output = repo_root / CONSTRAINTS_RELATIVE_PATH
+    output = SERVER_DIR / "constraints.txt"
     with tempfile.TemporaryDirectory(prefix="vibesensor-constraints-") as tmp:
         report_path = Path(tmp) / "report.json"
         _run(
@@ -253,7 +184,7 @@ def update_constraints(repo_root: Path) -> Path:
                 str(report_path),
                 *_pi_target_args(),
                 *_wheelhouse_index_args(),
-                *requirements,
+                *_runtime_requirements(),
             ]
         )
         report = json.loads(report_path.read_text(encoding="utf-8"))
@@ -280,7 +211,7 @@ def update_constraints(repo_root: Path) -> Path:
             WHEELHOUSE_INDEXES[0],
             "--constraint",
             str(output),
-            f"{server_dir}[dev,esp]",
+            f"{SERVER_DIR}[dev,esp]",
         ]
     )
     return output
@@ -298,8 +229,7 @@ def build_wheelhouse(wheel_path: Path, output: Path) -> Path:
     offline dry-run install that proves the set is complete for the target.
     """
     requirement = f"{wheel_path.resolve()}[esp]"
-    index_args = _wheelhouse_index_args()
-    constraint_args = ["--constraint", str(CONSTRAINTS_FILE)]
+    constraint_args = ["--constraint", str(SERVER_DIR / "constraints.txt")]
     with tempfile.TemporaryDirectory(prefix="vibesensor-wheelhouse-") as tmp:
         wheel_dir = Path(tmp) / "wheels"
         _run(
@@ -311,7 +241,7 @@ def build_wheelhouse(wheel_path: Path, output: Path) -> Path:
                 "--dest",
                 str(wheel_dir),
                 *_pi_target_args(),
-                *index_args,
+                *_wheelhouse_index_args(),
                 *constraint_args,
                 requirement,
             ]
@@ -426,248 +356,110 @@ def _platformio_flash_offsets(
     }
 
 
-def build_firmware_manifest(
-    firmware_dir: Path,
-    *,
-    flash_offsets: dict[str, dict[str, str]],
-    generated_from: str | None = None,
-) -> dict[str, object]:
+def write_firmware_manifest(firmware_dir: Path, *, generated_from: str) -> Path:
     """Describe each packaged env: its chip, its version and every image at its offset."""
     dist_dir = firmware_dir / "dist"
+    env_dirs = sorted(path for path in dist_dir.iterdir() if path.is_dir())
+    flash_offsets = _platformio_flash_offsets(
+        firmware_dir, [env_dir.name for env_dir in env_dirs]
+    )
     environments: list[dict[str, object]] = []
-    for env_dir in sorted(path for path in dist_dir.iterdir() if path.is_dir()):
-        env_name = env_dir.name
-        image_offsets = flash_offsets[env_name]
+    for env_dir in env_dirs:
+        image_offsets = flash_offsets[env_dir.name]
         segments: list[dict[str, str]] = []
         for artifact in sorted(env_dir.glob("*.bin")):
+            file = f"{env_dir.name}/{artifact.name}"
             if artifact.name == "firmware.bin":
                 offset = _app_offset_from_partitions(env_dir)
             elif artifact.name in image_offsets:
                 offset = image_offsets[artifact.name]
             else:
                 raise SystemExit(
-                    f"{env_name}/{artifact.name} has no flash offset in the "
-                    "PlatformIO build metadata."
+                    f"{file} has no flash offset in the PlatformIO build metadata."
                 )
-            segments.append(
-                {
-                    "file": f"{env_name}/{artifact.name}",
-                    "offset": offset,
-                    "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
-                }
-            )
+            sha256 = hashlib.sha256(artifact.read_bytes()).hexdigest()
+            segments.append({"file": file, "offset": offset, "sha256": sha256})
         segments.sort(key=lambda segment: int(segment["offset"], 16))
         environments.append(
             {
-                "name": env_name,
+                "name": env_dir.name,
                 "chip": _image_chip(env_dir / "firmware.bin"),
                 "firmware_version": _image_firmware_version(env_dir / "firmware.bin"),
                 "segments": segments,
             }
         )
-    return {
-        "generated_from": generated_from or os.getenv("GITHUB_SHA", "unknown"),
-        "environments": environments,
-    }
-
-
-def write_firmware_manifest(
-    firmware_dir: Path,
-    *,
-    generated_from: str | None = None,
-) -> Path:
-    dist_dir = firmware_dir / "dist"
-    if not dist_dir.is_dir():
-        raise SystemExit(f"Firmware dist directory does not exist: {dist_dir}")
-    env_names = sorted(path.name for path in dist_dir.iterdir() if path.is_dir())
-    manifest = build_firmware_manifest(
-        firmware_dir,
-        flash_offsets=_platformio_flash_offsets(firmware_dir, env_names),
-        generated_from=generated_from,
-    )
+    manifest = {"generated_from": generated_from, "environments": environments}
     manifest_path = dist_dir / "flash.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest_path
 
 
-def select_superseded_releases(
-    releases: list[dict[str, object]],
-    *,
-    current_tag: str,
-    release_title_prefix: str,
-) -> list[ReleaseSummary]:
-    title_prefix = f"{release_title_prefix} "
-    selected: list[ReleaseSummary] = []
-    for release in releases:
-        release_id = release.get("id")
-        if not isinstance(release_id, int):
-            raise SystemExit("Release payload is missing an integer id.")
-        tag = str(release.get("tag_name") or "")
-        title = str(release.get("name") or "")
-        if tag == current_tag or not tag.startswith("server-v"):
+def delete_superseded_releases(repo: str, *, current_tag: str) -> None:
+    """Delete the Wheel / ESP releases other than *current_tag*; other releases are kept."""
+    listing = _run(
+        ["gh", "release", "list", "--repo", repo]
+        + ["--limit", "1000", "--json", "tagName,name"],
+        capture_output=True,
+    )
+    for release in json.loads(listing.stdout):
+        tag = release["tagName"]
+        if (
+            tag == current_tag
+            or not tag.startswith("server-v")
+            # The title main-release.yml gives its releases.
+            or not release["name"].startswith("Wheel / ESP release ")
+        ):
             continue
-        if not title.startswith(title_prefix):
-            continue
-        selected.append(ReleaseSummary(id=release_id, tag=tag, title=title))
-    return selected
+        print(f"Superseded Wheel / ESP release {tag}", flush=True)
+        _run(["gh", "release", "delete", tag, "--repo", repo, "--yes", "--cleanup-tag"])
 
 
-def _github_token() -> str:
-    token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
-    if not token:
-        raise SystemExit("GH_TOKEN or GITHUB_TOKEN must be set.")
-    return token
-
-
-def _github_request(method: str, repo: str, path: str) -> object | None:
-    api_path = f"/repos/{repo}/{path.lstrip('/')}"
-    req = request.Request(
-        f"{_GITHUB_API_BASE}{api_path}",
-        method=method,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {_github_token()}",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-    )
-    try:
-        with request.urlopen(req, timeout=GITHUB_API_TIMEOUT_S) as response:
-            payload = response.read().decode("utf-8")
-    except error.HTTPError:
-        raise
-    except TimeoutError as exc:
-        raise SystemExit(
-            f"GitHub API {method} {api_path} timed out after {GITHUB_API_TIMEOUT_S}s."
-        ) from exc
-    except error.URLError as exc:
-        raise SystemExit(
-            f"GitHub API {method} {api_path} failed: {exc.reason}"
-        ) from exc
-    if not payload:
-        return None
-    return json.loads(payload)
-
-
-def _list_releases(repo: str) -> list[dict[str, object]]:
-    releases: list[dict[str, object]] = []
-    page = 1
-    while True:
-        payload = _github_request("GET", repo, f"releases?per_page=100&page={page}")
-        if not isinstance(payload, list):
-            raise SystemExit("Unexpected GitHub releases payload shape.")
-        if not payload:
-            break
-        releases.extend(payload)
-        if len(payload) < 100:
-            break
-        page += 1
-    return releases
-
-
-def cleanup_superseded_releases(
-    repo: str,
-    *,
-    current_tag: str,
-    release_title_prefix: str,
-) -> list[ReleaseSummary]:
-    removed = select_superseded_releases(
-        _list_releases(repo),
-        current_tag=current_tag,
-        release_title_prefix=release_title_prefix,
-    )
-    for release in removed:
-        print(f"Deleting superseded Wheel / ESP release {release.tag}", flush=True)
-        _github_request("DELETE", repo, f"releases/{release.id}")
-        try:
-            _github_request("DELETE", repo, f"git/refs/tags/{release.tag}")
-        except error.HTTPError as exc:
-            if exc.code != 404:
-                raise
-            print(f"Tag {release.tag} was already absent", flush=True)
-    return removed
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Extracted helper commands for the main-release workflow."
-    )
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    compute_parser = subparsers.add_parser("compute-version")
-    compute_parser.add_argument("--repo-root", default=None)
-    compute_parser.add_argument("--github-output", default=None)
+    command = subparsers.add_parser("compute-version")
+    command.add_argument("--github-output", type=Path, required=True)
 
-    wheel_parser = subparsers.add_parser("build-wheel")
-    wheel_parser.add_argument("--repo-root", default=None)
-    wheel_parser.add_argument("--version", required=True)
+    command = subparsers.add_parser("build-wheel")
+    command.add_argument("--version", required=True)
 
-    wheelhouse_parser = subparsers.add_parser("build-wheelhouse")
-    wheelhouse_parser.add_argument("--wheel-path", required=True)
-    wheelhouse_parser.add_argument("--version", required=True)
-    wheelhouse_parser.add_argument("--output-dir", required=True)
+    command = subparsers.add_parser("build-wheelhouse")
+    command.add_argument("--wheel-path", type=Path, required=True)
+    command.add_argument("--version", required=True)
+    command.add_argument("--output-dir", type=Path, required=True)
 
-    constraints_parser = subparsers.add_parser("update-constraints")
-    constraints_parser.add_argument("--repo-root", default=None)
+    subparsers.add_parser("update-constraints")
 
-    manifest_parser = subparsers.add_parser("generate-firmware-manifest")
-    manifest_parser.add_argument("--firmware-dir", required=True)
-    manifest_parser.add_argument("--generated-from", default=None)
+    command = subparsers.add_parser("generate-firmware-manifest")
+    command.add_argument("--firmware-dir", type=Path, required=True)
+    command.add_argument("--generated-from", required=True)
 
-    cleanup_parser = subparsers.add_parser("cleanup-releases")
-    cleanup_parser.add_argument("--repo", required=True)
-    cleanup_parser.add_argument("--current-tag", required=True)
-    cleanup_parser.add_argument(
-        "--release-title-prefix",
-        default="Wheel / ESP release",
-    )
-    cleanup_parser.add_argument("--dry-run", action="store_true")
+    command = subparsers.add_parser("cleanup-releases")
+    command.add_argument("--repo", required=True)
+    command.add_argument("--current-tag", required=True)
 
     args = parser.parse_args(argv)
-    if args.command == "compute-version":
-        version_info = compute_release_version_info(_repo_root(args.repo_root))
-        if args.github_output:
-            write_github_output(Path(args.github_output), version_info)
-        else:
-            print(json.dumps(asdict(version_info), indent=2))
-        return 0
-
-    if args.command == "build-wheel":
-        wheel_path = build_server_wheel(_repo_root(args.repo_root), args.version)
-        print(wheel_path, flush=True)
-        return 0
-
-    if args.command == "build-wheelhouse":
-        output = Path(args.output_dir) / wheelhouse_name(args.version)
-        print(build_wheelhouse(Path(args.wheel_path), output), flush=True)
-        return 0
-
-    if args.command == "update-constraints":
-        print(update_constraints(_repo_root(args.repo_root)), flush=True)
-        return 0
-
-    if args.command == "generate-firmware-manifest":
-        manifest_path = write_firmware_manifest(
-            Path(args.firmware_dir).resolve(),
-            generated_from=args.generated_from,
-        )
-        print(manifest_path, flush=True)
-        return 0
-
-    selected = select_superseded_releases(
-        _list_releases(args.repo),
-        current_tag=args.current_tag,
-        release_title_prefix=args.release_title_prefix,
-    )
-    if args.dry_run:
-        print(json.dumps([asdict(release) for release in selected], indent=2))
-        return 0
-    cleanup_superseded_releases(
-        args.repo,
-        current_tag=args.current_tag,
-        release_title_prefix=args.release_title_prefix,
-    )
-    return 0
+    match args.command:
+        case "compute-version":
+            compute_version(args.github_output)
+        case "build-wheel":
+            print(build_server_wheel(args.version))
+        case "build-wheelhouse":
+            output = args.output_dir / wheelhouse_name(args.version)
+            print(build_wheelhouse(args.wheel_path, output))
+        case "update-constraints":
+            print(update_constraints())
+        case "generate-firmware-manifest":
+            firmware_dir = args.firmware_dir.resolve()
+            print(
+                write_firmware_manifest(
+                    firmware_dir, generated_from=args.generated_from
+                )
+            )
+        case "cleanup-releases":
+            delete_superseded_releases(args.repo, current_tag=args.current_tag)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

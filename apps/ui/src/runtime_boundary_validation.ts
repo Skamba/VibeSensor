@@ -1,60 +1,34 @@
 import * as v from "valibot";
 
-type IssuePathItem = { key?: unknown };
-
-function formatIssuePath(
-  path: ReadonlyArray<IssuePathItem> | undefined,
-): string {
-  if (!path || path.length === 0) {
-    return "/";
-  }
-
-  const segments: string[] = [];
-  for (const item of path) {
-    if (item.key === undefined) {
-      continue;
-    }
-    segments.push(String(item.key));
-  }
-  return segments.length > 0 ? `/${segments.join("/")}` : "/";
-}
-
 /**
- * A server payload a boundary validator refused. The message is developer
- * detail (boundary, field path, valibot issue) in English: log it, and show
- * the user catalog text instead.
+ * A server payload the UI refused. The message is developer detail (boundary,
+ * field path, valibot issue) in English: log it, and show the user catalog
+ * text instead.
  */
 export class RuntimeBoundaryError extends Error {
   override name = "RuntimeBoundaryError";
 }
 
-export function parseRuntimeBoundary<T>(options: {
-  boundary: string;
-  payload: unknown;
-  schema: v.GenericSchema<T>;
-}): T {
-  if (v.is(options.schema, options.payload)) {
-    // These boundary schemas assert shape only; keep original object identity for hot paths.
-    return options.payload as T;
-  }
-  const result = v.safeParse(options.schema, options.payload);
-  if (result.success) {
-    return options.payload as T;
-  }
-  const issue = result.issues[0];
-  throw new RuntimeBoundaryError(
-    `Invalid ${options.boundary}: ${formatIssuePath(issue?.path)} ${issue?.message ?? "is invalid"}`,
-  );
-}
-
 /**
- * `true` when *TSchema* accepts every value its contract type *TContract* allows.
- * `schema satisfies v.GenericSchema<T>` proves only the converse (what the
- * validator accepts fits `T`); together they keep a validator from refusing a
- * value the server may send, such as a new enum member after `make sync-contracts`.
- * Use as `void (true satisfies AcceptsEveryContractValue<typeof schema, T>)`.
+ * Returns a parser of unknown payloads into the contract type `T`. `schema`
+ * states the fields the UI reads. It must accept every value the contract
+ * allows, or the call does not compile: a new enum member after
+ * `make sync-contracts` shows up here instead of as a refused payload.
  */
-export type AcceptsEveryContractValue<
-  TSchema extends v.GenericSchema,
-  TContract,
-> = [TContract] extends [v.InferInput<TSchema>] ? true : false;
+export function contractParser<T>() {
+  return <S extends v.GenericSchema>(
+    boundary: string,
+    schema: [T] extends [v.InferInput<S>] ? S : never,
+  ) =>
+    (payload: unknown): T => {
+      const result = v.safeParse(schema, payload, { abortEarly: true });
+      if (result.success) {
+        // The payload itself, not valibot's copy: nothing is transformed.
+        return payload as T;
+      }
+      const [issue] = result.issues;
+      throw new RuntimeBoundaryError(
+        `Invalid ${boundary}: /${(v.getDotPath(issue) ?? "").replaceAll(".", "/")} ${issue.message}`,
+      );
+    };
+}

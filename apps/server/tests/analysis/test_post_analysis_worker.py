@@ -21,12 +21,11 @@ from test_support.history_db_lifecycle import (
     make_stored_run,
 )
 from test_support.history_db_sql import fetch_all
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.raw_capture_fixtures import post_analysis_metadata
 
-from vibesensor.analysis._validation import MissingStrengthMetricsError
 from vibesensor.analysis.post_analysis import PostAnalysisWorker
 from vibesensor.analysis.post_analysis_input import PostAnalysisRunInput
+from vibesensor.analysis.run_analysis import MissingStrengthMetricsError
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.sample_store import SampleSelectionColumns
 from vibesensor.recording.raw_capture import RawCaptureChunk
@@ -88,8 +87,8 @@ class _HistoryStore:
 
 def _runner(on_run: Callable[[str], None] = lambda _run_id: None):
     def run(analysis_input: PostAnalysisRunInput):
-        on_run(analysis_input.run_id)
-        return make_persisted_analysis({"run_suitability": []})
+        on_run(analysis_input.run.metadata.run_id)
+        return {"run_suitability": []}
 
     return run
 
@@ -166,20 +165,20 @@ def test_the_runner_gets_the_stored_run_and_its_result_is_stored() -> None:
 
     def runner(analysis_input: PostAnalysisRunInput):
         received.append(analysis_input)
-        return make_persisted_analysis({"lang": analysis_input.language, "run_suitability": []})
+        return {"lang": analysis_input.run.language, "run_suitability": []}
 
     worker = PostAnalysisWorker(history_db=store, analysis_runner=runner)
     worker.schedule("run-ok")
     assert worker.wait(timeout_s=3.0)
 
     (analysis_input,) = received
-    assert analysis_input.run_id == "run-ok"
-    assert analysis_input.language == "nl"
-    assert analysis_input.total_summary_row_count == 2
-    assert analysis_input.stride == 1
-    assert len(analysis_input.samples) == 2
-    assert analysis_input.context.run_id == "run-ok"
-    assert store.stored["run-ok"].payload["lang"] == "nl"
+    run = analysis_input.run
+    assert run.metadata.run_id == "run-ok"
+    assert run.language == "nl"
+    assert run.total_summary_row_count == 2
+    assert run.sampling.stride == 1
+    assert len(run.samples) == 2
+    assert store.stored["run-ok"]["lang"] == "nl"
     assert store.errors == []
 
 
@@ -228,12 +227,6 @@ def test_a_store_that_keeps_failing_is_retried_then_recorded_as_the_error(
     assert snapshot.last_completed_error == "db locked"
 
 
-def test_without_a_history_db_scheduling_does_nothing() -> None:
-    worker = PostAnalysisWorker(history_db=None)
-    worker.schedule("run-noop")
-    assert worker.wait(timeout_s=2.0)
-
-
 def test_a_worker_bug_is_reported_even_when_storing_it_fails() -> None:
     callbacks: list[str] = []
 
@@ -256,7 +249,10 @@ def test_a_worker_bug_is_reported_even_when_storing_it_fails() -> None:
     snapshot = worker.snapshot()
     assert snapshot.last_completed_run_id == "run-bug"
     assert snapshot.last_completed_error == "Unexpected post-analysis worker bug: worker boom"
-    assert callbacks[-1] == "post-analysis worker bug for run run-bug: worker boom"
+    assert callbacks == [
+        "post-analysis worker bug for run run-bug: worker boom",
+        "history store_analysis_error failed for run run-bug: db locked",
+    ]
 
 
 def test_a_worker_bug_fails_only_its_run_and_the_queue_goes_on() -> None:
@@ -463,8 +459,10 @@ def test_a_run_whose_raw_data_file_was_cut_short_is_analysed_without_it(
     raw_available: dict[str, bool] = {}
 
     def runner(analysis_input: PostAnalysisRunInput):
-        raw_available[analysis_input.run_id] = analysis_input.raw_replay.raw_capture_available
-        return make_persisted_analysis({"run_suitability": []})
+        raw_available[analysis_input.run.metadata.run_id] = analysis_input.raw_replay_metadata[
+            "raw_capture_available"
+        ]
+        return {"run_suitability": []}
 
     worker = PostAnalysisWorker(history_db=db, analysis_runner=runner)
     worker.schedule("run-torn")

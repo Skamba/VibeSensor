@@ -3,28 +3,18 @@ and must give the UI a route key for every path and method the server serves."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
-import sys
 
 import pytest
+from test_support.scripts import load_script
 
 from tests._paths import REPO_ROOT
 
 _SCRIPT = REPO_ROOT / "tools" / "config" / "sync_contracts.py"
 
 
-def _load_module():
-    spec = importlib.util.spec_from_file_location("sync_contracts_for_tests", _SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-sync_contracts = _load_module()
+sync_contracts = load_script(_SCRIPT)
 
 
 def test_renders_supported_subset() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import TYPE_CHECKING, cast
 
 from vibesensor.analysis._reference_findings import SPEED_REFERENCE_FINDING_ID
@@ -30,13 +31,17 @@ from vibesensor.analysis.diagnosis.order_evidence import (
     braked_in,
     braking_spans,
     matched_speed_range,
-    order_hz_per_kmh,
+    order_frequency_hz,
     order_presence_ratio,
     peak_frequency_hz,
     reference_speed_kmh,
 )
 from vibesensor.analysis.diagnosis.order_rows import order_finding_rows
-from vibesensor.analysis.diagnosis.references import conditions_payload, run_references
+from vibesensor.analysis.diagnosis.references import (
+    RunReferences,
+    conditions_payload,
+    run_references,
+)
 from vibesensor.analysis.diagnosis.source_checks import build_source_checks
 from vibesensor.analysis.diagnosis.speed_dependence import (
     coast_down_speed_dependence,
@@ -56,10 +61,15 @@ from vibesensor.analysis.diagnosis.verdict import (
     weak_reasons_for,
 )
 from vibesensor.analysis.diagnosis.zones import driveline_parts, fault_zone, wheel_sensors
-from vibesensor.analysis.orders.tracking import window_duration_s
+from vibesensor.analysis.orders.windows import window_duration_s
+from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import ConfidenceLevel, DiagnosisVerdict, VibrationSource
 from vibesensor.recording.sample_columns import SampleColumns
-from vibesensor.summary.diagnosis_contracts import DiagnosisPayload, OrderCodeValue
+from vibesensor.summary.diagnosis_contracts import (
+    DiagnosisPayload,
+    OrderCodeValue,
+    SpeedDependenceValue,
+)
 
 if TYPE_CHECKING:
     from vibesensor.analysis.drive_table import DriveTable
@@ -105,6 +115,7 @@ def build_diagnosis(
     # The tapped guided steps the drive's speed shows were done (a typed-in
     # speed shows none); a coast-down that was not one decides nothing.
     guided_done = guided_steps_done(metadata.guided_phases, samples, braking, refs)
+    done_names = guided_phase_names(guided_done)
     # A hand-entered speed does not drop while coasting, so the coast-down
     # comparison cannot tell road speed from engine speed; an EV has no engine
     # and no neutral that decouples its motor. Brake judder stops whenever the
@@ -128,24 +139,9 @@ def build_diagnosis(
         or (speed_dependence is None and road_alike(finding, refs) is not None)
     )
     alias_gear = engine_alias_gear(candidate, refs)
-    if candidate is not None and alias_gear is not None and speed_dependence == "engine_speed":
-        # The neutral coast-down says engine: the road-speed order is the engine's
-        # in the gear that puts it there.
-        source = candidate.suspected_source
-        findings = tuple(
-            in_gear(finding, refs, alias_gear) if finding.suspected_source is source else finding
-            for finding in findings
-        )
-        candidate = in_gear(candidate, refs, alias_gear)
-    if (
-        candidate is not None
-        and speed_dependence == "vehicle_speed"
-        and road_alike(candidate, refs) is not None
-    ):
-        # The neutral coast-down says road speed: the engine order is the
-        # road-speed order it turns with in top gear.
-        findings = tuple(on_road(finding, refs) for finding in findings)
-        candidate = on_road(candidate, refs)
+    candidate, findings = _settled_by_coast_down(
+        candidate, findings, refs, speed_dependence, alias_gear
+    )
     alternative = None if speed_dependence is not None else alternative_for(candidate, refs)
     rows, basis = location_amplitudes(candidate, located, floors, braking, bin_hz)
     road = road_felt_away_from_engine(candidate, alternative, rows, findings)
@@ -155,9 +151,7 @@ def build_diagnosis(
         candidate, alternative = road, alternative_for(road, refs)
         rows, basis = location_amplitudes(candidate, located, floors, braking, bin_hz)
         presence = order_presence_ratio(candidate, located, braking)
-    location = candidate.strongest_location if candidate is not None else None
-    if candidate is not None and candidate.location is not None:
-        location = candidate.location.strongest_location or location
+    location = candidate.strongest_sensor if candidate is not None else None
     rows = location_first_on_a_tie(rows, location)
     wheels = wheel_sensors(row["location"] for row in rows)
     zone = fault_zone(candidate, rows, refs, wheels) if candidate is not None else None
@@ -180,18 +174,12 @@ def build_diagnosis(
     elif level is not None and (
         candidate.finding_id in engine_alike
         or alternative is not None
-        or not HEDGES.isdisjoint(weak_reasons)
-        or (
-            candidate.suspected_source in CORNER_SOURCES
-            and not SENSOR_REASONS.isdisjoint(weak_reasons)
-        )
+        or _hedged(candidate, weak_reasons)
     ):
         level = at_most_moderate(level)
     weak_reasons = kept_weak_reasons(weak_reasons)
-    hz_per_kmh = order_hz_per_kmh(candidate)
     reference_speed = reference_speed_kmh(candidate)
     speed_min, speed_max = matched_speed_range(candidate)
-    spectrum_location = strongest_row_location(rows) or location
     source_checks = build_source_checks(
         candidate,
         findings,
@@ -214,9 +202,9 @@ def build_diagnosis(
             else None
         ),
         "frequency_hz": (
-            hz_per_kmh * reference_speed
-            if hz_per_kmh is not None and reference_speed is not None
-            else peak_frequency_hz(candidate)
+            order_frequency_hz(candidate) or peak_frequency_hz(candidate)
+            if candidate is not None
+            else None
         ),
         "reference_speed_kmh": reference_speed,
         "speed_min_kmh": speed_min,
@@ -225,11 +213,9 @@ def build_diagnosis(
         "dominant_phase": candidate.dominant_phase if candidate is not None else None,
         "presence_ratio": presence,
         "weak_reasons": weak_reasons,
-        "guided_phases": guided_phase_names(guided_done),
+        "guided_phases": done_names,
         "guided_phases_undetected": [
-            name
-            for name in guided_phase_names(metadata.guided_phases)
-            if name not in guided_phase_names(guided_done)
+            name for name in guided_phase_names(metadata.guided_phases) if name not in done_names
         ],
         "speed_dependence": speed_dependence,
         "order_findings": order_finding_rows(
@@ -257,7 +243,7 @@ def build_diagnosis(
             located,
             drive_table,
             bin_hz,
-            location=spectrum_location,
+            location=strongest_row_location(rows) or location,
             centre_speed_kmh=reference_speed,
             refs=refs,
         ),
@@ -275,3 +261,36 @@ def build_diagnosis(
     if alternative is not None and verdict is not DiagnosisVerdict.NO_FAULT:
         payload["alternative"] = alternative
     return payload
+
+
+def _settled_by_coast_down(
+    candidate: Finding | None,
+    findings: tuple[Finding, ...],
+    refs: RunReferences,
+    speed_dependence: SpeedDependenceValue | None,
+    alias_gear: float | None,
+) -> tuple[Finding | None, tuple[Finding, ...]]:
+    """The candidate and findings, of the source the neutral coast-down showed.
+
+    It says engine: a road-speed order is the engine's in the gear that puts it
+    there (*alias_gear*). It says road speed: an engine order is the road-speed
+    order it turns with in top gear.
+    """
+    if candidate is None:
+        return candidate, findings
+    if speed_dependence == "engine_speed" and alias_gear is not None:
+        source = candidate.suspected_source
+        return in_gear(candidate, refs, alias_gear), tuple(
+            in_gear(finding, refs, alias_gear) if finding.suspected_source is source else finding
+            for finding in findings
+        )
+    if speed_dependence == "vehicle_speed" and road_alike(candidate, refs) is not None:
+        return on_road(candidate, refs), tuple(on_road(finding, refs) for finding in findings)
+    return candidate, findings
+
+
+def _hedged(candidate: Finding, weak_reasons: Collection[str]) -> bool:
+    """Whether a reason keeps the diagnosis from being Strong."""
+    return not HEDGES.isdisjoint(weak_reasons) or (
+        candidate.suspected_source in CORNER_SOURCES and not SENSOR_REASONS.isdisjoint(weak_reasons)
+    )

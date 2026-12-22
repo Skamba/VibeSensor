@@ -1,79 +1,70 @@
-"""Shared GitHub REST API helpers for updater release fetchers."""
+"""GitHub Releases REST API: the records and client both release fetchers use."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
 
 import msgspec
 
-from vibesensor.updates.http_client import read_typed_json_response
+from vibesensor.updates.http_client import read_json_response
 
-if TYPE_CHECKING:
-    import httpx
+__all__ = ["GitHubApiClient", "GitHubAsset", "GitHubRelease"]
 
-DOWNLOAD_CHUNK_BYTES = 1024 * 1024  # 1 MB per read()
 GITHUB_USER_AGENT = "VibeSensor-Updater"
 
-__all__ = [
-    "DOWNLOAD_CHUNK_BYTES",
-    "GitHubApiAssetRecord",
-    "GitHubApiClient",
-    "GitHubApiReleaseRecord",
-    "github_api_headers",
-]
 
-
-def github_api_headers(
-    token: str = "",
-    *,
-    accept: str = "application/vnd.github+json",
-) -> dict[str, str]:
-    """Build standard GitHub REST API request headers."""
-
-    headers: dict[str, str] = {
-        "Accept": accept,
-        "User-Agent": GITHUB_USER_AGENT,
-    }
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
-
-
-class GitHubApiAssetRecord(msgspec.Struct, kw_only=True, frozen=True):
+class GitHubAsset(msgspec.Struct, kw_only=True, frozen=True):
     name: str
     url: str
-    digest: str = ""
+    digest: str | None = None  # null for assets uploaded before GitHub computed them
 
 
-class GitHubApiReleaseRecord(msgspec.Struct, kw_only=True, frozen=True):
+class GitHubRelease(msgspec.Struct, kw_only=True, frozen=True):
     tag_name: str
     draft: bool
     prerelease: bool
-    assets: list[GitHubApiAssetRecord]
-    published_at: str = ""
+    assets: list[GitHubAsset]
 
 
 @dataclass(frozen=True, slots=True)
 class GitHubApiClient:
-    """Shared GitHub REST API client used by updater fetchers."""
+    """Reads GitHub's release API, with *token* when there is one."""
 
     token: str = ""
     context: str = "github"
-    transport: httpx.BaseTransport | None = None
 
     def api_headers(self, *, accept: str = "application/vnd.github+json") -> dict[str, str]:
-        return github_api_headers(self.token, accept=accept)
+        headers = {"Accept": accept, "User-Agent": GITHUB_USER_AGENT}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
 
-    def get_typed_json(self, url: str, *, response_type: Any) -> Any:
-        """GET *url* and decode the JSON response into *response_type* via msgspec."""
+    def asset_headers(self) -> dict[str, str]:
+        """Headers that make an asset URL answer the file instead of its JSON record."""
+        return self.api_headers(accept="application/octet-stream")
 
-        return read_typed_json_response(
+    def get_typed_json[T](self, url: str, *, response_type: type[T]) -> T:
+        """GET *url* and decode the JSON response into *response_type*."""
+        payload: T = read_json_response(
             url,
             response_type=response_type,
             headers=self.api_headers(),
             timeout_s=30,
             context=self.context,
             require_https=True,
-            transport=self.transport,
         )
+        return payload
+
+    def list_releases(self, repo: str) -> list[GitHubRelease]:
+        """The latest releases of *repo* (``owner/name``), newest first."""
+        return self.get_typed_json(
+            f"{_releases_url(repo)}?per_page=50", response_type=list[GitHubRelease]
+        )
+
+    def release_by_tag(self, repo: str, tag: str) -> GitHubRelease:
+        return self.get_typed_json(f"{_releases_url(repo)}/tags/{tag}", response_type=GitHubRelease)
+
+
+def _releases_url(repo: str) -> str:
+    owner, name = repo.split("/", 1)
+    return f"https://api.github.com/repos/{owner}/{name}/releases"

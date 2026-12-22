@@ -11,41 +11,14 @@
 #include "../../src/runtime_queue.cpp"
 #include "../../src/runtime_status.cpp"
 #include "../../src/runtime_transport.cpp"
+#include "../native_support/frame_queue_helpers.h"
 
 namespace {
 
 namespace fixture = vibesensor::test_support;
 
-using vibesensor::runtime::DataFrame;
-using vibesensor::runtime::FrameQueueState;
 using vibesensor::runtime::LedState;
-using vibesensor::runtime::RuntimeStatus;
 using vibesensor::runtime::TransportState;
-
-FrameQueueState make_queue_state(DataFrame* frames, size_t capacity) {
-  FrameQueueState state{};
-  state.queue = frames;
-  state.capacity = capacity;
-  return state;
-}
-
-void append_full_frame(FrameQueueState& state,
-                       RuntimeStatus& status,
-                       int16_t sample_base,
-                       uint64_t first_sample_us,
-                       int64_t clock_offset_us) {
-  for (uint16_t i = 0; i < vibesensor::runtime::kFrameSamples; ++i) {
-    const int16_t value = static_cast<int16_t>(sample_base + static_cast<int16_t>(i));
-    vibesensor::runtime::append_sample(state,
-                                       status,
-                                       value,
-                                       static_cast<int16_t>(value + 1),
-                                       static_cast<int16_t>(value + 2),
-                                       first_sample_us + i,
-                                       false,
-                                       clock_offset_us);
-  }
-}
 
 void copy_sensor_id(uint8_t out[vibesensor::kSensorIdBytes],
                     const std::array<uint8_t, vibesensor::kSensorIdBytes>& value) {
@@ -81,13 +54,13 @@ void test_service_tx_tracks_send_failures_and_retries_after_backoff() {
   TEST_ASSERT_EQUAL_UINT32(1, status.tx_begin_failures);
   TEST_ASSERT_EQUAL_UINT8(6, status.last_error_code);
   TEST_ASSERT_EQUAL_UINT32(0, transport.data_udp.sent_packets.size());
-  TEST_ASSERT_FALSE(vibesensor::runtime::peek_frame(queue_state)->transmitted);
+  TEST_ASSERT_EQUAL_UINT8(0, vibesensor::runtime::peek_frame(queue_state)->tx_attempts);
 
   transport.data_udp.setBeginPacketResults({1, 1});
   transport.data_udp.setEndPacketResults({1, 1});
   vibesensor::runtime::service_tx(transport, queue_state, status);
   TEST_ASSERT_EQUAL_UINT32(1, transport.data_udp.sent_packets.size());
-  TEST_ASSERT_TRUE(vibesensor::runtime::peek_frame(queue_state)->transmitted);
+  TEST_ASSERT_EQUAL_UINT8(1, vibesensor::runtime::peek_frame(queue_state)->tx_attempts);
   TEST_ASSERT_EQUAL_UINT32(1000, vibesensor::runtime::peek_frame(queue_state)->last_tx_ms);
 
   vibesensor::runtime::service_tx(transport, queue_state, status);
@@ -121,7 +94,7 @@ void test_service_control_rx_handles_handshake_identify_and_sync_clock() {
   TEST_ASSERT_EQUAL_UINT32(1, transport.control_udp.sent_packets.size());
   uint8_t expected_ack[vibesensor::kAckBytes] = {};
   const size_t expected_ack_len = vibesensor::pack_ack(
-      expected_ack, sizeof(expected_ack), transport.sensor_id, fixture::kIdentifyCmdSeq, 0);
+      expected_ack, transport.sensor_id, fixture::kIdentifyCmdSeq, 0);
   TEST_ASSERT_EQUAL_UINT32(expected_ack_len, transport.control_udp.sent_packets[0].payload.size());
   TEST_ASSERT_EQUAL_UINT8_ARRAY(
       expected_ack, transport.control_udp.sent_packets[0].payload.data(), expected_ack_len);
@@ -164,7 +137,6 @@ void test_service_tx_drops_stale_and_retry_exhausted_frames() {
   append_full_frame(queue_state, status, 100, 2000, 0);
   frame = vibesensor::runtime::peek_frame(queue_state);
   TEST_ASSERT_NOT_NULL(frame);
-  frame->transmitted = true;
   frame->queued_ms = 1000;
   frame->last_tx_ms = 1000;
   frame->tx_attempts = static_cast<uint8_t>(vibesensor::runtime::kDataMaxRetransmits + 1U);
@@ -203,7 +175,7 @@ void test_frames_queued_during_a_short_wifi_drop_are_sent_after_reconnect() {
   for (int i = 0; i < 64 && vibesensor::runtime::peek_frame(queue_state) != nullptr; ++i) {
     vibesensor::runtime::service_tx(transport, queue_state, status);
     const DataFrame* head = vibesensor::runtime::peek_frame(queue_state);
-    if (head != nullptr && head->transmitted) {
+    if (head != nullptr && head->tx_attempts > 0) {
       vibesensor::runtime::ack_data_frames(queue_state, head->seq);
     }
   }
@@ -301,7 +273,7 @@ void test_an_oversized_data_datagram_does_not_deafen_the_data_socket() {
   transport.data_udp.queueIncoming(extended_ack, sizeof(extended_ack));
   vibesensor::runtime::service_data_rx(transport, queue_state, status);
   TEST_ASSERT_EQUAL_UINT32(0, transport.data_udp.unread_bytes());
-  TEST_ASSERT_EQUAL_UINT32(1, vibesensor::runtime::frame_queue_size(queue_state));
+  TEST_ASSERT_EQUAL_UINT32(1, queue_state.size);
 
   uint8_t ack_seq_1[vibesensor::kDataAckBytes] = {};
   memcpy(ack_seq_1, fixture::kDataAckPacket.data(), sizeof(ack_seq_1));
@@ -309,7 +281,7 @@ void test_an_oversized_data_datagram_does_not_deafen_the_data_socket() {
   ack_seq_1[8] = 1;
   transport.data_udp.queueIncoming(ack_seq_1, sizeof(ack_seq_1));
   vibesensor::runtime::service_data_rx(transport, queue_state, status);
-  TEST_ASSERT_EQUAL_UINT32(0, vibesensor::runtime::frame_queue_size(queue_state));
+  TEST_ASSERT_EQUAL_UINT32(0, queue_state.size);
   TEST_ASSERT_EQUAL_UINT32(0, status.data_ack_parse_errors);
 }
 
@@ -334,7 +306,7 @@ void test_service_data_rx_counts_foreign_acks_and_skips_other_messages() {
 
   TEST_ASSERT_EQUAL_UINT32(1, status.data_ack_parse_errors);
   TEST_ASSERT_EQUAL_UINT8(10, status.last_error_code);
-  TEST_ASSERT_EQUAL_UINT32(1, vibesensor::runtime::frame_queue_size(queue_state));
+  TEST_ASSERT_EQUAL_UINT32(1, queue_state.size);
 }
 
 void test_service_data_rx_reads_a_bounded_number_of_datagrams_per_loop() {
@@ -358,11 +330,11 @@ void test_service_data_rx_reads_a_bounded_number_of_datagrams_per_loop() {
                            status.data_ack_parse_errors);
 }
 
-// The largest frame the clamp allows must leave as one datagram: the core's
+// The largest frame kMaxFrameSamples allows must leave as one datagram: the core's
 // UDP transmit buffer holds 1460 bytes and sends a longer packet in pieces,
 // which the server rejects as size mismatches.
-void test_the_largest_frame_the_clamp_allows_is_sent_as_one_datagram() {
-  const uint16_t max_samples = vibesensor::runtime::kFrameSamplesMaxByDatagram;
+void test_the_largest_allowed_frame_is_sent_as_one_datagram() {
+  const uint16_t max_samples = vibesensor::runtime::kMaxFrameSamples;
   std::vector<int16_t> xyz(static_cast<size_t>(max_samples) * vibesensor::runtime::kAxesPerSample, 7);
   std::vector<uint8_t> packet(vibesensor::runtime::kMaxDatagramBytes);
   const size_t len = vibesensor::pack_data(packet.data(),
@@ -511,7 +483,7 @@ void test_identify_is_capped_and_an_unknown_command_is_refused() {
   vibesensor::runtime::service_control_rx(transport, led_state, status);
   TEST_ASSERT_EQUAL_UINT32(2, transport.control_udp.sent_packets.size());
   uint8_t expected_ack[vibesensor::kAckBytes] = {};
-  vibesensor::pack_ack(expected_ack, sizeof(expected_ack), transport.sensor_id, fixture::kIdentifyCmdSeq, 2);
+  vibesensor::pack_ack(expected_ack, transport.sensor_id, fixture::kIdentifyCmdSeq, 2);
   TEST_ASSERT_EQUAL_UINT32(sizeof(expected_ack), transport.control_udp.sent_packets[1].payload.size());
   TEST_ASSERT_EQUAL_UINT8_ARRAY(
       expected_ack, transport.control_udp.sent_packets[1].payload.data(), sizeof(expected_ack));
@@ -606,7 +578,7 @@ void test_a_data_ack_on_the_control_socket_acknowledges_nothing() {
   vibesensor::runtime::service_tx(transport, queue_state, status);
   const DataFrame* sent = vibesensor::runtime::peek_frame(queue_state);
   TEST_ASSERT_NOT_NULL(sent);
-  TEST_ASSERT_TRUE(sent->transmitted);
+  TEST_ASSERT_EQUAL_UINT8(1, sent->tx_attempts);
 
   uint8_t data_ack[vibesensor::kDataAckBytes] = {vibesensor::kMsgDataAck,
                                                  vibesensor::kProtoVersion};
@@ -634,7 +606,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_an_oversized_data_datagram_does_not_deafen_the_data_socket);
   RUN_TEST(test_service_data_rx_counts_foreign_acks_and_skips_other_messages);
   RUN_TEST(test_service_data_rx_reads_a_bounded_number_of_datagrams_per_loop);
-  RUN_TEST(test_the_largest_frame_the_clamp_allows_is_sent_as_one_datagram);
+  RUN_TEST(test_the_largest_allowed_frame_is_sent_as_one_datagram);
   RUN_TEST(test_a_frame_past_the_max_age_is_not_sent_again);
   RUN_TEST(test_service_hello_beacons_every_interval_and_only_with_wifi);
   RUN_TEST(test_a_measure_only_sync_clock_keeps_the_offset_and_is_acknowledged);

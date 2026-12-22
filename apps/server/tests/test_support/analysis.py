@@ -9,8 +9,8 @@ from typing import Any
 import numpy as np
 
 from test_support.core import standard_metadata
-from vibesensor.analysis._run_input import build_diagnostics_run_input
-from vibesensor.analysis.orders.matching import MatchedWindows
+from test_support.sensor_frames import sensor_frame_from_mapping
+from vibesensor.analysis.orders.match_accumulator import MatchedWindows, OrderMatchAccumulator
 from vibesensor.analysis.post_analysis_loader import StoredPeaksReader
 from vibesensor.analysis.run_analysis import analyze_run
 from vibesensor.analysis.summary_payload import analysis_result_to_summary
@@ -25,7 +25,6 @@ from vibesensor.recording.sample_columns import (
 )
 from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.summary.contracts import AnalysisSummary
 
 
@@ -108,14 +107,11 @@ def summarize_sensor_frames(
     metadata: RunMetadata,
     samples: Sequence[SensorFrame],
     lang: str | None = None,
-    file_name: str = "run",
 ) -> AnalysisSummary:
     """Analyze typed run data and serialize the summary payload the way the app does."""
-    run = build_diagnostics_run_input(
-        metadata, sample_columns_of(samples), sample_peaks_of(samples), file_name=file_name
+    return analysis_result_to_summary(
+        analyze_run(metadata, sample_columns_of(samples), sample_peaks_of(samples), lang=lang)
     )
-    result = analyze_run(run, file_name=file_name, lang=lang)
-    return analysis_result_to_summary(result)
 
 
 def summarize_mappings(
@@ -123,14 +119,12 @@ def summarize_mappings(
     samples: Sequence[Mapping[str, object]],
     *,
     lang: str | None = None,
-    file_name: str = "run",
 ) -> AnalysisSummary:
     """Decode JSON-shaped metadata and sample rows, then run the production summary."""
     return summarize_sensor_frames(
         run_metadata_from_mapping(metadata),
         sensor_frames_from_mappings(samples),
         lang=lang,
-        file_name=file_name,
     )
 
 
@@ -142,6 +136,13 @@ def run_analysis(
     """Run the full analysis pipeline on *samples* and return the summary."""
     meta = metadata or standard_metadata(**meta_overrides)
     return summarize_mappings(meta, samples, lang=meta.get("language", "en"))
+
+
+def source_check_results(diagnosis: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
+    """How each source was checked off: its ``(status, reason)``."""
+    return {
+        check["source"]: (check["status"], check["reason"]) for check in diagnosis["source_checks"]
+    }
 
 
 def matched_windows(
@@ -191,4 +192,37 @@ def matched_windows(
         speed_bins=speed_bins,
         sample_t_s=sample_t_s,
         sample_speed_kmh=sample_speed_kmh,
+    )
+
+
+def order_match(
+    matches: MatchedWindows,
+    *,
+    possible_by_location: dict[str, int],
+    matched_by_location: dict[str, int],
+    **evidence: Any,
+) -> OrderMatchAccumulator:
+    """An order matched in *matches*, with no speed, phase or tracked evidence but *evidence*'s."""
+    fields: dict[str, Any] = {
+        "possible": sum(possible_by_location.values()),
+        "estimated_rpm_share": 0.0,
+        "possible_by_speed_bin": {},
+        "matched_by_speed_bin": {},
+        "possible_by_phase": {},
+        "matched_by_phase": {},
+        "heard_locations": frozenset(),
+        "possible_sample": np.empty(0, dtype=np.intp),
+        "possible_location": np.empty(0, dtype=np.intp),
+        "sensor_levels": (),
+        "braking_sensor_levels": (),
+        "phase_heard_rate": None,
+        "rescue_phases": frozenset(),
+        **evidence,
+    }
+    fields.setdefault("corroboration", float(len(fields["heard_locations"])))
+    return OrderMatchAccumulator(
+        matches=matches,
+        possible_by_location=possible_by_location,
+        matched_by_location=matched_by_location,
+        **fields,
     )

@@ -5,12 +5,21 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from vibesensor.common.command_result import CommandResult
+from vibesensor.common.exceptions import UpdateTransportError
 from vibesensor.updates.models import UpdatePhase
 from vibesensor.updates.nmcli_output import nmcli_terse_fields
-from vibesensor.updates.runner import UpdateCommandExecutor
+from vibesensor.updates.runner import (
+    NMCLI_TIMEOUT_S,
+    UpdateCommandExecutor,
+)
 from vibesensor.updates.status.tracker import UpdateStatusTracker
-from vibesensor.updates.transport.failures import UpdateTransportStepError
-from vibesensor.updates.wifi.wifi_config import UpdateWifiConfig
+
+UPLINK_CONNECTION_NAME = "VibeSensor-Uplink"
+UPLINK_CONNECT_WAIT_S = 30
+UPLINK_CONNECT_RETRIES = 3
+UPLINK_RESCAN_DELAY_S = 2.0
+UPLINK_FALLBACK_DNS = "1.1.1.1,1.0.0.1"
 
 _PASSWD_FILE_DIR = "/dev/shm"
 
@@ -72,232 +81,112 @@ def in_memory_passwd_file(password: str) -> Iterator[str]:
         os.close(fd)
 
 
-class UpdateUplinkProvisioner:
-    """Create and configure the temporary Wi-Fi uplink connection for updates."""
+class UpdateWifiUplink:
+    """Create and join the temporary Wi-Fi uplink for one update."""
 
-    __slots__ = ("_commands", "_config", "_status")
+    __slots__ = ("_commands", "_status", "_wifi_ifname")
 
     def __init__(
         self,
         *,
         commands: UpdateCommandExecutor,
         status: UpdateStatusTracker,
-        config: UpdateWifiConfig,
+        wifi_ifname: str,
     ) -> None:
         self._commands = commands
         self._status = status
-        self._config = config
+        self._wifi_ifname = wifi_ifname
 
-    async def prepare_uplink_connection(self, ssid: str, password: str) -> None:
-        """Create the transient uplink profile and apply any required credentials."""
-
-        if not password:
-            await self._validate_open_network(ssid)
-        await self._delete_existing_uplink_connections()
-        await self._create_uplink_connection(ssid)
-        await self._configure_uplink_connection(secured=bool(password))
-
-    async def bring_uplink_up(self, ssid: str, password: str) -> None:
-        """Bring the prepared uplink connection up, retrying on scan lag.
+    async def connect(self, ssid: str, password: str) -> None:
+        """Make a fresh uplink profile for *ssid* and bring it up.
 
         nmcli reads a password from a ``passwd-file``; NetworkManager then
         stores it in the root-only uplink profile.
         """
 
         if not password:
-            await self._connect_with_retries(ssid, [])
+            await self._refuse_secured_network(ssid)
+        await self._delete_stale_profiles()
+        await self._create_profile(ssid, secured=bool(password))
+        if not password:
+            await self._bring_up(ssid)
             return
         with in_memory_passwd_file(password) as passwd_file:
-            await self._connect_with_retries(ssid, ["passwd-file", passwd_file])
+            await self._bring_up(ssid, "passwd-file", passwd_file)
 
-    async def _connect_with_retries(self, ssid: str, extra_args: list[str]) -> None:
-        detail = ""
-        max_attempts = max(1, self._config.uplink_connect_retries)
-        for attempt_number in range(1, max_attempts + 1):
-            if attempt_number > 1:
-                await asyncio.sleep(self._config.uplink_rescan_delay_s)
-            connect_result = await self._commands.run(
-                [
-                    "nmcli",
-                    "--wait",
-                    str(self._config.uplink_connect_wait_s),
-                    "connection",
-                    "up",
-                    self._config.uplink_connection_name,
-                    *extra_args,
-                ],
-                phase="connecting_wifi",
-                timeout=float(self._config.uplink_connect_wait_s + 10),
-                privileged=True,
+    async def _refuse_secured_network(self, ssid: str) -> None:
+        """Reject a missing password when the scan shows that *ssid* needs one."""
+
+        scan = await self._scan("SSID,SECURITY")
+        modes = ssid_security_modes(scan.stdout, ssid) if scan.returncode == 0 else set()
+        if modes:
+            raise _connect_error(
+                "Wi-Fi password required for secured network",
+                f"SSID '{ssid}' advertises security: {', '.join(sorted(modes))}",
             )
-            if connect_result.returncode == 0:
-                return
-            detail = connect_result.stderr or ""
-            if "No network with SSID" not in detail:
-                break
-            if attempt_number < max_attempts:
+
+    async def _delete_stale_profiles(self) -> None:
+        profiles = await self._nmcli("-t", "-f", "UUID,NAME", "connection", "show")
+        if profiles.returncode != 0:
+            return
+        for line in profiles.stdout.splitlines():
+            uuid, _, name = line.partition(":")
+            if uuid and nmcli_terse_fields(name) == [UPLINK_CONNECTION_NAME]:
+                await self._nmcli("connection", "delete", "uuid", uuid)
+
+    async def _create_profile(self, ssid: str, *, secured: bool) -> None:
+        created = await self._nmcli(
+            *("connection", "add", "type", "wifi", "ifname", self._wifi_ifname),
+            *("con-name", UPLINK_CONNECTION_NAME, "autoconnect", "no", "ssid", ssid),
+        )
+        if created.returncode != 0:
+            raise _connect_error("Failed to create uplink connection", created.stderr)
+        configured = await self._nmcli(
+            *("connection", "modify", UPLINK_CONNECTION_NAME, "autoconnect", "no"),
+            *("ipv4.method", "auto", "ipv4.ignore-auto-dns", "yes"),
+            *("ipv4.dns", UPLINK_FALLBACK_DNS, "ipv6.method", "ignore"),
+            *(("wifi-sec.key-mgmt", "wpa-psk") if secured else ()),
+        )
+        if configured.returncode != 0:
+            await self._nmcli("connection", "delete", UPLINK_CONNECTION_NAME)
+            raise _connect_error("Failed to configure uplink", configured.stderr)
+
+    async def _bring_up(self, ssid: str, *passwd_args: str) -> None:
+        """Activate the profile, rescanning and retrying while the scan misses *ssid*."""
+
+        for attempt in range(1, UPLINK_CONNECT_RETRIES + 1):
+            if attempt > 1:
                 self._status.log(
-                    "SSID "
-                    f"'{ssid}' not found on connect attempt {attempt_number}; "
-                    "rescanning and retrying",
+                    f"SSID '{ssid}' not found on connect attempt {attempt - 1}; "
+                    "rescanning and retrying"
                 )
-                await self._rescan_wifi_networks()
-        raise UpdateTransportStepError(
-            phase=UpdatePhase.connecting_wifi,
-            message=f"Failed to connect to Wi-Fi '{ssid}'",
-            detail=detail,
-        )
-
-    async def _rescan_wifi_networks(self) -> None:
-        await self._commands.run(
-            [
-                "nmcli",
-                "-t",
-                "-f",
-                "SSID,SIGNAL,CHAN,FREQ",
-                "dev",
-                "wifi",
-                "list",
-                "ifname",
-                self._config.wifi_ifname,
-                "--rescan",
-                "yes",
-            ],
-            phase="connecting_wifi",
-            timeout=self._config.nmcli_timeout_s,
-            privileged=True,
-        )
-
-    async def _validate_open_network(self, ssid: str) -> None:
-        """Reject blank-password attempts when the scanned SSID is secured."""
-
-        scan_result = await self._commands.run(
-            [
-                "nmcli",
-                "-t",
-                "-f",
-                "SSID,SECURITY",
-                "dev",
-                "wifi",
-                "list",
-                "ifname",
-                self._config.wifi_ifname,
-                "--rescan",
-                "yes",
-            ],
-            phase="connecting_wifi",
-            timeout=self._config.nmcli_timeout_s,
-            privileged=True,
-        )
-        if scan_result.returncode != 0:
-            return
-        security_modes = ssid_security_modes(scan_result.stdout, ssid)
-        if not security_modes:
-            return
-        raise UpdateTransportStepError(
-            phase=UpdatePhase.connecting_wifi,
-            message="Wi-Fi password required for secured network",
-            detail=f"SSID '{ssid}' advertises security: {', '.join(sorted(security_modes))}",
-        )
-
-    async def _delete_existing_uplink_connections(self) -> None:
-        """Remove any stale transient uplink profiles before recreating them."""
-
-        connection_list = await self._commands.run(
-            ["nmcli", "-t", "-f", "UUID,NAME", "connection", "show"],
-            phase="connecting_wifi",
-            timeout=self._config.nmcli_timeout_s,
-            privileged=True,
-        )
-        if connection_list.returncode != 0:
-            return
-        for line in connection_list.stdout.splitlines():
-            if not line:
-                continue
-            fields = nmcli_terse_fields(line)
-            if len(fields) != 2:
-                continue
-            uuid, name = fields
-            if name != self._config.uplink_connection_name or not uuid:
-                continue
-            await self._commands.run(
-                ["nmcli", "connection", "delete", "uuid", uuid],
-                phase="connecting_wifi",
-                timeout=self._config.nmcli_timeout_s,
-                privileged=True,
+                await self._scan("SSID,SIGNAL,CHAN,FREQ")
+                await asyncio.sleep(UPLINK_RESCAN_DELAY_S)
+            result = await self._nmcli(
+                *("--wait", str(UPLINK_CONNECT_WAIT_S)),
+                *("connection", "up", UPLINK_CONNECTION_NAME, *passwd_args),
+                timeout=UPLINK_CONNECT_WAIT_S + 10.0,
             )
+            if result.returncode == 0:
+                return
+            if "No network with SSID" not in result.stderr:
+                break
+        raise _connect_error(f"Failed to connect to Wi-Fi '{ssid}'", result.stderr)
 
-    async def _create_uplink_connection(self, ssid: str) -> None:
-        """Create a new transient uplink profile for the requested SSID."""
-
-        create_result = await self._commands.run(
-            [
-                "nmcli",
-                "connection",
-                "add",
-                "type",
-                "wifi",
-                "ifname",
-                self._config.wifi_ifname,
-                "con-name",
-                self._config.uplink_connection_name,
-                "autoconnect",
-                "no",
-                "ssid",
-                ssid,
-            ],
-            phase="connecting_wifi",
-            timeout=self._config.nmcli_timeout_s,
-            privileged=True,
+    async def _scan(self, fields: str) -> CommandResult:
+        return await self._nmcli(
+            *("-t", "-f", fields, "dev", "wifi", "list"),
+            *("ifname", self._wifi_ifname, "--rescan", "yes"),
         )
-        if create_result.returncode == 0:
-            return
-        raise UpdateTransportStepError(
+
+    async def _nmcli(self, *args: str, timeout: float = NMCLI_TIMEOUT_S) -> CommandResult:
+        return await self._commands.run(
+            ["nmcli", *args],
             phase=UpdatePhase.connecting_wifi,
-            message="Failed to create uplink connection",
-            detail=create_result.stderr,
-        )
-
-    async def _configure_uplink_connection(self, *, secured: bool) -> None:
-        """Apply the non-secret updater settings to the uplink profile."""
-
-        configure_result = await self._commands.run(
-            [
-                "nmcli",
-                "connection",
-                "modify",
-                self._config.uplink_connection_name,
-                "autoconnect",
-                "no",
-                "ipv4.method",
-                "auto",
-                "ipv4.ignore-auto-dns",
-                "yes",
-                "ipv4.dns",
-                self._config.uplink_fallback_dns,
-                "ipv6.method",
-                "ignore",
-                *(["wifi-sec.key-mgmt", "wpa-psk"] if secured else []),
-            ],
-            phase="connecting_wifi",
-            timeout=self._config.nmcli_timeout_s,
+            timeout=timeout,
             privileged=True,
         )
-        if configure_result.returncode == 0:
-            return
-        await self._delete_uplink_connection()
-        raise UpdateTransportStepError(
-            phase=UpdatePhase.connecting_wifi,
-            message="Failed to configure uplink",
-            detail=configure_result.stderr,
-        )
 
-    async def _delete_uplink_connection(self) -> None:
-        """Delete the transient uplink profile after a partial setup failure."""
 
-        await self._commands.run(
-            ["nmcli", "connection", "delete", self._config.uplink_connection_name],
-            phase="connecting_wifi",
-            timeout=self._config.nmcli_timeout_s,
-            privileged=True,
-        )
+def _connect_error(message: str, detail: str) -> UpdateTransportError:
+    return UpdateTransportError(message, phase=UpdatePhase.connecting_wifi, detail=detail)

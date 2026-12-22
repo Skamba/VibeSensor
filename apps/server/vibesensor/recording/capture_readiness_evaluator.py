@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-import math
+import statistics
+from functools import partial
+from typing import Literal
 
 from vibesensor.analysis.constants import STEADY_SPEED_RANGE_KMH, STEADY_SPEED_STDDEV_KMH
-from vibesensor.analysis.speed_profile_helpers import speed_typed_in
 from vibesensor.domain.capture_readiness import (
     CaptureCapabilities,
     CaptureReadiness,
     CaptureReadinessCheck,
+    CaptureReadinessDetailValue,
     CaptureReadinessPolicy,
+    ReadinessCheckKey,
+    ReadinessReason,
     capture_capabilities,
 )
 from vibesensor.domain.car import reference_provenance
@@ -24,12 +28,10 @@ from vibesensor.recording.capture_readiness_state import (
     CaptureReadinessStateSnapshot,
     IntegrityState,
     SpeedObservation,
-    is_finite_number,
 )
+from vibesensor.speed.speed_source_config import speed_typed_in
 
 __all__ = ["CaptureReadinessTracker", "evaluate_capture_readiness"]
-
-type CaptureReadinessCheckTuple = tuple[CaptureReadinessCheck, ...]
 
 
 class CaptureReadinessTracker:
@@ -53,18 +55,25 @@ def evaluate_capture_readiness(
     observation: CaptureReadinessObservation,
     state: CaptureReadinessStateSnapshot,
 ) -> CaptureReadiness:
-    checks: CaptureReadinessCheckTuple = (
+    checks = (
         _sensors_check(policy, observation.active_sensors, state.integrity),
         _reference_check(policy, observation),
         _speed_check(policy, observation, state.speed_history),
     )
-    is_ready = not any(check.failed for check in checks)
-    overall_check = _overall_check(checks, is_ready)
     return CaptureReadiness(
-        is_ready=is_ready,
-        checks=(*checks, overall_check),
+        is_ready=not any(check.failed for check in checks),
+        checks=(*checks, _overall_check(checks)),
         capabilities=_capabilities(policy, observation),
     )
+
+
+def _check(
+    check_key: ReadinessCheckKey,
+    state: Literal["pass", "warn", "fail"],
+    reason_key: ReadinessReason,
+    **details: CaptureReadinessDetailValue,
+) -> CaptureReadinessCheck:
+    return CaptureReadinessCheck(check_key, state, reason_key, tuple(details.items()))
 
 
 def _capabilities(
@@ -93,7 +102,7 @@ def _capabilities(
             status.current_gear_ratio_confidence if status is not None else None,
         ),
         fuel_type=car.fuel_type,
-        manual_speed=speed is not None and speed_typed_in(speed.source),
+        manual_speed=speed_typed_in(speed.source),
         rpm_measured=_obd_rpm_fresh(policy, observation),
     )
 
@@ -102,12 +111,10 @@ def _obd_rpm_fresh(
     policy: CaptureReadinessPolicy,
     observation: CaptureReadinessObservation,
 ) -> bool:
-    speed, obd = observation.speed, observation.obd
+    obd = observation.obd
     return (
-        speed is not None
-        and speed.source == "obd2"
-        and obd is not None
-        and is_finite_number(obd.rpm)
+        observation.speed.source == "obd2"
+        and obd.rpm is not None
         and obd.rpm_age_s is not None
         and obd.rpm_age_s <= policy.max_obd_rpm_age_s
     )
@@ -118,215 +125,88 @@ def _sensors_check(
     active_sensors: tuple[CaptureReadinessSensorObservation, ...],
     integrity: IntegrityState,
 ) -> CaptureReadinessCheck:
-    live_sensor_count = len(active_sensors)
-    if live_sensor_count == 0:
-        return CaptureReadinessCheck(
-            check_key="sensors_ready",
-            state="fail",
-            reason_key="no_live_sensors",
-            details=(("live_sensor_count", 0),),
+    live_count = len(active_sensors)
+    check = partial(_check, "sensors_ready")
+    if live_count == 0:
+        return check("fail", "no_live_sensors", live_sensor_count=0)
+
+    unassigned_count = sum(not sensor.location_code.strip() for sensor in active_sensors)
+    if unassigned_count:
+        return check(
+            "fail",
+            "sensor_locations_missing",
+            live_sensor_count=live_count,
+            unassigned_sensor_count=unassigned_count,
         )
 
-    unassigned_count = sum(1 for sensor in active_sensors if not sensor.location_code.strip())
-    if unassigned_count > 0:
-        return CaptureReadinessCheck(
-            check_key="sensors_ready",
-            state="fail",
-            reason_key="sensor_locations_missing",
-            details=(
-                ("live_sensor_count", live_sensor_count),
-                ("unassigned_sensor_count", unassigned_count),
-            ),
-        )
+    loss_details: dict[str, CaptureReadinessDetailValue] = {
+        "live_sensor_count": live_count,
+        "frame_loss_pct": round(integrity.loss_ratio * 100.0, 1),
+        **integrity.loss_events,
+    }
+    if integrity.loss_ratio > policy.max_frame_loss_ratio:
+        return check("fail", "frame_loss_high", **loss_details)
 
-    loss_blocks = integrity.loss_ratio > policy.max_frame_loss_ratio
-    loss_details = _integrity_details(live_sensor_count, integrity)
-    if loss_blocks:
-        return CaptureReadinessCheck(
-            check_key="sensors_ready",
-            state="fail",
-            reason_key="frame_loss_high",
-            details=loss_details,
-        )
-
-    timing_degraded_count = sum(1 for sensor in active_sensors if sensor.timing_degraded)
-    if timing_degraded_count > 0:
+    timing_degraded_count = sum(sensor.timing_degraded for sensor in active_sensors)
+    if timing_degraded_count:
         # Its timestamps fall behind real time or its sample rate is off: the
         # samples cannot be placed on the run's timeline.
-        return CaptureReadinessCheck(
-            check_key="sensors_ready",
-            state="fail",
-            reason_key="sensor_timing_unreliable",
-            details=(
-                ("live_sensor_count", live_sensor_count),
-                ("timing_unreliable_sensor_count", timing_degraded_count),
-            ),
+        return check(
+            "fail",
+            "sensor_timing_unreliable",
+            live_sensor_count=live_count,
+            timing_unreliable_sensor_count=timing_degraded_count,
         )
 
-    if integrity.any_events:
-        return CaptureReadinessCheck(
-            check_key="sensors_ready",
-            state="warn",
-            reason_key="recent_frame_loss",
-            details=loss_details,
-        )
-
-    if live_sensor_count < policy.low_sensor_count_warn_threshold:
-        return CaptureReadinessCheck(
-            check_key="sensors_ready",
-            state="warn",
-            reason_key="limited_sensor_coverage",
-            details=(("live_sensor_count", live_sensor_count),),
-        )
-
-    return CaptureReadinessCheck(
-        check_key="sensors_ready",
-        state="pass",
-        reason_key="sensors_ready",
-        details=(("live_sensor_count", live_sensor_count),),
-    )
-
-
-def _integrity_details(
-    live_sensor_count: int,
-    integrity: IntegrityState,
-) -> tuple[tuple[str, int | float | str], ...]:
-    details: list[tuple[str, int | float | str]] = [
-        ("live_sensor_count", live_sensor_count),
-        ("frame_loss_pct", round(integrity.loss_ratio * 100.0, 1)),
-    ]
-    for key, value in (
-        ("frames_dropped", integrity.frames_dropped),
-        ("queue_overflow_drops", integrity.queue_overflow_drops),
-        ("server_queue_drops", integrity.server_queue_drops),
-        ("parse_errors", integrity.parse_errors),
-    ):
-        if value > 0:
-            details.append((key, value))
-    return tuple(details)
+    if integrity.loss_events:
+        return check("warn", "recent_frame_loss", **loss_details)
+    if live_count < policy.low_sensor_count_warn_threshold:
+        return check("warn", "limited_sensor_coverage", live_sensor_count=live_count)
+    return check("pass", "sensors_ready", live_sensor_count=live_count)
 
 
 def _reference_check(
     policy: CaptureReadinessPolicy,
     observation: CaptureReadinessObservation,
 ) -> CaptureReadinessCheck:
-    run_context = observation.run_context
-    speed = observation.speed
-    obd = observation.obd
-    if not run_context.has_car_context:
-        return CaptureReadinessCheck(
-            check_key="reference_ready",
-            state="fail",
-            reason_key="active_car_missing",
-        )
+    car = observation.run_context.car
+    speed, obd = observation.speed, observation.obd
+    if car is None:
+        return _check("reference_ready", "fail", "active_car_missing")
 
-    if speed is None:
-        return CaptureReadinessCheck(
-            check_key="reference_ready",
-            state="fail",
-            reason_key="speed_source_missing",
-        )
-
-    speed_source = speed.source
-    effective_speed_kmh = speed.speed_kmh
-    if speed_source == "manual":
-        if (
-            not is_finite_number(effective_speed_kmh)
-            or effective_speed_kmh is None
-            or effective_speed_kmh <= 0.0
-        ):
-            return CaptureReadinessCheck(
-                check_key="reference_ready",
-                state="fail",
-                reason_key="speed_sample_missing",
-                details=(("speed_source", speed_source),),
-            )
-        return CaptureReadinessCheck(
-            check_key="reference_ready",
-            state="pass",
-            reason_key="reference_ready",
-            details=(
-                ("speed_source", speed_source),
-                ("speed_kmh", round(effective_speed_kmh, 2)),
-            ),
-        )
+    check = partial(_check, "reference_ready", speed_source=speed.source)
+    if speed.source == "manual":
+        if speed.speed_kmh is None or speed.speed_kmh <= 0.0:
+            return check("fail", "speed_sample_missing")
+        return check("pass", "reference_ready", speed_kmh=round(speed.speed_kmh, 2))
 
     if speed.fallback_active:
-        return CaptureReadinessCheck(
-            check_key="reference_ready",
-            state="fail",
-            reason_key="speed_source_fallback_active",
-            details=(("speed_source", speed_source),),
-        )
-
-    if speed_source not in policy.live_speed_sources:
+        return check("fail", "speed_source_fallback_active")
+    if speed.source not in policy.live_speed_sources:
         # A chosen, enabled live source that resolves to no speed (GPS without a fix,
         # OBD-II without samples, no manual fallback) is waiting for a reading.
-        return CaptureReadinessCheck(
-            check_key="reference_ready",
-            state="fail",
-            reason_key=(
-                "speed_sample_missing" if speed.live_source_selected else "speed_source_not_live"
-            ),
-            details=(("speed_source", speed_source),),
+        return check(
+            "fail",
+            "speed_sample_missing" if speed.live_source_selected else "speed_source_not_live",
         )
-
-    last_update_age_s = speed.age_s
-    if last_update_age_s is None or last_update_age_s > policy.max_speed_age_s:
-        return CaptureReadinessCheck(
-            check_key="reference_ready",
-            state="fail",
-            reason_key="speed_sample_stale",
-            details=(
-                ("speed_source", speed_source),
-                ("last_update_age_s", round(last_update_age_s or 0.0, 2)),
-            ),
-        )
-
+    if speed.age_s is None or speed.age_s > policy.max_speed_age_s:
+        return check("fail", "speed_sample_stale", last_update_age_s=round(speed.age_s or 0.0, 2))
     # A live reading of 0 km/h is valid: the car may be parked when the run starts.
-    if (
-        not is_finite_number(effective_speed_kmh)
-        or effective_speed_kmh is None
-        or effective_speed_kmh < 0.0
-    ):
-        return CaptureReadinessCheck(
-            check_key="reference_ready",
-            state="fail",
-            reason_key="speed_sample_missing",
-            details=(("speed_source", speed_source),),
-        )
+    if speed.speed_kmh is None or speed.speed_kmh < 0.0:
+        return check("fail", "speed_sample_missing")
 
     # An EV has no engine RPM to wait for; many EVs do not report it at all.
-    electric = run_context.car is not None and run_context.car.fuel_type == "EV"
-    if speed_source == "obd2" and not electric:
-        if obd is None or not is_finite_number(obd.rpm):
-            return CaptureReadinessCheck(
-                check_key="reference_ready",
-                state="fail",
-                reason_key="obd_rpm_missing",
-                details=(("speed_source", speed_source),),
-            )
-        rpm_age_s = obd.rpm_age_s
-        if rpm_age_s is None or rpm_age_s > policy.max_obd_rpm_age_s:
-            return CaptureReadinessCheck(
-                check_key="reference_ready",
-                state="fail",
-                reason_key="obd_rpm_stale",
-                details=(
-                    ("speed_source", speed_source),
-                    ("rpm_sample_age_s", round(rpm_age_s or 0.0, 2)),
-                ),
-            )
+    if speed.source == "obd2" and car.fuel_type != "EV":
+        if obd.rpm is None:
+            return check("fail", "obd_rpm_missing")
+        if obd.rpm_age_s is None or obd.rpm_age_s > policy.max_obd_rpm_age_s:
+            return check("fail", "obd_rpm_stale", rpm_sample_age_s=round(obd.rpm_age_s or 0.0, 2))
 
-    return CaptureReadinessCheck(
-        check_key="reference_ready",
-        state="pass",
-        reason_key="reference_ready",
-        details=(
-            ("speed_source", speed_source),
-            ("speed_kmh", round(speed.speed_kmh or 0.0, 2)),
-            ("last_update_age_s", round(last_update_age_s or 0.0, 2)),
-        ),
+    return check(
+        "pass",
+        "reference_ready",
+        speed_kmh=round(speed.speed_kmh, 2),
+        last_update_age_s=round(speed.age_s, 2),
     )
 
 
@@ -340,160 +220,67 @@ def _speed_check(
     A run may start while parked and cover pulling away and low speeds; the
     run analysis ignores standstill.
     """
+    check = partial(_check, "speed_stable")
     speed = observation.speed
-    if speed is None:
-        return CaptureReadinessCheck(
-            check_key="speed_stable",
-            state="warn",
-            reason_key="speed_sample_missing",
-        )
-
-    speed_source = speed.source
-    speed_kmh = speed.speed_kmh
-    if speed_source == "manual":
-        if not is_finite_number(speed_kmh) or speed_kmh is None:
-            return CaptureReadinessCheck(
-                check_key="speed_stable",
-                state="warn",
-                reason_key="speed_sample_missing",
-                details=(("speed_source", speed_source),),
-            )
-        if speed_kmh < policy.min_ready_speed_kmh:
-            return CaptureReadinessCheck(
-                check_key="speed_stable",
-                state="warn",
-                reason_key="speed_too_low",
-                details=(
-                    ("speed_kmh", round(speed_kmh, 2)),
-                    ("minimum_speed_kmh", policy.min_ready_speed_kmh),
-                ),
-            )
-        return CaptureReadinessCheck(
-            check_key="speed_stable",
-            state="pass",
-            reason_key="speed_stable",
-            details=(
-                ("speed_kmh", round(speed_kmh, 2)),
-                ("mean_speed_kmh", round(speed_kmh, 2)),
-                ("range_kmh", 0.0),
-                ("dwell_elapsed_s", policy.stable_speed_dwell_s),
-            ),
-        )
-
-    if (
-        speed_source not in policy.live_speed_sources
-        or speed.fallback_active
-        or speed.age_s is None
-        or speed.age_s > policy.max_speed_age_s
-        or not is_finite_number(speed_kmh)
-    ):
-        return CaptureReadinessCheck(
-            check_key="speed_stable",
-            state="warn",
-            reason_key="speed_sample_missing",
-            details=(("speed_source", speed_source),),
-        )
-
-    assert speed_kmh is not None
+    typed_in = speed.source == "manual"
+    speed_kmh = speed.speed_kmh if typed_in else speed.fresh_live_kmh(policy)
+    if speed_kmh is None:
+        return check("warn", "speed_sample_missing", speed_source=speed.source)
     if speed_kmh < policy.min_ready_speed_kmh:
-        return CaptureReadinessCheck(
-            check_key="speed_stable",
-            state="warn",
-            reason_key="speed_too_low",
-            details=(
-                ("speed_kmh", round(speed_kmh, 2)),
-                ("minimum_speed_kmh", policy.min_ready_speed_kmh),
-            ),
+        return check(
+            "warn",
+            "speed_too_low",
+            speed_kmh=round(speed_kmh, 2),
+            minimum_speed_kmh=policy.min_ready_speed_kmh,
         )
 
-    if len(speed_history) < 2:
-        return CaptureReadinessCheck(
-            check_key="speed_stable",
-            state="warn",
-            reason_key="speed_stabilizing",
-            details=(
-                ("speed_kmh", round(speed_kmh, 2)),
-                ("dwell_remaining_s", policy.stable_speed_dwell_s),
-            ),
+    if typed_in:
+        # A typed-in speed is steady from the start.
+        speeds, dwell_s = [speed_kmh], policy.stable_speed_dwell_s
+    else:
+        speeds = [observed.speed_kmh for observed in speed_history]
+        dwell_s = (
+            observation.observed_at_mono_s - speed_history[0].observed_at_mono_s
+            if speed_history
+            else 0.0
+        )
+    if dwell_s < policy.stable_speed_dwell_s:
+        return check(
+            "warn",
+            "speed_stabilizing",
+            speed_kmh=round(speed_kmh, 2),
+            dwell_remaining_s=round(policy.stable_speed_dwell_s - dwell_s, 1),
         )
 
-    dwell_observed_s = max(
-        0.0,
-        observation.observed_at_mono_s - speed_history[0].observed_at_mono_s,
-    )
-    dwell_remaining_s = max(0.0, policy.stable_speed_dwell_s - dwell_observed_s)
-    mean_speed_kmh = sum(observed.speed_kmh for observed in speed_history) / len(speed_history)
-    range_kmh = max(observed.speed_kmh for observed in speed_history) - min(
-        observed.speed_kmh for observed in speed_history
-    )
-    stddev_kmh = _stddev(tuple(observed.speed_kmh for observed in speed_history))
-
-    if dwell_observed_s < policy.stable_speed_dwell_s:
-        return CaptureReadinessCheck(
-            check_key="speed_stable",
-            state="warn",
-            reason_key="speed_stabilizing",
-            details=(
-                ("speed_kmh", round(speed_kmh, 2)),
-                ("dwell_remaining_s", round(dwell_remaining_s, 1)),
-            ),
-        )
-
+    mean_kmh, range_kmh = statistics.fmean(speeds), max(speeds) - min(speeds)
+    stddev_kmh = statistics.pstdev(speeds)
     if range_kmh > STEADY_SPEED_RANGE_KMH or stddev_kmh > STEADY_SPEED_STDDEV_KMH:
-        return CaptureReadinessCheck(
-            check_key="speed_stable",
-            state="warn",
-            reason_key="speed_variation_high",
-            details=(
-                ("mean_speed_kmh", round(mean_speed_kmh, 2)),
-                ("range_kmh", round(range_kmh, 2)),
-                ("stddev_kmh", round(stddev_kmh, 2)),
-            ),
+        return check(
+            "warn",
+            "speed_variation_high",
+            mean_speed_kmh=round(mean_kmh, 2),
+            range_kmh=round(range_kmh, 2),
+            stddev_kmh=round(stddev_kmh, 2),
         )
-
-    return CaptureReadinessCheck(
-        check_key="speed_stable",
-        state="pass",
-        reason_key="speed_stable",
-        details=(
-            ("speed_kmh", round(speed_kmh, 2)),
-            ("mean_speed_kmh", round(mean_speed_kmh, 2)),
-            ("range_kmh", round(range_kmh, 2)),
-            ("dwell_elapsed_s", round(dwell_observed_s, 1)),
-        ),
+    return check(
+        "pass",
+        "speed_stable",
+        speed_kmh=round(speed_kmh, 2),
+        mean_speed_kmh=round(mean_kmh, 2),
+        range_kmh=round(range_kmh, 2),
+        dwell_elapsed_s=round(dwell_s, 1),
     )
 
 
-def _overall_check(
-    checks: CaptureReadinessCheckTuple,
-    is_ready: bool,
-) -> CaptureReadinessCheck:
-    if not is_ready:
-        blocking_check = next(check for check in checks if check.failed)
-        return CaptureReadinessCheck(
-            check_key="capture_ready",
-            state="fail",
-            reason_key="capture_blocked",
-            details=(("blocking_check", blocking_check.check_key),),
-        )
-    if any(check.warning for check in checks):
-        warning_check = next(check for check in checks if check.warning)
-        return CaptureReadinessCheck(
-            check_key="capture_ready",
-            state="warn",
-            reason_key="ready_with_warnings",
-            details=(("warning_check", warning_check.check_key),),
-        )
-    return CaptureReadinessCheck(
-        check_key="capture_ready",
-        state="pass",
-        reason_key="capture_ready",
-    )
-
-
-def _stddev(values: tuple[float, ...]) -> float:
-    if len(values) < 2:
-        return 0.0
-    mean_value = sum(values) / len(values)
-    variance = sum((value - mean_value) ** 2 for value in values) / len(values)
-    return math.sqrt(variance)
+def _overall_check(checks: tuple[CaptureReadinessCheck, ...]) -> CaptureReadinessCheck:
+    for check in checks:
+        if check.failed:
+            return _check(
+                "capture_ready", "fail", "capture_blocked", blocking_check=check.check_key
+            )
+    for check in checks:
+        if check.warning:
+            return _check(
+                "capture_ready", "warn", "ready_with_warnings", warning_check=check.check_key
+            )
+    return _check("capture_ready", "pass", "capture_ready")

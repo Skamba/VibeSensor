@@ -2,151 +2,102 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from vibesensor.analysis._run_input import DiagnosticsRunInput
-from vibesensor.analysis._validation import validate_required_strength_metrics
+import numpy as np
+
+from vibesensor.analysis._sensor_locations import location_labels
 from vibesensor.analysis.felt_ranking import rank_by_felt
 from vibesensor.analysis.findings import build_findings
 from vibesensor.analysis.mount_tilt import LooseMount, find_loose_mounts
-from vibesensor.analysis.run_analysis_projection import (
-    build_domain_driving_segments,
-    build_phase_timeline,
-    build_sensor_analysis,
-)
 from vibesensor.analysis.run_data_preparation import PreparedRunData, prepare_run_data
-from vibesensor.analysis.speed_profile_helpers import run_speed_source, speed_typed_in
-from vibesensor.analysis.statistics import (
-    compute_frame_integrity_counts,
+from vibesensor.analysis.run_suitability import (
     count_saturated_samples,
+    frame_loss_counts,
+    run_suitability_checks,
 )
+from vibesensor.analysis.speed_profile_helpers import run_speed_source
 from vibesensor.analysis.top_cause_selection import select_top_causes
-from vibesensor.domain.driving_segment import DrivingPhaseInterval
-from vibesensor.domain.finding import Finding as DomainFinding
-from vibesensor.domain.location_hotspot import LocationIntensitySummary
-from vibesensor.domain.run_capture import RunCapture, RunSetup
-from vibesensor.domain.run_suitability import RunSuitability
-from vibesensor.domain.sensor import Sensor
-from vibesensor.domain.speed_source import SpeedSource
 from vibesensor.domain.test_run import TestRun
-from vibesensor.domain.vibration_origin import VibrationOrigin
-from vibesensor.recording.run_capture_codec import configuration_snapshot_from_run_metadata
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sample_columns import SampleColumns
+from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.report.i18n import normalize_lang
-from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_items
+from vibesensor.speed.speed_source_config import speed_typed_in
+from vibesensor.summary.contracts import RunSuitabilityCheck
 
-__all__ = ["AnalysisResult", "analyze_run"]
+__all__ = ["AnalysisResult", "MissingStrengthMetricsError", "analyze_run"]
+
+
+class MissingStrengthMetricsError(ValueError):
+    """The run has samples but none carries precomputed strength metrics.
+
+    This happens when a recording is shorter than one analysis window per
+    sensor. It is a property of the recorded data, not a worker bug.
+    """
 
 
 @dataclass(frozen=True, slots=True)
 class AnalysisResult:
-    """App-level analysis result for a completed run."""
+    """What the analysis of a completed run found (``analysis_result_to_summary`` stores it)."""
 
-    file_name: str
     metadata: RunMetadata
     samples: SampleColumns
     language: str
     prepared: PreparedRunData
-    run_suitability: RunSuitability
-    most_likely_origin: VibrationOrigin | None
-    phase_timeline: tuple[DrivingPhaseInterval, ...]
-    sensor_locations: tuple[str, ...]
-    sensor_intensity_by_location: tuple[LocationIntensitySummary, ...]
+    run_suitability: list[RunSuitabilityCheck]
+    sensor_locations: list[str]
     test_run: TestRun
     # Sensors whose gravity reading turned on its own (``mount_tilt.py``).
     loose_mounts: tuple[LooseMount, ...]
 
 
-def _final_top_causes(
-    domain_findings: tuple[DomainFinding, ...],
-    domain_top_causes: tuple[DomainFinding, ...],
-) -> tuple[DomainFinding, ...]:
-    """The selected top causes among *domain_findings*, in the selection's ranking.
-
-    ``select_top_causes`` ranks them by phase-adjusted score (a cause heard
-    while cruising over one heard only while the speed changed); the ranking by
-    evidence that ``rank_by_felt`` keeps where no cabin sensor measured is this one.
-    """
-    finding_ids = {finding.finding_id for finding in domain_findings if finding.finding_id}
-    domain_findings_set = set(domain_findings)
-    return tuple(
-        cause
-        for cause in domain_top_causes
-        if (cause.finding_id in finding_ids if cause.finding_id else cause in domain_findings_set)
-    )
-
-
 def analyze_run(
-    run: DiagnosticsRunInput,
+    metadata: RunMetadata,
+    samples: SampleColumns,
+    peaks: SamplePeaks,
     *,
-    file_name: str = "run",
+    window_means: Sequence[tuple[float, float, float] | None] = (),
     lang: str | None = None,
 ) -> AnalysisResult:
-    """Run the full diagnostics pipeline on one run."""
+    """Run the full diagnostics pipeline on one run.
 
-    metadata = run.context
-    samples = run.samples
-    language = normalize_lang(lang)
-    validate_required_strength_metrics(samples)
-    prepared = prepare_run_data(metadata, samples, run.peaks)
-
-    sensor_locations, sensor_intensity_by_location = build_sensor_analysis(
-        samples=samples,
-        per_sample_phases=list(prepared.per_sample_phases),
-        metadata=metadata,
-    )
-    sensor_ids = {sensor_id for sensor_id in samples.sensor_ids()[1] if sensor_id}
-    total_dropped, total_overflow = compute_frame_integrity_counts(samples)
-    loose_mounts = find_loose_mounts(samples, run.window_means, metadata=metadata)
-    run_suitability = RunSuitability.evaluate(
-        steady_speed=prepared.is_steady_speed,
+    *window_means* is each sample's raw window mean per axis (gravity and the
+    car's own acceleration), in sample order; empty without the raw capture.
+    """
+    if len(samples) and np.isnan(samples.vibration_strength_db).all():
+        raise MissingStrengthMetricsError(
+            "Missing required precomputed strength metrics: vibration_strength_db"
+        )
+    prepared = prepare_run_data(metadata, samples, peaks)
+    dropped_frames, overflow_drops = frame_loss_counts(samples)
+    loose_mounts = find_loose_mounts(samples, window_means, metadata=metadata)
+    run_suitability = run_suitability_checks(
+        steady_speed=prepared.speed_stats["steady_speed"],
         speed_sufficient=prepared.speed_sufficient,
         manual_speed=speed_typed_in(run_speed_source(samples)),
-        sensor_count=len(sensor_ids),
+        sensor_count=len({sensor_id for sensor_id in samples.sensor_ids()[1] if sensor_id}),
         reference_complete=metadata.reference_complete,
-        sat_count=count_saturated_samples(samples, metadata.sensor_model),
-        total_dropped=total_dropped,
-        total_overflow=total_overflow,
-    ).with_loose_mounts(len(loose_mounts))
-
-    findings = build_findings(metadata, samples, prepared, lang=language)
-    phase_timeline = build_phase_timeline(prepared.phase_segments, findings, min_confidence=0.25)
-    test_run = TestRun(
-        capture=RunCapture(
-            run_id=prepared.run_id,
-            setup=RunSetup(
-                sensors=(Sensor.from_location_codes(sensor_locations) if sensor_locations else ()),
-                speed_source=SpeedSource(),
-                configuration_snapshot=configuration_snapshot_from_run_metadata(metadata),
-            ),
-            analysis_settings=analysis_settings_snapshot_items(metadata.analysis_settings),
-            sample_count=len(samples),
-            duration_s=prepared.duration_s,
-        ),
-        driving_segments=build_domain_driving_segments(prepared.phase_segments),
-        findings=findings,
-        # Ranked by what the driver feels where a cabin or trunk sensor measured.
-        top_causes=rank_by_felt(
-            _final_top_causes(findings, select_top_causes(findings)),
-            findings,
-        ),
-        speed_profile=prepared.speed_profile if prepared.speed_values else None,
-        suitability=run_suitability,
+        saturated_samples=count_saturated_samples(samples, metadata.sensor_model),
+        dropped_frames=dropped_frames,
+        overflow_drops=overflow_drops,
+        loose_mounts=len(loose_mounts),
     )
+    findings = build_findings(metadata, samples, prepared)
+    # Ranked by what the driver feels where a cabin or trunk sensor measured.
+    top_causes = rank_by_felt(select_top_causes(findings), findings)
     return AnalysisResult(
-        file_name=file_name,
         metadata=metadata,
         samples=samples,
-        language=language,
+        language=normalize_lang(lang),
         prepared=prepared,
         run_suitability=run_suitability,
-        most_likely_origin=VibrationOrigin.from_ranked_findings(
-            tuple(finding for finding in findings if not finding.is_reference)
+        sensor_locations=sorted(label for label in location_labels(samples, metadata)[1] if label),
+        test_run=TestRun(
+            driving_segments=tuple(prepared.phase_segments),
+            findings=findings,
+            top_causes=tuple(cause for cause in top_causes if cause.is_actionable) or top_causes,
         ),
-        phase_timeline=tuple(phase_timeline),
-        sensor_locations=tuple(sensor_locations),
-        sensor_intensity_by_location=tuple(sensor_intensity_by_location),
-        test_run=test_run,
         loose_mounts=loose_mounts,
     )

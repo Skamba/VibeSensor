@@ -8,7 +8,6 @@
 
 .history-toolbar__summary {
   min-width: 0;
-  color: var(--md-sys-color-on-surface-variant);
   font-size: 0.9rem;
   line-height: 1.45;
 }
@@ -71,12 +70,9 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  box-shadow: none;
 }
 
 .history-row__toggle:focus-visible {
-  outline: 2px solid var(--md-sys-color-focus);
-  outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
 
@@ -190,7 +186,6 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  box-shadow: none;
   color: var(--md-sys-color-on-surface-variant);
   font: inherit;
   font-size: 0.8rem;

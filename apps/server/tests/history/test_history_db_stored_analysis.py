@@ -6,7 +6,6 @@ from pathlib import Path
 
 from test_support.history_db_lifecycle import make_run_metadata
 from test_support.history_db_sql import execute_statements
-from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
 
@@ -56,7 +55,7 @@ def test_get_run_marks_a_non_object_analysis_corrupt(tmp_path: Path) -> None:
 def test_a_late_analysis_error_does_not_overwrite_a_completed_run(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
     db.create_run("r1", "2024-01-01T00:00:00", make_run_metadata("r1"))
-    db.store_analysis("r1", make_persisted_analysis({"result": "ok"}))
+    db.store_analysis("r1", {"result": "ok"})
     before = db.get_run("r1")
 
     db.store_analysis_error("r1", "spurious error")

@@ -1,100 +1,83 @@
-"""GitHub release discovery and download for firmware bundles."""
+"""Find the GitHub release whose firmware bundle to use, and download it."""
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 from vibesensor.updates.asset_download import download_release_asset
-from vibesensor.updates.firmware.firmware_release_selection import (
-    find_firmware_asset,
-    select_firmware_release,
-)
-from vibesensor.updates.firmware.firmware_types import FirmwareCacheConfig
-from vibesensor.updates.releases.github_api import (
-    DOWNLOAD_CHUNK_BYTES,
-    GitHubApiAssetRecord,
-    GitHubApiClient,
-    GitHubApiReleaseRecord,
-)
+from vibesensor.updates.releases.github_api import GitHubApiClient, GitHubAsset, GitHubRelease
 
 LOGGER = logging.getLogger(__name__)
 
-__all__ = ["GitHubReleaseFetcher"]
+__all__ = ["FirmwareReleaseFetcher"]
 
-_MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024  # 100 MB hard limit for firmware assets
+_MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 
 
-class GitHubReleaseFetcher:
-    """Fetch firmware bundles from GitHub Releases."""
+@dataclass(frozen=True, slots=True)
+class FirmwareReleaseFetcher:
+    """Fetch firmware bundles from *repo*: *pinned_tag*'s, or else *channel*'s latest."""
 
-    __slots__ = ("_client", "_config")
+    repo: str
+    channel: str
+    client: GitHubApiClient
+    pinned_tag: str = ""
 
-    def __init__(
-        self,
-        config: FirmwareCacheConfig,
-        *,
-        client: GitHubApiClient | None = None,
-    ) -> None:
-        self._config = config
-        self._client = client or GitHubApiClient(
-            token=config.github_token,
-            context="firmware",
+    def find_release(self) -> GitHubRelease:
+        """The pinned release, or the newest with a bundle, preferring the channel's kind."""
+        if self.pinned_tag:
+            LOGGER.info("Fetching pinned release: %s", self.pinned_tag)
+            return self.client.release_by_tag(self.repo, self.pinned_tag)
+
+        LOGGER.info("Fetching releases for channel '%s'", self.channel)
+        candidates = [
+            release
+            for release in self.client.list_releases(self.repo)
+            if not release.draft and _bundle_asset(release) is not None
+        ]
+        wants_prerelease = self.channel in ("prerelease", "edge")
+        for release in candidates:
+            if release.prerelease is wants_prerelease:
+                return release
+        if candidates:
+            return candidates[0]
+        raise ValueError(
+            f"No eligible firmware release found for channel '{self.channel}' in {self.repo}",
         )
 
-    def _download_asset(self, url: str, dest: Path) -> None:
+    def find_firmware_asset(self, release: GitHubRelease) -> GitHubAsset:
+        asset = _bundle_asset(release)
+        if asset is None:
+            raise ValueError(
+                f"No firmware bundle asset found in release '{release.tag_name}'. "
+                "Expected an asset named vibesensor-fw-*.zip",
+            )
+        return asset
+
+    def download_asset(self, asset: GitHubAsset, dest: Path) -> None:
+        """Download a firmware bundle zip to *dest*."""
+        LOGGER.info("Downloading firmware asset: %s", asset.name)
         download_release_asset(
-            headers=self._client.api_headers(accept="application/octet-stream"),
-            url=url,
+            headers=self.client.asset_headers(),
+            url=asset.url,
             dest=dest,
             timeout_s=120,
             max_bytes=_MAX_DOWNLOAD_BYTES,
-            chunk_size=DOWNLOAD_CHUNK_BYTES,
             size_limit_message=(
                 f"Firmware asset exceeds {_MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB "
                 "size limit; aborting download to prevent OOM."
             ),
         )
 
-    def find_release(self) -> GitHubApiReleaseRecord:
-        """Find the target release based on config (pinned tag, channel)."""
-        owner, repo = self._config.firmware_repo.split("/", 1)
-        base = f"https://api.github.com/repos/{owner}/{repo}/releases"
 
-        if self._config.pinned_tag:
-            url = f"{base}/tags/{self._config.pinned_tag}"
-            LOGGER.info("Fetching pinned release: %s", self._config.pinned_tag)
-            return cast(
-                GitHubApiReleaseRecord,
-                self._client.get_typed_json(
-                    url,
-                    response_type=GitHubApiReleaseRecord,
-                ),
-            )
-
-        LOGGER.info("Fetching releases for channel '%s'", self._config.channel)
-        return select_firmware_release(
-            cast(
-                list[GitHubApiReleaseRecord],
-                self._client.get_typed_json(
-                    f"{base}?per_page=50",
-                    response_type=list[GitHubApiReleaseRecord],
-                ),
-            ),
-            channel=self._config.channel,
-            firmware_repo=self._config.firmware_repo,
-        )
-
-    def find_firmware_asset(self, release: GitHubApiReleaseRecord) -> GitHubApiAssetRecord:
-        """Find the firmware bundle asset in a release."""
-        return find_firmware_asset(release)
-
-    def download_asset(self, asset: GitHubApiAssetRecord, dest: Path) -> Path:
-        """Download a firmware asset zip to *dest*."""
-        asset_url = asset.url
-        asset_name = asset.name or dest.name or "bundle.zip"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        LOGGER.info("Downloading firmware asset: %s", asset_name)
-        self._download_asset(asset_url, dest)
-        return dest
+def _bundle_asset(release: GitHubRelease) -> GitHubAsset | None:
+    return next(
+        (
+            asset
+            for asset in release.assets
+            if asset.name.startswith("vibesensor-fw-") and asset.name.endswith(".zip")
+        ),
+        None,
+    )

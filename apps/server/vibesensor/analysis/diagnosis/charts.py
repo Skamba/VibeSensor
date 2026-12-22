@@ -10,9 +10,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 import numpy.typing as npt
 
+from vibesensor.analysis._reference_resolution import measured_rpm
 from vibesensor.analysis.diagnosis.amplitudes import LocatedSamples, tone_mg
 from vibesensor.analysis.diagnosis.order_evidence import SPEED_BIN_KMH
-from vibesensor.analysis.diagnosis.references import MEASURED_RPM_EXCLUDED, RunReferences
+from vibesensor.analysis.diagnosis.references import RunReferences
 from vibesensor.common.units import SECONDS_PER_MINUTE
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.locations import wheel_axle
@@ -60,19 +61,11 @@ def amplitude_vs_speed(candidate: Finding | None, bin_hz: float) -> list[SpeedAm
     ]
 
 
-def _measured_rpm(samples: SampleColumns, rows: npt.NDArray[np.intp]) -> float | None:
+def _median_measured_rpm(samples: SampleColumns, rows: npt.NDArray[np.intp]) -> float | None:
     """The median measured engine RPM of the samples at *rows*."""
-    measured = np.array(
-        [
-            source.strip().lower() not in MEASURED_RPM_EXCLUDED
-            for source in samples.engine_rpm_sources
-        ],
-        dtype=np.bool_,
-    )
-    rpm = samples.engine_rpm[rows]
     # A NaN (no) RPM is not over 0.
-    rpms = rpm[(rpm > 0) & measured[samples.engine_rpm_source_of[rows]]].tolist()
-    return median(rpms) if rpms else None
+    rpms = samples.engine_rpm[rows][(measured_rpm(samples) & (samples.engine_rpm > 0))[rows]]
+    return median(rpms.tolist()) if rpms.size else None
 
 
 def _order_markers(
@@ -149,7 +142,7 @@ def spectrum_chart(
         {"hz": hz, "amplitude_mg": tone_mg(amp, bin_hz)}
         for hz, amp in sorted(recurring[:_SPECTRUM_MAX_PEAKS])
     ]
-    floors = table.floor_amp_g[rows][table.has_floor[rows]].tolist()
+    floors = table.floor_amp_g[rows][~np.isnan(table.floor_amp_g[rows])].tolist()
     window_centre = median(window_speeds)
     return {
         "location": location,
@@ -158,6 +151,6 @@ def spectrum_chart(
         "floor_mg": tone_mg(median(floors), bin_hz) if floors else None,
         "peaks": peaks,
         "order_markers": _order_markers(
-            refs, window_centre, _measured_rpm(located.samples, rows), location
+            refs, window_centre, _median_measured_rpm(located.samples, rows), location
         ),
     }

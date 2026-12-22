@@ -79,5 +79,5 @@
 .maintenance-note--bad {
   background: var(--pill-bad-bg);
   color: var(--pill-bad-text);
-  border-color: #f0c4c4;
+  border-color: var(--pill-bad-border);
 }

@@ -6,14 +6,13 @@ A developer tool, not part of the server. Run it with the repo venv::
     .venv/bin/python tools/dev/characterize_aliasing.py
     .venv/bin/python tools/dev/characterize_aliasing.py --sample-rate-hz 400 --fft-n 1024
 
-See docs/anti_alias_characterization.md.
+See "Aliasing" in docs/simulator_realism.md.
 """
 
 from __future__ import annotations
 
 import argparse
 import math
-from dataclasses import dataclass
 
 import numpy as np
 
@@ -23,287 +22,108 @@ from vibesensor.dsp.constants import (
     SPECTRUM_MAX_HZ,
     SPECTRUM_MIN_HZ,
 )
-from vibesensor.live.compute import SignalMetricsComputer
-from vibesensor.live.models import ProcessorConfig
+from vibesensor.dsp.fft_analysis import SpectralAnalysisComputer
 
-DEFAULT_MAX_INPUT_HZ = 2400.0
-DEFAULT_INTERVAL_STEP_HZ = 1.0
+MAX_INPUT_HZ = 2400
 
 
-@dataclass(frozen=True)
-class AliasInterval:
-    input_start_hz: float
-    input_end_hz: float
-
-    @property
-    def sample_rate_hz(self) -> float:
-        return self._sample_rate_hz
-
-    _sample_rate_hz: float
-
-
-@dataclass(frozen=True)
-class ExampleResult:
-    input_hz: float
-    theoretical_alias_hz: float
-    alias_in_analysis_band: bool
-    detected_peak_hz: float | None
-    detected_peak_amp_g: float
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--sample-rate-hz",
-        type=int,
-        default=SAMPLE_RATE_HZ,
-        help="Input sample rate to characterize (default: current runtime default).",
-    )
-    parser.add_argument(
-        "--fft-n",
-        type=int,
-        default=FFT_N,
-        help="FFT size used by the live chain (default: current constant).",
-    )
-    parser.add_argument(
-        "--spectrum-min-hz",
-        type=float,
-        default=SPECTRUM_MIN_HZ,
-        help="Lower analysis-band frequency (default: current constant).",
-    )
-    parser.add_argument(
-        "--spectrum-max-hz",
-        type=float,
-        default=SPECTRUM_MAX_HZ,
-        help="Upper analysis-band frequency (default: current constant).",
-    )
-    parser.add_argument(
-        "--max-input-hz",
-        type=float,
-        default=DEFAULT_MAX_INPUT_HZ,
-        help="Upper bound for the fold-back interval scan (default: 2400 Hz).",
-    )
-    parser.add_argument(
-        "--interval-step-hz",
-        type=float,
-        default=DEFAULT_INTERVAL_STEP_HZ,
-        help="Scan step used when grouping fold-back intervals (default: 1 Hz).",
-    )
-    return parser.parse_args()
-
-
-def alias_frequency_hz(input_hz: float, sample_rate_hz: float) -> float:
+def alias_frequency_hz(input_hz: float, sample_rate_hz: int) -> float:
     """Fold *input_hz* into the [0, fs/2] alias band for sample rate *fs*."""
-    fs = float(sample_rate_hz)
-    nyquist = fs * 0.5
-    return abs(((float(input_hz) + nyquist) % fs) - nyquist)
+    nyquist = sample_rate_hz / 2
+    return abs((input_hz + nyquist) % sample_rate_hz - nyquist)
 
 
 def find_alias_intervals(
-    *,
-    sample_rate_hz: float,
-    spectrum_min_hz: float,
-    spectrum_max_hz: float,
-    max_input_hz: float,
-    step_hz: float,
-) -> list[AliasInterval]:
-    """Return out-of-band input-frequency intervals that fold into the analysis band."""
-    nyquist = sample_rate_hz * 0.5
-    intervals: list[AliasInterval] = []
-    f_hz = nyquist + step_hz
-    active_start: float | None = None
-    prev_hz: float | None = None
-    while f_hz <= max_input_hz + (step_hz * 0.5):
-        alias_hz = alias_frequency_hz(f_hz, sample_rate_hz)
-        in_band = spectrum_min_hz <= alias_hz <= spectrum_max_hz
-        if in_band and active_start is None:
-            active_start = f_hz
-        elif (not in_band) and active_start is not None and prev_hz is not None:
-            intervals.append(
-                AliasInterval(
-                    input_start_hz=active_start,
-                    input_end_hz=prev_hz,
-                    _sample_rate_hz=sample_rate_hz,
-                ),
-            )
-            active_start = None
-        prev_hz = f_hz
-        f_hz += step_hz
-
-    if active_start is not None and prev_hz is not None:
-        intervals.append(
-            AliasInterval(
-                input_start_hz=active_start,
-                input_end_hz=prev_hz,
-                _sample_rate_hz=sample_rate_hz,
-            ),
-        )
+    sample_rate_hz: int, band_min_hz: float, band_max_hz: float
+) -> list[tuple[int, int]]:
+    """Input-frequency intervals above Nyquist, to 1 Hz, that fold into the analysis band."""
+    intervals: list[tuple[int, int]] = []
+    for f_hz in range(sample_rate_hz // 2 + 1, MAX_INPUT_HZ + 1):
+        if not band_min_hz <= alias_frequency_hz(f_hz, sample_rate_hz) <= band_max_hz:
+            continue
+        if intervals and intervals[-1][1] == f_hz - 1:
+            intervals[-1] = (intervals[-1][0], f_hz)
+        else:
+            intervals.append((f_hz, f_hz))
     return intervals
 
 
-def _make_computer(
-    *,
-    sample_rate_hz: int,
-    fft_n: int,
-    spectrum_min_hz: float,
-    spectrum_max_hz: float,
-) -> SignalMetricsComputer:
-    window_s = max(1.0, math.ceil(fft_n / max(1, sample_rate_hz)))
-    return SignalMetricsComputer(
-        ProcessorConfig(
-            sample_rate_hz=sample_rate_hz,
-            waveform_seconds=int(window_s),
-            waveform_display_hz=120,
-            fft_n=fft_n,
-            spectrum_min_hz=spectrum_min_hz,
-            spectrum_max_hz=spectrum_max_hz,
-            accel_scale_g_per_lsb=None,
-        ),
-    )
-
-
-def analyze_tone(
-    *,
-    computer: SignalMetricsComputer,
-    input_hz: float,
-    sample_rate_hz: int,
-    fft_n: int,
-    spectrum_min_hz: float,
-    spectrum_max_hz: float,
-) -> ExampleResult:
-    """Run one pure tone through the current FFT chain and report the in-band peak."""
+def detected_peak(
+    computer: SpectralAnalysisComputer, input_hz: float, sample_rate_hz: int, fft_n: int
+) -> tuple[float, float]:
+    """Run a 1 g tone through the server's FFT; return its in-band peak (Hz, g)."""
     t = np.arange(fft_n, dtype=np.float32) / np.float32(sample_rate_hz)
-    tone = np.sin(np.float32(2.0 * math.pi) * np.float32(input_hz) * t).astype(
-        np.float32
-    )
     block = np.zeros((3, fft_n), dtype=np.float32)
-    block[0, :] = tone
-    result = computer.compute_fft_spectrum(block, sample_rate_hz)
-    freqs = result["freq_slice"]
-    amps = result["combined_amp"]
-    peak_hz: float | None = None
-    peak_amp = 0.0
-    if amps.size:
-        idx = int(np.argmax(amps))
-        peak_hz = float(freqs[idx])
-        peak_amp = float(amps[idx])
-    alias_hz = alias_frequency_hz(input_hz, sample_rate_hz)
-    return ExampleResult(
-        input_hz=input_hz,
-        theoretical_alias_hz=alias_hz,
-        alias_in_analysis_band=spectrum_min_hz <= alias_hz <= spectrum_max_hz,
-        detected_peak_hz=peak_hz,
-        detected_peak_amp_g=peak_amp,
-    )
+    block[0] = np.sin(np.float32(2 * math.pi) * np.float32(input_hz) * t)
+    combined = computer.compute_fft_spectrum(block, sample_rate_hz).combined
+    peak = int(np.argmax(combined.amp_g))
+    return float(combined.freq_hz[peak]), float(combined.amp_g[peak])
 
 
-def representative_frequencies(
-    *,
-    sample_rate_hz: float,
-    alias_intervals: list[AliasInterval],
-) -> list[float]:
-    """Pick a small set of representative tones for human-readable output."""
-    nyquist = sample_rate_hz * 0.5
-    examples: list[float] = [nyquist + 50.0]
-    for interval in alias_intervals[:2]:
-        midpoint = (interval.input_start_hz + interval.input_end_hz) * 0.5
-        examples.extend([interval.input_start_hz, midpoint, interval.input_end_hz])
-    deduped = sorted({round(value, 3) for value in examples})
-    return deduped
-
-
-def _fmt_hz(value: float | None) -> str:
-    if value is None:
-        return "-"
-    if abs(value - round(value)) < 1e-9:
-        return f"{int(round(value))}"
+def _fmt_hz(value: float) -> str:
     return f"{value:.3f}".rstrip("0").rstrip(".")
 
 
-def main() -> int:
-    args = parse_args()
-    nyquist_hz = args.sample_rate_hz * 0.5
-    bin_spacing_hz = args.sample_rate_hz / args.fft_n
-    alias_intervals = find_alias_intervals(
-        sample_rate_hz=float(args.sample_rate_hz),
-        spectrum_min_hz=float(args.spectrum_min_hz),
-        spectrum_max_hz=float(args.spectrum_max_hz),
-        max_input_hz=float(args.max_input_hz),
-        step_hz=float(args.interval_step_hz),
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    computer = _make_computer(
-        sample_rate_hz=int(args.sample_rate_hz),
-        fft_n=int(args.fft_n),
-        spectrum_min_hz=float(args.spectrum_min_hz),
-        spectrum_max_hz=float(args.spectrum_max_hz),
-    )
-    examples = [
-        analyze_tone(
-            computer=computer,
-            input_hz=f_hz,
-            sample_rate_hz=int(args.sample_rate_hz),
-            fft_n=int(args.fft_n),
-            spectrum_min_hz=float(args.spectrum_min_hz),
-            spectrum_max_hz=float(args.spectrum_max_hz),
-        )
-        for f_hz in representative_frequencies(
-            sample_rate_hz=float(args.sample_rate_hz),
-            alias_intervals=alias_intervals,
-        )
-    ]
+    parser.add_argument("--sample-rate-hz", type=int, default=SAMPLE_RATE_HZ)
+    parser.add_argument("--fft-n", type=int, default=FFT_N)
+    parser.add_argument("--spectrum-min-hz", type=float, default=SPECTRUM_MIN_HZ)
+    parser.add_argument("--spectrum-max-hz", type=float, default=SPECTRUM_MAX_HZ)
+    args = parser.parse_args()
+    fs, fft_n = args.sample_rate_hz, args.fft_n
+    band_min_hz, band_max_hz = args.spectrum_min_hz, args.spectrum_max_hz
 
     print("Current digital-chain alias characterization")
     print()
-    print(f"sample_rate_hz     : {args.sample_rate_hz}")
-    print(f"nyquist_hz         : {_fmt_hz(nyquist_hz)}")
-    print(f"fft_n              : {args.fft_n}")
-    print(f"fft_window_s       : {args.fft_n / args.sample_rate_hz:.3f}")
-    print(f"bin_spacing_hz     : {bin_spacing_hz:.6f}")
-    print(
-        f"analysis_band_hz   : {_fmt_hz(args.spectrum_min_hz)}-{_fmt_hz(args.spectrum_max_hz)}"
-    )
-    print(f"scan_max_input_hz  : {_fmt_hz(args.max_input_hz)}")
+    print(f"sample_rate_hz     : {fs}")
+    print(f"nyquist_hz         : {_fmt_hz(fs / 2)}")
+    print(f"fft_n              : {fft_n}")
+    print(f"fft_window_s       : {fft_n / fs:.3f}")
+    print(f"bin_spacing_hz     : {fs / fft_n:.6f}")
+    print(f"analysis_band_hz   : {_fmt_hz(band_min_hz)}-{_fmt_hz(band_max_hz)}")
+    print(f"scan_max_input_hz  : {MAX_INPUT_HZ}")
     print()
     print("Out-of-band input intervals that fold into the current analysis band:")
-    if not alias_intervals:
+    intervals = find_alias_intervals(fs, band_min_hz, band_max_hz)
+    for start, end in intervals:
+        aliases = [alias_frequency_hz(f_hz, fs) for f_hz in range(start, end + 1)]
+        print(
+            f"  {start}-{end} Hz -> aliases to "
+            f"{_fmt_hz(min(aliases))}-{_fmt_hz(max(aliases))} Hz"
+        )
+    if not intervals:
         print("  none")
-    else:
-        for interval in alias_intervals:
-            alias_lo = alias_frequency_hz(
-                interval.input_start_hz, interval.sample_rate_hz
-            )
-            alias_hi = alias_frequency_hz(
-                interval.input_end_hz, interval.sample_rate_hz
-            )
-            print(
-                "  "
-                f"{_fmt_hz(interval.input_start_hz)}-{_fmt_hz(interval.input_end_hz)} Hz"
-                " -> aliases to "
-                f"{_fmt_hz(min(alias_lo, alias_hi))}-{_fmt_hz(max(alias_lo, alias_hi))} Hz",
-            )
     print()
     print("Representative tones through the current FFT path:")
     print("  input_hz  alias_hz  in_band  detected_peak_hz  detected_peak_amp_g")
-    for row in examples:
+    computer = SpectralAnalysisComputer(
+        fft_n=fft_n, spectrum_min_hz=band_min_hz, spectrum_max_hz=band_max_hz
+    )
+    examples = {fs / 2 + 50}
+    for start, end in intervals[:2]:
+        examples |= {start, (start + end) / 2, end}
+    for input_hz in sorted(examples):
+        alias_hz = alias_frequency_hz(input_hz, fs)
+        in_band = "yes" if band_min_hz <= alias_hz <= band_max_hz else "no "
+        peak_hz, peak_amp_g = detected_peak(computer, input_hz, fs, fft_n)
         print(
-            "  "
-            f"{_fmt_hz(row.input_hz):>8}  "
-            f"{_fmt_hz(row.theoretical_alias_hz):>8}  "
-            f"{'yes' if row.alias_in_analysis_band else 'no ':>7}  "
-            f"{_fmt_hz(row.detected_peak_hz):>16}  "
-            f"{row.detected_peak_amp_g:>19.6f}",
+            f"  {_fmt_hz(input_hz):>8}  {_fmt_hz(alias_hz):>8}  {in_band:>7}  "
+            f"{_fmt_hz(peak_hz):>16}  {peak_amp_g:>19.6f}"
         )
     print()
     print(
         "Interpretation: any unfiltered physical vibration above Nyquist that lands in the "
-        "listed input intervals can appear as a false in-band peak after sampling.",
+        "listed input intervals can appear as a false in-band peak after sampling."
     )
     print(
         "This tool characterizes the digital chain only. Confirm the real front-end with "
-        "hardware sweep tests before claiming anti-alias performance.",
+        "hardware sweep tests before claiming anti-alias performance."
     )
-    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

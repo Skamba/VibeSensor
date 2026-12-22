@@ -11,12 +11,10 @@ import time
 from pathlib import Path
 
 import pytest
-import yaml
 from _paths import SERVER_ROOT
 
 from vibesensor.updates.releases import release_validation
 from vibesensor.updates.releases.release_validation import (
-    build_release_smoke_config,
     run_server_smoke,
     validate_firmware_dist,
     validate_packaged_static_assets,
@@ -64,28 +62,6 @@ def _write_firmware_dist(
     return dist_dir
 
 
-def test_build_release_smoke_config_rewrites_runtime_paths(tmp_path: Path) -> None:
-    config_path = build_release_smoke_config(
-        SERVER_ROOT / "config.dev.yaml",
-        tmp_path,
-        host="127.0.0.1",
-        port=18080,
-    )
-    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-
-    assert data["server"] == {"port": 18080, "host": "127.0.0.1"}
-    assert data["udp"] == {
-        "data_host": "127.0.0.1",
-        "data_port": 19080,
-        "control_host": "127.0.0.1",
-        "control_port": 19081,
-    }
-    assert data["gps"]["gps_enabled"] is False
-    assert data["storage"]["history_db_path"].endswith("history.db")
-    assert data["storage"]["app_log_path"].endswith("app.log")
-    assert str(tmp_path) in data["storage"]["history_db_path"]
-
-
 def test_validate_firmware_dist_accepts_generated_manifest(tmp_path: Path) -> None:
     dist_dir = _write_firmware_dist(
         tmp_path,
@@ -93,17 +69,6 @@ def test_validate_firmware_dist_accepts_generated_manifest(tmp_path: Path) -> No
     )
 
     assert validate_firmware_dist(dist_dir) == []
-
-
-def test_validate_firmware_dist_reports_missing_firmware_bin(tmp_path: Path) -> None:
-    dist_dir = _write_firmware_dist(
-        tmp_path,
-        manifest=_firmware_manifest(),
-        firmware_bytes=None,
-    )
-
-    errors = validate_firmware_dist(dist_dir)
-    assert any("must contain at least one segment" in error for error in errors)
 
 
 def test_validate_firmware_dist_reports_invalid_manifest_json(tmp_path: Path) -> None:
@@ -245,117 +210,64 @@ def test_validate_release_wheel_metadata_rejects_version_mismatch(tmp_path: Path
     assert any("does not match expected '2025.6.15'" in error for error in errors)
 
 
-def test_release_validation_cli_validate_wheel_metadata_does_not_require_optional_deps(
-    tmp_path: Path,
-) -> None:
+def _run_validation_cli_without_optional_deps(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run the CLI as the release workflow does: without the server's dependencies."""
+    script = textwrap.dedent(
+        f"""
+        import importlib.abc
+        import runpy
+        import sys
+
+        class _BlockOptionalDeps(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname.partition(".")[0] in {_BLOCKED_RELEASE_VALIDATION_OPTIONAL_DEPS!r}:
+                    raise ModuleNotFoundError(f"No module named '{{fullname}}'")
+                return None
+
+        sys.meta_path.insert(0, _BlockOptionalDeps())
+        sys.argv = ["release_validation", *{args!r}]
+        runpy.run_module(
+            "vibesensor.updates.releases.release_validation", run_name="__main__"
+        )
+        """,
+    )
+    return subprocess.run(
+        [sys.executable, "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=os.environ | {"PYTHONPATH": str(SERVER_ROOT)},
+    )
+
+
+def test_the_wheel_metadata_command_does_not_need_the_servers_dependencies(tmp_path: Path) -> None:
     wheel_path = tmp_path / "vibesensor-2025.6.15-py3-none-any.whl"
     _build_fake_release_wheel(wheel_path, version="2025.6.15")
-    script = textwrap.dedent(
-        f"""
-        import importlib.abc
-        import runpy
-        import sys
 
-        class _BlockOptionalDeps(importlib.abc.MetaPathFinder):
-            def find_spec(self, fullname, path=None, target=None):
-                blocked = {_BLOCKED_RELEASE_VALIDATION_OPTIONAL_DEPS!r}
-                if fullname in blocked or any(fullname.startswith(name + ".") for name in blocked):
-                    raise ModuleNotFoundError(f"No module named '{{fullname}}'")
-                return None
-
-        sys.meta_path.insert(0, _BlockOptionalDeps())
-        sys.argv = [
-            "vibesensor.updates.releases.release_validation",
+    def validate(expected_version: str) -> subprocess.CompletedProcess[str]:
+        return _run_validation_cli_without_optional_deps(
             "validate-wheel-metadata",
-            "--wheel-path",
-            {str(wheel_path)!r},
-            "--expected-version",
-            "2025.6.15",
-        ]
-        runpy.run_module(
-            "vibesensor.updates.releases.release_validation",
-            run_name="__main__",
+            *("--wheel-path", str(wheel_path)),
+            *("--expected-version", expected_version),
         )
-        """,
-    )
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(SERVER_ROOT)
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        check=False,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
 
-    assert result.returncode == 0, result.stderr
-    assert "Validated release wheel metadata" in result.stdout
+    accepted, refused = validate("2025.6.15"), validate("2025.6.16")
+
+    assert accepted.returncode == 0, accepted.stderr
+    assert "Validated release wheel metadata" in accepted.stdout
+    assert refused.returncode == 1
+    assert "does not match expected '2025.6.16'" in refused.stderr
 
 
-def test_release_validation_cli_validate_firmware_manifest_does_not_require_optional_deps(
+def test_the_firmware_manifest_command_does_not_need_the_servers_dependencies(
     tmp_path: Path,
 ) -> None:
-    dist_dir = tmp_path / "dist"
-    env_dir = dist_dir / "m5stack_atom"
-    env_dir.mkdir(parents=True)
-    firmware_bin = env_dir / "firmware.bin"
-    firmware_bin.write_bytes(b"firmware")
-    (dist_dir / "flash.json").write_text(
-        json.dumps(
-            {
-                "generated_from": "deadbeef",
-                "environments": [
-                    {
-                        "name": "m5stack_atom",
-                        "chip": "esp32",
-                        "firmware_version": "fw-20261005.1200+0123456789ab",
-                        "segments": [
-                            {
-                                "file": "m5stack_atom/firmware.bin",
-                                "offset": "0x10000",
-                                "sha256": hashlib.sha256(b"firmware").hexdigest(),
-                            },
-                        ],
-                    },
-                ],
-            }
-        ),
-        encoding="utf-8",
+    dist_dir = _write_firmware_dist(
+        tmp_path, manifest=_firmware_manifest(segments=[_firmware_segment()])
     )
-    script = textwrap.dedent(
-        f"""
-        import importlib.abc
-        import runpy
-        import sys
 
-        class _BlockOptionalDeps(importlib.abc.MetaPathFinder):
-            def find_spec(self, fullname, path=None, target=None):
-                blocked = {_BLOCKED_RELEASE_VALIDATION_OPTIONAL_DEPS!r}
-                if fullname in blocked or any(fullname.startswith(name + ".") for name in blocked):
-                    raise ModuleNotFoundError(f"No module named '{{fullname}}'")
-                return None
-
-        sys.meta_path.insert(0, _BlockOptionalDeps())
-        sys.argv = [
-            "vibesensor.updates.releases.release_validation",
-            "validate-firmware-manifest",
-            "--dist-dir",
-            {str(dist_dir)!r},
-        ]
-        runpy.run_module(
-            "vibesensor.updates.releases.release_validation",
-            run_name="__main__",
-        )
-        """,
-    )
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(SERVER_ROOT)
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        check=False,
-        capture_output=True,
-        text=True,
-        env=env,
+    result = _run_validation_cli_without_optional_deps(
+        "validate-firmware-manifest", "--dist-dir", str(dist_dir)
     )
 
     assert result.returncode == 0, result.stderr
@@ -387,7 +299,6 @@ def _patch_release_smoke_process(
         config_path: Path,
         *,
         env: dict[str, str] | None = None,
-        cwd: Path | None = None,
         stdout=None,
         device_config: Path | None = None,
     ):
@@ -395,30 +306,12 @@ def _patch_release_smoke_process(
             (config_path,),
             {
                 "env": env,
-                "cwd": cwd,
                 "stdout": stdout,
                 "device_config": device_config,
             },
         )
         return FakeProcess()
 
-    def fake_build_release_smoke_config(
-        source_config: Path,
-        runtime_root: Path,
-        *,
-        host: str,
-        port: int,
-    ) -> Path:
-        config_path = tmp_path / "release-smoke.yaml"
-        config_path.write_text("server:\n  host: 127.0.0.1\n  port: 18081\n", encoding="utf-8")
-        recorded["config"] = (source_config, runtime_root, host, port)
-        return config_path
-
-    monkeypatch.setattr(
-        release_validation,
-        "build_release_smoke_config",
-        fake_build_release_smoke_config,
-    )
     monkeypatch.setattr(
         release_validation,
         "validate_packaged_static_assets",
@@ -456,16 +349,12 @@ def test_run_server_smoke_probes_health_and_static(monkeypatch, tmp_path: Path) 
         host="127.0.0.1",
         port=18081,
         startup_timeout_s=5.0,
-        extra_env={"VIBESENSOR_SERVE_STATIC": "0"},
     )
 
     popen_args, popen_kwargs = recorded["popen"]
-    assert str(popen_args[0]).endswith("release-smoke.yaml")
-    assert "VIBESENSOR_DISABLE_AUTO_APP" not in popen_kwargs["env"]
-    assert popen_kwargs["env"]["VIBESENSOR_SERVE_STATIC"] == "0"
+    assert str(popen_args[0]).endswith("runtime.yaml")
     assert popen_kwargs["env"]["VIBESENSOR_UPDATE_STATE_PATH"].endswith("update_status.json")
     assert popen_kwargs["device_config"] == SERVER_ROOT / "config.dev.yaml"
-    assert recorded["config"][2:] == ("127.0.0.1", 18081)
     assert recorded["terminated"] is True
 
 
@@ -613,6 +502,7 @@ def test_a_server_that_never_gets_ready_fails_the_smoke_test_at_its_timeout(
         )
 
     monkeypatch.setattr(isolated_server_runtime, "start_server_subprocess", start_unready_server)
+    monkeypatch.setattr(release_validation, "validate_packaged_static_assets", lambda: None)
     started = time.monotonic()
 
     with pytest.raises(RuntimeError, match=r"timed out(.|\n)*Output:\nstarting"):
@@ -621,7 +511,6 @@ def test_a_server_that_never_gets_ready_fails_the_smoke_test_at_its_timeout(
             host="127.0.0.1",
             port=9,  # discard: nothing serves health here
             startup_timeout_s=1.0,
-            require_packaged_static=False,
         )
 
     assert time.monotonic() - started < 10

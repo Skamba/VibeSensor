@@ -17,8 +17,6 @@ inline BaseType_t xTaskCreatePinnedToCore(void (*)(void*),
   return pdPASS;
 }
 
-inline void vTaskDelete(TaskHandle_t) {}
-
 inline UBaseType_t uxTaskPriorityGet(void*) { return 1; }
 
 namespace freertos_test {

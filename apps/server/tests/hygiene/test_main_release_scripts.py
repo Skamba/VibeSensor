@@ -3,132 +3,80 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import subprocess
-import sys
 import tarfile
-from datetime import UTC, datetime
+from datetime import date
 from pathlib import Path
-from urllib import error
 
 import pytest
+from test_support.scripts import load_script
 
 from tests._paths import REPO_ROOT
 
 _MAIN_RELEASE_SCRIPT = REPO_ROOT / "tools" / "release" / "main_release.py"
 
 
-def _load_main_release_module():
-    spec = importlib.util.spec_from_file_location("main_release_for_tests", _MAIN_RELEASE_SCRIPT)
-    assert spec is not None and spec.loader is not None, f"Unable to load {_MAIN_RELEASE_SCRIPT}"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+@pytest.mark.parametrize(
+    ("tags", "version"),
+    [
+        ([], "2026.4.6"),
+        (["server-v2026.4.5.3", "server-v2026.4.60", "server-v2026.4.6-rc1"], "2026.4.6"),
+        (["server-v2026.4.6"], "2026.4.6.1"),
+        (["server-v2026.4.6", "server-v2026.4.6.9", "server-v2026.4.6.2"], "2026.4.6.10"),
+    ],
+)
+def test_next_release_version_counts_the_releases_of_the_day(tags: list[str], version: str) -> None:
+    assert load_script(_MAIN_RELEASE_SCRIPT).next_release_version(date(2026, 4, 6), tags) == version
 
 
-def test_compute_release_version_uses_base_date_when_no_tag_exists() -> None:
-    module = _load_main_release_module()
+def test_compute_version_names_the_tag_and_bundle_the_workflow_uses(tmp_path: Path) -> None:
+    output = tmp_path / "github_output"
+    output.write_text("earlier=step\n", encoding="utf-8")
 
-    version_info = module.compute_release_version_info(
-        REPO_ROOT,
-        now=datetime(2026, 4, 6, tzinfo=UTC),
-        existing_tags=[],
-    )
+    load_script(_MAIN_RELEASE_SCRIPT).main(["compute-version", "--github-output", str(output)])
 
-    assert version_info == module.ReleaseVersionInfo(
-        version="2026.4.6",
-        tag="server-v2026.4.6",
-        bundle="vibesensor-fw-v2026.4.6.zip",
-    )
-
-
-def test_compute_release_version_increments_latest_numeric_suffix() -> None:
-    module = _load_main_release_module()
-
-    version_info = module.compute_release_version_info(
-        REPO_ROOT,
-        now=datetime(2026, 4, 6, tzinfo=UTC),
-        existing_tags=[
-            "server-v2026.4.6",
-            "server-v2026.4.6.2",
-            "server-v2026.4.6.9",
-            "server-v2026.4.5",
-        ],
-    )
-
-    assert version_info.version == "2026.4.6.10"
-    assert version_info.tag == "server-v2026.4.6.10"
-    assert version_info.bundle == "vibesensor-fw-v2026.4.6.10.zip"
+    lines = output.read_text(encoding="utf-8").splitlines()
+    outputs = dict(line.split("=", 1) for line in lines)
+    version = outputs["version"]
+    assert outputs == {
+        "earlier": "step",
+        "version": version,
+        "tag": f"server-v{version}",
+        "bundle": f"vibesensor-fw-v{version}.zip",
+    }
 
 
-def test_build_wheel_subcommand_stamps_version_and_reports_artifact(
+def test_build_wheel_stamps_the_version_and_commit_before_it_builds(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = _load_main_release_module()
-    repo_root = tmp_path / "repo"
-    version_file = repo_root / "apps" / "server" / "vibesensor" / "_version.py"
-    wheel_path = repo_root / "apps" / "server" / "dist" / "vibesensor-2026.4.6-py3-none-any.whl"
-    commands: list[list[str]] = []
+    module = load_script(_MAIN_RELEASE_SCRIPT)
+    version_file = tmp_path / "vibesensor" / "_version.py"
+    version_file.parent.mkdir()
+    wheel_path = tmp_path / "dist" / "vibesensor-2026.4.6-py3-none-any.whl"
+    stamped_at_build: list[str] = []
 
-    def _fake_run(
-        command: list[str],
-        *,
-        cwd: str | None = None,
-        check: bool = True,
-        text: bool = True,
-        capture_output: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        del cwd, check, text, capture_output
-        command_list = [str(part) for part in command]
-        commands.append(command_list)
-        if command_list[:3] == ["/fake/python", "-m", "build"] and "--wheel" in command_list:
-            wheel_path.parent.mkdir(parents=True, exist_ok=True)
-            wheel_path.write_text("wheel", encoding="utf-8")
-        stdout = "0123abcd\n" if command_list == ["git", "rev-parse", "HEAD"] else ""
-        return subprocess.CompletedProcess(command_list, 0, stdout=stdout, stderr="")
+    def _fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if command[1:4] == ["-m", "build", "--wheel"]:
+            stamped_at_build.append(version_file.read_text(encoding="utf-8"))
+            wheel_path.parent.mkdir()
+            wheel_path.touch()
+        stdout = "0123abcd\n" if command == ["git", "rev-parse", "HEAD"] else ""
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(module.subprocess, "run", _fake_run)
-    monkeypatch.setattr(module.sys, "executable", "/fake/python")
+    monkeypatch.setattr(module, "SERVER_DIR", tmp_path)
 
-    assert (
-        module.main(
-            [
-                "build-wheel",
-                "--repo-root",
-                str(repo_root),
-                "--version",
-                "2026.4.6",
-            ]
-        )
-        == 0
-    )
+    module.main(["build-wheel", "--version", "2026.4.6"])
 
-    assert version_file.read_text(encoding="utf-8") == (
+    assert stamped_at_build == [
         "# Auto-generated by main-release workflow - do not edit.\n"
         '__version__ = "2026.4.6"\n'
         '__commit__ = "0123abcd"\n'
-    )
+    ]
     assert capsys.readouterr().out.strip() == str(wheel_path)
-    assert any(command[:4] == ["/fake/python", "-m", "pip", "install"] for command in commands)
-    assert any(
-        command[:3] == ["/fake/python", "-m", "build"] and "--wheel" in command
-        for command in commands
-    )
-    pip_index = next(
-        index
-        for index, command in enumerate(commands)
-        if command[:4] == ["/fake/python", "-m", "pip", "install"]
-    )
-    build_index = next(
-        index
-        for index, command in enumerate(commands)
-        if command[:3] == ["/fake/python", "-m", "build"]
-    )
-    assert pip_index < build_index
 
 
 def test_build_wheelhouse_downloads_pi_binaries_and_proves_an_offline_install(
@@ -136,7 +84,7 @@ def test_build_wheelhouse_downloads_pi_binaries_and_proves_an_offline_install(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     wheel_path = tmp_path / "dist" / "vibesensor-2026.4.6-py3-none-any.whl"
     wheel_path.parent.mkdir()
     wheel_path.write_text("wheel", encoding="utf-8")
@@ -155,19 +103,16 @@ def test_build_wheelhouse_downloads_pi_binaries_and_proves_an_offline_install(
     monkeypatch.setattr(module.subprocess, "run", _fake_run)
     monkeypatch.setattr(module.sys, "executable", "/fake/python")
 
-    assert (
-        module.main(
-            [
-                "build-wheelhouse",
-                "--wheel-path",
-                str(wheel_path),
-                "--version",
-                "2026.4.6",
-                "--output-dir",
-                str(tmp_path / "out"),
-            ]
-        )
-        == 0
+    module.main(
+        [
+            "build-wheelhouse",
+            "--wheel-path",
+            str(wheel_path),
+            "--version",
+            "2026.4.6",
+            "--output-dir",
+            str(tmp_path / "out"),
+        ]
     )
 
     output = tmp_path / "out" / "vibesensor-wheelhouse-2026.4.6-cp313-linux_armv7l.tar"
@@ -246,7 +191,7 @@ def test_generate_firmware_manifest_takes_chip_and_offsets_from_each_build(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     firmware_dir = tmp_path / "firmware"
     dist_dir = firmware_dir / "dist"
     atom_firmware = _app_image(0)  # ESP32
@@ -277,17 +222,14 @@ def test_generate_firmware_manifest_takes_chip_and_offsets_from_each_build(
         },
     )
 
-    assert (
-        module.main(
-            [
-                "generate-firmware-manifest",
-                "--firmware-dir",
-                str(firmware_dir),
-                "--generated-from",
-                "deadbeef",
-            ]
-        )
-        == 0
+    module.main(
+        [
+            "generate-firmware-manifest",
+            "--firmware-dir",
+            str(firmware_dir),
+            "--generated-from",
+            "deadbeef",
+        ]
     )
 
     manifest_path = dist_dir / "flash.json"
@@ -346,7 +288,7 @@ def test_generate_firmware_manifest_takes_chip_and_offsets_from_each_build(
 def test_generate_firmware_manifest_refuses_an_image_without_a_version_stamp(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     firmware_dir = tmp_path / "firmware"
     _write_env_dist(
         firmware_dir / "dist", "m5stack_atom", _app_image(0, version_stamp=b"esp32-atom-0.1\0"), b""
@@ -363,13 +305,16 @@ def test_generate_firmware_manifest_refuses_an_image_without_a_version_stamp(
     )
 
     with pytest.raises(SystemExit, match=r"carries no firmware version stamp"):
-        module.main(["generate-firmware-manifest", "--firmware-dir", str(firmware_dir)])
+        module.main(
+            ["generate-firmware-manifest", "--firmware-dir", str(firmware_dir)]
+            + ["--generated-from", "deadbeef"]
+        )
 
 
 def test_generate_firmware_manifest_refuses_an_image_the_build_does_not_place(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     firmware_dir = tmp_path / "firmware"
     _write_env_dist(firmware_dir / "dist", "m5stack_atom", _app_image(0), b"")
     _fake_platformio_metadata(
@@ -379,193 +324,37 @@ def test_generate_firmware_manifest_refuses_an_image_the_build_does_not_place(
     )
 
     with pytest.raises(SystemExit, match=r"m5stack_atom/bootloader.bin has no flash offset"):
-        module.main(["generate-firmware-manifest", "--firmware-dir", str(firmware_dir)])
+        module.main(
+            ["generate-firmware-manifest", "--firmware-dir", str(firmware_dir)]
+            + ["--generated-from", "deadbeef"]
+        )
 
     assert not (firmware_dir / "dist" / "flash.json").exists()
 
 
-def test_cleanup_releases_dry_run_prints_selected_wheel_esp_releases(
+def test_cleanup_releases_deletes_only_older_wheel_esp_releases(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     releases = [
-        {"id": 1, "tag_name": "server-v2026.4.6", "name": "Wheel / ESP release 2026.4.6"},
-        {"id": 2, "tag_name": "server-v2026.4.5", "name": "Wheel / ESP release 2026.4.5"},
-        {"id": 3, "tag_name": "server-v2026.4.4", "name": "Release 2026.4.4"},
-        {"id": 4, "tag_name": "weekly-v2026.4.5", "name": "Weekly image"},
+        {"tagName": "server-v2026.4.6", "name": "Wheel / ESP release 2026.4.6"},
+        {"tagName": "server-v2026.4.5", "name": "Wheel / ESP release 2026.4.5"},
+        {"tagName": "server-v2026.4.4", "name": "Release 2026.4.4"},
+        {"tagName": "weekly-pi-image", "name": "Wheel / ESP release image"},
     ]
+    deleted: list[list[str]] = []
 
-    monkeypatch.setattr(
-        module,
-        "_github_request",
-        lambda method, repo, path: releases if method == "GET" else None,
-    )
+    def _fake_gh(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert command[:2] == ["gh", "release"]
+        if command[2] == "list":
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(releases), stderr="")
+        deleted.append(command[2:])
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    assert (
-        module.main(
-            [
-                "cleanup-releases",
-                "--repo",
-                "Skamba/VibeSensor",
-                "--current-tag",
-                "server-v2026.4.6",
-                "--dry-run",
-            ]
-        )
-        == 0
-    )
+    monkeypatch.setattr(module.subprocess, "run", _fake_gh)
 
-    assert json.loads(capsys.readouterr().out) == [
-        {
-            "id": 2,
-            "tag": "server-v2026.4.5",
-            "title": "Wheel / ESP release 2026.4.5",
-        }
+    module.main(["cleanup-releases", "--repo", "owner/repo", "--current-tag", "server-v2026.4.6"])
+
+    assert deleted == [
+        ["delete", "server-v2026.4.5", "--repo", "owner/repo", "--yes", "--cleanup-tag"]
     ]
-
-
-def test_cleanup_releases_reports_missing_tag_and_continues(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    module = _load_main_release_module()
-    deleted_paths: list[str] = []
-    releases = [
-        {"id": 1, "tag_name": "server-v2026.4.6", "name": "Wheel / ESP release 2026.4.6"},
-        {"id": 2, "tag_name": "server-v2026.4.5", "name": "Wheel / ESP release 2026.4.5"},
-        {"id": 3, "tag_name": "server-v2026.4.4", "name": "Release 2026.4.4"},
-    ]
-
-    def _fake_github_request(method: str, repo: str, path: str):
-        del repo
-        if method == "GET":
-            return releases
-        deleted_paths.append(path)
-        if path == "git/refs/tags/server-v2026.4.5":
-            raise error.HTTPError("https://example.invalid", 404, "missing", None, None)
-        return None
-
-    monkeypatch.setattr(module, "_github_request", _fake_github_request)
-
-    assert (
-        module.main(
-            [
-                "cleanup-releases",
-                "--repo",
-                "Skamba/VibeSensor",
-                "--current-tag",
-                "server-v2026.4.6",
-            ]
-        )
-        == 0
-    )
-
-    output = capsys.readouterr().out
-    assert "Deleting superseded Wheel / ESP release server-v2026.4.5" in output
-    assert "Tag server-v2026.4.5 was already absent" in output
-    assert "server-v2026.4.6" not in deleted_paths
-    assert set(deleted_paths) == {"releases/2", "git/refs/tags/server-v2026.4.5"}
-
-
-def test_github_request_uses_timeout_and_returns_json(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = _load_main_release_module()
-    captured: dict[str, object] = {}
-
-    class _FakeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, traceback):
-            return False
-
-        def read(self) -> bytes:
-            return b'{"ok": true}'
-
-    def _fake_urlopen(req, *, timeout):  # type: ignore[no-untyped-def]
-        captured["method"] = req.get_method()
-        captured["url"] = req.full_url
-        captured["timeout"] = timeout
-        return _FakeResponse()
-
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(module.request, "urlopen", _fake_urlopen)
-
-    assert module._github_request("GET", "Skamba/VibeSensor", "releases") == {"ok": True}
-    assert captured == {
-        "method": "GET",
-        "url": "https://api.github.com/repos/Skamba/VibeSensor/releases",
-        "timeout": module.GITHUB_API_TIMEOUT_S,
-    }
-    assert captured["url"].endswith("/releases")
-
-
-def test_github_request_reports_url_errors_with_method_and_path(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = _load_main_release_module()
-
-    def _raise_url_error(req, *, timeout):  # type: ignore[no-untyped-def]
-        del req, timeout
-        raise error.URLError("network unavailable")
-
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(module.request, "urlopen", _raise_url_error)
-
-    with pytest.raises(SystemExit) as exc_info:
-        module._github_request("GET", "Skamba/VibeSensor", "releases")
-
-    assert str(exc_info.value) == (
-        "GitHub API GET /repos/Skamba/VibeSensor/releases failed: network unavailable"
-    )
-
-
-def test_github_request_reports_timeouts_with_method_path_and_limit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = _load_main_release_module()
-
-    def _raise_timeout(req, *, timeout):  # type: ignore[no-untyped-def]
-        del req, timeout
-        raise TimeoutError("timed out")
-
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(module.request, "urlopen", _raise_timeout)
-
-    with pytest.raises(SystemExit) as exc_info:
-        module._github_request(
-            "DELETE",
-            "Skamba/VibeSensor",
-            "git/refs/tags/server-v2026.4.5",
-        )
-
-    assert str(exc_info.value) == (
-        "GitHub API DELETE "
-        "/repos/Skamba/VibeSensor/git/refs/tags/server-v2026.4.5 "
-        "timed out after 30s."
-    )
-
-
-def test_github_request_preserves_http_errors_for_delete_404_tolerance(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = _load_main_release_module()
-    http_error = error.HTTPError("https://example.invalid", 404, "missing", None, None)
-
-    def _raise_http_error(req, *, timeout):  # type: ignore[no-untyped-def]
-        del req, timeout
-        raise http_error
-
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(module.request, "urlopen", _raise_http_error)
-
-    with pytest.raises(error.HTTPError) as exc_info:
-        module._github_request(
-            "DELETE",
-            "Skamba/VibeSensor",
-            "git/refs/tags/server-v2026.4.5",
-        )
-
-    assert exc_info.value is http_error

@@ -25,8 +25,11 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from vibesensor.common.process_settings import load_update_env_settings
+from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.updates.firmware.firmware_bundle import (
     MANIFEST_FILE,
+    BundleMeta,
     dir_sha256,
     extract_bundle_archive,
     read_manifest,
@@ -35,12 +38,14 @@ from vibesensor.updates.firmware.firmware_bundle import (
     validate_bundle,
     write_meta,
 )
-from vibesensor.updates.firmware.firmware_release_fetcher import GitHubReleaseFetcher
-from vibesensor.updates.firmware.firmware_types import BundleMeta, FirmwareCacheConfig
+from vibesensor.updates.firmware.firmware_release_fetcher import FirmwareReleaseFetcher
+from vibesensor.updates.releases.github_api import GitHubApiClient
 
 LOGGER = logging.getLogger(__name__)
 
 __all__ = ["FirmwareCache", "refresh_cache_cli"]
+
+_STAGING_PREFIX = "fw-staging-"
 
 type _ManifestStamp = tuple[int, int, int] | None
 
@@ -71,9 +76,8 @@ def _fsync_tree(root: Path) -> None:
 class FirmwareCache:
     """Manage local firmware cache with downloaded and baseline bundles."""
 
-    def __init__(self, config: FirmwareCacheConfig | None = None) -> None:
-        self._config = config or FirmwareCacheConfig()
-        self._cache_dir = Path(self._config.cache_dir)
+    def __init__(self, cache_dir: Path) -> None:
+        self._cache_dir = cache_dir
         self._bundled_version_key: tuple[str, _ManifestStamp, _ManifestStamp] | None = None
         self._bundled_version = ""
 
@@ -85,6 +89,11 @@ class FirmwareCache:
     def baseline_dir(self) -> Path:
         return self._cache_dir / "baseline"
 
+    @property
+    def _old_current_dir(self) -> Path:
+        """Where the current bundle waits while a new one takes its place."""
+        return self._cache_dir / "current.old"
+
     def active_bundle_dir(self) -> Path | None:
         """Return the active firmware bundle directory, or None.
 
@@ -93,26 +102,16 @@ class FirmwareCache:
         2. Else if an embedded baseline exists and validates, use it.
         3. Else None.
         """
-        if self.current_dir.is_dir():
+        for bundle_dir in (self.current_dir, self.baseline_dir):
+            if not bundle_dir.is_dir():
+                continue
             try:
-                validate_bundle(self.current_dir)
-                return self.current_dir
-            except ValueError:
-                LOGGER.warning("Downloaded cache is invalid; checking baseline")
-        if self.baseline_dir.is_dir():
-            try:
-                validate_bundle(self.baseline_dir)
-                return self.baseline_dir
-            except ValueError:
-                LOGGER.warning("Baseline bundle is also invalid")
+                validate_bundle(bundle_dir)
+            except ValueError as exc:
+                LOGGER.warning("Skipping an invalid firmware bundle: %s", exc)
+            else:
+                return bundle_dir
         return None
-
-    def active_meta(self) -> BundleMeta | None:
-        """Return metadata for the active bundle."""
-        bundle = self.active_bundle_dir()
-        if bundle is None:
-            return None
-        return read_meta(bundle)
 
     def bundled_firmware_version(self, env_name: str) -> str:
         """Version the active bundle's *env_name* image reports; "" when unknown.
@@ -146,108 +145,89 @@ class FirmwareCache:
         """
         if not self._cache_dir.is_dir():
             return
-        for staging in self._cache_dir.glob("fw-staging-*"):
+        for staging in self._cache_dir.glob(f"{_STAGING_PREFIX}*"):
             shutil.rmtree(staging, ignore_errors=True)
-        old_current = self.current_dir.with_name("current.old")
-        if not old_current.is_dir():
+        if not self._old_current_dir.is_dir():
             return
         if self.current_dir.exists():
-            shutil.rmtree(old_current, ignore_errors=True)
+            shutil.rmtree(self._old_current_dir, ignore_errors=True)
         else:
-            old_current.rename(self.current_dir)
+            self._old_current_dir.rename(self.current_dir)
             LOGGER.info("Restored the firmware cache from an interrupted refresh")
 
-    def refresh(self, fetcher: GitHubReleaseFetcher | None = None) -> BundleMeta:
-        """Download and activate the latest firmware bundle.
+    def refresh(self, fetcher: FirmwareReleaseFetcher) -> BundleMeta:
+        """Download and activate the fetcher's firmware bundle, unless it is active already.
 
         Returns the metadata of the activated bundle.
         Raises on failure, leaving the existing cache unchanged.
         """
-        if fetcher is None:
-            fetcher = GitHubReleaseFetcher(self._config)
         self._recover_interrupted_refresh()
-
         release = fetcher.find_release()
         tag = release.tag_name
         LOGGER.info("Selected release: %s", tag)
-
-        current_meta: BundleMeta | None = None
-        if self.current_dir.is_dir():
-            try:
-                current_meta = read_meta(self.current_dir)
-            except ValueError:
-                LOGGER.warning(
-                    "Current firmware cache metadata is invalid; continuing with refresh",
-                    exc_info=True,
-                )
-        if current_meta and current_meta.tag == tag:
-            try:
-                validate_bundle(self.current_dir)
-            except ValueError:
-                # Every later refresh pins this same tag: skipping it would leave
-                # a bundle the flasher refuses in place for good.
-                LOGGER.warning(
-                    "Cached bundle of %s fails validation; downloading it again",
-                    tag,
-                    exc_info=True,
-                )
-            else:
-                LOGGER.info("Cache is already current (tag=%s). No download needed.", tag)
-                return current_meta
+        current_meta = self._usable_current_meta(tag)
+        if current_meta is not None:
+            LOGGER.info("Cache is already current (tag=%s). No download needed.", tag)
+            return current_meta
 
         asset = fetcher.find_firmware_asset(release)
-        asset_name = asset.name or "bundle.zip"
-
         self._cache_dir.mkdir(parents=True, exist_ok=True)
-        staging_dir = Path(tempfile.mkdtemp(prefix="fw-staging-", dir=str(self._cache_dir)))
-        target = self.current_dir
-        old_current: Path | None = None
-        try:
-            zip_path = staging_dir / asset_name
+        with tempfile.TemporaryDirectory(
+            prefix=_STAGING_PREFIX, dir=self._cache_dir, ignore_cleanup_errors=True
+        ) as staging:
+            zip_path = Path(staging) / asset.name
             fetcher.download_asset(asset, zip_path)
-            extract_dir = extract_bundle_archive(zip_path, staging_dir / "extracted")
-
-            sha = dir_sha256(extract_dir)
-            validate_bundle(extract_dir)
-
-            from vibesensor.common.time_utils import utc_now_iso
-
+            bundle_dir = extract_bundle_archive(zip_path, Path(staging) / "extracted")
+            sha256 = dir_sha256(bundle_dir)
+            validate_bundle(bundle_dir)
             meta = BundleMeta(
                 tag=tag,
-                asset=asset_name,
+                asset=asset.name,
                 timestamp=utc_now_iso(),
-                sha256=sha,
+                sha256=sha256,
                 source="downloaded",
             )
-            write_meta(extract_dir, meta)
-            # The renames below must not reach the disk before the files they
-            # activate, or a power cut leaves an active bundle of empty images.
-            _fsync_tree(extract_dir)
+            write_meta(bundle_dir, meta)
+            self._activate(bundle_dir)
+        LOGGER.info("Firmware cache updated: tag=%s, asset=%s", tag, asset.name)
+        return meta
 
-            if target.exists():
-                old_current = target.with_name("current.old")
-                if old_current.exists():
-                    shutil.rmtree(old_current)
-                target.rename(old_current)
-            extract_dir.rename(target)
-            _fsync_path(self._cache_dir)
+    def _usable_current_meta(self, tag: str) -> BundleMeta | None:
+        """The current bundle's metadata when it is a valid bundle of release *tag*."""
+        try:
+            meta = read_meta(self.current_dir)
+            if meta is None or meta.tag != tag:
+                return None
+            # Every later refresh pins this same tag: skipping an invalid bundle
+            # would leave one the flasher refuses in place for good.
+            validate_bundle(self.current_dir)
+        except ValueError:
+            LOGGER.warning(
+                "The cached firmware bundle is invalid; downloading %s", tag, exc_info=True
+            )
+            return None
+        return meta
 
-            if old_current and old_current.exists():
-                shutil.rmtree(old_current)
-
-            LOGGER.info("Firmware cache updated: tag=%s, asset=%s", tag, asset_name)
-            return meta
+    def _activate(self, bundle_dir: Path) -> None:
+        """Make *bundle_dir* the current bundle, keeping the previous one if that fails."""
+        # The renames below must not reach the disk before the files they
+        # activate, or a power cut leaves an active bundle of empty images.
+        _fsync_tree(bundle_dir)
+        had_current = self.current_dir.exists()
+        if had_current:
+            if self._old_current_dir.exists():
+                shutil.rmtree(self._old_current_dir)
+            self.current_dir.rename(self._old_current_dir)
+        try:
+            bundle_dir.rename(self.current_dir)
         except OSError:
-            if old_current and old_current.exists() and not target.exists():
-                try:
-                    old_current.rename(target)
-                    LOGGER.info("Restored previous firmware cache after activation failure")
-                except OSError:
-                    LOGGER.warning("Failed to restore previous firmware cache", exc_info=True)
+            if had_current:
+                self._old_current_dir.rename(self.current_dir)
+                LOGGER.info("Restored previous firmware cache after activation failure")
             raise
-        finally:
-            if staging_dir.exists():
-                shutil.rmtree(staging_dir, ignore_errors=True)
+        _fsync_path(self._cache_dir)
+        if had_current:
+            shutil.rmtree(self._old_current_dir)
 
 
 def refresh_cache_cli() -> None:
@@ -264,15 +244,16 @@ def refresh_cache_cli() -> None:
     parser.add_argument("--tag", default="", help="Pin to a specific release tag")
     args = parser.parse_args()
 
-    config = FirmwareCacheConfig(
-        cache_dir=args.cache_dir,
-        firmware_repo=args.repo,
-        channel=args.channel,
-        pinned_tag=args.tag,
+    env = load_update_env_settings()
+    fetcher = FirmwareReleaseFetcher(
+        repo=args.repo or env.firmware_repo,
+        channel=args.channel or env.firmware_channel,
+        pinned_tag=args.tag or env.firmware_pinned_tag,
+        client=GitHubApiClient(token=env.github_token, context="firmware"),
     )
-    cache = FirmwareCache(config)
+    cache = FirmwareCache(Path(args.cache_dir or env.firmware_cache_dir))
     try:
-        meta = cache.refresh()
+        meta = cache.refresh(fetcher)
         print(f"Firmware cache refreshed: tag={meta.tag}, asset={meta.asset}")
         print(f"Source: {meta.source}, SHA256: {meta.sha256}")
     except (OSError, ValueError) as exc:

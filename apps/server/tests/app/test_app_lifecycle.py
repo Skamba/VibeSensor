@@ -1,117 +1,80 @@
-"""App lifespan coverage for shutting down runtime resources cleanly."""
+"""The app's lifespan: a failed start is cleaned up and shutdown closes the history DB last."""
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 import pytest
 import yaml
+from fastapi import FastAPI
 
+from vibesensor.analysis.post_analysis import PostAnalysisWorker
+from vibesensor.app.bootstrap import create_app
+from vibesensor.app.lifecycle import LifecycleManager
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.ingest.udp_control_tx import UDPControlPlane
 
 
-def _write_config(tmp_path: Path) -> Path:
-    cfg_path = tmp_path / "config.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump(
-            {
-                "storage": {
-                    "history_db_path": str(tmp_path / "history.db"),
-                },
-            },
-        ),
+@pytest.fixture
+def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+    monkeypatch.setenv("VIBESENSOR_SERVE_STATIC", "0")
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump({"storage": {"history_db_path": str(tmp_path / "history.db")}}),
         encoding="utf-8",
     )
-    return cfg_path
+    return create_app(config_path=config_path)
 
 
 @pytest.mark.asyncio
-async def test_lifespan_shutdown_closes_history_db(tmp_path: Path, monkeypatch) -> None:
-    cfg_path = _write_config(tmp_path)
-    monkeypatch.setenv("VIBESENSOR_SERVE_STATIC", "0")
-    from vibesensor.app import bootstrap as bootstrap_mod
+@pytest.mark.parametrize(
+    ("error", "stops"), [(RuntimeError("start failed"), 1), (TypeError("bad wiring"), 0)]
+)
+async def test_a_failed_start_is_cleaned_up_unless_it_is_a_programmer_error(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, error: Exception, stops: int
+) -> None:
+    stop_calls: list[LifecycleManager] = []
 
-    async def _fake_udp_receiver(*args, **kwargs):
-        return None, None
+    async def _failing_start(self: LifecycleManager) -> None:
+        raise error
 
-    async def _fake_start(self):
+    async def _stop(self: LifecycleManager) -> None:
+        stop_calls.append(self)
+
+    monkeypatch.setattr(LifecycleManager, "start", _failing_start)
+    monkeypatch.setattr(LifecycleManager, "stop", _stop)
+
+    with pytest.raises(type(error), match=str(error)):
+        async with app.router.lifespan_context(app):
+            pass
+
+    assert len(stop_calls) == stops
+
+
+@pytest.mark.asyncio
+async def test_shutdown_waits_for_analysis_before_db_close(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+    original_close = HistoryDB.close
+    original_wait = PostAnalysisWorker.wait
+
+    async def _no_start(self: LifecycleManager) -> None:
         return None
 
-    async def _fake_stop(self):
-        self._runtime.history_db.close()
-
-    closed = {"value": False}
-    original_close = HistoryDB.close
-
     def _tracking_close(self: HistoryDB) -> None:
-        closed["value"] = True
+        events.append("db_close")
         original_close(self)
 
-    monkeypatch.setattr(bootstrap_mod, "start_udp_data_receiver", _fake_udp_receiver)
-    monkeypatch.setattr(bootstrap_mod.LifecycleManager, "start", _fake_start)
-    monkeypatch.setattr(bootstrap_mod.LifecycleManager, "stop", _fake_stop)
-    monkeypatch.setattr(UDPControlPlane, "start", _fake_start)
-    monkeypatch.setattr(HistoryDB, "close", _tracking_close)
+    def _tracking_wait(self: PostAnalysisWorker, timeout_s: float = 30.0) -> bool:
+        result = original_wait(self, timeout_s)
+        events.append("analysis_wait_done")
+        return result
 
-    app = await asyncio.to_thread(bootstrap_mod.create_app, config_path=cfg_path)
+    monkeypatch.setattr(LifecycleManager, "start", _no_start)
+    monkeypatch.setattr(HistoryDB, "close", _tracking_close)
+    monkeypatch.setattr(PostAnalysisWorker, "wait", _tracking_wait)
+
     async with app.router.lifespan_context(app):
         pass
 
-    assert closed["value"] is True
-
-
-@pytest.mark.asyncio
-async def test_lifespan_startup_runtime_error_cleans_up(tmp_path: Path, monkeypatch) -> None:
-    cfg_path = _write_config(tmp_path)
-    monkeypatch.setenv("VIBESENSOR_SERVE_STATIC", "0")
-    from vibesensor.app import bootstrap as bootstrap_mod
-
-    async def _failing_start(self) -> None:
-        raise RuntimeError("start failed")
-
-    stop_calls = {"count": 0}
-
-    async def _fake_stop(self) -> None:
-        stop_calls["count"] += 1
-
-    monkeypatch.setattr(bootstrap_mod.LifecycleManager, "start", _failing_start)
-    monkeypatch.setattr(bootstrap_mod.LifecycleManager, "stop", _fake_stop)
-
-    app = await asyncio.to_thread(bootstrap_mod.create_app, config_path=cfg_path)
-
-    with pytest.raises(RuntimeError, match="start failed"):
-        async with app.router.lifespan_context(app):
-            pass
-
-    assert stop_calls["count"] == 1
-
-
-@pytest.mark.asyncio
-async def test_lifespan_startup_programmer_error_does_not_clean_up(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    cfg_path = _write_config(tmp_path)
-    monkeypatch.setenv("VIBESENSOR_SERVE_STATIC", "0")
-    from vibesensor.app import bootstrap as bootstrap_mod
-
-    async def _failing_start(self) -> None:
-        raise TypeError("bad bootstrap wiring")
-
-    stop_calls = {"count": 0}
-
-    async def _fake_stop(self) -> None:
-        stop_calls["count"] += 1
-
-    monkeypatch.setattr(bootstrap_mod.LifecycleManager, "start", _failing_start)
-    monkeypatch.setattr(bootstrap_mod.LifecycleManager, "stop", _fake_stop)
-
-    app = await asyncio.to_thread(bootstrap_mod.create_app, config_path=cfg_path)
-
-    with pytest.raises(TypeError, match="bad bootstrap wiring"):
-        async with app.router.lifespan_context(app):
-            pass
-
-    assert stop_calls["count"] == 0
+    assert events == ["analysis_wait_done", "db_close"]

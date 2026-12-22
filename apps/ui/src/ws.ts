@@ -1,10 +1,3 @@
-import type { LiveWsPayload } from "./contracts/ws_payload_types";
-import {
-  bindReplaceableTimerEffect,
-  createReplaceableTimeout,
-} from "./timer_cleanup";
-import { batch, type ReadonlySignal, signal } from "@preact/signals";
-
 export type WsUiState =
   | "connecting"
   | "connected"
@@ -12,158 +5,82 @@ export type WsUiState =
   | "stale"
   | "no_data";
 
-interface WsClientOptions {
-  url: string;
-  staleAfterMs?: number;
-  reconnectDelayMs?: number;
-  hasData?: (payload: unknown) => boolean;
-}
-
-export interface WsClient {
-  readonly latestPayload: ReadonlySignal<unknown | null>;
-  readonly uiState: ReadonlySignal<WsUiState>;
-  connect(): void;
-  close(): void;
-  dispose(): void;
-  send(payload: { sensor_id: string | null }): void;
-}
-
+/** An open socket this quiet has a dead link: the server pushes several times a
+ * second. 3 s is too short on weaker Pi + hotspot links (false stale flicker). */
+const STALE_AFTER_MS = 10_000;
 /**
  * Coming back to the page after this long without a message reconnects at
  * once: a phone that slept or backgrounded the tab often keeps a socket that
- * looks open but is dead, and the server pushes several messages a second.
+ * looks open but is dead.
  */
 const RESUME_QUIET_MS = 3000;
+const RECONNECT_DELAY_MS = 1200;
+const MAX_RECONNECT_DELAY_MS = 15_000;
 
-function hasSpectraSensors(payload: unknown): boolean {
-  const record =
-    payload && typeof payload === "object"
-      ? (payload as Partial<LiveWsPayload>)
-      : null;
-  const sensors = record?.spectra?.sensors;
-  return Boolean(sensors && Object.keys(sensors).length > 0);
+function hasSpectra(payload: unknown): boolean {
+  const { spectra } = (payload ?? {}) as { spectra?: { sensors?: object } };
+  return Object.keys(spectra?.sensors ?? {}).length > 0;
 }
 
 /**
- * Live socket that reconnects by itself: after a close (with backoff), when an
- * open socket goes quiet for `staleAfterMs` (the server pushes several times a
- * second, so silence means a dead link), and at once when the page becomes
- * visible again with the socket gone or quiet.
+ * Opens the live socket and keeps it open for as long as the page lives. It
+ * reconnects after a close or 10 s of silence (with backoff), and at once when
+ * the page becomes visible again with the socket gone or quiet.
  */
-export function createWsClient(options: WsClientOptions): WsClient {
-  const resolvedOptions: Required<WsClientOptions> = {
-    // 3s is too aggressive on weaker Pi + hotspot links and causes false stale flicker.
-    staleAfterMs: 10000,
-    reconnectDelayMs: 1200,
-    hasData: hasSpectraSensors,
-    ...options,
-  };
-
+export function openLiveSocket(
+  url: string,
+  on: { state(state: WsUiState): void; payload(payload: unknown): void },
+): { send(message: object): void } {
   let ws: WebSocket | null = null;
-  const latestPayload = signal<unknown | null>(null);
-  const uiState = signal<WsUiState>("connecting");
-  const lastMessageAtMs = signal(0);
-  const openedAtMs = signal(0);
-  const hasReceivedData = signal(false);
-  const manuallyClosed = signal(false);
-  const reconnectAttempt = signal(0);
-  const reconnectDelayMs = signal<number | null>(null);
-  const reconnectTimer = createReplaceableTimeout();
-  const socketOpen = signal(false);
-  const staleTimer = createReplaceableTimeout();
-  const disposeReconnectLifecycle = bindReconnectLifecycle();
-  const disposeStaleLifecycle = bindStaleLifecycle();
-  const disposeVisibilityListener = bindVisibilityListener();
-  let disposed = false;
+  /** When the current socket opened or last delivered. */
+  let lastHeardAtMs = 0;
+  let hasData = false;
+  let failedAttempts = 0;
+  /** The one thing being waited for: silence, or the next reconnect. */
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  return {
-    latestPayload,
-    uiState,
-    connect,
-    close,
-    dispose,
-    send,
-  };
+  function wait(delayMs: number, then: () => void): void {
+    clearTimeout(timer);
+    timer = setTimeout(then, delayMs);
+  }
 
-  function connect(): void {
-    if (disposed) {
-      return;
-    }
-    batch(() => {
-      manuallyClosed.value = false;
-      reconnectDelayMs.value = null;
+  function heard(): void {
+    lastHeardAtMs = Date.now();
+    wait(STALE_AFTER_MS, () => {
+      on.state(hasData ? "stale" : "reconnecting");
+      reconnectLater();
     });
-    if (
-      ws &&
-      (ws.readyState === WebSocket.CONNECTING ||
-        ws.readyState === WebSocket.OPEN)
-    ) {
-      return;
-    }
-    open("connecting");
   }
 
-  function close(): void {
-    batch(() => {
-      manuallyClosed.value = true;
-      reconnectDelayMs.value = null;
-      socketOpen.value = false;
-    });
-    const socket = ws;
-    ws = null;
-    if (socket) {
-      socket.close();
-    }
-    reconnectTimer.clear();
-    staleTimer.clear();
+  function reconnectLater(): void {
+    const delayMs = Math.min(
+      MAX_RECONNECT_DELAY_MS,
+      RECONNECT_DELAY_MS * 2 ** failedAttempts,
+    );
+    failedAttempts += 1;
+    wait(Math.round(delayMs * (1 + 0.25 * Math.random())), reconnect);
   }
 
-  function dispose(): void {
-    if (disposed) {
-      return;
-    }
-    disposed = true;
-    close();
-    disposeReconnectLifecycle();
-    disposeStaleLifecycle();
-    disposeVisibilityListener();
+  function reconnect(): void {
+    on.state("reconnecting");
+    open();
   }
 
-  function send(payload: { sensor_id: string | null }): void {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
-    }
-  }
-
-  function open(initialState: WsUiState): void {
-    reconnectTimer.clear();
-    staleTimer.clear();
-    if (ws) {
-      const previousSocket = ws;
-      ws = null;
-      previousSocket.close();
-    }
-    batch(() => {
-      commitState(initialState);
-      hasReceivedData.value = false;
-      lastMessageAtMs.value = 0;
-      latestPayload.value = null;
-      socketOpen.value = false;
-    });
-    const socket = new WebSocket(resolvedOptions.url);
+  function open(): void {
+    clearTimeout(timer);
+    const previous = ws;
+    const socket = new WebSocket(url);
+    // From here on events of the previous socket are ignored.
     ws = socket;
+    previous?.close();
+    hasData = false;
 
     socket.onopen = () => {
-      if (ws !== socket) {
-        return;
+      if (ws === socket) {
+        heard();
+        on.state("no_data");
       }
-      batch(() => {
-        openedAtMs.value = Date.now();
-        socketOpen.value = true;
-        commitState("no_data");
-      });
     };
-
     socket.onmessage = (event) => {
       if (ws !== socket) {
         return;
@@ -174,136 +91,38 @@ export function createWsClient(options: WsClientOptions): WsClient {
       } catch {
         return;
       }
-      const receivedAt = Date.now();
-      batch(() => {
-        reconnectAttempt.value = 0;
-        // The socket is alive after all: drop a reconnect it went quiet into.
-        reconnectDelayMs.value = null;
-        lastMessageAtMs.value = receivedAt;
-        hasReceivedData.value =
-          hasReceivedData.value || resolvedOptions.hasData(payload);
-        commitState(hasReceivedData.value ? "connected" : "no_data");
-        latestPayload.value = payload;
-      });
+      failedAttempts = 0;
+      hasData ||= hasSpectra(payload);
+      heard();
+      on.state(hasData ? "connected" : "no_data");
+      on.payload(payload);
     };
-
     socket.onclose = () => {
-      if (ws !== socket) {
-        return;
-      }
-      batch(() => {
+      if (ws === socket) {
         ws = null;
-        socketOpen.value = false;
-        if (manuallyClosed.value) {
-          return;
-        }
-        commitState("reconnecting");
-        scheduleReconnect();
-      });
-    };
-
-    socket.onerror = () => {
-      if (ws !== socket) {
-        return;
+        on.state("reconnecting");
+        reconnectLater();
       }
-      // onclose handles reconnect transitions.
     };
   }
 
-  function scheduleReconnect(): void {
-    if (disposed) {
-      return;
+  document.addEventListener("visibilitychange", () => {
+    const alive =
+      ws?.readyState === WebSocket.CONNECTING ||
+      (ws?.readyState === WebSocket.OPEN &&
+        Date.now() - lastHeardAtMs < RESUME_QUIET_MS);
+    if (document.visibilityState === "visible" && !alive) {
+      failedAttempts = 0;
+      reconnect();
     }
-    reconnectDelayMs.value = nextReconnectDelayMs();
-  }
+  });
 
-  function nextReconnectDelayMs(): number {
-    const base = Math.max(250, resolvedOptions.reconnectDelayMs);
-    const exp = Math.min(6, reconnectAttempt.value);
-    const raw = Math.min(15000, base * 2 ** exp);
-    const jitter = raw * 0.25 * Math.random();
-    reconnectAttempt.value += 1;
-    return Math.round(raw + jitter);
-  }
-
-  function bindReconnectLifecycle(): () => void {
-    return bindReplaceableTimerEffect(reconnectTimer, () => {
-      const pendingReconnectDelayMs = reconnectDelayMs.value;
-      if (pendingReconnectDelayMs === null || manuallyClosed.value) {
-        return null;
+  open();
+  return {
+    send(message) {
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(message));
       }
-      return {
-        delayMs: pendingReconnectDelayMs,
-        callback: () => {
-          batch(() => {
-            reconnectDelayMs.value = null;
-          });
-          open("reconnecting");
-        },
-      };
-    });
-  }
-
-  function bindStaleLifecycle(): () => void {
-    return bindReplaceableTimerEffect(staleTimer, () => {
-      if (!socketOpen.value || manuallyClosed.value) {
-        return null;
-      }
-      const lastHeardAtMs = lastMessageAtMs.value || openedAtMs.value;
-      const elapsedMs = Date.now() - lastHeardAtMs;
-      return {
-        delayMs: Math.max(0, resolvedOptions.staleAfterMs - elapsedMs),
-        callback: goneQuiet,
-      };
-    });
-  }
-
-  /** Shows the data as stale, then replaces the silent socket after the usual backoff. */
-  function goneQuiet(): void {
-    batch(() => {
-      commitState(hasReceivedData.value ? "stale" : "reconnecting");
-      scheduleReconnect();
-    });
-  }
-
-  function bindVisibilityListener(): () => void {
-    if (typeof document === "undefined") {
-      return () => {};
-    }
-    const onVisibilityChange = () => {
-      if (
-        disposed ||
-        manuallyClosed.peek() ||
-        document.visibilityState !== "visible"
-      ) {
-        return;
-      }
-      const socket = ws;
-      if (socket?.readyState === WebSocket.CONNECTING) {
-        return;
-      }
-      const lastHeardAtMs = lastMessageAtMs.peek() || openedAtMs.peek();
-      if (
-        socket?.readyState === WebSocket.OPEN &&
-        Date.now() - lastHeardAtMs < RESUME_QUIET_MS
-      ) {
-        return;
-      }
-      batch(() => {
-        reconnectAttempt.value = 0;
-        reconnectDelayMs.value = null;
-      });
-      open("reconnecting");
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () =>
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-  }
-
-  function commitState(next: WsUiState): void {
-    if (uiState.value === next) {
-      return;
-    }
-    uiState.value = next;
-  }
+    },
+  };
 }

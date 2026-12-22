@@ -1,27 +1,20 @@
 from __future__ import annotations
 
-import asyncio
-from pathlib import Path
-
 import pytest
 from test_support.history_db_lifecycle import run_samples
+from test_support.recorder import record_tick
 
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.history_db import HistoryDB
-
-
-class _StopLoop(Exception):
-    pass
 
 
 def test_recording_keeps_run_start_context_when_settings_change_mid_run(
     make_logger,
     mutable_fake_settings,
     speed_rig,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
     active_car_holder = [
         CarSnapshot(
             car_id="car-1",
@@ -46,48 +39,34 @@ def test_recording_keeps_run_start_context_when_settings_change_mid_run(
     logger = make_logger(
         settings_reader=mutable_fake_settings,
         gps_monitor=speed_rig.service,
-        history_db=history_db,
     )
     status = logger.start_recording()
     run_id = status.run_id
     assert run_id is not None
-    active_record = logger.registry.get("aabbccddee01")
-    assert active_record is not None
-    active_record.frames_total = 1
+    record_tick(logger)
 
-    sleep_calls = 0
-
-    async def fake_sleep(_seconds: float) -> None:
-        nonlocal sleep_calls
-        sleep_calls += 1
-        if sleep_calls == 1:
-            mutable_fake_settings.values.update(
-                {
-                    "tire_width_mm": 315.0,
-                    "tire_aspect_pct": 35.0,
-                    "rim_in": 20.0,
-                    "final_drive_ratio": 4.1,
-                    "current_gear_ratio": 0.95,
-                }
-            )
-            active_car_holder[0] = CarSnapshot(
-                car_id="car-2",
-                name="Changed",
-                car_type="hatchback",
-                aspects={
-                    "tire_width_mm": 315.0,
-                    "tire_aspect_pct": 35.0,
-                    "rim_in": 20.0,
-                    "final_drive_ratio": 4.1,
-                    "current_gear_ratio": 0.95,
-                },
-            )
-            active_record.frames_total = 2
-            return
-        raise _StopLoop
-
-    with pytest.raises(_StopLoop):
-        asyncio.run(logger.run(sleep=fake_sleep))
+    mutable_fake_settings.values.update(
+        {
+            "tire_width_mm": 315.0,
+            "tire_aspect_pct": 35.0,
+            "rim_in": 20.0,
+            "final_drive_ratio": 4.1,
+            "current_gear_ratio": 0.95,
+        }
+    )
+    active_car_holder[0] = CarSnapshot(
+        car_id="car-2",
+        name="Changed",
+        car_type="hatchback",
+        aspects={
+            "tire_width_mm": 315.0,
+            "tire_aspect_pct": 35.0,
+            "rim_in": 20.0,
+            "final_drive_ratio": 4.1,
+            "current_gear_ratio": 0.95,
+        },
+    )
+    record_tick(logger)
 
     logger.stop_recording()
     assert logger.post_analysis.wait(timeout_s=3.0)

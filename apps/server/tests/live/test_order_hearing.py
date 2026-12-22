@@ -37,8 +37,7 @@ def _spectrum(
     block = rng.normal(0.0, 0.002, size=(3, _N))
     if signal is not None:
         block[2] += signal
-    spectrum = _COMPUTER.combined_spectrum(block.astype(np.float32), _FS)
-    assert spectrum is not None
+    spectrum = _COMPUTER.compute_fft_spectrum(block.astype(np.float32), _FS).combined
     return LiveSpectrum(generation=generation, spectrum=spectrum, window_s=_WINDOW_S)
 
 
@@ -137,7 +136,6 @@ def _peaked(live: LiveSpectrum) -> LiveSpectrum:
     metrics = compute_vibration_strength_db(
         freq_hz=live.spectrum.freq_hz,
         combined_spectrum_amp_g_values=live.spectrum.amp_g,
-        top_n=8,
     )
     return LiveSpectrum(
         generation=live.generation,

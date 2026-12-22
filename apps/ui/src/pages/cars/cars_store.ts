@@ -1,4 +1,4 @@
-import { computed, effect, signal } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 
 import {
   addSettingsCar,
@@ -6,29 +6,22 @@ import {
   setActiveSettingsCar,
   updateSettingsCar,
 } from "../../api/settings";
-import type {
-  CarOrderReferenceStatus,
-  CarUpsertRequest,
-} from "../../api/types";
+import type { CarUpsertRequest } from "../../api/types";
 import {
-  activeView,
   requestConfirmation,
-  settingsTab,
+  settingsTabVisible,
   showError,
 } from "../../app_store";
-import { getCarCompleteness } from "../../car_selection";
+import { hasTireSize } from "../../car_references";
 import { t } from "../../i18n";
 import { analysisTuning, applyCars, carSettings } from "../../settings_store";
-import type { EditedAspects } from "./wizard_model";
 
 /** The car just created by the wizard, highlighted until the user moves on. */
 export const highlighted = signal<{ carId: string; carName: string } | null>(
   null,
 );
 
-const carTabVisible = computed(
-  () => activeView.value === "settingsView" && settingsTab.value === "carTab",
-);
+const carTabVisible = settingsTabVisible("carTab");
 
 effect(() => {
   if (!carTabVisible.value) {
@@ -38,8 +31,14 @@ effect(() => {
 
 let mutationInFlight = false;
 
-/** Runs one car mutation at a time; overlapping requests are ignored. */
-async function mutate(run: () => Promise<void>): Promise<boolean> {
+/**
+ * Runs one car mutation at a time; overlapping requests are ignored. False
+ * when it did not happen; a failure shows as the *failureKey* message.
+ */
+async function mutate(
+  failureKey: string,
+  run: () => Promise<void>,
+): Promise<boolean> {
   if (mutationInFlight) {
     return false;
   }
@@ -47,6 +46,9 @@ async function mutate(run: () => Promise<void>): Promise<boolean> {
   try {
     await run();
     return true;
+  } catch {
+    showError(t(failureKey));
+    return false;
   } finally {
     mutationInFlight = false;
   }
@@ -56,60 +58,31 @@ function findCar(carId: string) {
   return carSettings.cars.value.find((car) => car.id === carId) ?? null;
 }
 
-/** Creates the car from the wizard and makes it active. Throws on failure. */
-export async function createAndActivateCar(car: {
-  name: string;
-  type: string;
-  variant?: string;
-  aspects: Record<string, number | string | null>;
-  status: CarOrderReferenceStatus;
-  fuelType?: CarUpsertRequest["fuel_type"];
-  driveLayout?: CarUpsertRequest["drive_layout"];
-  finalDriveAxle?: CarUpsertRequest["final_drive_axle"];
-  engineProfile?: CarUpsertRequest["engine_profile"];
-}): Promise<void> {
-  let failureKey = "settings.car.create_failed";
-  const started = await mutate(async () => {
-    try {
-      const request: CarUpsertRequest = {
-        // Only the tuning carries over; the new car's references are its own.
-        aspects: { ...analysisTuning.value, ...car.aspects },
-        name: car.name,
-        type: car.type,
-        order_reference_status: car.status,
-      };
-      if (car.variant) {
-        request.variant = car.variant;
-      }
-      if (car.fuelType) {
-        request.fuel_type = car.fuelType;
-      }
-      if (car.driveLayout) {
-        request.drive_layout = car.driveLayout;
-      }
-      if (car.finalDriveAxle) {
-        request.final_drive_axle = car.finalDriveAxle;
-      }
-      if (car.engineProfile) {
-        request.engine_profile = car.engineProfile;
-      }
-      const created = await addSettingsCar(request);
-      applyCars(created);
-      const newCar = created.cars.at(-1);
-      if (!newCar) {
-        throw new Error("Car creation response did not include a created car.");
-      }
-      failureKey = "settings.car.activate_failed";
-      applyCars(await setActiveSettingsCar(newCar.id));
-      highlighted.value = { carId: newCar.id, carName: newCar.name };
-    } catch (error) {
-      showError(t(failureKey));
-      throw error;
+/** Creates the car from the wizard and makes it active; false when that failed. */
+export async function createAndActivateCar(
+  car: CarUpsertRequest,
+): Promise<boolean> {
+  let carId = "";
+  const created = await mutate("settings.car.create_failed", async () => {
+    const saved = await addSettingsCar({
+      ...car,
+      // Only the tuning carries over; the new car's references are its own.
+      aspects: { ...analysisTuning.value, ...car.aspects },
+    });
+    applyCars(saved);
+    const newCar = saved.cars.at(-1);
+    if (!newCar) {
+      throw new Error("Car creation response did not include a created car.");
     }
+    carId = newCar.id;
   });
-  if (!started) {
-    throw new Error("A car settings operation is already in progress.");
-  }
+  return (
+    created &&
+    (await mutate("settings.car.activate_failed", async () => {
+      applyCars(await setActiveSettingsCar(carId));
+      highlighted.value = { carId, carName: findCar(carId)?.name ?? "" };
+    }))
+  );
 }
 
 export async function activateCar(carId: string): Promise<void> {
@@ -117,57 +90,28 @@ export async function activateCar(carId: string): Promise<void> {
   if (!car) {
     return;
   }
-  if (!getCarCompleteness(car).isComplete) {
+  if (!hasTireSize(car)) {
     showError(t("settings.car.activate_incomplete"));
     return;
   }
-  await mutate(async () => {
-    try {
-      applyCars(await setActiveSettingsCar(carId));
-      highlighted.value = null;
-    } catch {
-      showError(t("settings.car.activate_failed"));
-    }
+  await mutate("settings.car.activate_failed", async () => {
+    applyCars(await setActiveSettingsCar(carId));
+    highlighted.value = null;
   });
 }
 
 /**
- * Saves the editor's changes (only the changed aspects, a `null` ratio clears
- * it; the powertrain when the user set one). The server marks each changed
- * value user-confirmed. Throws on failure.
+ * Saves the editor's *changes*; false when that failed. The server marks each
+ * changed value user-confirmed.
  */
-/** Save an edited car: the changed aspects plus a newly set powertrain, drive layout or engine. */
-export async function saveCarEdits(
+export function saveCarEdits(
   carId: string,
-  aspects: EditedAspects,
-  set: {
-    fuelType?: CarUpsertRequest["fuel_type"];
-    driveLayout?: CarUpsertRequest["drive_layout"];
-    engineProfile?: CarUpsertRequest["engine_profile"];
-  } = {},
-): Promise<void> {
-  const request: CarUpsertRequest = { aspects };
-  if (set.fuelType) {
-    request.fuel_type = set.fuelType;
-  }
-  if (set.driveLayout) {
-    request.drive_layout = set.driveLayout;
-  }
-  if (set.engineProfile) {
-    request.engine_profile = set.engineProfile;
-  }
-  const started = await mutate(async () => {
-    try {
-      applyCars(await updateSettingsCar(carId, request));
-      highlighted.value = null;
-    } catch (error) {
-      showError(t("settings.car.update_failed"));
-      throw error;
-    }
+  changes: CarUpsertRequest,
+): Promise<boolean> {
+  return mutate("settings.car.update_failed", async () => {
+    applyCars(await updateSettingsCar(carId, changes));
+    highlighted.value = null;
   });
-  if (!started) {
-    throw new Error("A car settings operation is already in progress.");
-  }
 }
 
 export async function deleteCar(carId: string): Promise<void> {
@@ -177,12 +121,8 @@ export async function deleteCar(carId: string): Promise<void> {
   ) {
     return;
   }
-  await mutate(async () => {
-    try {
-      applyCars(await deleteSettingsCar(carId));
-      highlighted.value = null;
-    } catch {
-      showError(t("settings.car.delete_failed"));
-    }
+  await mutate("settings.car.delete_failed", async () => {
+    applyCars(await deleteSettingsCar(carId));
+    highlighted.value = null;
   });
 }

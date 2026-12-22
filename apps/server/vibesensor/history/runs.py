@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Never
+from typing import TYPE_CHECKING
 
 from vibesensor.common.exceptions import AnalysisNotReadyError, RunNotFoundError
 from vibesensor.common.json_types import JsonObject
@@ -13,7 +13,7 @@ from vibesensor.history.helpers import (
     require_analysis_ready,
     strip_internal_fields,
 )
-from vibesensor.history.records import HistoryRunListEntry, RunDeleteRefusal, StoredHistoryRun
+from vibesensor.history.records import HistoryRunListEntry, StoredHistoryRun
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB
@@ -40,39 +40,26 @@ class HistoryRunService:
         the requested language, after building the report's owner page from them.
         """
         run = await async_require_run(self._history_db, run_id)
-        if (
-            run.lifecycle is not None
-            and run.lifecycle.stage != "recording"
-            and run.lifecycle.post_analysis in {"pending", "running"}
-        ):
-            return None
         if run.status == RunStatus.ANALYZING:
             return None
 
-        raw_analysis = require_analysis_ready(run)
-        analysis = strip_internal_fields(raw_analysis.payload)
-        analysis["run_id"] = run.run_id or run_id
+        analysis = strip_internal_fields(require_analysis_ready(run))
+        analysis["run_id"] = run.run_id
         analysis["status"] = RunStatus.COMPLETE.value
         return analysis
 
     async def delete_run(self, run_id: str) -> dict[str, str]:
-        deleted, reason = await asyncio.to_thread(self._history_db.delete_run_if_safe, run_id)
-        if deleted:
-            return {"run_id": run_id, "status": "deleted"}
-        raise_delete_run_error(reason)
-
-
-def raise_delete_run_error(reason: RunDeleteRefusal | None) -> Never:
-    """Raise the domain error for a refused delete (see ``HistoryDB.delete_run_if_safe``)."""
-    if reason == "not_found":
-        raise RunNotFoundError("Run not found")
-    if reason == "active":
-        raise AnalysisNotReadyError(
-            "Cannot delete the active run; stop recording first",
-            status="active",
-        )
-    # "analyzing": the only other refusal.
-    raise AnalysisNotReadyError(
-        "Cannot delete run while analysis is in progress",
-        status="in_progress",
-    )
+        refusal = await asyncio.to_thread(self._history_db.delete_run_if_safe, run_id)
+        if refusal == "not_found":
+            raise RunNotFoundError("Run not found")
+        if refusal == "active":
+            raise AnalysisNotReadyError(
+                "Cannot delete the active run; stop recording first",
+                status="active",
+            )
+        if refusal == "analyzing":
+            raise AnalysisNotReadyError(
+                "Cannot delete run while analysis is in progress",
+                status="in_progress",
+            )
+        return {"run_id": run_id, "status": "deleted"}

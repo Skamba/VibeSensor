@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from vibesensor.common.operational_errors import ExternalCommandError
+from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.recording.recorder import RunRecorder
@@ -170,9 +171,9 @@ def test_pair_obd_device_endpoint_normalizes_mac_and_persists_config() -> None:
         "rfcomm_channel": 1,
     }
     obd.pair_obd_device.assert_called_once_with("02000000004d")
-    saved = speed_source_settings.get_speed_source()
-    assert saved["obdDeviceMac"] == "02000000004d"
-    assert saved["obdDeviceName"] == "OBDLink MX+"
+    saved = speed_source_settings.speed_source_config()
+    assert saved.obd_device_mac == "02000000004d"
+    assert saved.obd_device_name == "OBDLink MX+"
 
 
 def _obd_status_snapshot() -> ObdStatusSnapshot:
@@ -309,11 +310,11 @@ def test_pairing_makes_the_adapter_the_speed_source_unless_one_was_chosen() -> N
         assert response.status_code == 200
 
     pair()
-    assert harness.speed_source_settings.get_speed_source()["speedSource"] == "obd2"
+    assert harness.speed_source_settings.speed_source_config().speed_source == "obd2"
 
-    harness.speed_source_settings.update_speed_source({"speedSource": "gps"})
+    harness.speed_source_settings.update_speed_source(speed_source=SpeedSourceKind.GPS)
     pair()
-    assert harness.speed_source_settings.get_speed_source()["speedSource"] == "gps"
+    assert harness.speed_source_settings.speed_source_config().speed_source == "gps"
 
 
 def test_a_chosen_speed_source_survives_a_restart_and_a_later_pairing(tmp_path: Path) -> None:

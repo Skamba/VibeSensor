@@ -1,13 +1,4 @@
 import type { Page, Route } from "@playwright/test";
-
-import {
-  bootLiveDashboard,
-  expect,
-  fulfillJson,
-  openEspFlashTab,
-  requestPath,
-  test,
-} from "./smoke.helpers";
 import type {
   EspFlashCancelPayload,
   EspFlashHistoryAttemptPayload,
@@ -19,6 +10,14 @@ import type {
   EspSerialPortPayload,
 } from "../src/api/types";
 import type { components } from "../src/generated/http_api_contracts";
+import {
+  bootLiveDashboard,
+  expect,
+  fulfillJson,
+  openEspFlashTab,
+  requestPath,
+  test,
+} from "./smoke.helpers";
 
 type EspFlashStartRequest = components["schemas"]["EspFlashStartRequest"];
 
@@ -221,44 +220,20 @@ test("journey: ESP flash cancels a running job and offers a retry", async ({
 }) => {
   const server = createServer();
   server.ports = [{ port: "/dev/ttyACM0", description: "USB JTAG" }];
-  await bootWithFlashServer(page, server);
-  await openEspFlashTab(page);
-
-  await page.locator("#espFlashStartBtn").click();
-  await expect
-    .poll(() => server.starts)
-    .toEqual([{ port: null, auto_detect: true }]);
-  await expect(page.locator("#espFlashStatusBanner")).toHaveText("Running");
-
-  await page.locator("#espFlashCancelBtn").click();
-  await expect.poll(() => server.cancels).toBe(1);
-  await expect(page.locator("#espFlashStatusBanner")).toHaveText("Cancelled");
-  await expect(page.locator("#espFlashStartBtn")).toHaveText("Retry flash");
-  await expect(page.locator("#espFlashReadinessPanel")).toContainText(
-    "The last flash was cancelled.",
-  );
-});
-
-test("journey: ESP flash ignores repeated start and cancel clicks while a request is in flight", async ({
-  page,
-}) => {
-  const server = createServer();
-  server.ports = [{ port: "/dev/ttyACM0", description: "USB JTAG" }];
   server.actionDelayMs = 400;
-  const startRequests: string[] = [];
-  page.on("request", (request) => {
-    if (request.url().endsWith("/api/esp-flash/start")) {
-      startRequests.push(request.method());
-    }
-  });
   await bootWithFlashServer(page, server);
   await openEspFlashTab(page);
 
+  // An impatient second tap on either button sends no second request.
   await page.locator("#espFlashStartBtn").dblclick();
   await expect(page.locator("#espFlashStatusBanner")).toHaveText("Running");
-  expect(startRequests).toEqual(["POST"]);
+  expect(server.starts).toEqual([{ port: null, auto_detect: true }]);
 
   await page.locator("#espFlashCancelBtn").dblclick();
   await expect(page.locator("#espFlashStatusBanner")).toHaveText("Cancelled");
   expect(server.cancels).toBe(1);
+  await expect(page.locator("#espFlashStartBtn")).toHaveText("Retry flash");
+  await expect(page.locator("#espFlashReadinessPanel")).toContainText(
+    "The last flash was cancelled.",
+  );
 });

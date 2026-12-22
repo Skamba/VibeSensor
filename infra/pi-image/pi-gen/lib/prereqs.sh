@@ -24,34 +24,15 @@ validate_first_user_credentials() {
 }
 
 require_app_prereqs() {
-  require_cmd git
-  require_cmd rsync
-  require_cmd npm
-  require_cmd "${VS_PYTHON_BIN}"
+  require_cmd git rsync node npm "${VS_PYTHON_BIN}"
 }
 
 require_image_prereqs() {
-  require_cmd git
-  require_cmd docker
-  require_cmd rsync
-  require_cmd sudo
-  require_cmd curl
-  require_cmd losetup
-  require_cmd mount
-  require_cmd umount
-  require_cmd awk
-  require_cmd qemu-arm
-  require_cmd qemu-arm-static
+  require_cmd git docker rsync sudo curl losetup mount umount awk qemu-arm qemu-arm-static
 }
 
 require_validation_prereqs() {
-  require_cmd sudo
-  require_cmd losetup
-  require_cmd mount
-  require_cmd umount
-  require_cmd awk
-  require_cmd qemu-arm-static
-  require_cmd "${VS_PYTHON_BIN}"
+  require_cmd sudo losetup mount umount awk perl qemu-arm-static "${VS_PYTHON_BIN}"
 }
 
 ensure_docker_available() {

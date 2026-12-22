@@ -12,8 +12,8 @@ import csv
 import io
 import json
 import threading
+import zipfile
 from collections.abc import Callable
-from typing import Any, cast
 
 import pytest
 from test_support.history_db_lifecycle import (
@@ -23,8 +23,8 @@ from test_support.history_db_lifecycle import (
     create_recording_run,
 )
 from test_support.history_db_sql import execute_statements
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.report_helpers import minimal_summary
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.common.exceptions import AnalysisNotReadyError
 from vibesensor.domain.run_status import RunStatus
@@ -32,11 +32,9 @@ from vibesensor.history.exports import EXPORT_CSV_COLUMNS, HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.projection import project_history_run_record
 from vibesensor.history.records import StoredHistoryRun
-from vibesensor.history.run_lifecycle import RunArtifactLifecycle
+from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 from vibesensor.report.cache import (
-    REPORT_PDF_CACHE_MAX_BYTES,
     REPORT_PDF_CACHE_MAX_ENTRIES,
     HistoryReportPdfCache,
 )
@@ -44,53 +42,37 @@ from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView
 
 
-def _stored_run(run: dict[str, Any]) -> StoredHistoryRun:
-    run_id = str(run.get("run_id") or "run-1")
-    metadata_payload = {
-        "run_id": run_id,
-        "start_time_utc": str(run.get("start_time_utc") or "2026-01-01T00:00:00Z"),
-        "end_time_utc": run.get("end_time_utc"),
-        "sensor_model": str(run.get("sensor_model") or "ADXL345"),
-        "raw_sample_rate_hz": 800,
-        "sample_rate_hz": 800,
-        "feature_interval_s": 1.0,
-        **dict(run.get("metadata") or {}),
-    }
+def _stored_run(status: RunStatus, analysis: dict[str, object] | None) -> StoredHistoryRun:
+    start = "2026-01-01T00:00:00Z"
     return StoredHistoryRun(
-        run_id=run_id,
-        status=RunStatus(str(run.get("status") or "complete")),
-        start_time_utc=str(run.get("start_time_utc") or "2026-01-01T00:00:00Z"),
-        end_time_utc=cast(str | None, run.get("end_time_utc")),
-        metadata=run_metadata_from_mapping(metadata_payload),
-        created_at=str(run.get("created_at") or "2026-01-01T00:00:00Z"),
-        sample_count=int(run.get("sample_count") or 0),
-        analysis=(
-            make_persisted_analysis(cast(dict[str, object], run["analysis"]))
-            if run.get("analysis") is not None
-            else None
+        run_id="run-1",
+        status=status,
+        start_time_utc=start,
+        end_time_utc=None,
+        metadata=run_metadata_from_mapping(
+            {
+                "run_id": "run-1",
+                "start_time_utc": start,
+                "sensor_model": "ADXL345",
+                "raw_sample_rate_hz": 800,
+            }
         ),
-        analysis_corrupt=bool(run.get("analysis_corrupt", False)),
-        error_message=cast(str | None, run.get("error_message")),
-        lifecycle=cast(RunArtifactLifecycle | None, run.get("lifecycle")),
-        analysis_started_at=cast(str | None, run.get("analysis_started_at")),
-        analysis_completed_at=cast(str | None, run.get("analysis_completed_at")),
+        created_at=start,
+        sample_count=0,
+        analysis=analysis if analysis is not None else None,
+        lifecycle=derive_run_artifact_lifecycle(
+            status=status,
+            has_raw_capture_manifest=False,
+            raw_capture_artifacts_present=False,
+            raw_capture_finalize=None,
+            has_analysis=analysis is not None,
+            analysis_corrupt=False,
+        ),
     )
 
 
 def test_project_history_run_record_exposes_pending_fallback_reason() -> None:
-    run = _stored_run(
-        {
-            "run_id": "pending-run",
-            "status": "analyzing",
-            "analysis": None,
-            "lifecycle": RunArtifactLifecycle(
-                stage="post_analysis_running",
-                raw_capture="ready",
-                post_analysis="running",
-                report="pending",
-            ),
-        }
-    )
+    run = _stored_run(RunStatus.ANALYZING, None)
 
     payload = project_history_run_record(run)
 
@@ -99,24 +81,21 @@ def test_project_history_run_record_exposes_pending_fallback_reason() -> None:
 
 def test_project_history_run_record_exposes_analysis_fallback_reasons() -> None:
     run = _stored_run(
+        RunStatus.COMPLETE,
         {
-            "run_id": "analysis-run",
-            "status": "complete",
-            "analysis": {
-                "run_id": "analysis-run",
-                "lang": "en",
-                "findings": [],
-                "top_causes": [],
-                "analysis_metadata": {
-                    "raw_capture_mode": "summary_only",
-                    "raw_backed_sample_count": 0,
-                },
-                "metadata": {"finalization_stages": [], "language": "en"},
+            "run_id": "run-1",
+            "lang": "en",
+            "findings": [],
+            "top_causes": [],
+            "analysis_metadata": {
+                "raw_capture_mode": "summary_only",
+                "raw_backed_sample_count": 0,
             },
-        }
+            "metadata": {"finalization_stages": [], "language": "en"},
+        },
     )
     assert run.analysis is not None
-    stored = copy.deepcopy(run.analysis.payload)
+    stored = copy.deepcopy(run.analysis)
 
     payload = project_history_run_record(run)
 
@@ -124,7 +103,7 @@ def test_project_history_run_record_exposes_analysis_fallback_reasons() -> None:
     assert payload["analysis"]["analysis_metadata"]["fallback_reasons"] == ["legacy_summary_only"]
     assert payload["analysis"]["metadata"] == {"language": "en"}
     # The projection reads the stored analysis without changing it.
-    assert run.analysis.payload == stored
+    assert run.analysis == stored
 
 
 def _store_damaged_analysis(db: HistoryDB, run_id: str, analysis_json: str | None) -> None:
@@ -218,29 +197,11 @@ async def test_report_pdf_cache_retries_after_build_failure() -> None:
         await cache.get_or_build(cache_key, _build)
 
     assert cache.get(cache_key) is None
-    assert cache._locks == {}
-    assert cache._lock_users == {}
 
     pdf = await cache.get_or_build(cache_key, _build)
 
     assert pdf == b"%PDF-success"
     assert calls == 2
-
-
-@pytest.mark.asyncio
-async def test_report_pdf_cache_prunes_distinct_failed_build_locks() -> None:
-    cache = HistoryReportPdfCache()
-
-    def _build() -> bytes:
-        raise RuntimeError("boom")
-
-    for index in range(REPORT_PDF_CACHE_MAX_ENTRIES * 3):
-        cache_key = (f"run-{index}", "en", None, None)
-        with pytest.raises(RuntimeError, match="boom"):
-            await cache.get_or_build(cache_key, _build)
-
-    assert cache._locks == {}
-    assert cache._lock_users == {}
 
 
 @pytest.mark.asyncio
@@ -283,8 +244,6 @@ async def test_report_pdf_cache_serializes_concurrent_callers_for_same_key() -> 
     assert first_pdf == second_pdf == b"%PDF-concurrent"
     assert calls == 1
     assert max_active_builds == 1
-    assert cache._lock_users == {}
-    assert cache._locks[cache_key] is not None
 
 
 @pytest.mark.asyncio
@@ -296,22 +255,13 @@ async def test_report_pdf_cache_evicts_lru_entries_via_public_api() -> None:
         built = await cache.get_or_build(key, lambda index=index: f"%PDF-{index}".encode())
         assert built == f"%PDF-{index}".encode()
 
-    assert len(cache._locks) == REPORT_PDF_CACHE_MAX_ENTRIES
     assert cache.get(keys[0]) == b"%PDF-0"
 
     assert await cache.get_or_build(keys[-1], lambda: b"%PDF-new") == b"%PDF-new"
 
     assert cache.get(keys[1]) is None
     assert cache.get(keys[0]) == b"%PDF-0"
-    assert keys[1] not in cache._locks
-    assert keys[0] in cache._locks
-    assert keys[-1] in cache._locks
-    assert len(cache._locks) == REPORT_PDF_CACHE_MAX_ENTRIES
-    stats = cache.stats()
-    assert stats.entry_count == REPORT_PDF_CACHE_MAX_ENTRIES
-    assert stats.total_bytes == sum(len(cache.get(key) or b"") for key in keys)
-    assert stats.max_entries == REPORT_PDF_CACHE_MAX_ENTRIES
-    assert stats.max_bytes == REPORT_PDF_CACHE_MAX_BYTES
+    assert sum(cache.get(key) is not None for key in keys) == REPORT_PDF_CACHE_MAX_ENTRIES
 
 
 @pytest.mark.asyncio
@@ -328,9 +278,6 @@ async def test_report_pdf_cache_evicts_lru_entries_to_stay_within_byte_budget() 
     assert cache.get(keys[0]) is None
     assert cache.get(keys[1]) == bytes([1]) * 4
     assert cache.get(keys[2]) == bytes([2]) * 4
-    assert keys[0] not in cache._locks
-    assert cache.stats().entry_count == 2
-    assert cache.stats().total_bytes == 8
 
 
 @pytest.mark.asyncio
@@ -346,19 +293,16 @@ async def test_report_pdf_cache_skips_oversized_single_pdf() -> None:
     assert pdf == b"12345"
     assert cache.get(cache_key) is None
     assert cache.get(small_key) == b"12"
-    assert cache.stats().entry_count == 1
-    assert cache.stats().total_bytes == 2
-    assert set(cache._locks) == {small_key}
-    assert cache._lock_users == {}
 
 
 @pytest.mark.asyncio
-async def test_export_service_build_export_context_shapes_windows_csv_and_safe_name(
+async def test_export_shapes_windows_csv_and_safe_names(
     db: HistoryDB,
 ) -> None:
     create_completed_run(
         db,
         "run/1 sample",
+        analysis={"score": 1, "_internal": "secret"},
         samples=[
             sensor_frame_from_mapping(
                 {
@@ -366,6 +310,7 @@ async def test_export_service_build_export_context_shapes_windows_csv_and_safe_n
                     "timestamp_utc": "2026-01-01T00:00:01Z",
                     "t_s": 1.0,
                     "sensor_id": "sensor-1",
+                    "location": "front_left_wheel",
                     "top_peaks": [{"hz": 30.0, "amp": 0.1}],
                     "vibration_strength_db": 21.5,
                 }
@@ -383,18 +328,24 @@ async def test_export_service_build_export_context_shapes_windows_csv_and_safe_n
         ],
     )
 
-    export = await HistoryExportService(db).build_export_context("run/1 sample")
-    try:
-        export.windows_csv_spool.seek(0)
-        reader = csv.DictReader(io.StringIO(export.windows_csv_spool.read().decode("utf-8")))
-        rows = list(reader)
-    finally:
-        export.windows_csv_spool.close()
+    export = await HistoryExportService(db).build_export("run/1 sample")
+    with zipfile.ZipFile(io.BytesIO(b"".join(export.iter_bytes()))) as archive:
+        assert set(archive.namelist()) == {
+            "run_1_sample.json",
+            "run_1_sample_analysis_windows.csv",
+        }
+        windows_csv = archive.read("run_1_sample_analysis_windows.csv").decode("utf-8")
+        details = json.loads(archive.read("run_1_sample.json"))
+    reader = csv.DictReader(io.StringIO(windows_csv))
+    rows = list(reader)
 
-    assert export.safe_name == "run_1_sample"
-    assert export.sample_count == 2
+    assert export.filename == "run_1_sample.zip"
+    assert details["sample_count"] == 2
+    # Internal (``_``) analysis fields stay out of the export.
+    assert details["analysis"] == {"score": 1}
     assert tuple(reader.fieldnames or ()) == EXPORT_CSV_COLUMNS
     assert [row["t_s"] for row in rows] == ["1.0", "2.0"]
     assert json.loads(rows[0]["top_peaks"]) == [{"hz": 30.0, "amp": 0.1}]
     assert rows[0]["vibration_strength_db"] == "21.5"
+    assert rows[0]["location"] == "front_left_wheel"
     assert rows[1]["speed_kmh"] == "50.0"

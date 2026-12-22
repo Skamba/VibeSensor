@@ -17,12 +17,11 @@ from vibesensor.recording.run_metadata import (
 )
 from vibesensor.recording.run_metadata_builder import (
     build_run_metadata,
-    create_run_metadata,
     firmware_version_for_run,
 )
 from vibesensor.recording.run_schema import RunCarMetadata
+from vibesensor.settings.analysis_settings import analysis_settings_snapshot_from_mapping
 from vibesensor.settings.car_config import car_from_persistence_dict
-from vibesensor.settings.car_settings import analysis_settings_snapshot_from_aspects
 
 
 def _default_run_metadata_kwargs(**overrides: object) -> dict[str, object]:
@@ -36,6 +35,7 @@ def _default_run_metadata_kwargs(**overrides: object) -> dict[str, object]:
         "metrics_log_hz": 4,
         "fft_window_size_samples": 512,
         "accel_scale_g_per_lsb": None,
+        "ui_preferences": SimpleNamespace(language="en", time_zone=None),
     }
     defaults.update(overrides)
     return defaults
@@ -58,6 +58,7 @@ def test_build_run_metadata_carries_active_car_override_provenance() -> None:
         metrics_log_hz=10,
         fft_window_size_samples=1024,
         accel_scale_g_per_lsb=0.001,
+        ui_preferences=SimpleNamespace(language="en", time_zone=None),
         active_car_snapshot=CarSnapshot(
             car_id="car-1",
             name="Track Car",
@@ -167,37 +168,31 @@ class TestBuildRunMetadata:
         )
         assert meta.language == "fi"
 
-    def test_ui_preferences_defaults_to_en_when_blank(self) -> None:
-        meta = build_run_metadata(
-            **_default_run_metadata_kwargs(
-                run_id="run-lang-default",
-                ui_preferences=SimpleNamespace(language="   ", time_zone=None),
+    @pytest.mark.parametrize(
+        ("fuel_type", "ratios", "incomplete"),
+        [
+            pytest.param("ICE", {}, True, id="tires-only"),
+            pytest.param("ICE", {"final_drive_ratio": 3.0}, True, id="ice-without-gear"),
+            pytest.param(
+                "ICE", {"final_drive_ratio": 3.0, "current_gear_ratio": 0.8}, False, id="ice"
             ),
-        )
-        assert meta.language == "en"
-
-    def test_uses_order_reference_spec_for_tire_circumference(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
+            # An EV has no engine order, so it needs no gear ratio.
+            pytest.param("EV", {"final_drive_ratio": 9.0}, False, id="ev-without-gear"),
+        ],
+    )
+    def test_a_run_is_incomplete_without_the_references_its_car_needs(
+        self, fuel_type: str, ratios: dict[str, float], incomplete: bool
     ) -> None:
-        class _FakeSpec:
-            supports_engine_reference = True
-            supports_wheel_reference = True
-            tire_circumference_m = 2.345
-
-        monkeypatch.setattr(
-            "vibesensor.recording.run_schema.order_reference_spec_from_snapshot",
-            lambda snapshot: _FakeSpec(),
-        )
+        aspects = {"tire_width_mm": 245.0, "tire_aspect_pct": 40.0, "rim_in": 18.0, **ratios}
 
         meta = build_run_metadata(
             **_default_run_metadata_kwargs(
-                analysis_settings_snapshot=AnalysisSettingsSnapshot(),
+                analysis_settings_snapshot=analysis_settings_snapshot_from_mapping(aspects),
+                active_car_snapshot=CarSnapshot(car_id="car-1", name="Car", fuel_type=fuel_type),
             ),
         )
 
-        assert meta.incomplete_for_order_analysis is False
-        assert meta.tire_circumference_m == pytest.approx(2.345)
+        assert meta.incomplete_for_order_analysis is incomplete
 
     def test_uses_default_simulator_car_when_active_car_missing(self) -> None:
         meta = build_run_metadata(
@@ -214,34 +209,11 @@ class TestBuildRunMetadata:
         assert meta.car.variant is None
 
 
-def _created_run_metadata(**overrides: object) -> dict:
-    defaults: dict[str, object] = {
-        "run_id": "r1",
-        "start_time_utc": "2025-01-01T00:00:00Z",
-        "sensor_model": "ADXL345",
-        "raw_sample_rate_hz": 200,
-        "feature_interval_s": 0.5,
-        "fft_window_size_samples": 256,
-        "accel_scale_g_per_lsb": 1.0 / 256.0,
-    }
-    defaults.update(overrides)
-    return run_metadata_to_json_object(create_run_metadata(**defaults))
-
-
-def test_create_run_metadata_serializes_identity_firmware_and_utc_offset() -> None:
-    meta = _created_run_metadata(firmware_version="esp-fw-1.2.3", recorded_utc_offset_seconds=7200)
-    assert not {"record_type", "schema_version"} & meta.keys()
-    assert meta["run_id"] == "r1"
-    assert meta["sensor_model"] == "ADXL345"
-    assert meta["firmware_version"] == "esp-fw-1.2.3"
-    assert meta["recorded_utc_offset_seconds"] == 7200
-
-
 def test_a_tire_only_car_records_no_ratios_instead_of_defaults() -> None:
     car = car_from_persistence_dict(
         {"aspects": {"tire_width_mm": 245.0, "tire_aspect_pct": 40.0, "rim_in": 18.0}}
     )
-    snapshot = analysis_settings_snapshot_from_aspects(car.aspects)
+    snapshot = analysis_settings_snapshot_from_mapping(car.aspects)
 
     stored = run_metadata_to_json_object(
         build_run_metadata(**_default_run_metadata_kwargs(analysis_settings_snapshot=snapshot))

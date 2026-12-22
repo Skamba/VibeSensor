@@ -1,8 +1,4 @@
-"""Tests for domain snapshot value objects.
-
-Covers AnalysisSettingsSnapshot, RunContextSnapshot,
-SpeedProfileSummary, and DrivingPhaseSummary.
-"""
+"""The analysis-settings and run-context snapshots."""
 
 from __future__ import annotations
 
@@ -12,12 +8,8 @@ from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.domain.order_reference import order_reference_spec_from_snapshot
 from vibesensor.domain.run_context import RunContextSnapshot
-from vibesensor.settings.analysis_settings_codec import (
+from vibesensor.settings.analysis_settings import (
     analysis_settings_snapshot_from_mapping,
-)
-from vibesensor.summary.speed_phase_codecs import (
-    driving_phase_summary_from_mapping,
-    speed_profile_summary_from_mapping,
 )
 
 
@@ -44,50 +36,14 @@ from vibesensor.summary.speed_phase_codecs import (
             lambda: RunContextSnapshot(),
             lambda ctx: {
                 "car": ctx.car,
-                "has_car_context": ctx.has_car_context,
-                "active_car_id": ctx.active_car_id,
-                "car_name": ctx.car_name,
-                "car_type": ctx.car_type,
                 "has_order_reference": order_reference_spec_from_snapshot(ctx.analysis_settings)
                 is not None,
             },
             {
                 "car": None,
-                "has_car_context": False,
-                "active_car_id": None,
-                "car_name": None,
-                "car_type": None,
                 "has_order_reference": False,
             },
             id="run-context-empty",
-        ),
-        pytest.param(
-            lambda: speed_profile_summary_from_mapping({}),
-            lambda snap: {
-                "min_kmh": snap.min_kmh,
-                "steady_speed": snap.steady_speed,
-                "sample_count": snap.sample_count,
-            },
-            {
-                "min_kmh": None,
-                "steady_speed": False,
-                "sample_count": 0,
-            },
-            id="speed-profile-empty",
-        ),
-        pytest.param(
-            lambda: driving_phase_summary_from_mapping({}),
-            lambda snap: {
-                "total_samples": snap.total_samples,
-                "has_cruise": snap.has_cruise,
-                "phase_counts": dict(snap.phase_counts),
-            },
-            {
-                "total_samples": 0,
-                "has_cruise": False,
-                "phase_counts": {},
-            },
-            id="driving-phase-empty",
         ),
     ],
 )
@@ -135,9 +91,8 @@ class TestAnalysisSettingsSnapshotFromDict:
         spec = order_reference_spec_from_snapshot(snap)
 
         assert spec is not None
-        assert spec.tire_spec is not None
-        assert spec.tire_spec.width_mm == 285.0
-        assert spec.tire_spec.deflection_factor == 0.96
+        assert spec.tire_setup.boundary_tire_spec.width_mm == 285.0
+        assert spec.tire_setup.boundary_tire_spec.deflection_factor == 0.96
         assert spec.final_drive_ratio == pytest.approx(3.08)
         assert spec.current_gear_ratio == pytest.approx(0.64)
         assert spec.has_engine_reference is True
@@ -174,8 +129,7 @@ class TestAnalysisSettingsOrderRef:
         )
         spec = order_reference_spec_from_snapshot(snap)
         assert spec is not None
-        assert spec.tire_spec is not None
-        assert spec.tire_spec.width_mm == 285.0
+        assert spec.tire_setup.boundary_tire_spec.width_mm == 285.0
 
     def test_snapshot_projection_preserves_engine_reference_inputs(self) -> None:
         snap = AnalysisSettingsSnapshot(
@@ -192,8 +146,7 @@ class TestAnalysisSettingsOrderRef:
         assert spec is not None
         assert spec.final_drive_ratio == pytest.approx(3.08)
         assert spec.current_gear_ratio == pytest.approx(0.64)
-        assert spec.tire_spec is not None
-        assert spec.tire_spec.deflection_factor == pytest.approx(0.97)
+        assert spec.tire_setup.boundary_tire_spec.deflection_factor == pytest.approx(0.97)
         assert spec.has_engine_reference is True
 
 
@@ -202,24 +155,6 @@ class TestAnalysisSettingsOrderRef:
 
 class TestRunContextSnapshot:
     """Typed domain tests for RunContextSnapshot."""
-
-    def test_convenience_accessors_delegate_to_car_snapshot(self) -> None:
-        ctx = RunContextSnapshot(
-            analysis_settings=AnalysisSettingsSnapshot(),
-            car=CarSnapshot(
-                car_id="car-1",
-                name="Primary",
-                car_type="sedan",
-                variant="track",
-            ),
-        )
-
-        assert ctx.has_car_context is True
-        assert ctx.active_car_id == "car-1"
-        assert ctx.car_name == "Primary"
-        assert ctx.car_type == "sedan"
-        assert ctx.car is not None
-        assert ctx.car.variant == "track"
 
     def test_partial_car_context_stays_usable_without_fake_analysis_defaults(self) -> None:
         ctx = RunContextSnapshot(
@@ -231,100 +166,6 @@ class TestRunContextSnapshot:
             ),
         )
 
-        assert ctx.has_car_context is True
-        assert ctx.active_car_id is None
-        assert ctx.car_name == "Project Car"
-        assert ctx.car_type is None
         assert ctx.car is not None
         assert ctx.car.variant == "prototype"
         assert order_reference_spec_from_snapshot(ctx.analysis_settings) is None
-
-
-# ── SpeedProfileSummary ──────────────────────────────────────────────
-
-
-class TestSpeedProfileSummaryFromDict:
-    """Boundary snapshot codec tests."""
-
-    def test_sanitizes_mixed_speed_payload_without_hidden_normalization(self) -> None:
-        snap = speed_profile_summary_from_mapping(
-            {
-                "min_kmh": -5.0,
-                "max_kmh": "120.0",
-                "mean_kmh": "80.5",
-                "stddev_kmh": float("inf"),
-                "range_kmh": "bad",
-                "steady_speed": "yes",
-                "sample_count": "12",
-            }
-        )
-
-        assert snap.min_kmh == pytest.approx(-5.0)
-        assert snap.max_kmh == pytest.approx(120.0)
-        assert snap.mean_kmh == pytest.approx(80.5)
-        assert snap.stddev_kmh is None
-        assert snap.range_kmh is None
-        assert snap.steady_speed is False
-        assert snap.sample_count == 12
-
-    @pytest.mark.parametrize(
-        ("payload", "field"),
-        [
-            pytest.param({"min_kmh": "bad"}, "min_kmh", id="non-numeric"),
-            pytest.param({"mean_kmh": float("inf")}, "mean_kmh", id="infinity"),
-        ],
-    )
-    def test_invalid_speed_values_default_to_none(
-        self,
-        payload: dict[str, object],
-        field: str,
-    ) -> None:
-        snap = speed_profile_summary_from_mapping(payload)
-        assert getattr(snap, field) is None
-
-
-# ── DrivingPhaseSummary ────────────────────────────────────────────────────
-
-
-class TestDrivingPhaseSummaryFromDict:
-    """from_dict() constructor tests."""
-
-    def test_counts_percentages_and_flags_derive_from_canonical_fields(self) -> None:
-        snap = driving_phase_summary_from_mapping(
-            {
-                "phase_counts": {"cruise": "100", "acceleration": 50, "idle": "bad"},
-                "phase_pcts": {"cruise": 0.66, "idle": "0.10", "speed_unknown": "bad"},
-                "total_samples": "150",
-                "segment_count": "5",
-            }
-        )
-
-        assert dict(snap.phase_counts) == {"cruise": 100, "acceleration": 50}
-        assert dict(snap.phase_pcts) == {"cruise": 0.66, "idle": 0.10}
-        assert snap.total_samples == 150
-        assert snap.segment_count == 5
-        assert snap.has_cruise is True
-        assert snap.has_acceleration is True
-        assert snap.cruise_pct == pytest.approx(0.66)
-        assert snap.idle_pct == pytest.approx(0.10)
-        assert snap.speed_unknown_pct == 0.0
-
-    def test_legacy_flat_fields_do_not_override_canonical_phase_fields(self) -> None:
-        snap = driving_phase_summary_from_mapping(
-            {
-                "phase_counts": {"cruise": 10, "acceleration": 3},
-                "phase_pcts": {"cruise": 0.9},
-                "has_cruise": False,
-                "has_acceleration": False,
-                "cruise_pct": 0.0,
-            }
-        )
-
-        assert snap.has_cruise is True
-        assert snap.has_acceleration is True
-        assert snap.cruise_pct == pytest.approx(0.9)
-
-    def test_invalid_phase_counts_skipped(self) -> None:
-        snap = driving_phase_summary_from_mapping({"phase_counts": {"cruise": "bad", "accel": 10}})
-        assert "cruise" not in snap.phase_counts
-        assert snap.phase_counts["accel"] == 10

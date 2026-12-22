@@ -176,7 +176,7 @@ class SimSensor:
 
     @property
     def mac_address(self) -> str:
-        return sensor_id_mac(self.sensor_id)
+        return sensor_id_mac(self.sensor_id.hex())
 
     @property
     def _device_clock_scale(self) -> float:

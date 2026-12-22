@@ -19,32 +19,32 @@ constexpr uint8_t adxl345_rate_code(uint32_t rate_hz) {
 class ADXL345 {
  public:
   enum class FailureKind : uint8_t {
-    kNone = 0,
-    kFifoStatusRead = 1,
-    kFifoDataRead = 2,
-    kDeviceIdRead = 3,
-    kDeviceIdMismatch = 4,
-    kConfigWrite = 5,
+    kNone,
+    kFifoStatusRead,
+    kFifoDataRead,
+    kDeviceIdRead,
+    kDeviceIdMismatch,
   };
 
   // The FIFO holds 32 samples; one more waits in the output registers.
   static constexpr size_t kMaxFifoEntries = 33;
 
-  // Output data rate code for BW_RATE (0x0D = 800 Hz), see adxl345_rate_code().
+  // rate_code is the BW_RATE output data rate, see adxl345_rate_code().
   ADXL345(TwoWire& wire, uint8_t i2c_addr, int sda_pin, int scl_pin, uint8_t rate_code);
 
-  bool begin(FailureKind* failure_kind = nullptr);
-  bool recover_bus(FailureKind* failure_kind = nullptr);
-  bool available() const;
+  // Restarts the I2C bus and configures the sensor; call it before any read.
+  bool begin();
+
+  // Restarts the I2C bus and checks that the sensor answers, without
+  // configuring it again: kNone, kDeviceIdRead or kDeviceIdMismatch.
+  FailureKind recover_bus();
 
   // Reads how many samples the FIFO holds (FIFO_STATUS entries, 0..33).
-  bool read_fifo_entries(size_t* entries, FailureKind* failure_kind = nullptr);
+  FailureKind read_fifo_entries(size_t* entries);
 
-  // Pops `count` FIFO entries into XYZ triples. Returns the number read; fewer
-  // than `count` only on an I2C failure (reported through failure_kind).
-  size_t read_fifo_samples(int16_t* xyz_interleaved,
-                           size_t count,
-                           FailureKind* failure_kind = nullptr);
+  // Pops `count` FIFO entries into XYZ triples. `samples_read` is less than
+  // `count` only on a failure.
+  FailureKind read_fifo_samples(int16_t* xyz_interleaved, size_t count, size_t* samples_read);
 
  private:
   TwoWire& wire_;
@@ -52,9 +52,7 @@ class ADXL345 {
   int sda_pin_;
   int scl_pin_;
   uint8_t rate_code_;
-  bool available_;
 
-  bool read_reg(uint8_t reg, uint8_t* out_value);
-  bool write_reg(uint8_t reg, uint8_t value);
-  bool read_multi(uint8_t reg, uint8_t* out, size_t len);
+  bool read_registers(uint8_t reg, uint8_t* out, size_t len);
+  bool write_register(uint8_t reg, uint8_t value);
 };

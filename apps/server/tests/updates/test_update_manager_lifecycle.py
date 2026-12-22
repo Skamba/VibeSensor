@@ -1,7 +1,8 @@
+"""How a supervised update job ends: what the manager persists for each way out."""
+
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -11,204 +12,162 @@ import pytest
 from vibesensor.common.exceptions import UpdateCleanupError, UpdateError
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import (
+    UpdateJobStatus,
     UpdateRequest,
     UpdateState,
     UpdateTerminalState,
-    UpdateTransport,
 )
 from vibesensor.updates.status.payload_codec import UpdateStateStore
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 
+_REQUEST = UpdateRequest("TestNet", "pass123")
 
-def _wifi_request(ssid: str = "TestNet", password: str = "pass123") -> UpdateRequest:
-    return UpdateRequest(
-        transport=UpdateTransport.wifi,
-        ssid=ssid,
-        password=password,
-    )
+
+class _Job:
+    """An update job that raises *error*, or runs until it is cancelled."""
+
+    def __init__(
+        self, *, error: Exception | None = None, cleanup_error: Exception | None = None
+    ) -> None:
+        self.started = asyncio.Event()
+        self._error = error
+        self._cleanup_error = cleanup_error
+
+    async def run(self, *, request: UpdateRequest) -> None:
+        assert request == _REQUEST
+        self.started.set()
+        if self._error is not None:
+            raise self._error
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as exc:
+            if self._cleanup_error is not None:
+                raise self._cleanup_error from exc
+            raise
 
 
 def _build_manager(
-    tmp_path: Path,
-    *,
-    timeout_s: float = 10.0,
-) -> tuple[UpdateManager, UpdateStateStore, object, AsyncMock]:
+    tmp_path: Path, job: object, *, timeout_s: float = 10.0
+) -> tuple[UpdateManager, UpdateStateStore]:
     state_store = UpdateStateStore(tmp_path / "update_status.json")
-    tracker = UpdateStatusTracker(state_store=state_store)
-    workflow_run = AsyncMock()
     manager = UpdateManager(
-        status=tracker,
-        job=SimpleNamespace(run=workflow_run, recover_interrupted=AsyncMock()),
+        status=UpdateStatusTracker(state_store=state_store),
+        job=job,
         usb_status_service=MagicMock(),
         timeout_s=timeout_s,
     )
-    return manager, state_store, tracker, workflow_run
+    return manager, state_store
 
 
-def _load_status(state_store: UpdateStateStore):
+def _persisted(state_store: UpdateStateStore) -> UpdateJobStatus:
+    assert _REQUEST.password not in state_store.path.read_text(encoding="utf-8")
     status = state_store.load()
     assert status is not None
     return status
 
 
-def _assert_secret_not_persisted(state_store: UpdateStateStore, secret: str) -> None:
-    assert secret not in state_store.path.read_text(encoding="utf-8")
+def test_cancel_returns_false_when_idle(tmp_path: Path) -> None:
+    manager, _store = _build_manager(tmp_path, SimpleNamespace(run=AsyncMock()))
+
+    assert manager.status == UpdateJobStatus()
+    assert manager.cancel() is False
 
 
 @pytest.mark.asyncio
-async def test_start_rejects_concurrent_job_and_keeps_secret_redacted(
-    tmp_path: Path,
-) -> None:
-    manager, state_store, _tracker, workflow_run = _build_manager(tmp_path)
-    request = _wifi_request()
-    started = asyncio.Event()
-    release = asyncio.Event()
+async def test_a_second_update_is_refused_while_one_runs(tmp_path: Path) -> None:
+    job = _Job()
+    manager, state_store = _build_manager(tmp_path, job)
+    manager.start(_REQUEST)
+    await job.started.wait()
 
-    async def running_workflow(*, request: UpdateRequest) -> None:
-        assert request == _wifi_request()
-        started.set()
-        await release.wait()
-
-    workflow_run.side_effect = running_workflow
-    manager.start(request.ssid, request.password, transport=request.transport)
-    task = manager.job_task
-    assert task is not None
-    await asyncio.wait_for(started.wait(), timeout=1.0)
-
-    running_status = _load_status(state_store)
-    assert running_status.state == UpdateState.running
-    _assert_secret_not_persisted(state_store, request.password)
-
+    running = _persisted(state_store)
+    assert running.state == UpdateState.running
+    assert running.ssid == "TestNet"
+    assert running.started_at is not None
     with pytest.raises(UpdateError, match="already in progress"):
-        manager.start(request.ssid, request.password, transport=request.transport)
+        manager.start(_REQUEST)
 
-    assert manager.cancel() is True
-    with contextlib.suppress(asyncio.CancelledError):
-        await task
-
-    final_status = _load_status(state_store)
-    assert final_status.state == UpdateState.failed
-    assert final_status.terminal_state == UpdateTerminalState.cancelled_cleanly
-    assert final_status.finished_at is not None
-    assert any(issue.message == "Update was cancelled" for issue in final_status.issues)
-    _assert_secret_not_persisted(state_store, request.password)
+    manager.cancel()
+    await asyncio.wait({manager.job_task})
 
 
+@pytest.mark.parametrize(
+    ("ending", "job_errors", "raised", "terminal_state", "issues"),
+    [
+        pytest.param(
+            "by itself",
+            {"error": UpdateError("transport failed", phase="downloading")},
+            None,
+            UpdateTerminalState.workflow_failed,
+            [("downloading", "transport failed")],
+            id="update-error",
+        ),
+        pytest.param(
+            "by itself",
+            {"error": UpdateCleanupError("hotspot is gone", phase="cleanup")},
+            UpdateCleanupError,
+            UpdateTerminalState.cleanup_failed,
+            [("cleanup", "hotspot is gone")],
+            id="cleanup-error",
+        ),
+        pytest.param(
+            "timeout",
+            {},
+            None,
+            UpdateTerminalState.timeout,
+            [("timeout", "Update timed out after 0.01s")],
+            id="timeout",
+        ),
+        pytest.param(
+            "timeout",
+            {"cleanup_error": UpdateCleanupError("hotspot is gone")},
+            None,
+            UpdateTerminalState.timeout_cleanup_failed,
+            [("timeout", "Update timed out after 0.01s"), ("cleanup", "hotspot is gone")],
+            id="timeout-then-cleanup-error",
+        ),
+        pytest.param(
+            "cancel",
+            {},
+            asyncio.CancelledError,
+            UpdateTerminalState.cancelled_cleanly,
+            [("cancelled", "Update was cancelled")],
+            id="cancel",
+        ),
+        pytest.param(
+            "cancel",
+            {"cleanup_error": UpdateCleanupError("hotspot is gone")},
+            asyncio.CancelledError,
+            UpdateTerminalState.cancelled_cleanup_failed,
+            [("cancelled", "Update was cancelled"), ("cleanup", "hotspot is gone")],
+            id="cancel-then-cleanup-error",
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_timeout_marks_failure_and_persists_cleanup_state(tmp_path: Path) -> None:
-    async def slow_workflow(*, request: UpdateRequest) -> None:
-        assert request == _wifi_request()
-        await asyncio.sleep(1.0)
-
-    manager, state_store, _tracker, workflow_run = _build_manager(tmp_path, timeout_s=0.01)
-    workflow_run.side_effect = slow_workflow
-    request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
+async def test_a_failed_update_persists_why_it_ended(
+    tmp_path: Path,
+    ending: str,
+    job_errors: dict[str, Exception],
+    raised: type[BaseException] | None,
+    terminal_state: UpdateTerminalState,
+    issues: list[tuple[str, str]],
+) -> None:
+    job = _Job(**job_errors)
+    manager, state_store = _build_manager(
+        tmp_path, job, timeout_s=0.01 if ending == "timeout" else 10.0
+    )
+    manager.start(_REQUEST)
+    await job.started.wait()
+    if ending == "cancel":
+        assert manager.cancel() is True
     task = manager.job_task
     assert task is not None
-    await task
+    (outcome,) = await asyncio.gather(task, return_exceptions=True)
 
-    status = _load_status(state_store)
+    assert (None if outcome is None else type(outcome)) is raised
+    status = _persisted(state_store)
     assert status.state == UpdateState.failed
-    assert status.terminal_state == UpdateTerminalState.timeout
+    assert status.terminal_state == terminal_state
     assert status.finished_at is not None
-    assert any(issue.message == "Update timed out after 0.01s" for issue in status.issues)
-    _assert_secret_not_persisted(state_store, request.password)
-
-
-@pytest.mark.asyncio
-async def test_update_error_marks_failure_without_propagating(tmp_path: Path) -> None:
-    manager, state_store, _tracker, workflow_run = _build_manager(tmp_path)
-    error = UpdateError("transport failed")
-    workflow_run.side_effect = error
-    request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
-    task = manager.job_task
-    assert task is not None
-    await task
-
-    status = _load_status(state_store)
-    assert status.state == UpdateState.failed
-    assert status.terminal_state == UpdateTerminalState.workflow_failed
-    assert status.finished_at is not None
-    assert any(issue.message == "transport failed" for issue in status.issues)
-    _assert_secret_not_persisted(state_store, request.password)
-
-
-@pytest.mark.asyncio
-async def test_cleanup_error_propagates_explicitly_and_persists_failure(tmp_path: Path) -> None:
-    manager, state_store, _tracker, workflow_run = _build_manager(tmp_path)
-    error = UpdateCleanupError("transport cleanup failed")
-    workflow_run.side_effect = error
-    request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
-    task = manager.job_task
-    assert task is not None
-
-    with pytest.raises(UpdateCleanupError, match="transport cleanup failed"):
-        await task
-
-    status = _load_status(state_store)
-    assert status.state == UpdateState.failed
-    assert status.terminal_state == UpdateTerminalState.cleanup_failed
-    assert status.finished_at is not None
-    assert any(issue.message == "transport cleanup failed" for issue in status.issues)
-    _assert_secret_not_persisted(state_store, request.password)
-
-
-@pytest.mark.asyncio
-async def test_timeout_cleanup_failure_preserves_timeout_as_primary_state(tmp_path: Path) -> None:
-    manager, state_store, _tracker, workflow_run = _build_manager(tmp_path, timeout_s=0.01)
-
-    async def cleanup_fails_after_timeout(*, request: UpdateRequest) -> None:
-        assert request == _wifi_request()
-        try:
-            await asyncio.sleep(1.0)
-        except asyncio.CancelledError as exc:
-            raise UpdateCleanupError("cleanup failed after timeout") from exc
-
-    workflow_run.side_effect = cleanup_fails_after_timeout
-    request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
-    task = manager.job_task
-    assert task is not None
-    await task
-
-    status = _load_status(state_store)
-    assert status.state == UpdateState.failed
-    assert status.terminal_state == UpdateTerminalState.timeout_cleanup_failed
-    assert [issue.phase for issue in status.issues] == ["timeout", "cleanup"]
-    assert status.issues[0].message == "Update timed out after 0.01s"
-    assert status.issues[1].message == "cleanup failed after timeout"
-
-
-@pytest.mark.asyncio
-async def test_cancel_cleanup_failure_preserves_cancelled_as_primary_state(tmp_path: Path) -> None:
-    manager, state_store, _tracker, workflow_run = _build_manager(tmp_path)
-    started = asyncio.Event()
-
-    async def cleanup_fails_after_cancel(*, request: UpdateRequest) -> None:
-        assert request == _wifi_request()
-        started.set()
-        try:
-            await asyncio.sleep(1.0)
-        except asyncio.CancelledError as exc:
-            raise UpdateCleanupError("cleanup failed after cancellation") from exc
-
-    workflow_run.side_effect = cleanup_fails_after_cancel
-    request = _wifi_request()
-    manager.start(request.ssid, request.password, transport=request.transport)
-    task = manager.job_task
-    assert task is not None
-    await asyncio.wait_for(started.wait(), timeout=1.0)
-
-    assert manager.cancel() is True
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-    status = _load_status(state_store)
-    assert status.state == UpdateState.failed
-    assert status.terminal_state == UpdateTerminalState.cancelled_cleanup_failed
-    assert [issue.phase for issue in status.issues] == ["cancelled", "cleanup"]
-    assert status.issues[0].message == "Update was cancelled"
-    assert status.issues[1].message == "cleanup failed after cancellation"
+    assert [(issue.phase, issue.message) for issue in status.issues] == issues

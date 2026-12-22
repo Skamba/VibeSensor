@@ -45,7 +45,9 @@ class TestUpdateJobStatusRoundTrip:
             log_tail=["line1", "line2", "line3"],
             exit_code=1,
             terminal_state=UpdateTerminalState.workflow_failed,
-            runtime=UpdateRuntimeDetails(version="1.2.3", assets_verified=True),
+            runtime=UpdateRuntimeDetails(
+                version="1.2.3", assets_verified=True, has_packaged_static=True
+            ),
         )
         restored = update_status_from_json(msgspec.json.encode(update_status_to_builtins(original)))
 
@@ -171,20 +173,3 @@ class TestUpdateJobStatusRoundTrip:
     ) -> None:
         with pytest.raises(msgspec.ValidationError, match=re.escape(f"at `{path}`")):
             update_status_from_json(msgspec.json.encode(payload))
-
-    def test_from_payload_accepts_canonical_runtime_flags(self) -> None:
-        status = update_status_from_json(
-            msgspec.json.encode(
-                {
-                    "runtime": {
-                        "assets_verified": True,
-                        "has_packaged_static": True,
-                    },
-                },
-            )
-        )
-
-        assert status.runtime == UpdateRuntimeDetails(
-            assets_verified=True,
-            has_packaged_static=True,
-        )

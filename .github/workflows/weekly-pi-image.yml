@@ -22,7 +22,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
+    # About 15 minutes natively; a runner without 32-bit ARM support emulates it.
+    timeout-minutes: 300
     env:
       PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
 
@@ -84,12 +85,7 @@ jobs:
           (cd "${release_dir}" && sha256sum "${name}" > "${name}.sha256")
 
           version_info="${release_dir}/${name}.version.txt"
-          if [ -f "${artifact}.version.txt" ]; then
-            cp "${artifact}.version.txt" "${version_info}"
-          else
-            printf 'git_sha=%s\ngit_ref=%s\n' "$(git rev-parse HEAD)" "${GITHUB_REF}" > "${version_info}"
-          fi
-          echo "source_artifact=$(basename "${artifact}")" >> "${version_info}"
+          cp "${artifact}.version.txt" "${version_info}"
           echo "run_id=${GITHUB_RUN_ID}" >> "${version_info}"
 
           {

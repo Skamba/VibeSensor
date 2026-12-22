@@ -1,9 +1,9 @@
+import type { FuelType } from "./capabilities";
 import { defaultLocationCodes } from "./constants";
-import type { AdaptedSensor } from "./transport/live_models";
+import { t } from "./i18n";
+import type { LiveSensor } from "./live_store";
 
-/** Pure helpers that map sensors onto install locations. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
+/** Where a sensor is, what it is called, and what a set of locations can tell. */
 
 const KNOWN_CODES: ReadonlySet<string> = new Set(defaultLocationCodes);
 
@@ -13,10 +13,10 @@ const KNOWN_CODES: ReadonlySet<string> = new Set(defaultLocationCodes);
  * Alternatives the server joins with " / " (a spread-out origin) are each
  * translated.
  */
-export function locationLabel(location: string, t: Translate): string {
+export function locationLabel(location: string): string {
   const parts = location.split(" / ");
   if (parts.length > 1) {
-    return parts.map((part) => locationLabel(part, t)).join(" / ");
+    return parts.map((part) => locationLabel(part)).join(" / ");
   }
   const code = location
     .trim()
@@ -31,7 +31,7 @@ export function locationLabel(location: string, t: Translate): string {
  * owner places it there, which is also how the server's readiness counts it.
  */
 export function assignedLocation(
-  sensor: AdaptedSensor,
+  sensor: LiveSensor,
   codes: readonly string[],
 ): string {
   const code = String(sensor.location_code || "").trim();
@@ -42,11 +42,7 @@ export function assignedLocation(
  * How Live names a sensor: its location once placed, else its own name with
  * an "unplaced" marker, so a name like "front-left" never reads as a location.
  */
-export function sensorLabel(
-  sensor: AdaptedSensor,
-  code: string,
-  t: Translate,
-): string {
+export function sensorLabel(sensor: LiveSensor, code: string): string {
   if (code) {
     return t(`location.${code}`);
   }
@@ -68,4 +64,56 @@ export function heardAtText(
     .map(sensorName)
     .filter((name): name is string => Boolean(name));
   return names.length ? names.join(", ") : null;
+}
+
+type SensorLayoutKind =
+  | "single"
+  | "no_wheels"
+  | "one_wheel"
+  | "some_wheels"
+  | "four_wheels";
+
+const WHEEL_CODES: ReadonlySet<string> = new Set(
+  defaultLocationCodes.filter((code) => code.endsWith("_wheel")),
+);
+
+/** What a set of sensor locations can localise (docs/user_journeys.md §5.2). */
+export interface SensorLayout {
+  kind: SensorLayoutKind;
+  wheelCount: number;
+}
+
+/** The layout of the sensors that have a location, or `null` when none has. */
+export function sensorLayout(
+  locationCodes: readonly string[],
+): SensorLayout | null {
+  const located = locationCodes.filter((code) => code !== "");
+  if (located.length === 0) {
+    return null;
+  }
+  const wheelCount = new Set(located.filter((code) => WHEEL_CODES.has(code)))
+    .size;
+  const kind: SensorLayoutKind =
+    located.length === 1
+      ? "single"
+      : wheelCount === WHEEL_CODES.size
+        ? "four_wheels"
+        : wheelCount > 1
+          ? "some_wheels"
+          : wheelCount === 1
+            ? "one_wheel"
+            : "no_wheels";
+  return { kind, wheelCount };
+}
+
+/** One sentence on what the layout can and cannot tell; an EV has no engine. */
+export function layoutConsequence(
+  layout: SensorLayout,
+  fuelType: FuelType,
+): string {
+  const ev = layout.kind === "single" && fuelType === "EV" ? "_ev" : "";
+  return t(`sensors.layout.${layout.kind}${ev}`, {
+    count: layout.wheelCount,
+    total: WHEEL_CODES.size,
+  });
 }

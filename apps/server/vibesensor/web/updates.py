@@ -9,7 +9,6 @@ from fastapi import APIRouter, Query
 from vibesensor.updates.status.payload_codec import update_status_to_builtins
 from vibesensor.web._helpers import OpenAPIResponses
 from vibesensor.web.error_boundary import (
-    http_exception_for_value_error,
     route_errors_to_http,
 )
 from vibesensor.web.models.updates import (
@@ -63,19 +62,8 @@ def create_update_routes(
     @router.get("/api/update/internet-status", response_model=UsbInternetStatusResponse)
     async def get_usb_internet_status() -> UsbInternetStatusResponse:
         """Return the current USB internet detection and usability snapshot."""
-        status = await update_manager.get_usb_internet_status()
         return UsbInternetStatusResponse.model_validate(
-            {
-                "detected": status.detected,
-                "usable": status.usable,
-                "interface_name": status.interface_name,
-                "connection_name": status.connection_name,
-                "driver": status.driver,
-                "ipv4_addresses": list(status.ipv4_addresses),
-                "gateway": status.gateway,
-                "has_default_route": status.has_default_route,
-                "diagnostic": status.diagnostic,
-            }
+            await update_manager.get_usb_internet_status(), from_attributes=True
         )
 
     @router.post(
@@ -86,14 +74,7 @@ def create_update_routes(
     async def start_update(req: UpdateStartRequest) -> UpdateStartResponse:
         """Start an OTA software update using the supplied uplink Wi-Fi credentials."""
         with route_errors_to_http():
-            try:
-                update_manager.start(
-                    ssid=req.ssid,
-                    password=req.password,
-                    transport=req.transport,
-                )
-            except ValueError as exc:
-                raise http_exception_for_value_error(exc, status_code=400) from exc
+            update_manager.start(req.to_update_request())
         return UpdateStartResponse(
             status="started",
             transport=req.transport.value,
@@ -110,8 +91,9 @@ def create_update_routes(
     @router.get("/api/esp-flash/ports", response_model=EspFlashPortsResponse)
     async def list_esp_flash_ports() -> EspFlashPortsResponse:
         """List serial ports currently available for ESP32 firmware flashing."""
-        ports = await esp_flash_manager.list_ports()
-        return EspFlashPortsResponse.model_validate({"ports": ports}, from_attributes=True)
+        return EspFlashPortsResponse.model_validate(
+            {"ports": esp_flash_manager.list_ports()}, from_attributes=True
+        )
 
     @router.post(
         "/api/esp-flash/start",

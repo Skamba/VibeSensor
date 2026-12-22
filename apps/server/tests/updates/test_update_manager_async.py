@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -19,11 +18,10 @@ from test_support.venv_slots import add_slot
 from vibesensor.updates.job import UpdateJob
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import (
-    UpdatePhase,
+    UpdateRequest,
     UpdateState,
     UpdateTerminalState,
     UpdateTransport,
-    UpdateValidationConfig,
     UsbInternetStatus,
 )
 from vibesensor.updates.status.payload_codec import (
@@ -31,7 +29,6 @@ from vibesensor.updates.status.payload_codec import (
     update_status_to_builtins,
 )
 from vibesensor.updates.status.tracker import UpdateStatusTracker
-from vibesensor.updates.transport.coordinator import UpdateTransportCoordinator
 from vibesensor.updates.venv_slots import VenvSlots
 
 
@@ -39,59 +36,12 @@ class _StaticUsbInternetService:
     def __init__(self, status: UsbInternetStatus) -> None:
         self._status = status
 
-    async def snapshot(self, *, activate: bool = False) -> UsbInternetStatus:
-        del activate
+    async def snapshot(self) -> UsbInternetStatus:
         return self._status
 
 
 def _assert_hotspot_restore_logged(manager: UpdateManager) -> None:
     assert any("Hotspot restored on attempt" in line for line in manager.status.log_tail)
-
-
-def _build_manager_with_cancellation_cleanup(
-    tmp_path,
-) -> tuple[UpdateManager, UpdateStateStore]:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    state_store = UpdateStateStore(tmp_path / "update_status.json")
-    tracker = UpdateStatusTracker(state_store=state_store)
-    prepared_transport = SimpleNamespace(cleanup_after_update=AsyncMock())
-
-    async def prepare(_request):
-        tracker.transition(UpdatePhase.stopping_hotspot)
-        tracker.transition(UpdatePhase.connecting_wifi)
-        return prepared_transport
-
-    def cancel_release_check():
-        raise asyncio.CancelledError
-
-    lifecycle = SimpleNamespace(prepare=prepare)
-    job = UpdateJob(
-        status=tracker,
-        commands=MagicMock(),
-        transport=UpdateTransportCoordinator(
-            wifi=lifecycle,
-            usb_internet=lifecycle,
-            logger=logging.getLogger("vibesensor.tests.update_cleanup"),
-        ),
-        release_fetcher=SimpleNamespace(find_latest_release=cancel_release_check),
-        stager=MagicMock(),
-        firmware_refresher=MagicMock(),
-        installer=MagicMock(),
-        slots=MagicMock(),
-        validation_config=UpdateValidationConfig(
-            venv_root=tmp_path / "venv",
-            min_free_disk_bytes=1,
-        ),
-        repo=repo,
-    )
-    manager = UpdateManager(
-        status=tracker,
-        job=job,
-        usb_status_service=MagicMock(),
-        timeout_s=10.0,
-    )
-    return manager, state_store
 
 
 @pytest.mark.asyncio
@@ -175,7 +125,7 @@ class TestUpdateManagerAsync:
     async def test_wifi_ssid_not_found_retries_then_succeeds(self, tmp_path) -> None:
         with (
             patch_release_fetcher() as fetcher,
-            patch("vibesensor.updates.wifi.wifi_config.UPLINK_RESCAN_DELAY_S", 0.0),
+            patch("vibesensor.updates.wifi.wifi_uplink_setup.UPLINK_RESCAN_DELAY_S", 0.0),
         ):
             manager, runner, _ = setup_update_env(
                 tmp_path,
@@ -188,7 +138,7 @@ class TestUpdateManagerAsync:
                 (0, "", ""),
             )
             fetcher.find_latest_release.return_value = make_mock_release()
-            manager.start("TestNet", "pass123")
+            manager.start(UpdateRequest("TestNet", "pass123"))
             task = manager.job_task
             assert task is not None
             await asyncio.wait_for(task, timeout=10)
@@ -199,8 +149,8 @@ class TestUpdateManagerAsync:
     async def test_dns_not_ready_fails_with_clear_issue(self, tmp_path) -> None:
         with (
             patch_release_fetcher() as fetcher,
-            patch("vibesensor.updates.wifi.wifi_config.DNS_READY_MIN_WAIT_S", 0.05),
-            patch("vibesensor.updates.wifi.wifi_config.DNS_RETRY_INTERVAL_S", 0.01),
+            patch("vibesensor.updates.uplink_readiness.DNS_READY_MIN_WAIT_S", 0.05),
+            patch("vibesensor.updates.uplink_readiness.DNS_RETRY_INTERVAL_S", 0.01),
         ):
             manager, runner, _ = setup_update_env(
                 tmp_path,
@@ -217,8 +167,8 @@ class TestUpdateManagerAsync:
     async def test_dns_probe_retries_then_update_continues(self, tmp_path) -> None:
         with (
             patch_release_fetcher() as fetcher,
-            patch("vibesensor.updates.wifi.wifi_config.DNS_READY_MIN_WAIT_S", 1.0),
-            patch("vibesensor.updates.wifi.wifi_config.DNS_RETRY_INTERVAL_S", 0.0),
+            patch("vibesensor.updates.uplink_readiness.DNS_READY_MIN_WAIT_S", 1.0),
+            patch("vibesensor.updates.uplink_readiness.DNS_RETRY_INTERVAL_S", 0.0),
         ):
             manager, runner, _ = setup_update_env(
                 tmp_path,
@@ -334,7 +284,7 @@ class TestUpdateManagerAsync:
             assert secret not in issue.message
             assert secret not in issue.detail
         persisted = (tmp_path / "update_status.json").read_text(encoding="utf-8")
-        assert '"ssid":"TestNet"' in persisted
+        assert '"ssid": "TestNet"' in persisted
         assert secret not in persisted
 
     async def test_usb_internet_happy_path_skips_hotspot_handover(self, tmp_path) -> None:
@@ -406,7 +356,7 @@ class TestUpdateManagerAsync:
         with (
             patch_validation_environment(),
             patch("vibesensor.updates.runtime.UPDATE_TIMEOUT_S", 0.5),
-            patch("vibesensor.updates.wifi.wifi_config.HOTSPOT_RESTORE_RETRIES", 1),
+            patch("vibesensor.updates.wifi.wifi_hotspot_recovery.HOTSPOT_RESTORE_RETRIES", 1),
         ):
             manager, runner, _ = setup_update_env(tmp_path)
             original_run = runner.run
@@ -418,7 +368,7 @@ class TestUpdateManagerAsync:
                 return await original_run(args, timeout=timeout, env=env, privileged=privileged)
 
             runner.run = slow_run
-            manager.start("TestNet", "pass")
+            manager.start(UpdateRequest("TestNet", "pass"))
             task = manager.job_task
             assert task is not None
             await asyncio.wait_for(task, timeout=3)
@@ -426,141 +376,63 @@ class TestUpdateManagerAsync:
         assert manager.status.terminal_state == UpdateTerminalState.timeout
         assert manager.status.issues[0].message == "Update timed out after 0.5s"
 
-    async def test_run_update_marks_failed_when_cancellation_cleanup_reports_operational_error(
-        self,
-        tmp_path,
-        caplog: pytest.LogCaptureFixture,
+    @pytest.mark.parametrize(
+        ("details_error", "message"),
+        [
+            pytest.param(
+                OSError("runtime unavailable"),
+                "Cleanup failed after cancellation: Runtime details refresh failed",
+                id="operational-error",
+            ),
+            pytest.param(
+                TypeError("runtime bug"),
+                "Cleanup failed after cancellation: TypeError: runtime bug",
+                id="programming-error",
+            ),
+        ],
+    )
+    async def test_user_cancel_reports_a_cleanup_failure(
+        self, tmp_path, details_error: Exception, message: str
     ) -> None:
-        manager, state_store = _build_manager_with_cancellation_cleanup(tmp_path)
-
-        with (
-            patch(
-                "vibesensor.updates.job.validate_prerequisites",
-                new=AsyncMock(return_value=None),
-            ),
-            patch(
-                "vibesensor.updates.job.collect_runtime_details",
-                side_effect=OSError("runtime unavailable"),
-            ),
-            caplog.at_level("ERROR"),
-        ):
-            manager.start("TestNet", "pass123")
-            assert manager.job_task is not None
-            await manager.job_task
-
-        assert manager.status.finished_at is not None
-        assert manager.status.state == UpdateState.failed
-        assert manager.status.terminal_state == UpdateTerminalState.cancelled_cleanup_failed
-        persisted = state_store.load()
-        assert persisted is not None
-        assert persisted.state == UpdateState.failed
-        assert persisted.terminal_state == UpdateTerminalState.cancelled_cleanup_failed
-        assert any(
-            issue.message == "Cleanup failed after cancellation: Runtime details refresh failed"
-            and issue.detail == ""
-            for issue in manager.status.issues
-        )
-        refresh_log = next(
-            rec for rec in caplog.records if rec.message == "update: runtime details refresh error"
-        )
-        assert refresh_log.event == "update_runtime_refresh_error"
-        assert refresh_log.update_phase == "cleanup"
-        assert refresh_log.repo_path == str(tmp_path / "repo")
-
-    async def test_run_update_reports_programmer_bug_from_cancellation_cleanup(
-        self,
-        tmp_path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        manager, state_store = _build_manager_with_cancellation_cleanup(tmp_path)
-
-        with (
-            patch(
-                "vibesensor.updates.job.validate_prerequisites",
-                new=AsyncMock(return_value=None),
-            ),
-            patch(
-                "vibesensor.updates.job.collect_runtime_details",
-                side_effect=TypeError("runtime bug"),
-            ),
-            caplog.at_level("ERROR"),
-        ):
-            manager.start("TestNet", "pass123")
-            assert manager.job_task is not None
-            await manager.job_task
-
-        assert manager.status.finished_at is not None
-        assert manager.status.state == UpdateState.failed
-        assert manager.status.terminal_state == UpdateTerminalState.workflow_failed
-        assert any(
-            issue.message == "Update failed with an unexpected error"
-            and issue.detail == "TypeError: runtime bug"
-            for issue in manager.status.issues
-        )
-        log = next(rec for rec in caplog.records if rec.message == "update: unexpected error")
-        assert log.exc_info is not None
-        persisted = state_store.load()
-        assert persisted is not None
-        assert persisted.state == UpdateState.failed
-
-    async def test_user_cancel_reports_an_unexpected_cleanup_error(self, tmp_path) -> None:
         tracker = UpdateStatusTracker(state_store=UpdateStateStore(tmp_path / "state.json"))
         preparing = asyncio.Event()
-        aborted: list[bool] = []
 
         async def prepare(_request):
             preparing.set()
             await asyncio.Event().wait()
 
-        async def abort_preparation() -> None:
-            aborted.append(True)
-
-        lifecycle = SimpleNamespace(prepare=prepare, abort_preparation=abort_preparation)
+        transport = SimpleNamespace(prepare=prepare, abort_preparation=AsyncMock())
         job = UpdateJob(
             status=tracker,
             commands=MagicMock(),
-            transport=UpdateTransportCoordinator(
-                wifi=lifecycle,
-                usb_internet=lifecycle,
-                logger=logging.getLogger("vibesensor.tests.update_cleanup"),
-            ),
+            transports={UpdateTransport.wifi: transport},
             release_fetcher=MagicMock(),
             stager=MagicMock(),
             firmware_refresher=MagicMock(),
             installer=MagicMock(),
             slots=MagicMock(),
-            validation_config=UpdateValidationConfig(
-                venv_root=tmp_path / "venv",
-                min_free_disk_bytes=1,
-            ),
             repo=tmp_path,
         )
         manager = UpdateManager(
             status=tracker, job=job, usb_status_service=MagicMock(), timeout_s=10.0
         )
         with (
-            patch(
-                "vibesensor.updates.job.validate_prerequisites",
-                new=AsyncMock(return_value=None),
-            ),
-            patch(
-                "vibesensor.updates.job.collect_runtime_details",
-                side_effect=TypeError("runtime bug"),
-            ),
+            patch("vibesensor.updates.job.validate_prerequisites", new=AsyncMock()),
+            patch("vibesensor.updates.job.collect_runtime_details", side_effect=details_error),
         ):
-            manager.start("TestNet", "pass123")
+            manager.start(UpdateRequest("TestNet", "pass123"))
             await preparing.wait()
             assert manager.cancel() is True
             assert manager.job_task is not None
             with pytest.raises(asyncio.CancelledError):
                 await manager.job_task
 
-        assert aborted == [True]
-        assert manager.status.terminal_state == UpdateTerminalState.cancelled_cleanup_failed
-        assert any(
-            issue.message == "Cleanup failed after cancellation: TypeError: runtime bug"
-            for issue in manager.status.issues
-        )
+        transport.abort_preparation.assert_awaited_once()
+        persisted = UpdateStateStore(tmp_path / "state.json").load()
+        assert persisted is not None
+        assert persisted.state == UpdateState.failed
+        assert persisted.terminal_state == UpdateTerminalState.cancelled_cleanup_failed
+        assert [issue.message for issue in persisted.issues] == ["Update was cancelled", message]
 
     async def test_unexpected_error_fails_with_an_issue_and_a_traceback(
         self,
@@ -571,7 +443,7 @@ class TestUpdateManagerAsync:
             manager, _runner, _ = setup_update_env(tmp_path, server_release_fetcher=fetcher)
             fetcher.find_latest_release.side_effect = RuntimeError("unexpected")
             with caplog.at_level("ERROR"):
-                manager.start("TestNet", "pass")
+                manager.start(UpdateRequest("TestNet", "pass"))
                 assert manager.job_task is not None
                 await manager.job_task
 

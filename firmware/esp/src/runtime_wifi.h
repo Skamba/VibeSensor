@@ -15,10 +15,9 @@ constexpr size_t kWifiPskMaxLen = 64;
 struct WifiState {
   char ssid[kWifiSsidMaxLen + 1] = {};
   char psk[kWifiPskMaxLen + 1] = {};
-  uint32_t last_wifi_retry_ms = 0;
   uint32_t last_wifi_scan_ms = 0;
   uint32_t wifi_next_retry_ms = 0;
-  uint8_t wifi_retry_failures = 0;
+  uint32_t wifi_retry_failures = 0;
   uint8_t target_bssid[6] = {};
   bool has_target_bssid = false;
   int32_t target_channel = 0;

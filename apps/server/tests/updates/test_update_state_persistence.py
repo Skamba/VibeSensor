@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import time
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from _update_manager_test_helpers import OfflineReleaseFetcher, patch_validation_environment
+from _update_manager_test_helpers import (
+    FakeRunner,
+    build_test_update_manager,
+)
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import (
     UpdateIssue,
@@ -22,8 +24,6 @@ from vibesensor.updates.models import (
     UpdateState,
     UpdateTransport,
 )
-from vibesensor.updates.runner import CommandRunner
-from vibesensor.updates.runtime import build_update_manager
 from vibesensor.updates.status.payload_codec import (
     UpdateStateStore,
 )
@@ -31,38 +31,6 @@ from vibesensor.updates.status.tracker import (
     UpdatePhaseTransitionError,
     UpdateStatusTracker,
 )
-
-# ---------------------------------------------------------------------------
-# Fake runner (minimal; only records calls)
-# ---------------------------------------------------------------------------
-
-
-class FakeRunner(CommandRunner):
-    """Test double that returns rc=0 for everything."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[list[str], dict]] = []
-        self.responses: list[tuple[str, tuple[int, str, str]]] = []
-        self.default_response: tuple[int, str, str] = (0, "", "")
-
-    def set_response(self, match_substr: str, rc: int, stdout: str = "", stderr: str = "") -> None:
-        self.responses.append((match_substr, (rc, stdout, stderr)))
-
-    async def run(
-        self,
-        args: list[str],
-        *,
-        timeout: float = 30,
-        env: dict[str, str] | None = None,
-        privileged: bool = False,
-    ) -> tuple[int, str, str]:
-        self.calls.append((list(args), {"timeout": timeout, "env": env, "privileged": privileged}))
-        joined = " ".join(args)
-        for match_substr, response in self.responses:
-            if match_substr in joined:
-                return response
-        return self.default_response
-
 
 # ---------------------------------------------------------------------------
 # Shared helpers / fixtures
@@ -92,20 +60,15 @@ def update_env(
 ) -> tuple[Path, UpdateStateStore, FakeRunner, Callable[..., UpdateManager]]:
     """Provide ``(state_path, store, runner, make_mgr)`` for update-state tests.
 
-    ``make_mgr(**overrides)`` creates an ``UpdateManager`` wired to *store* and
+    ``make_mgr()`` creates an ``UpdateManager`` wired to *store* and
     *runner* (both reused across calls within the same test).
     """
     state_path = tmp_path / "state.json"
     store = UpdateStateStore(path=state_path)
     runner = FakeRunner()
 
-    def _make_mgr(**kw: object) -> UpdateManager:
-        return build_update_manager(
-            runner=kw.pop("runner", runner),
-            repo_path=kw.pop("repo_path", str(tmp_path / "repo")),
-            state_store=kw.pop("state_store", store),
-            server_release_fetcher=OfflineReleaseFetcher(),
-        )
+    def _make_mgr() -> UpdateManager:
+        return build_test_update_manager(tmp_path / "repo", runner=runner, state_store=store)
 
     return state_path, store, runner, _make_mgr
 
@@ -247,11 +210,11 @@ class TestStartupRecovery:
         """If nmcli fails during recovery, it adds issues but doesn't crash."""
         _, store, runner, make_mgr = update_env
         store.save(_running_status(UpdatePhase.downloading))
-        runner.default_response = (1, "", "nmcli not found")
+        runner.default_response = CommandResult(1, "", "nmcli not found")
 
         with (
-            patch("vibesensor.updates.wifi.wifi_config.HOTSPOT_RESTORE_RETRIES", 1),
-            patch("vibesensor.updates.wifi.wifi_config.HOTSPOT_RESTORE_DELAY_S", 0),
+            patch("vibesensor.updates.wifi.wifi_hotspot_recovery.HOTSPOT_RESTORE_RETRIES", 1),
+            patch("vibesensor.updates.wifi.wifi_hotspot_recovery.HOTSPOT_RESTORE_DELAY_S", 0),
         ):
             mgr = make_mgr()
             await mgr.startup_recover()
@@ -276,13 +239,7 @@ class TestPersistenceDuringLifecycle:
         store = UpdateStateStore(path=state_path)
         tracker = UpdateStatusTracker(state_store=store)
 
-        tracker.start_job(
-            UpdateRequest(
-                transport=UpdateTransport.wifi,
-                ssid="TestNet",
-                password="",
-            )
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
         tracker.transition(UpdatePhase.stopping_hotspot)
         tracker.transition(UpdatePhase.connecting_wifi)
         tracker.transition(UpdatePhase.checking)
@@ -303,9 +260,7 @@ class TestPersistenceDuringLifecycle:
     def test_success_is_persisted_even_without_a_message(self, tmp_path: Path) -> None:
         store = UpdateStateStore(path=tmp_path / "state.json")
         tracker = UpdateStatusTracker(state_store=store)
-        tracker.start_job(
-            UpdateRequest(transport=UpdateTransport.wifi, ssid="TestNet", password="")
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
         for phase in (
             UpdatePhase.stopping_hotspot,
             UpdatePhase.connecting_wifi,
@@ -329,9 +284,7 @@ class TestPersistenceDuringLifecycle:
         clock = [2_000_000_000.0]
         monkeypatch.setattr("vibesensor.updates.status.tracker.time.time", lambda: clock[0])
         tracker = UpdateStatusTracker(state_store=UpdateStateStore(tmp_path / "state.json"))
-        tracker.start_job(
-            UpdateRequest(transport=UpdateTransport.wifi, ssid="TestNet", password="")
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
         clock[0] -= 3600.0
 
         if ending == "cleanup":
@@ -354,13 +307,7 @@ class TestPersistenceDuringLifecycle:
             state_store=UpdateStateStore(tmp_path / "state.json"),
         )
 
-        tracker.start_job(
-            UpdateRequest(
-                transport=UpdateTransport.wifi,
-                ssid="TestNet",
-                password="",
-            )
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
 
         with pytest.raises(
             UpdatePhaseTransitionError,
@@ -376,24 +323,10 @@ class TestPersistenceDuringLifecycle:
         store = UpdateStateStore(path=state_path)
         tracker = UpdateStatusTracker(state_store=store)
 
-        tracker.start_job(
-            UpdateRequest(
-                transport=UpdateTransport.wifi,
-                ssid="TestNet",
-                password="",
-            )
-        )
+        tracker.start_job(UpdateRequest("TestNet"))
         tracker.set_runtime(UpdateRuntimeDetails(version="1.2.3"))
         tracker.log("runtime collected")
-        tracker.extend_issues(
-            [
-                UpdateIssue(
-                    phase="diagnostics",
-                    message="Wi-Fi warning",
-                    detail="dns probe failed once",
-                ),
-            ],
-        )
+        tracker.add_issue("diagnostics", "Wi-Fi warning", "dns probe failed once")
 
         # In-memory state is always up-to-date
         assert tracker.status.runtime == UpdateRuntimeDetails(version="1.2.3")
@@ -408,49 +341,6 @@ class TestPersistenceDuringLifecycle:
         assert loaded.updated_at is not None
         assert loaded.log_tail[-1] == "runtime collected"
         assert loaded.issues[-1].message == "Wi-Fi warning"
-
-    @pytest.mark.asyncio
-    async def test_state_persisted_on_start(self, update_env) -> None:
-        """Calling start() persists the initial running status."""
-        _, store, runner, make_mgr = update_env
-        runner.set_response("python3 -c pass", 0)
-        runner.set_response("nmcli", 1, "", "not available")
-        mgr = make_mgr()
-
-        with patch_validation_environment():
-            mgr.start("TestNet", "")
-            loaded = store.load()
-            assert loaded is not None
-            assert loaded.state == UpdateState.running
-            task = mgr.job_task
-            if task is not None:
-                mgr.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
-
-    @pytest.mark.asyncio
-    async def test_state_persisted_after_job_ends(self, update_env) -> None:
-        """After the update job finishes, the final state is persisted."""
-        _, store, runner, make_mgr = update_env
-        runner.set_response("python3 -c pass", 1, "", "no privileged helper")
-        mgr = make_mgr()
-
-        with (
-            patch_validation_environment(),
-            patch(
-                "vibesensor.updates.job.UpdateJob._find_latest_release",
-                side_effect=AssertionError("release resolution should not run without privileges"),
-            ),
-        ):
-            mgr.start("TestNet", "")
-            task = mgr.job_task
-            assert task is not None
-            await asyncio.wait_for(task, timeout=10)
-
-        loaded = store.load()
-        assert loaded is not None
-        assert loaded.state == UpdateState.failed
-        assert loaded.finished_at is not None
 
     @pytest.mark.asyncio
     async def test_manager_loads_persisted_state_on_init(self, update_env) -> None:
@@ -474,3 +364,24 @@ class TestPersistenceDuringLifecycle:
         assert mgr.status.phase == UpdatePhase.done
         assert mgr.status.ssid == "DoneNet"
         assert mgr.status.exit_code == 0
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param("psk=mysecretpassword123", "psk=***", id="psk"),
+        pytest.param("key: verysecret", "key=***", id="key-with-colon"),
+        pytest.param("x" * 1000, "x" * 500, id="truncated-to-500"),
+        pytest.param("Hotspot restored on attempt 1", "Hotspot restored on attempt 1", id="plain"),
+    ],
+)
+def test_the_tracker_hides_credentials_and_caps_what_it_records(
+    tmp_path: Path, line: str, expected: str
+) -> None:
+    tracker = UpdateStatusTracker(state_store=UpdateStateStore(tmp_path / "state.json"))
+
+    tracker.log(line)
+    tracker.add_issue("diagnostics", "Hotspot log issue", line)
+
+    assert tracker.status.log_tail == [expected]
+    assert [issue.detail for issue in tracker.status.issues] == [expected]

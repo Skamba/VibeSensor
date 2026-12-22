@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from math import inf, nan
-from pathlib import Path
 
 import pytest
 
-from vibesensor.history.history_db import HistoryDB
-from vibesensor.settings.analysis_settings_schema import sanitize_analysis_settings
+from vibesensor.settings.analysis_settings import sanitize_analysis_settings
 from vibesensor.settings.services import build_settings_services
 
 
@@ -25,10 +23,30 @@ def test_sanitize_drops_invalid_values(raw: dict[str, float]) -> None:
     assert sanitize_analysis_settings(raw) == {}
 
 
-def test_update_rejects_invalid_and_keeps_old(tmp_path: Path) -> None:
-    db = HistoryDB(tmp_path / "test.db")
-    services = build_settings_services(store=db.settings_store())
-    initial = services.car_settings.add_car({"name": "Test"})
-    services.car_settings.set_active_car(initial.cars[0]["id"])
-    services.car_settings.update_active_car_aspects({"tire_width_mm": -5.0})
-    assert services.car_settings.analysis_settings_snapshot().tire_width_mm == 0.0
+def test_active_car_aspect_updates_are_clamped_and_reject_negative_uncertainty() -> None:
+    services = build_settings_services()
+    created = services.car_settings.add_car({"name": "Bounds"})
+    services.car_settings.set_active_car(created.cars[0]["id"])
+    before = services.car_settings.analysis_settings_snapshot()
+
+    services.car_settings.update_active_car_aspects(
+        {"tire_width_mm": 900.0, "rim_in": 5.0, "speed_uncertainty_pct": -1.0}
+    )
+
+    after = services.car_settings.analysis_settings_snapshot()
+    assert after.tire_width_mm == 500.0
+    assert after.rim_in == 10.0
+    assert after.speed_uncertainty_pct == before.speed_uncertainty_pct
+
+
+def test_uncertainty_only_updates_keep_the_order_reference_status() -> None:
+    services = build_settings_services()
+    created = services.car_settings.add_car({"name": "Status"})
+    services.car_settings.set_active_car(created.cars[0]["id"])
+    services.car_settings.update_active_car_aspects({"tire_width_mm": 255.0})
+    before = services.car_settings.get_cars().cars[0].get("order_reference_status")
+
+    services.car_settings.update_active_car_aspects({"speed_uncertainty_pct": 2.0})
+
+    assert before is not None
+    assert services.car_settings.get_cars().cars[0].get("order_reference_status") == before

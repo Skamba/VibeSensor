@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from vibesensor.common.privileged_helper import PrivilegedResult
+from vibesensor.common.command_result import CommandResult
 from vibesensor.speed.obd.admin_client import ObdAdminClient
 from vibesensor.speed.obd.service import ObdService
 
@@ -37,25 +37,18 @@ def _server_budgets_s() -> dict[str, int]:
     """Each helper call's budget, as the real client passes it to the privileged helper."""
     budgets: dict[str, int] = {}
 
-    def runner(args: list[str], timeout_s: int) -> PrivilegedResult:
+    def runner(args: list[str], timeout_s: int) -> CommandResult:
         budgets[args[0]] = timeout_s
         if args[0] == "scan":
-            return PrivilegedResult(0, '{"devices": []}', "")
-        return PrivilegedResult(0, f'{{"device": {_DEVICE}}}', "")
+            return CommandResult(0, '{"devices": []}', "")
+        return CommandResult(0, f'{{"device": {_DEVICE}}}', "")
 
     client = ObdAdminClient(runner=runner)
     # The scan route calls the service with its default scan length.
-    ObdService.scan_obd_devices(_ServiceView(client))  # type: ignore[arg-type]
+    ObdService(admin_client=client).scan_obd_devices()
     client.pair_device("02:00:00:00:00:4D")
     client.device_info("02:00:00:00:00:4D")
     return budgets
-
-
-class _ServiceView:
-    """Just what ``ObdService.scan_obd_devices`` reads, so its default is the one used."""
-
-    def __init__(self, client: ObdAdminClient) -> None:
-        self._admin_client = client
 
 
 @pytest.mark.parametrize(

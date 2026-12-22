@@ -7,16 +7,15 @@ from pathlib import Path
 from typing import cast
 
 from test_support.core import canonicalize_run_context_metadata
-from test_support.persisted_analysis import make_persisted_analysis
+from test_support.sensor_frames import sensor_frame_from_mapping
 from vibesensor.domain.run_status import RunStatus
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.records import StoredHistoryRun
+from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
 from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
-from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
 from vibesensor.summary.contracts import AnalysisSummary
 
 
@@ -66,6 +65,14 @@ def make_stored_run(
         created_at=metadata.start_time_utc,
         sample_count=sample_count,
         raw_capture_manifest=raw_capture_manifest,
+        lifecycle=derive_run_artifact_lifecycle(
+            status=RunStatus.ANALYZING,
+            has_raw_capture_manifest=raw_capture_manifest is not None,
+            raw_capture_artifacts_present=raw_capture_manifest is not None,
+            raw_capture_finalize=metadata.raw_capture_finalize,
+            has_analysis=False,
+            analysis_corrupt=False,
+        ),
     )
 
 
@@ -97,20 +104,6 @@ def make_analysis_summary(run_id: str, **overrides: object) -> AnalysisSummary:
     }
     payload.update(overrides)
     return cast(AnalysisSummary, payload)
-
-
-def make_settings_snapshot() -> SettingsSnapshotPayload:
-    return {
-        "cars": [],
-        "activeCarId": None,
-        "speedSource": "gps",
-        "manualSpeedKph": None,
-        "staleTimeoutS": 10.0,
-        "language": "en",
-        "speedUnit": "kmh",
-        "timeZone": None,
-        "sensorsByMac": {},
-    }
 
 
 def create_recording_run(
@@ -171,7 +164,7 @@ def create_completed_run(
         **(metadata_overrides or {}),
     )
     analysis_obj = analysis or make_analysis_summary(run_id, **(analysis_overrides or {}))
-    db.store_analysis(run_id, make_persisted_analysis(analysis_obj))
+    db.store_analysis(run_id, analysis_obj)
     return analysis_obj
 
 

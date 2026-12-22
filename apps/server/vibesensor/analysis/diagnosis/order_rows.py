@@ -8,7 +8,7 @@ from typing import cast
 from vibesensor.analysis.diagnosis.amplitudes import LocatedSamples
 from vibesensor.analysis.diagnosis.order_evidence import (
     matched_speed_range,
-    order_hz_per_kmh,
+    order_frequency_hz,
     order_presence_ratio,
     reference_speed_kmh,
 )
@@ -30,7 +30,7 @@ def order_finding_rows(
     findings: Sequence[Finding],
     located: LocatedSamples,
     braking: Sequence[tuple[float, float]],
-    engine_alike: frozenset[str] = frozenset(),
+    engine_alike: frozenset[str],
 ) -> list[OrderFindingRow]:
     """Surfaced order-tracked findings, one per order, the diagnosed one first at its level.
 
@@ -70,22 +70,15 @@ def order_finding_rows(
     rows: list[OrderFindingRow] = []
     for finding in list(per_order.values())[:_MAX_ORDER_ROWS]:
         diagnosed = _is_candidate(finding, candidate)
-        hz_per_kmh = order_hz_per_kmh(finding)
-        reference_speed = reference_speed_kmh(finding)
         speed_min, speed_max = matched_speed_range(finding)
-        location = finding.location.strongest_location if finding.location else None
         rows.append(
             {
                 "finding_id": finding.finding_id,
                 "source": str(finding.suspected_source),
                 "order_code": cast(OrderCodeValue, finding.order_code),
-                "location": location or finding.strongest_location,
-                "frequency_hz": (
-                    hz_per_kmh * reference_speed
-                    if hz_per_kmh is not None and reference_speed is not None
-                    else None
-                ),
-                "reference_speed_kmh": reference_speed,
+                "location": finding.strongest_sensor,
+                "frequency_hz": order_frequency_hz(finding),
+                "reference_speed_kmh": reference_speed_kmh(finding),
                 "speed_min_kmh": speed_min,
                 "speed_max_kmh": speed_max,
                 "phases": list(finding.phases_detected),

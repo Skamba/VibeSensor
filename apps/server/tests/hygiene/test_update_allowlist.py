@@ -62,36 +62,6 @@ def test_update_allowlist_rejects_basename_spoofing(tmp_path: Path) -> None:
     assert result.stdout == ""
 
 
-def test_update_allowlist_rejects_unexpected_subcommands(tmp_path: Path) -> None:
-    result = _run_wrapper(tmp_path, ["nmcli", "general", "status"])
-
-    assert result.returncode == 126
-    assert "is not allowed" in result.stderr
-    assert result.stdout == ""
-
-
-def test_update_allowlist_rejects_malformed_nmcli_options(tmp_path: Path) -> None:
-    for args in (
-        ["nmcli", "--wait"],
-        ["nmcli", "connection", "up", "VibeSensor-uplink", "passwd-file", "/etc/shadow"],
-        ["nmcli", "connection", "up", "x", "passwd-file", "/proc/1/fd/../../../etc/shadow"],
-        ["nmcli", "connection", "up", "VibeSensor-uplink", "passwd-file"],
-    ):
-        result = _run_wrapper(tmp_path, args)
-
-        assert result.returncode == 126, args
-        assert "is not allowed" in result.stderr
-        assert result.stdout == ""
-
-
-def test_update_allowlist_rejects_commands_outside_the_allowlist(tmp_path: Path) -> None:
-    result = _run_wrapper(tmp_path, ["bash", "-c", "id"])
-
-    assert result.returncode == 126
-    assert "is not allowed" in result.stderr
-    assert result.stdout == ""
-
-
 def test_passwd_file_must_be_a_descriptor_of_the_requesting_process(tmp_path: Path) -> None:
     """Root's nmcli reads the passwd-file: only the caller's own descriptor (the
     server's in-memory file) qualifies, never another process's open files."""
@@ -113,6 +83,13 @@ def test_passwd_file_must_be_a_descriptor_of_the_requesting_process(tmp_path: Pa
 @pytest.mark.parametrize(
     "args",
     [
+        ["bash", "-c", "id"],
+        ["nmcli", "general", "status"],
+        ["nmcli", "--wait"],
+        # A passwd-file is a descriptor in /proc, never a path that leaves it.
+        ["nmcli", "connection", "up", "VibeSensor-uplink", "passwd-file", "/etc/shadow"],
+        ["nmcli", "connection", "up", "x", "passwd-file", "/proc/1/fd/../../../etc/shadow"],
+        ["nmcli", "connection", "up", "VibeSensor-uplink", "passwd-file"],
         # Root may run python3 only as the privilege probe, never other code.
         ["python3", "-c", "import os; os.system('id')"],
         ["python3", "-c", "pass", "extra"],

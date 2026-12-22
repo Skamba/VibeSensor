@@ -30,9 +30,6 @@ struct SamplingIntervalSchedule {
 inline SamplingIntervalSchedule make_sampling_interval_schedule(uint32_t sample_rate_hz) {
   SamplingIntervalSchedule schedule{};
   schedule.sample_rate_hz = sample_rate_hz;
-  if (sample_rate_hz == 0U) {
-    return schedule;
-  }
   schedule.base_interval_us = 1000000ULL / sample_rate_hz;
   schedule.remainder_us = static_cast<uint32_t>(1000000ULL % sample_rate_hz);
   return schedule;
@@ -40,9 +37,6 @@ inline SamplingIntervalSchedule make_sampling_interval_schedule(uint32_t sample_
 
 inline uint64_t sampling_schedule_advance_us(SamplingIntervalSchedule& schedule,
                                              uint64_t slot_count = 1U) {
-  if (slot_count == 0U || schedule.sample_rate_hz == 0U) {
-    return 0;
-  }
   const uint64_t total_remainder =
       static_cast<uint64_t>(schedule.accumulated_remainder_us) +
       (static_cast<uint64_t>(schedule.remainder_us) * slot_count);
@@ -105,7 +99,6 @@ struct SampleClock {
   int64_t nominal_period_q16 = 0;
   int64_t period_q16 = 0;
   int64_t next_sample_q16 = 0;
-  uint64_t next_index = 0;
   bool locked = false;
   int64_t last_error_us = 0;
 };
@@ -117,18 +110,13 @@ struct SampleClockObservation {
 
 inline SampleClock make_sample_clock(uint32_t nominal_rate_hz) {
   SampleClock clock{};
-  if (nominal_rate_hz > 0U) {
-    clock.nominal_period_q16 = us_to_q16(1000000) / static_cast<int64_t>(nominal_rate_hz);
-  }
+  clock.nominal_period_q16 = us_to_q16(1000000) / static_cast<int64_t>(nominal_rate_hz);
   clock.period_q16 = clock.nominal_period_q16;
   return clock;
 }
 
 // The sensor's rate as the clock currently tracks it, in milli-Hz.
 inline uint32_t sample_clock_rate_mhz(const SampleClock& clock) {
-  if (clock.period_q16 <= 0) {
-    return 0;
-  }
   return static_cast<uint32_t>((us_to_q16(1000000) * 1000) / clock.period_q16);
 }
 
@@ -151,14 +139,12 @@ inline int64_t sample_clock_clamp_period(const SampleClock& clock, int64_t perio
   return period_q16;
 }
 
+// Steers the clock with a poll that found `fifo_entries` (at least one) samples.
 inline SampleClockObservation sample_clock_observe(SampleClock& clock,
                                                    int64_t observed_us,
                                                    size_t fifo_entries,
                                                    bool fifo_overflowed) {
   SampleClockObservation result{};
-  if (fifo_entries == 0 || clock.period_q16 <= 0) {
-    return result;
-  }
   const int64_t estimate_q16 = sample_clock_oldest_entry_q16(clock, observed_us, fifo_entries);
   if (!clock.locked) {
     clock.next_sample_q16 = estimate_q16;
@@ -190,7 +176,6 @@ inline SampleClockObservation sample_clock_observe(SampleClock& clock,
 inline int64_t sample_clock_take(SampleClock& clock) {
   const int64_t stamp_q16 = clock.next_sample_q16;
   clock.next_sample_q16 += clock.period_q16;
-  clock.next_index++;
   return stamp_q16;
 }
 
@@ -295,44 +280,36 @@ inline int64_t resampler_stamp(const Resampler& resampler, uint64_t index) {
   return resampler.stamps_q16[index & (kResamplerHistory - 1)];
 }
 
-// Grid points skipped to reach the first output after a reset.
-inline uint64_t resampler_prime(Resampler& resampler) {
+// Starts output at the first grid point the new input history covers.
+inline void resampler_prime(Resampler& resampler) {
   const uint64_t first_index = kResamplerHalfTaps - 1;
   const int64_t earliest_q16 = resampler_stamp(resampler, first_index);
   const int64_t earliest_us = (earliest_q16 + kQ16One - 1) / kQ16One;
-  uint64_t skipped = 0;
   if (!resampler.grid_started) {
     resampler.next_output_us = earliest_us;
     resampler.grid_started = true;
   } else if (resampler.next_output_us < earliest_us) {
     const int64_t base_us = static_cast<int64_t>(resampler.schedule.base_interval_us);
     const int64_t behind_us = earliest_us - resampler.next_output_us;
-    uint64_t bulk = static_cast<uint64_t>(behind_us / (base_us + 1));
-    if (bulk > 0) {
-      resampler.next_output_us +=
-          static_cast<int64_t>(sampling_schedule_advance_us(resampler.schedule, bulk));
-      skipped += bulk;
-    }
+    const uint64_t bulk = static_cast<uint64_t>(behind_us / (base_us + 1));
+    resampler.next_output_us +=
+        static_cast<int64_t>(sampling_schedule_advance_us(resampler.schedule, bulk));
     while (resampler.next_output_us < earliest_us) {
       resampler.next_output_us +=
           static_cast<int64_t>(sampling_schedule_advance_us(resampler.schedule));
-      skipped++;
     }
   }
   resampler.cursor = first_index;
   resampler.primed = true;
-  return skipped;
 }
 
 // Adds one stamped input sample and writes the output samples it completes
-// (at most out_capacity) to `out`; returns how many. `skipped_outputs`
-// (optional) receives grid points skipped after a reset.
+// (at most out_capacity) to `out`; returns how many.
 inline size_t resampler_push(Resampler& resampler,
                              const int16_t* xyz,
                              int64_t stamp_q16,
                              ResampledSample* out,
-                             size_t out_capacity,
-                             uint64_t* skipped_outputs = nullptr) {
+                             size_t out_capacity) {
   const size_t slot = static_cast<size_t>(resampler.pushed & (kResamplerHistory - 1));
   for (size_t axis = 0; axis < kAxes; ++axis) {
     resampler.history[slot * kAxes + axis] = static_cast<float>(xyz[axis]);
@@ -344,10 +321,7 @@ inline size_t resampler_push(Resampler& resampler,
     if (resampler.pushed < kResamplerHalfTaps) {
       return 0;
     }
-    const uint64_t skipped = resampler_prime(resampler);
-    if (skipped_outputs != nullptr) {
-      *skipped_outputs += skipped;
-    }
+    resampler_prime(resampler);
   }
 
   size_t emitted = 0;
@@ -418,12 +392,10 @@ inline uint32_t xorshift32(uint32_t& state) {
   return x;
 }
 
+// `jitter_us` must be below `base_us`.
 inline uint32_t sampling_poll_interval_us(uint32_t& rng_state,
                                           uint32_t base_us,
                                           uint32_t jitter_us) {
-  if (jitter_us == 0U || jitter_us >= base_us) {
-    return base_us;
-  }
   const uint32_t span = (2U * jitter_us) + 1U;
   return base_us - jitter_us + (xorshift32(rng_state) % span);
 }

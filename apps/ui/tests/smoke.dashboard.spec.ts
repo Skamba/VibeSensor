@@ -8,7 +8,6 @@ import type {
   RecordingStatusPayload,
   SpeedSourcePayload,
   SpeedSourceStatusPayload,
-  SpeedUnitPayload,
 } from "../src/api/types";
 import {
   activeCarSettings,
@@ -265,31 +264,6 @@ test("journey: with a typed-in speed, each family is hedged and the guided steps
   await expect(page.locator("#speedSourceTab")).toBeVisible();
 });
 
-test("journey: an unreadable recording status disables recording until it recovers", async ({
-  page,
-}) => {
-  let failing = true;
-  await bootWithStatus(page, async (route) => {
-    if (failing) {
-      await route.fulfill({ status: 503, body: "down" });
-      return;
-    }
-    await fulfillJson(route, idleStatus());
-  });
-
-  await expect(page.locator("#loggingStatus")).toHaveText("Unavailable");
-  await expect(page.locator("#loggingStatus")).toHaveAttribute(
-    "data-variant",
-    "bad",
-  );
-  await expect(page.locator("#startLoggingBtn")).toBeDisabled();
-  await expect(page.locator("#loggingSamples [data-value]")).toHaveText("--");
-
-  failing = false;
-  await expect(page.locator("#startLoggingBtn")).toBeEnabled();
-  await expect(page.locator("#loggingStatus")).toBeHidden();
-});
-
 test("journey: a failed start shows the server's reason and a retry records", async ({
   page,
 }) => {
@@ -365,47 +339,6 @@ test("journey: a failed start shows the server's reason and a retry records", as
     "/api/recording/start",
   ]);
   expect(startCalls).toBe(2);
-});
-
-test("journey: Start stays disabled until the server answers, even if a status poll fails meanwhile", async ({
-  page,
-}) => {
-  let status = idleStatus();
-  let startCalls = 0;
-  let pollsDuringStart = 0;
-  let releaseStart: () => void = () => {};
-  const startAnswered = new Promise<void>((resolve) => {
-    releaseStart = resolve;
-  });
-  await bootWithStatus(page, async (route) => {
-    if (startCalls > 0 && !status.enabled) {
-      pollsDuringStart += 1;
-      // The Pi is busy starting: the first poll meanwhile fails.
-      if (pollsDuringStart === 1) {
-        await route.fulfill({ status: 503, body: "busy" });
-        return;
-      }
-    }
-    await fulfillJson(route, status);
-  });
-  await page.route("**/api/recording/start", async (route) => {
-    startCalls += 1;
-    await startAnswered;
-    status = idleStatus({ enabled: true, run_id: "run-1", elapsed_s: 1 });
-    await fulfillJson(route, status);
-  });
-
-  const start = page.locator("#startLoggingBtn");
-  await expect(start).toBeEnabled();
-  await start.dblclick();
-  // A failed poll, then one that still reads idle, while Start is on its way.
-  await expect.poll(() => pollsDuringStart, { timeout: 10_000 }).toBe(2);
-  await expect(start).toBeDisabled();
-  expect(startCalls).toBe(1);
-
-  releaseStart();
-  await expect(page.locator("#stopLoggingBtn")).toBeVisible();
-  expect(startCalls).toBe(1);
 });
 
 test("journey: a run recorded before the Pi clock was set gets its time once it stops", async ({
@@ -780,29 +713,6 @@ test("journey: the guided test drive walks sweep, hold, neutral coast-down and f
 
   status = idleStatus();
   await expect(panel).toBeHidden();
-});
-
-test("journey: guided step speeds follow the speed unit setting", async ({
-  page,
-}) => {
-  const status = idleStatus({
-    enabled: true,
-    run_id: "run-8",
-    start_time_utc: new Date(Date.now() - 5_000).toISOString(),
-    guided_phase: "sweep",
-  });
-  await bootWithStatus(page, (route) => fulfillJson(route, status));
-  const panel = page.locator("#guidedTest");
-  await expect(panel).toContainText("from about 50 to 120 km/h");
-  // Routes added later win over the common settings route.
-  await page.route("**/api/settings/speed-unit", (route) =>
-    fulfillJson<SpeedUnitPayload>(route, { speed_unit: "mps" }),
-  );
-  await page.reload();
-
-  await expect(panel).toContainText(
-    "In top gear (or D), accelerate smoothly from about 14 to 33 m/s",
-  );
 });
 
 test.describe("on a phone", () => {

@@ -1,9 +1,9 @@
 """Assemble History's insights payload from one stored analysis.
 
-History shows what the PDF shows: the owner page and checks come from
-``report.view_model``, and the run-suitability warnings are worded as on the
-PDF's quality page. The HTTP edge (``web.history_services``) only validates the
-result against its response model.
+History shows what the PDF shows: the owner page and checks are the
+report's own, and the run-suitability warnings are worded as on the
+PDF's quality page. The HTTP edge (``web.history``) only validates the result
+against its response model.
 """
 
 from __future__ import annotations
@@ -15,17 +15,15 @@ from vibesensor.common.json_types import JsonObject, JsonValue, is_json_array, i
 from vibesensor.history.projection import project_history_insights
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.report.car_diagram import APP_LABEL_FONT_MM, car_diagram_layout
+from vibesensor.report.owner_page import build_owner_page
 from vibesensor.report.run_quality import (
     failing_suitability_warnings,
     localize_warning_list,
     warning_codes_stated_by_checks,
 )
-from vibesensor.report.view_model import build_history_checks, build_owner_page
-from vibesensor.summary.contracts import AnalysisSummary
-from vibesensor.summary.run_context_warning import (
-    RunContextWarningsInput,
-    add_current_context_warnings,
-)
+from vibesensor.report.source_checks import build_history_checks
+from vibesensor.summary.contracts import AnalysisSummary, SummaryWarningResponse
+from vibesensor.summary.run_context_warning import car_settings_changed_warning
 
 if TYPE_CHECKING:
     from vibesensor.settings.car_settings import CarSettingsService
@@ -38,13 +36,13 @@ def build_history_insights(
     *,
     lang: str | None,
     speed_unit: str,
-    current_car_reader: CarSettingsService | None = None,
+    current_car_reader: CarSettingsService,
 ) -> JsonObject:
     """Return the insights payload for *analysis* in *lang* (else the run's language).
 
     *analysis* is the stored analysis as ``HistoryRunService.get_insights``
-    returns it. With *current_car_reader*, a warning is added when the active
-    car no longer matches the car the run was recorded with.
+    returns it. A warning is added when the active car no longer matches the car
+    the run was recorded with.
     """
     resolved_lang = str(lang or analysis.get("lang") or "en")
     summary = cast(AnalysisSummary, analysis)
@@ -63,17 +61,13 @@ def build_history_insights(
             build_history_checks(summary, lang=resolved_lang, speed_unit=speed_unit)
         ),
     )
-    raw_warnings = insights.get("warnings")
-    warnings: RunContextWarningsInput = raw_warnings if is_json_array(raw_warnings) else None
-    if current_car_reader is not None:
-        raw_metadata = insights.get("metadata")
-        warnings = add_current_context_warnings(
-            warnings,
-            metadata=(
-                run_metadata_from_mapping(raw_metadata) if is_json_object(raw_metadata) else None
-            ),
-            current_active_car_snapshot=current_car_reader.active_car_snapshot(),
+    warnings: list[SummaryWarningResponse] = list(summary.get("warnings", ()))
+    if stored_metadata := summary.get("metadata"):
+        changed = car_settings_changed_warning(
+            run_metadata_from_mapping(stored_metadata), current_car_reader.active_car_snapshot()
         )
+        if changed is not None:
+            warnings.append(changed)
     insights["warnings"] = cast(
         JsonValue,
         _with_suitability_warnings(

@@ -84,7 +84,7 @@ class LiveWsPayloadProjector:
         car = self._settings_reader.active_car_snapshot()
         speed_source = self._speed_source_reader.speed_source_config()
         basis = rotational_basis_speed_source(
-            str(speed_source.speed_source),
+            speed_source.speed_source,
             gps_enabled=self._gps_enabled,
             resolution_source=resolution.source,
         )

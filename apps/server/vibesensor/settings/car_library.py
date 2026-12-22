@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Iterable
+from dataclasses import replace
 from itertools import pairwise
 from typing import Literal, NotRequired, TypedDict
 
@@ -485,19 +486,8 @@ def with_library_fields(car: Car) -> Car:
     if fuel_type is None and len(fuel_types) == 1:
         fuel_type = fuel_types.pop()
     engine_profile = car.engine_profile or (_agreed_engine_profile(rows) if rows else None)
-    if (drive_layout, fuel_type, engine_profile) == (
-        car.drive_layout,
-        car.fuel_type,
-        car.engine_profile,
-    ):
-        return car
-    return Car(
-        id=car.id,
-        name=car.name,
-        car_type=car.car_type,
-        aspects=car.aspects,
-        variant=car.variant,
-        order_reference_status=car.order_reference_status,
+    return replace(
+        car,
         fuel_type=fuel_type,
         drive_layout=drive_layout,
         final_drive_axle=final_drive_axle,

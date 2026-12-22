@@ -4,21 +4,8 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, field
-from pathlib import Path
 
-from vibesensor.common.exceptions import ConfigurationError
-
-_SSID_MAX_LEN = 64
-_PASSWORD_MAX_LEN = 128
 UPDATE_STATUS_LOG_TAIL_LIMIT: int = 50
-
-
-@dataclass(frozen=True, slots=True)
-class UpdateValidationConfig:
-    """Runtime prerequisites needed before an update job can proceed."""
-
-    venv_root: Path
-    min_free_disk_bytes: int
 
 
 class UpdateState(enum.StrEnum):
@@ -75,40 +62,11 @@ class UpdateIssue:
 
 @dataclass(frozen=True, slots=True)
 class UpdateRequest:
-    """Immutable request parameters for a single update run."""
+    """What one update run was asked to do; ``UpdateStartRequest`` checks it at the HTTP edge."""
 
-    transport: UpdateTransport
-    ssid: str | None
-    password: str
-
-
-def validate_update_request(
-    ssid: str | None,
-    password: str,
-    *,
-    transport: UpdateTransport = UpdateTransport.wifi,
-) -> UpdateRequest:
-    """Validate raw SSID/password inputs and return an ``UpdateRequest``.
-
-    Raises :class:`~vibesensor.common.exceptions.ConfigurationError` when the
-    request shape is invalid.
-    """
-    if password and len(password) > _PASSWORD_MAX_LEN:
-        raise ConfigurationError(f"Password must be at most {_PASSWORD_MAX_LEN} characters")
-    normalized_ssid = (ssid or "").strip()
-    if transport == UpdateTransport.wifi:
-        if not normalized_ssid or len(normalized_ssid) > _SSID_MAX_LEN:
-            raise ConfigurationError(f"SSID must be 1-{_SSID_MAX_LEN} characters")
-        return UpdateRequest(
-            transport=transport,
-            ssid=normalized_ssid,
-            password=password,
-        )
-    if normalized_ssid:
-        raise ConfigurationError("SSID must be empty when transport is usb_internet")
-    if password:
-        raise ConfigurationError("Password must be empty when transport is usb_internet")
-    return UpdateRequest(transport=transport, ssid=None, password="")
+    ssid: str | None = None
+    password: str = ""
+    transport: UpdateTransport = UpdateTransport.wifi
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +82,20 @@ class UsbInternetStatus:
     gateway: str | None = None
     has_default_route: bool = False
     diagnostic: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateRuntimeDetails:
+    """Runtime/build metadata tracked during update lifecycle and exposed over HTTP."""
+
+    version: str = ""
+    commit: str = ""
+    ui_source_hash: str = ""
+    static_assets_hash: str = ""
+    static_build_source_hash: str = ""
+    static_build_commit: str = ""
+    assets_verified: bool = False
+    has_packaged_static: bool = False
 
 
 @dataclass(slots=True)
@@ -144,7 +116,7 @@ class UpdateJobStatus:
     log_tail: list[str] = field(default_factory=list)
     exit_code: int | None = None
     terminal_state: UpdateTerminalState | None = None
-    runtime: UpdateRuntimeDetails = field(default_factory=lambda: UpdateRuntimeDetails())
+    runtime: UpdateRuntimeDetails = field(default_factory=UpdateRuntimeDetails)
 
     def __post_init__(self) -> None:
         if (
@@ -153,17 +125,3 @@ class UpdateJobStatus:
             and self.finished_at < self.started_at
         ):
             raise ValueError("finished_at must be greater than or equal to started_at")
-
-
-@dataclass(frozen=True, slots=True)
-class UpdateRuntimeDetails:
-    """Runtime/build metadata tracked during update lifecycle and exposed over HTTP."""
-
-    version: str = ""
-    commit: str = ""
-    ui_source_hash: str = ""
-    static_assets_hash: str = ""
-    static_build_source_hash: str = ""
-    static_build_commit: str = ""
-    assets_verified: bool = False
-    has_packaged_static: bool = False

@@ -7,6 +7,7 @@ import {
   getSpeedSourceStatus,
 } from "./api/speed_source";
 import type {
+  AnalysisSettingsPayload,
   CarRecord,
   CarsPayload,
   ObdStatusPayload,
@@ -14,16 +15,10 @@ import type {
   SpeedSourcePayload,
   SpeedSourceStatusPayload,
 } from "./api/types";
-import { activeView, isDemoMode, settingsTab } from "./app_store";
-import { GPS_POLL_FAST_MS, GPS_POLL_SLOW_MS } from "./config";
+import { activeView, isDemoMode, settingsTabVisible } from "./app_store";
+import { defaultAnalysisSettings } from "./constants";
 import { poll } from "./poll";
-import { uiLogger } from "./ui_logger";
-import { type CarSelectionState, deriveCarSelection } from "./car_selection";
 import type { SpeedSourceSnapshot } from "./speed_source";
-import {
-  type AnalysisTuningSettings,
-  defaultAnalysisTuningSettings,
-} from "./vehicle_settings";
 
 /**
  * Saved settings shared across pages: cars and the active car, the analysis
@@ -36,13 +31,23 @@ export const carSettings = {
   carsLoaded: signal(false),
 };
 
-export const carSelection = computed<CarSelectionState>(() =>
-  deriveCarSelection(
-    carSettings.cars.value,
-    carSettings.activeCarId.value,
-    carSettings.carsLoaded.value,
-  ),
-);
+export type CarSelectionState =
+  | { kind: "loading" }
+  | { kind: "no_cars" }
+  | { kind: "no_active_car" }
+  | { kind: "active"; car: CarRecord };
+
+export const carSelection = computed<CarSelectionState>(() => {
+  const cars = carSettings.cars.value;
+  if (!carSettings.carsLoaded.value) {
+    return { kind: "loading" };
+  }
+  if (cars.length === 0) {
+    return { kind: "no_cars" };
+  }
+  const car = cars.find(({ id }) => id === carSettings.activeCarId.value);
+  return car ? { kind: "active", car } : { kind: "no_active_car" };
+});
 
 export const activeCar = computed(() =>
   carSelection.value.kind === "active" ? carSelection.value.car : null,
@@ -64,9 +69,27 @@ export async function loadCars(): Promise<void> {
   applyCars(await getSettingsCars());
 }
 
-export const analysisTuning = signal<AnalysisTuningSettings>({
-  ...defaultAnalysisTuningSettings,
-});
+/** The user's say in how certain the analysis may be; car references have no defaults. */
+export type AnalysisTuning = Pick<
+  AnalysisSettingsPayload,
+  | "speed_uncertainty_pct"
+  | "tire_diameter_uncertainty_pct"
+  | "final_drive_uncertainty_pct"
+  | "gear_uncertainty_pct"
+>;
+
+export function tuningOf(settings: AnalysisTuning): AnalysisTuning {
+  return {
+    speed_uncertainty_pct: settings.speed_uncertainty_pct,
+    tire_diameter_uncertainty_pct: settings.tire_diameter_uncertainty_pct,
+    final_drive_uncertainty_pct: settings.final_drive_uncertainty_pct,
+    gear_uncertainty_pct: settings.gear_uncertainty_pct,
+  };
+}
+
+export const defaultAnalysisTuning = tuningOf(defaultAnalysisSettings);
+
+export const analysisTuning = signal(defaultAnalysisTuning);
 
 export const speedSettings = {
   source: signal<SpeedSourceKind>("gps"),
@@ -76,7 +99,6 @@ export const speedSettings = {
   obdDeviceName: signal<string | null>(null),
   /** What the server reports is in use (for example a manual fallback). */
   resolvedSource: signal<SpeedSourceStatusPayload["speed_source"] | null>(null),
-  gpsFallbackActive: signal(false),
   gpsEffectiveSpeedKph: signal<number | null>(null),
 };
 
@@ -116,11 +138,7 @@ export async function loadSpeedSource(): Promise<void> {
   });
 }
 
-const speedTabVisible = computed(
-  () =>
-    activeView.value === "settingsView" &&
-    settingsTab.value === "speedSourceTab",
-);
+const speedTabVisible = settingsTabVisible("speedSourceTab");
 
 // The dashboard readout and the speed page both follow the live status.
 const statusPoll = poll({
@@ -130,9 +148,7 @@ const statusPoll = poll({
       (activeView.value === "dashboardView" || speedTabVisible.value),
   ),
   intervalMs: (last) =>
-    last?.status.connection_state === "connected"
-      ? GPS_POLL_FAST_MS
-      : GPS_POLL_SLOW_MS,
+    last?.status.connection_state === "connected" ? 2_000 : 10_000,
   load: async () => {
     const wantObd =
       speedTabVisible.peek() &&
@@ -148,7 +164,7 @@ const statusPoll = poll({
       throw status.reason;
     }
     if (obd.status === "rejected") {
-      uiLogger.warn("OBD status load failed", obd.reason);
+      console.warn("OBD status load failed", obd.reason);
     }
     return {
       status: status.value,
@@ -165,13 +181,12 @@ const statusPoll = poll({
         obdStatus.value = obd;
       }
       obdStatusFailed.value = obdFailed;
-      speedSettings.gpsFallbackActive.value = status.fallback_active;
       speedSettings.gpsEffectiveSpeedKph.value = status.effective_speed_kmh;
       speedSettings.resolvedSource.value = status.speed_source;
     });
   },
   onError: (error) => {
-    uiLogger.warn("Speed status load failed", error);
+    console.warn("Speed status load failed", error);
     speedStatusFailed.value = true;
   },
 });

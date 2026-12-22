@@ -6,36 +6,11 @@ from test_support.runtime_lifecycle import (
     build_registry as _build_registry,
 )
 from test_support.runtime_lifecycle import (
-    make_data_message as _make_data_message,
-)
-from test_support.runtime_lifecycle import (
     make_hello_message as _make_hello_message,
 )
 
-from vibesensor.ingest.protocol_messages import AckMessage
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.sensor_payloads import snapshot_for_api
-
-
-def test_registry_accepts_protocol_messages() -> None:
-    registry = SensorRegistry()
-    hello = _make_hello_message("aabbccddeeff")
-    registry.update_from_hello(hello, ("10.4.0.2", 9010), now=1.0)
-
-    result = registry.update_from_data(
-        _make_data_message(hello.sensor_id, seq=5, t0_us=10, sample_count=200),
-        ("10.4.0.2", 50000),
-        now=2.0,
-    )
-    registry.update_from_ack(
-        AckMessage(sensor_id=hello.sensor_id, cmd_seq=77, status=1),
-        now=3.0,
-    )
-
-    record = registry.get("aabbccddeeff")
-    assert record is not None
-    assert result.is_duplicate is False
-    assert record.frames_total == 1
 
 
 def test_registry_hello_uses_advertised_control_port() -> None:
@@ -46,7 +21,7 @@ def test_registry_hello_uses_advertised_control_port() -> None:
         firmware_version="fw",
         frame_samples=200,
     )
-    registry.update_from_hello(hello, ("10.4.0.2", 54321), now=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", 54321))
 
     record = registry.get("aabbccddeeff")
     assert record is not None
@@ -58,7 +33,7 @@ def test_registry_hello_uses_advertised_control_port() -> None:
 
 def test_registry_remove_sensor_forgets_the_record() -> None:
     registry = SensorRegistry()
-    registry.update_from_hello(_make_hello_message(), ("10.4.0.2", 9010), now=1.0)
+    registry.update_from_hello(_make_hello_message(), ("10.4.0.2", 9010))
 
     assert registry.remove_sensor("aabbccddeeff") is True
     assert registry.remove_sensor("aabbccddeeff") is False
@@ -67,10 +42,8 @@ def test_registry_remove_sensor_forgets_the_record() -> None:
 
 def test_registry_name_is_the_advertised_name_or_a_default() -> None:
     registry = SensorRegistry()
-    registry.update_from_hello(_make_hello_message(name="node-1"), ("10.4.0.2", 9010), now=1.0)
-    registry.update_from_hello(
-        _make_hello_message("001122334455", name=""), ("10.4.0.3", 9010), now=1.0
-    )
+    registry.update_from_hello(_make_hello_message(name="node-1"), ("10.4.0.2", 9010))
+    registry.update_from_hello(_make_hello_message("001122334455", name=""), ("10.4.0.3", 9010))
 
     rows = {row["id"]: row for row in snapshot_for_api(registry)}
 
@@ -79,6 +52,13 @@ def test_registry_name_is_the_advertised_name_or_a_default() -> None:
     assert rows["aabbccddeeff"]["location_code"] == ""
 
 
-# ---------------------------------------------------------------------------
-# Deduplication tests (R3)
-# ---------------------------------------------------------------------------
+def test_registry_get_returns_a_point_in_time_copy() -> None:
+    registry = _build_registry()
+    registry.update_from_hello(_make_hello_message(name="node-1"), ("10.4.0.2", 9010))
+
+    before = registry.get("aabbccddeeff")
+    registry.update_from_hello(_make_hello_message(name="renamed"), ("10.4.0.2", 9010))
+    after = registry.get("aabbccddeeff")
+
+    assert before is not None and after is not None
+    assert (before.name, after.name) == ("node-1", "renamed")

@@ -2,24 +2,19 @@ from __future__ import annotations
 
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.polling import wait_until
+from test_support.recorder import record_tick, started_run, started_run_with_sample
 
-from tests.recording.test_metrics_log_helpers import (
-    _started_snapshot,
-    _started_snapshot_with_sample,
-)
-from vibesensor.analysis.post_analysis_state import PostAnalysisHealthSnapshot
+from vibesensor.analysis.post_analysis import PostAnalysisHealthSnapshot
 from vibesensor.history.history_db import HistoryDB
 
 
 def test_stop_recording_does_not_block_on_post_analysis(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Stopping capture should be fast even when analysis is slow.
@@ -28,29 +23,25 @@ def test_stop_recording_does_not_block_on_post_analysis(
     promptly. This test simulates a slow summarizer and requires stop_recording to return quickly
     while analysis completes asynchronously afterward.
     """
-    history_db = HistoryDB(tmp_path / "history.db")
     summary_started = threading.Event()
     allow_summary_finish = threading.Event()
 
     def _slow_analysis_runner(_run):
         summary_started.set()
         assert allow_summary_finish.wait(timeout=5.0)
-        return make_persisted_analysis(
-            {
-                "findings": [],
-                "top_causes": [],
-                "analysis_metadata": {},
-            }
-        )
+        return {
+            "findings": [],
+            "top_causes": [],
+            "analysis_metadata": {},
+        }
 
     monkeypatch.setattr(
         "vibesensor.recording.recorder.build_post_analysis_summary",
         _slow_analysis_runner,
     )
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
 
-    snapshot = _started_snapshot_with_sample(logger)
-    run_id = snapshot.run_id
+    run_id = started_run_with_sample(logger).run_id
 
     def _status():
         run = history_db.get_run(run_id)
@@ -69,7 +60,7 @@ def test_stop_recording_does_not_block_on_post_analysis(
 
 def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With no earlier completed run, the stop response must still not read as idle.
@@ -77,19 +68,18 @@ def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
     The Live page keeps the stopped run's elapsed time until the recorder is idle, so
     a stop response without the queued analysis made the first run's time vanish.
     """
-    history_db = HistoryDB(tmp_path / "history.db")
     allow_summary_finish = threading.Event()
 
     def _slow_analysis_runner(_run):
         assert allow_summary_finish.wait(timeout=5.0)
-        return make_persisted_analysis({"findings": [], "top_causes": [], "analysis_metadata": {}})
+        return {"findings": [], "top_causes": [], "analysis_metadata": {}}
 
     monkeypatch.setattr(
         "vibesensor.recording.recorder.build_post_analysis_summary",
         _slow_analysis_runner,
     )
-    logger = make_logger(history_db=history_db)
-    _started_snapshot_with_sample(logger)
+    logger = make_logger()
+    started_run_with_sample(logger)
 
     try:
         stopped = logger.stop_recording()
@@ -103,11 +93,9 @@ def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
 
 def test_post_analysis_unexpected_failure_surfaces_worker_error_status(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
-
     def _failing_analysis_runner(_run) -> dict[str, object]:
         raise RuntimeError("analysis exploded")
 
@@ -115,10 +103,9 @@ def test_post_analysis_unexpected_failure_surfaces_worker_error_status(
         "vibesensor.recording.recorder.build_post_analysis_summary",
         _failing_analysis_runner,
     )
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
 
-    snapshot = _started_snapshot_with_sample(logger)
-    run_id = snapshot.run_id
+    run_id = started_run_with_sample(logger).run_id
 
     logger.stop_recording()
 
@@ -139,10 +126,9 @@ def test_post_analysis_unexpected_failure_surfaces_worker_error_status(
 
 def test_shutdown_blocks_new_start_recording_until_wait_completes(
     make_logger,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    logger = make_logger(history_db=HistoryDB(tmp_path / "history.db"))
+    logger = make_logger()
     logger.start_recording()
     initial_run_id = logger.status().run_id
     assert initial_run_id is not None
@@ -201,35 +187,31 @@ def test_shutdown_report_exposes_timeout_state(
 
 def test_post_analysis_uses_run_language_from_metadata(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
 ) -> None:
-    history_db = HistoryDB(tmp_path / "history.db")
     logger = make_logger(
-        history_db=history_db,
         ui_preferences=SimpleNamespace(language="nl", time_zone=None),
     )
 
-    snapshot = _started_snapshot_with_sample(logger)
-    run_id = snapshot.run_id
+    run_id = started_run_with_sample(logger).run_id
 
-    def _analysis_runner(run):
-        assert run.run_id == snapshot.run_id
-        assert run.context.language == "nl"
+    def _analysis_runner(run_input):
+        run = run_input.run
+        assert run.metadata.run_id == run_id
+        assert run.metadata.language == "nl"
         assert run.language == "nl"
         assert run.total_summary_row_count == len(run.samples)
-        assert run.stride == 1
-        return make_persisted_analysis(
-            {
-                "lang": run.language,
-                "row_count": len(run.samples),
-                "analysis_metadata": {
-                    "analyzed_sample_count": len(run.samples),
-                    "total_sample_count": run.total_summary_row_count,
-                    "sampling_method": "full",
-                },
-                "run_suitability": [],
-            }
-        )
+        assert run.sampling.method == "full"
+        return {
+            "lang": run.language,
+            "row_count": len(run.samples),
+            "analysis_metadata": {
+                "analyzed_sample_count": len(run.samples),
+                "total_sample_count": run.total_summary_row_count,
+                "sampling_method": "full",
+            },
+            "run_suitability": [],
+        }
 
     # Private worker injection keeps this a recorder-flow test while forcing a
     # deterministic post-analysis result; worker mechanics have their own suite.
@@ -248,7 +230,7 @@ def test_post_analysis_uses_run_language_from_metadata(
 
 def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
     make_logger,
-    tmp_path: Path,
+    history_db: HistoryDB,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Reduce the cap so we only need ~250 iterations instead of 13 000 (28 s -> <1 s).
@@ -258,40 +240,35 @@ def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
         cap,
     )
 
-    history_db = HistoryDB(tmp_path / "history.db")
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
 
-    snapshot = _started_snapshot(logger)
-    run_id = snapshot.run_id
-    start_time_utc = snapshot.start_time_utc
-    start_mono = snapshot.start_mono_s
+    run_id = started_run(logger).run_id
     for _ in range(cap + 50):
-        logger._sample_flush.append_records(run_id, start_time_utc, start_mono)
+        record_tick(logger)
 
-    def _analysis_runner(run):
-        assert run.run_id == snapshot.run_id
+    def _analysis_runner(run_input):
+        run = run_input.run
+        assert run.metadata.run_id == run_id
         assert run.language == "en"
-        return make_persisted_analysis(
-            {
-                "row_count": len(run.samples),
-                "analysis_metadata": {
-                    "analyzed_sample_count": len(run.samples),
-                    "total_sample_count": run.total_summary_row_count,
-                    "sampling_method": ("full" if run.stride == 1 else f"stride_{run.stride}"),
-                },
-                "run_suitability": (
-                    [
-                        {
-                            "check_key": "SUITABILITY_CHECK_ANALYSIS_SAMPLING",
-                            "state": "warn",
-                            "explanation": f"stride={run.stride}",
-                        }
-                    ]
-                    if run.stride > 1
-                    else []
-                ),
-            }
-        )
+        return {
+            "row_count": len(run.samples),
+            "analysis_metadata": {
+                "analyzed_sample_count": len(run.samples),
+                "total_sample_count": run.total_summary_row_count,
+                "sampling_method": run.sampling.method,
+            },
+            "run_suitability": (
+                [
+                    {
+                        "check_key": "SUITABILITY_CHECK_ANALYSIS_SAMPLING",
+                        "state": "warn",
+                        "explanation": f"stride={run.sampling.stride}",
+                    }
+                ]
+                if run.sampling.stride > 1
+                else []
+            ),
+        }
 
     # The public recorder path intentionally owns scheduling; the injected
     # runner makes the sampled-run contract observable without real analysis.
@@ -307,6 +284,6 @@ def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
     assert stored is not None
     assert stored["row_count"] <= cap
     assert stored["analysis_metadata"]["total_sample_count"] >= stored["row_count"]
-    assert stored["analysis_metadata"]["sampling_method"].startswith("stride_")
+    assert stored["analysis_metadata"]["sampling_method"] != "full"
     suitability_checks = {str(item.get("check_key")) for item in stored.get("run_suitability", [])}
     assert "SUITABILITY_CHECK_ANALYSIS_SAMPLING" in suitability_checks

@@ -6,14 +6,9 @@ import struct
 
 import numpy as np
 
-from vibesensor.ingest.protocol_validator import (
-    HELLO_MAX_NAME_BYTES,
-    VERSION,
-    validate_cmd_seq,
-    validate_samples_array,
-    validate_sensor_id,
-)
+from vibesensor.ingest.protocol_messages import validate_sensor_id
 from vibesensor.ingest.protocol_wire import (
+    ACCEL_AXES,
     ACK_STRUCT,
     ACK_SYNC_CLOCK_STRUCT,
     CMD_IDENTIFY,
@@ -25,6 +20,7 @@ from vibesensor.ingest.protocol_wire import (
     HELLO_ACK_STRUCT,
     HELLO_BASE,
     HELLO_CAP_EXPLICIT_ACK,
+    HELLO_MAX_NAME_BYTES,
     MSG_ACK,
     MSG_CMD,
     MSG_DATA,
@@ -32,7 +28,13 @@ from vibesensor.ingest.protocol_wire import (
     MSG_HELLO,
     MSG_HELLO_ACK,
     SAMPLE_DTYPE,
+    VERSION,
 )
+
+
+def _validate_cmd_seq(cmd_seq: int) -> None:
+    if cmd_seq < 0:
+        raise ValueError(f"cmd_seq must be non-negative, got {cmd_seq}")
 
 
 def pack_hello(
@@ -71,14 +73,18 @@ def pack_hello(
 def pack_data(sensor_id: bytes, seq: int, t0_us: int, samples: np.ndarray) -> bytes:
     """Encode a DATA message as bytes from an (N, 3) int16 samples array."""
     samples_int16 = np.asarray(samples, dtype=SAMPLE_DTYPE)
-    sample_count = validate_samples_array(samples_int16)
+    if samples_int16.ndim != 2 or samples_int16.shape[1] != ACCEL_AXES:
+        raise ValueError(f"samples must be shaped (N, {ACCEL_AXES})")
+    sample_count = samples_int16.shape[0]
+    if sample_count == 0:
+        raise ValueError("pack_data: samples array must not be empty (sample_count must be > 0)")
     header = DATA_HEADER.pack(MSG_DATA, VERSION, sensor_id, seq, t0_us, sample_count)
     return bytes(header + samples_int16.tobytes(order="C"))
 
 
 def pack_cmd_identify(sensor_id: bytes, cmd_seq: int, duration_ms: int) -> bytes:
     """Encode a CMD_IDENTIFY command as bytes."""
-    validate_cmd_seq(cmd_seq)
+    _validate_cmd_seq(cmd_seq)
     return CMD_IDENTIFY_STRUCT.pack(
         MSG_CMD,
         VERSION,
@@ -98,7 +104,7 @@ def pack_cmd_sync_clock(
     round_trip_us: int = 0,
 ) -> bytes:
     """Encode a CMD_SYNC_CLOCK command as bytes."""
-    validate_cmd_seq(cmd_seq)
+    _validate_cmd_seq(cmd_seq)
     clamped_offset_us = max(-(1 << 63), min((1 << 63) - 1, int(applied_offset_us)))
     return CMD_SYNC_CLOCK_STRUCT.pack(
         MSG_CMD,
@@ -120,7 +126,7 @@ def pack_hello_ack(sensor_id: bytes) -> bytes:
 
 def pack_ack(sensor_id: bytes, cmd_seq: int, status: int = 0) -> bytes:
     """Encode an ACK message as bytes."""
-    validate_cmd_seq(cmd_seq)
+    _validate_cmd_seq(cmd_seq)
     return ACK_STRUCT.pack(MSG_ACK, VERSION, sensor_id, cmd_seq, status & 0xFF)
 
 
@@ -133,7 +139,7 @@ def pack_ack_sync_clock(
     status: int = 0,
 ) -> bytes:
     """Encode an ACK payload carrying sync-clock receive/send timestamps."""
-    validate_cmd_seq(cmd_seq)
+    _validate_cmd_seq(cmd_seq)
     return ACK_SYNC_CLOCK_STRUCT.pack(
         MSG_ACK,
         VERSION,

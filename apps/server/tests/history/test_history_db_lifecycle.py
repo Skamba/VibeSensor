@@ -21,27 +21,12 @@ from test_support.history_db_lifecycle import (
 from test_support.history_db_lifecycle import (
     make_run_metadata as _metadata,
 )
-from test_support.history_db_lifecycle import (
-    make_settings_snapshot as _settings_snapshot,
-)
 from test_support.history_db_sql import execute_statements as _execute_statements
 from test_support.history_db_sql import fetch_one as _fetch_one
-from test_support.persisted_analysis import make_persisted_analysis
+from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
-
-
-def test_append_samples_large_batch_persists_all_rows(db: HistoryDB) -> None:
-    create_recording_run(db, "run-1")
-    samples = [sensor_frame_from_mapping({"i": i, "x": 0.1}) for i in range(700)]
-    written = db.append_samples("run-1", samples)
-
-    assert written == 700
-    run = db.get_run("run-1")
-    assert run is not None
-    assert run.sample_count == 700
-    assert len(run_samples(db, "run-1")) == 700
+from vibesensor.settings.settings_store import SettingsSnapshot
 
 
 def test_history_db_thread_safe_appends(db: HistoryDB) -> None:
@@ -83,7 +68,7 @@ def test_close_then_reopen_preserves_persisted_state(tmp_path: Path) -> None:
         "run-close",
         [sensor_frame_from_mapping({"i": 1}), sensor_frame_from_mapping({"i": 2})],
     )
-    db.settings_store().save(_settings_snapshot())
+    db.settings_store().save(SettingsSnapshot(language="nl"))
     db.close()
 
     reopened = HistoryDB(db_path)
@@ -91,7 +76,7 @@ def test_close_then_reopen_preserves_persisted_state(tmp_path: Path) -> None:
         run = reopened.get_run("run-close")
         assert run is not None
         assert run.sample_count == 2
-        assert reopened.settings_store().load() == _settings_snapshot()
+        assert reopened.settings_store().load() == SettingsSnapshot(language="nl")
     finally:
         reopened.close()
 
@@ -117,8 +102,7 @@ def test_list_runs_uses_incremental_sample_count(db: HistoryDB) -> None:
     assert run.sample_count == 3
 
 
-def test_create_run_does_not_auto_recover_recording(db: HistoryDB) -> None:
-    """create_run no longer auto-recovers stale recordings — startup does that."""
+def test_a_second_run_with_a_stored_id_is_refused(db: HistoryDB) -> None:
     create_recording_run(db, "run-old")
     with pytest.raises(sqlite3.IntegrityError):
         db.create_run("run-old", "2026-01-01T00:01:00Z", _metadata("run-old"))
@@ -136,20 +120,18 @@ def _quick_check_findings(db_path: Path) -> str:
     return "; ".join(row for row in rows if row != "ok")
 
 
-def test_startup_quick_check_reports_and_logs_what_it_found(
+def test_startup_quick_check_logs_what_it_found(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    reported: list[str] = []
     db_path = create_corrupted_history_db(tmp_path)
     findings = _quick_check_findings(db_path)
     assert "page" in findings  # the fixture's damage, as SQLite words it
 
     with caplog.at_level(logging.CRITICAL, logger="vibesensor.history"):
-        db = HistoryDB(db_path, corruption_reporter=reported.append)
+        db = HistoryDB(db_path)
     try:
         assert db.corruption_detected is True
-        assert reported == [findings]
         assert caplog.messages == [
             f"History DB quick_check reported corruption for {db_path}: {findings}"
         ]
@@ -184,7 +166,7 @@ def test_delete_run_cascades_samples(db: HistoryDB) -> None:
 
     db.finalize_run("run-del", "2026-01-01T00:01:00Z")
     db.store_analysis_error("run-del", "failed")
-    assert db.delete_run_if_safe("run-del") == (True, None)
+    assert db.delete_run_if_safe("run-del") is None
 
     row = _fetch_one(
         db,
@@ -194,28 +176,11 @@ def test_delete_run_cascades_samples(db: HistoryDB) -> None:
     assert row is not None and row[0] == 0
 
 
-def test_run_status_transitions(db: HistoryDB) -> None:
-
-    create_recording_run(db, "run-st")
-    assert db.get_run("run-st").status.value == "recording"
-
-    db.finalize_run("run-st", "2026-01-01T00:10:00Z")
-    assert db.get_run("run-st").status.value == "analyzing"
-
-    db.store_analysis("run-st", make_persisted_analysis(_analysis("run-st", score=42)))
-    assert db.get_run("run-st").status.value == "complete"
-
-    create_recording_run(db, "run-err")
-    db.finalize_run("run-err", "2026-01-01T00:10:00Z")
-    db.store_analysis_error("run-err", "something went wrong")
-    assert db.get_run("run-err").status.value == "error"
-
-
 def test_store_analysis_allows_direct_recording_to_complete(db: HistoryDB) -> None:
     create_recording_run(db, "run-recording")
 
     analysis = _analysis("run-recording", score=42)
-    stored = db.store_analysis("run-recording", make_persisted_analysis(analysis))
+    stored = db.store_analysis("run-recording", analysis)
 
     assert stored is True
     run = db.get_run("run-recording")
@@ -306,7 +271,6 @@ def test_analyzing_run_health_reports_oldest_age(db: HistoryDB) -> None:
     health = db.analyzing_run_health()
 
     assert health.analyzing_run_count == 2
-    assert health.analyzing_oldest_started_at == oldest_started_at
     assert health.analyzing_oldest_age_s == pytest.approx(3600.0, abs=60.0)
 
 

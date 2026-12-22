@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
+from vibesensor.common.exceptions import UpdateReleaseError
 from vibesensor.common.process_settings import load_update_env_settings
-from vibesensor.updates.models import UpdatePhase
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 
-__all__ = ["FirmwareRefreshResult", "FirmwareRefresher"]
+__all__ = ["FirmwareRefresher"]
 
 # Calls the ``vibesensor-fw-refresh`` entry point in the running interpreter
 # rather than ``python -m`` on its module: a module run without a main block
@@ -22,37 +21,8 @@ _REFRESH_CLI = (
 )
 
 
-@dataclass(frozen=True, slots=True)
-class FirmwareRefreshResult:
-    """Explicit firmware-cache refresh outcome returned to workflow callers."""
-
-    succeeded: bool
-    phase: UpdatePhase = UpdatePhase.downloading
-    message: str = ""
-    detail: str = ""
-
-    @classmethod
-    def success(cls) -> FirmwareRefreshResult:
-        return cls(succeeded=True)
-
-    @classmethod
-    def failure(
-        cls,
-        *,
-        message: str,
-        detail: str = "",
-        phase: UpdatePhase = UpdatePhase.downloading,
-    ) -> FirmwareRefreshResult:
-        return cls(
-            succeeded=False,
-            phase=phase,
-            message=message,
-            detail=detail,
-        )
-
-
 class FirmwareRefresher:
-    """Run one firmware-cache refresh command and return an explicit outcome."""
+    """Run the firmware-cache refresh command."""
 
     __slots__ = ("_commands", "_status", "_timeout_s")
 
@@ -75,8 +45,8 @@ class FirmwareRefresher:
             command.extend(["--tag", pinned_tag])
         return command
 
-    async def refresh_esp_firmware(self, pinned_tag: str = "") -> FirmwareRefreshResult:
-        """Refresh the firmware cache and return the explicit outcome."""
+    async def refresh_esp_firmware(self, pinned_tag: str = "") -> None:
+        """Refresh the firmware cache; ``UpdateReleaseError`` when that fails."""
 
         self._status.log("Refreshing ESP firmware cache...")
         result = await self._commands.run(
@@ -86,9 +56,9 @@ class FirmwareRefresher:
             timeout=self._timeout_s,
         )
         if result.returncode != 0:
-            return FirmwareRefreshResult.failure(
-                message=f"ESP firmware cache refresh failed (exit {result.returncode})",
+            raise UpdateReleaseError(
+                f"ESP firmware cache refresh failed (exit {result.returncode})",
+                phase="downloading",
                 detail=result.stderr,
             )
         self._status.log("ESP firmware cache refresh completed successfully")
-        return FirmwareRefreshResult.success()

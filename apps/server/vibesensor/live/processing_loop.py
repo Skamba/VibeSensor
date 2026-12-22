@@ -1,13 +1,4 @@
-"""Runtime processing loop: observable state, tick execution, and failure policy.
-
-- ``ProcessingLoopState`` / ``ProcessingHealth``: health and timing state read by
-  health reporting.
-- ``ProcessingTickFailure`` / ``ProcessingFailureCategory``: typed per-tick
-  operational failures.
-- ``ProcessingFailurePolicy``: retry/backoff/escalation decisions.
-- ``ProcessingTickRunner``: one tick (clock sync, compute, evict).
-- ``ProcessingLoop``: async tick scheduling over the runner and the policy.
-"""
+"""The live processing loop: clock sync, spectra, eviction, and failure backoff."""
 
 from __future__ import annotations
 
@@ -22,13 +13,25 @@ import anyio
 
 from vibesensor.common.exceptions import ProcessingError
 from vibesensor.common.failure_utils import bounded_failure_message
-from vibesensor.live.runtime_failures import ProcessingLoopFailure
 
 if TYPE_CHECKING:
     from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
     from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.ingest.udp_control_tx import UDPControlPlane
     from vibesensor.live.processor import SignalProcessor
+
+__all__ = [
+    "CLOCK_SYNC_INTERVAL_S",
+    "MAX_CONSECUTIVE_FAILURES",
+    "MAX_FATAL_BACKOFF_CYCLES",
+    "STALE_DATA_AGE_S",
+    "ProcessingFailureCategory",
+    "ProcessingHealth",
+    "ProcessingLoop",
+    "ProcessingLoopFailure",
+    "ProcessingLoopState",
+    "ProcessingTickFailure",
+]
 
 LOGGER = logging.getLogger(__name__)
 
@@ -44,13 +47,14 @@ FAILURE_BACKOFF_S = 5
 MAX_FATAL_BACKOFF_CYCLES = 3
 """After this many fatal backoff cycles, escalate to a managed task failure."""
 
-_MAX_FAILURE_MESSAGE_LEN = 240
 _MAX_RETRY_DELAY_S = 5.0
 _MAX_BACKOFF_EXPONENT = 6
 
 _OPERATIONAL_PROCESSING_EXCEPTIONS = (OSError, ProcessingError)
-_LOW_LOAD_FAST_PATH_SENSOR_LIMIT = 8
-_LOW_LOAD_FAST_PATH_UPDATE_HZ = 10
+# With few sensors the loop ticks faster than ``fft_update_hz``, while it computes
+# for at most half the time.
+_LOW_LOAD_SENSOR_LIMIT = 8
+_LOW_LOAD_UPDATE_HZ = 10
 _LOW_LOAD_MAX_DUTY_CYCLE = 0.5
 
 CLOCK_SYNC_INTERVAL_S = 2.0
@@ -76,7 +80,7 @@ class ProcessingHealth(StrEnum):
 
 @dataclass(slots=True)
 class ProcessingLoopState:
-    """Mutable health and timing state for the runtime processing loop."""
+    """Health and timing of the processing loop, read by health reporting."""
 
     processing_state: ProcessingHealth = ProcessingHealth.OK
     processing_failure_count: int = 0
@@ -99,7 +103,7 @@ class ProcessingFailureCategory(StrEnum):
 
 
 class ProcessingTickFailure(ProcessingError):
-    """Categorized operational processing-tick failure."""
+    """A tick failed for an operational reason; the loop retries it."""
 
     def __init__(self, category: ProcessingFailureCategory, cause: Exception) -> None:
         super().__init__(str(cause))
@@ -107,315 +111,19 @@ class ProcessingTickFailure(ProcessingError):
         self.cause = cause
 
 
-@dataclass(frozen=True, slots=True)
-class ProcessingSuccessDecision:
-    """State update emitted after one successful processing tick."""
+class ProcessingLoopFailure(RuntimeError):
+    """The loop stayed unhealthy through its backoffs; the task supervisor takes over."""
 
-    tick_duration_s: float
-
-
-@dataclass(frozen=True, slots=True)
-class ProcessingFailureDecision:
-    """State update and backoff plan emitted after one failed processing tick."""
-
-    failure_category: str
-    failure_message: str
-    next_delay_s: float
-    processing_state: ProcessingHealth
-    backoff_sleep_s: float | None = None
-    post_backoff_state: ProcessingHealth | None = None
-    escalation_failure: ProcessingLoopFailure | None = None
-
-
-class ProcessingFailurePolicy:
-    """Own categorized failure accounting, retry delay, and fatal escalation."""
-
-    __slots__ = (
-        "_consecutive_failures",
-        "_failure_backoff_s",
-        "_fatal_backoff_cycles",
-        "_logger",
-        "_max_consecutive_failures",
-        "_max_fatal_backoff_cycles",
-        "_max_retry_delay_s",
-    )
-
-    def __init__(
-        self,
-        *,
-        logger: logging.Logger,
-        max_consecutive_failures: int = MAX_CONSECUTIVE_FAILURES,
-        failure_backoff_s: float = FAILURE_BACKOFF_S,
-        max_fatal_backoff_cycles: int = MAX_FATAL_BACKOFF_CYCLES,
-        max_retry_delay_s: float = _MAX_RETRY_DELAY_S,
-    ) -> None:
-        self._logger = logger
-        self._max_consecutive_failures = max_consecutive_failures
-        self._failure_backoff_s = failure_backoff_s
-        self._max_fatal_backoff_cycles = max_fatal_backoff_cycles
-        self._max_retry_delay_s = max_retry_delay_s
-        self._consecutive_failures = 0
-        self._fatal_backoff_cycles = 0
-
-    @property
-    def fatal_backoff_cycles(self) -> int:
-        return self._fatal_backoff_cycles
-
-    def plan_success(self, *, tick_duration_s: float) -> ProcessingSuccessDecision:
-        self._consecutive_failures = 0
-        self._fatal_backoff_cycles = 0
-        return ProcessingSuccessDecision(tick_duration_s=tick_duration_s)
-
-    def plan_failure(
-        self,
-        failure: ProcessingTickFailure,
-        *,
-        interval_s: float,
-    ) -> ProcessingFailureDecision:
-        self._consecutive_failures += 1
-        category = failure.category.value
-        failure_message = bounded_failure_message(
-            failure.cause,
-            max_length=_MAX_FAILURE_MESSAGE_LEN,
+    def __init__(self, failure: ProcessingTickFailure) -> None:
+        super().__init__(
+            "Processing loop remained unhealthy after "
+            f"{MAX_FATAL_BACKOFF_CYCLES} fatal backoff cycles "
+            f"({failure.category.value}): {bounded_failure_message(failure.cause)}"
         )
-        is_fatal = self._consecutive_failures >= self._max_consecutive_failures
-        self._logger.warning(
-            "Processing loop tick failed in %s; will retry.",
-            category,
-            exc_info=(type(failure.cause), failure.cause, failure.cause.__traceback__),
-        )
-        if is_fatal:
-            return self._plan_fatal_backoff(
-                failure,
-                category=category,
-                failure_message=failure_message,
-                interval_s=interval_s,
-            )
-        retry_delay_s = interval_s * float(
-            2 ** min(_MAX_BACKOFF_EXPONENT, self._consecutive_failures)
-        )
-        return ProcessingFailureDecision(
-            failure_category=category,
-            failure_message=failure_message,
-            next_delay_s=(
-                self._max_retry_delay_s
-                if retry_delay_s > self._max_retry_delay_s
-                else retry_delay_s
-            ),
-            processing_state=ProcessingHealth.DEGRADED,
-        )
-
-    def _plan_fatal_backoff(
-        self,
-        failure: ProcessingTickFailure,
-        *,
-        category: str,
-        failure_message: str,
-        interval_s: float,
-    ) -> ProcessingFailureDecision:
-        self._fatal_backoff_cycles += 1
-        if self._fatal_backoff_cycles >= self._max_fatal_backoff_cycles:
-            self._logger.error(
-                "Processing loop exceeded %d fatal backoff cycles; "
-                "escalating to a managed task failure.",
-                self._max_fatal_backoff_cycles,
-            )
-            return ProcessingFailureDecision(
-                failure_category=category,
-                failure_message=failure_message,
-                next_delay_s=0.0,
-                processing_state=ProcessingHealth.FATAL,
-                escalation_failure=ProcessingLoopFailure(
-                    fatal_backoff_cycles=self._fatal_backoff_cycles,
-                    failure_category=failure.category.value,
-                    cause=failure.cause,
-                ),
-            )
-        self._logger.error(
-            "Processing loop hit %d failures; backing off %s s (fatal cycle %d/%d)",
-            self._max_consecutive_failures,
-            self._failure_backoff_s,
-            self._fatal_backoff_cycles,
-            self._max_fatal_backoff_cycles,
-        )
-        self._consecutive_failures = 0
-        return ProcessingFailureDecision(
-            failure_category=category,
-            failure_message=failure_message,
-            next_delay_s=interval_s,
-            processing_state=ProcessingHealth.FATAL,
-            backoff_sleep_s=self._failure_backoff_s,
-            post_backoff_state=ProcessingHealth.DEGRADED,
-        )
-
-    async def complete_backoff(
-        self,
-        *,
-        cycle: int,
-        total_failure_count: int,
-    ) -> None:
-        await anyio.sleep(self._failure_backoff_s)
-        self._logger.info(
-            "Processing loop resuming after fatal-backoff cycle %d/%d; "
-            "total failure count so far: %d",
-            cycle,
-            self._max_fatal_backoff_cycles,
-            total_failure_count,
-        )
-
-
-class ProcessingTickRunner:
-    """Run one processing tick against the registry and processor dependencies."""
-
-    __slots__ = (
-        "_control_plane",
-        "_fft_n",
-        "_ingest_diagnostics",
-        "_processor",
-        "_registry",
-        "_sample_rate_hz",
-        "_state",
-    )
-
-    def __init__(
-        self,
-        *,
-        state: ProcessingLoopState,
-        sample_rate_hz: int,
-        fft_n: int,
-        registry: SensorRegistry,
-        processor: SignalProcessor,
-        control_plane: UDPControlPlane | None = None,
-        ingest_diagnostics: IngestDiagnosticsCollector | None = None,
-    ) -> None:
-        self._state = state
-        self._sample_rate_hz = sample_rate_hz
-        self._fft_n = fft_n
-        self._registry = registry
-        self._processor = processor
-        self._control_plane = control_plane
-        self._ingest_diagnostics = ingest_diagnostics
-
-    async def run(self, *, sync_clock: bool) -> int:
-        if sync_clock:
-            await self._sync_clock()
-        compute_sensor_ids, sample_rates = self._collect_compute_sensors()
-        await self._compute_and_evict_sensors(
-            compute_sensor_ids=compute_sensor_ids,
-            sample_rates=sample_rates,
-        )
-        return len(compute_sensor_ids)
-
-    async def _sync_clock(self) -> None:
-        if self._control_plane is None:
-            return
-        try:
-            # On the event loop, like every other send on the control transport:
-            # asyncio transports are not thread-safe, and the sensor's ACK, handled
-            # on the loop, must find the exchange already recorded as pending. A few
-            # non-blocking UDP sends are cheap.
-            self._control_plane.broadcast_sync_clock()
-        except OSError as exc:
-            raise ProcessingTickFailure(ProcessingFailureCategory.SYNC_CLOCK, exc) from exc
-
-    def _collect_compute_sensors(self) -> tuple[list[str], dict[str, int]]:
-        evicted_ids = self._registry.evict_stale()
-        if self._ingest_diagnostics is not None and evicted_ids:
-            self._ingest_diagnostics.forget_sensors(evicted_ids)
-        active_ids = self._registry.active_sensor_ids()
-        fresh_ids = self._processor.sensors_with_recent_data(
-            active_ids,
-            max_age_s=STALE_DATA_AGE_S,
-        )
-
-        sample_rates: dict[str, int] = {}
-        compute_sensor_ids: list[str] = []
-        for sensor_id in fresh_ids:
-            record = self._registry.get(sensor_id)
-            if record is None:
-                continue
-            compute_sensor_ids.append(sensor_id)
-            sample_rates[sensor_id] = record.sample_rate_hz
-            self._log_sample_rate_mismatch(sensor_id, int(record.sample_rate_hz or 0))
-            self._log_frame_size_mismatch(sensor_id, int(record.frame_samples or 0))
-        return compute_sensor_ids, sample_rates
-
-    def _log_sample_rate_mismatch(self, sensor_id: str, sensor_rate: int) -> None:
-        if (
-            sensor_rate <= 0
-            or sensor_rate == self._sample_rate_hz
-            or sensor_id in self._state.sample_rate_mismatch_logged
-        ):
-            return
-        self._state.sample_rate_mismatch_logged.add(sensor_id)
-        LOGGER.warning(
-            "Sensor %s uses sample_rate_hz=%d; default config is %d.",
-            sensor_id,
-            sensor_rate,
-            self._sample_rate_hz,
-        )
-
-    def _log_frame_size_mismatch(self, sensor_id: str, frame_samples: int) -> None:
-        if (
-            frame_samples <= 0
-            or frame_samples <= self._fft_n
-            or sensor_id in self._state.frame_size_mismatch_logged
-        ):
-            return
-        self._state.frame_size_mismatch_logged.add(sensor_id)
-        LOGGER.error(
-            "Sensor %s reported frame_samples=%d larger than fft_n=%d; ingest may be degraded.",
-            sensor_id,
-            frame_samples,
-            self._fft_n,
-        )
-
-    async def _compute_and_evict_sensors(
-        self,
-        *,
-        compute_sensor_ids: list[str],
-        sample_rates: dict[str, int],
-    ) -> None:
-        compute_failure: ProcessingTickFailure | None = None
-        try:
-            await anyio.to_thread.run_sync(
-                partial(
-                    self._processor.compute_all,
-                    compute_sensor_ids,
-                    sample_rates_hz=sample_rates,
-                )
-            )
-        except _OPERATIONAL_PROCESSING_EXCEPTIONS as exc:
-            compute_failure = ProcessingTickFailure(
-                ProcessingFailureCategory.COMPUTE_ALL,
-                exc,
-            )
-
-        try:
-            self._processor.evict_sensors(set(self._registry.active_sensor_ids()))
-        except _OPERATIONAL_PROCESSING_EXCEPTIONS as exc:
-            if compute_failure is not None:
-                LOGGER.warning(
-                    "Processing loop cleanup also failed after compute_all failure; "
-                    "reporting compute_all as the primary error.",
-                    exc_info=True,
-                )
-                raise compute_failure from compute_failure.cause
-            raise ProcessingTickFailure(ProcessingFailureCategory.EVICT_SENSORS, exc) from exc
-
-        if compute_failure is not None:
-            raise compute_failure from compute_failure.cause
 
 
 class ProcessingLoop:
-    """Async processing tick loop: evict stale sensors, compute metrics, handle failures."""
-
-    __slots__ = (
-        "_failure_policy",
-        "_fft_update_hz",
-        "_tick_runner",
-        "state",
-    )
+    """Computes the live spectra at a steady rate, with backoff when ticks keep failing."""
 
     def __init__(
         self,
@@ -430,93 +138,161 @@ class ProcessingLoop:
         ingest_diagnostics: IngestDiagnosticsCollector | None = None,
     ) -> None:
         self.state = state
-        self._fft_update_hz = fft_update_hz
-        self._failure_policy = ProcessingFailurePolicy(logger=LOGGER)
-        self._tick_runner = ProcessingTickRunner(
-            state=state,
-            sample_rate_hz=sample_rate_hz,
-            fft_n=fft_n,
-            registry=registry,
-            processor=processor,
-            control_plane=control_plane,
-            ingest_diagnostics=ingest_diagnostics,
-        )
-
-    async def _run_tick(self, *, sync_clock: bool) -> int:
-        return await self._tick_runner.run(sync_clock=sync_clock)
-
-    def _success_delay_s(
-        self,
-        *,
-        interval_s: float,
-        tick_duration_s: float,
-        active_sensor_count: int,
-    ) -> float:
-        if active_sensor_count <= 0:
-            return interval_s
-        if active_sensor_count > _LOW_LOAD_FAST_PATH_SENSOR_LIMIT:
-            return interval_s
-
-        fast_path_period_s = 1.0 / _LOW_LOAD_FAST_PATH_UPDATE_HZ
-        duty_cycle_period_s = tick_duration_s / _LOW_LOAD_MAX_DUTY_CYCLE
-        target_period_s = max(fast_path_period_s, duty_cycle_period_s)
-        return max(0.0, target_period_s - tick_duration_s)
+        self._interval_s = 1.0 / max(1, fft_update_hz)
+        self._sample_rate_hz = sample_rate_hz
+        self._fft_n = fft_n
+        self._registry = registry
+        self._processor = processor
+        self._control_plane = control_plane
+        self._ingest_diagnostics = ingest_diagnostics
+        self._consecutive_failures = 0
+        self._fatal_backoff_cycles = 0
 
     async def run(self) -> None:
-        """Tick loop: low-load fast path with bounded CPU, default cadence otherwise."""
-        interval = 1.0 / max(1, self._fft_update_hz)
-        next_sync_clock_s: float | None = None
+        """Tick until cancelled, or until failures outlast the backoff cycles."""
+        next_sync_clock_s = time.monotonic() + CLOCK_SYNC_INTERVAL_S
         while True:
-            delay = interval
-            try:
-                tick_start = time.monotonic()
-                if next_sync_clock_s is None:
+            tick_start = time.monotonic()
+            sync_clock = tick_start >= next_sync_clock_s
+            if sync_clock:
+                next_sync_clock_s += CLOCK_SYNC_INTERVAL_S
+                if next_sync_clock_s <= tick_start:  # after a stall: no burst
                     next_sync_clock_s = tick_start + CLOCK_SYNC_INTERVAL_S
-                sync_clock = tick_start >= next_sync_clock_s
-                if sync_clock:
-                    next_sync_clock_s += CLOCK_SYNC_INTERVAL_S
-                    if next_sync_clock_s <= tick_start:  # after a stall: no burst
-                        next_sync_clock_s = tick_start + CLOCK_SYNC_INTERVAL_S
-                active_sensor_count = await self._run_tick(sync_clock=sync_clock)
-                tick_dur = time.monotonic() - tick_start
-                delay = self._success_delay_s(
-                    interval_s=interval,
-                    tick_duration_s=tick_dur,
-                    active_sensor_count=active_sensor_count,
-                )
-                self._apply_success(
-                    self._failure_policy.plan_success(tick_duration_s=tick_dur),
-                )
+            try:
+                sensor_count = await self.run_tick(sync_clock=sync_clock)
             except ProcessingTickFailure as failure:
-                decision = self._failure_policy.plan_failure(
-                    failure,
-                    interval_s=interval,
+                delay_s = await self._handle_failure(failure)
+            else:
+                delay_s = self._handle_success(time.monotonic() - tick_start, sensor_count)
+            await anyio.sleep(delay_s)
+
+    # -- one tick --------------------------------------------------------------
+
+    async def run_tick(self, *, sync_clock: bool) -> int:
+        """Sync clocks if due, compute every fresh sensor, evict; return how many computed."""
+        if sync_clock:
+            self._sync_clock()
+        sample_rates = self._fresh_sensor_sample_rates()
+        compute_failure: ProcessingTickFailure | None = None
+        try:
+            await anyio.to_thread.run_sync(
+                partial(
+                    self._processor.compute_all,
+                    list(sample_rates),
+                    sample_rates_hz=sample_rates,
                 )
-                delay = await self._apply_failure(decision)
-            await anyio.sleep(delay)
-
-    def _apply_success(self, decision: ProcessingSuccessDecision) -> None:
-        self.state.last_tick_duration_s = decision.tick_duration_s
-        if decision.tick_duration_s > self.state.max_tick_duration_s:
-            self.state.max_tick_duration_s = decision.tick_duration_s
-        self.state.tick_count += 1
-        self.state.processing_state = ProcessingHealth.OK
-
-    async def _apply_failure(self, decision: ProcessingFailureDecision) -> float:
-        self.state.processing_failure_count += 1
-        self.state.last_failure_category = decision.failure_category
-        self.state.last_failure_message = decision.failure_message
-        self.state.processing_failure_categories[decision.failure_category] = (
-            self.state.processing_failure_categories.get(decision.failure_category, 0) + 1
-        )
-        self.state.processing_state = decision.processing_state
-        if decision.escalation_failure is not None:
-            raise decision.escalation_failure
-        if decision.backoff_sleep_s is not None:
-            await self._failure_policy.complete_backoff(
-                cycle=self._failure_policy.fatal_backoff_cycles,
-                total_failure_count=self.state.processing_failure_count,
             )
-            if decision.post_backoff_state is not None:
-                self.state.processing_state = decision.post_backoff_state
-        return decision.next_delay_s
+        except _OPERATIONAL_PROCESSING_EXCEPTIONS as exc:
+            compute_failure = ProcessingTickFailure(ProcessingFailureCategory.COMPUTE_ALL, exc)
+        # Evict even after a failed compute, or buffers of gone sensors pile up.
+        try:
+            self._processor.evict_sensors(set(self._registry.active_sensor_ids()))
+        except _OPERATIONAL_PROCESSING_EXCEPTIONS as exc:
+            if compute_failure is None:
+                raise ProcessingTickFailure(ProcessingFailureCategory.EVICT_SENSORS, exc) from exc
+            LOGGER.warning("Evicting sensors failed too after compute_all failed.", exc_info=True)
+        if compute_failure is not None:
+            raise compute_failure from compute_failure.cause
+        return len(sample_rates)
+
+    def _sync_clock(self) -> None:
+        if self._control_plane is None:
+            return
+        try:
+            # On the event loop, like every other send on the control transport:
+            # asyncio transports are not thread-safe, and the sensor's ACK, handled
+            # on the loop, must find the exchange already recorded as pending. A few
+            # non-blocking UDP sends are cheap.
+            self._control_plane.broadcast_sync_clock()
+        except OSError as exc:
+            raise ProcessingTickFailure(ProcessingFailureCategory.SYNC_CLOCK, exc) from exc
+
+    def _fresh_sensor_sample_rates(self) -> dict[str, int]:
+        """The declared sample rate of every sensor with recent data."""
+        evicted_ids = self._registry.evict_stale()
+        if self._ingest_diagnostics is not None and evicted_ids:
+            self._ingest_diagnostics.forget_sensors(evicted_ids)
+        fresh_ids = self._processor.sensors_with_recent_data(
+            self._registry.active_sensor_ids(),
+            max_age_s=STALE_DATA_AGE_S,
+        )
+        sample_rates: dict[str, int] = {}
+        for sensor_id in fresh_ids:
+            record = self._registry.get(sensor_id)
+            if record is None:
+                continue
+            sample_rates[sensor_id] = record.sample_rate_hz
+            self._log_mismatches_once(sensor_id, record.sample_rate_hz, record.frame_samples)
+        return sample_rates
+
+    def _log_mismatches_once(self, sensor_id: str, rate_hz: int, frame_samples: int) -> None:
+        # Both are 0 until the sensor's HELLO.
+        rates_logged = self.state.sample_rate_mismatch_logged
+        if rate_hz > 0 and rate_hz != self._sample_rate_hz and sensor_id not in rates_logged:
+            rates_logged.add(sensor_id)
+            LOGGER.warning(
+                "Sensor %s uses sample_rate_hz=%d; default config is %d.",
+                sensor_id,
+                rate_hz,
+                self._sample_rate_hz,
+            )
+        sizes_logged = self.state.frame_size_mismatch_logged
+        if frame_samples > self._fft_n and sensor_id not in sizes_logged:
+            sizes_logged.add(sensor_id)
+            LOGGER.error(
+                "Sensor %s reported frame_samples=%d larger than fft_n=%d; ingest may be degraded.",
+                sensor_id,
+                frame_samples,
+                self._fft_n,
+            )
+
+    # -- outcome of a tick -----------------------------------------------------
+
+    def _handle_success(self, tick_duration_s: float, sensor_count: int) -> float:
+        """Record a good tick; return the delay before the next one."""
+        self._consecutive_failures = 0
+        self._fatal_backoff_cycles = 0
+        state = self.state
+        state.last_tick_duration_s = tick_duration_s
+        state.max_tick_duration_s = max(state.max_tick_duration_s, tick_duration_s)
+        state.tick_count += 1
+        state.processing_state = ProcessingHealth.OK
+        if not 0 < sensor_count <= _LOW_LOAD_SENSOR_LIMIT:
+            return self._interval_s
+        period_s = max(1.0 / _LOW_LOAD_UPDATE_HZ, tick_duration_s / _LOW_LOAD_MAX_DUTY_CYCLE)
+        return max(0.0, period_s - tick_duration_s)
+
+    async def _handle_failure(self, failure: ProcessingTickFailure) -> float:
+        """Record a failed tick; return the retry delay, back off, or escalate."""
+        category = failure.category.value
+        LOGGER.warning(
+            "Processing loop tick failed in %s; will retry.", category, exc_info=failure.cause
+        )
+        state = self.state
+        state.processing_failure_count += 1
+        state.last_failure_category = category
+        state.last_failure_message = bounded_failure_message(failure.cause)
+        state.processing_failure_categories[category] = (
+            state.processing_failure_categories.get(category, 0) + 1
+        )
+        self._consecutive_failures += 1
+        if self._consecutive_failures < MAX_CONSECUTIVE_FAILURES:
+            state.processing_state = ProcessingHealth.DEGRADED
+            exponent = min(_MAX_BACKOFF_EXPONENT, self._consecutive_failures)
+            return min(_MAX_RETRY_DELAY_S, self._interval_s * 2.0**exponent)
+
+        state.processing_state = ProcessingHealth.FATAL
+        self._consecutive_failures = 0
+        self._fatal_backoff_cycles += 1
+        LOGGER.error(
+            "Processing loop hit %d consecutive failures (fatal cycle %d/%d, %d failures in all).",
+            MAX_CONSECUTIVE_FAILURES,
+            self._fatal_backoff_cycles,
+            MAX_FATAL_BACKOFF_CYCLES,
+            state.processing_failure_count,
+        )
+        if self._fatal_backoff_cycles >= MAX_FATAL_BACKOFF_CYCLES:
+            raise ProcessingLoopFailure(failure)
+        await anyio.sleep(FAILURE_BACKOFF_S)
+        state.processing_state = ProcessingHealth.DEGRADED
+        return self._interval_s

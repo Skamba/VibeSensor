@@ -20,15 +20,15 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
-from itertools import accumulate, repeat
+from itertools import accumulate, groupby, repeat
 from operator import mul
 
 from vibesensor.common.units import MPS_TO_KMH, STANDARD_GRAVITY_MPS2
-from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
-from vibesensor.domain.driving_segment import DrivingPhase
+from vibesensor.domain.driving_segment import DrivingPhase, DrivingSegment
 from vibesensor.recording.sample_columns import SampleColumns, optional_floats
+from vibesensor.summary.contracts import PhaseInfoResponse
 
 # Thresholds (tuneable)
 _IDLE_SPEED_KMH = 3.0  # below this → IDLE
@@ -73,20 +73,6 @@ _BRAKING_MAX_GAP_S = 1.0
 BRAKING_SETTLED_AFTER_S = _BRAKING_MAX_GAP_S + _SLOPE_HALF_WINDOW_S + 0.5
 
 
-@dataclass(slots=True)
-class PhaseSegment:
-    """One contiguous segment of a driving phase."""
-
-    phase: DrivingPhase
-    start_idx: int
-    end_idx: int  # inclusive
-    start_t_s: float
-    end_t_s: float
-    speed_min_kmh: float | None = None
-    speed_max_kmh: float | None = None
-    sample_count: int = 0
-
-
 def _speed_series(
     times: Sequence[float | None], speeds: Sequence[float | None]
 ) -> list[tuple[float, float]]:
@@ -105,11 +91,7 @@ def _speed_series(
     return [(t_s, sum(speeds) / len(speeds)) for t_s, speeds in sorted(by_time.items())]
 
 
-def speed_slopes_kmh_s(
-    series: Sequence[tuple[float, float]],
-    *,
-    half_window_s: float = _SLOPE_HALF_WINDOW_S,
-) -> list[float | None]:
+def speed_slopes_kmh_s(series: Sequence[tuple[float, float]]) -> list[float | None]:
     """Least-squares speed slope (km/h per second) around each reading of *series*.
 
     *series* is sorted by time. A reading with fewer than three readings, or
@@ -119,15 +101,15 @@ def speed_slopes_kmh_s(
     # per-reading Python overhead is cut (slices of flat lists instead of tuples).
     times = [t_s for t_s, _speed in series]
     speeds = [speed for _t_s, speed in series]
-    min_span_s = half_window_s * (2.0 / 3.0)
+    min_span_s = _SLOPE_HALF_WINDOW_S * (2.0 / 3.0)
     slopes: list[float | None] = []
     lo = 0
     hi = 0
     n = len(times)
     for t_s in times:
-        while times[lo] < t_s - half_window_s:
+        while times[lo] < t_s - _SLOPE_HALF_WINDOW_S:
             lo += 1
-        while hi < n and times[hi] <= t_s + half_window_s:
+        while hi < n and times[hi] <= t_s + _SLOPE_HALF_WINDOW_S:
             hi += 1
         count = hi - lo
         if count < _SLOPE_MIN_POINTS or times[hi - 1] - times[lo] < min_span_s:
@@ -249,70 +231,35 @@ _MOVING_PHASES = frozenset(
 
 
 def _interpolate_speed_unknown(phases: list[DrivingPhase]) -> None:
-    """In-place interpolation of SPEED_UNKNOWN gaps.
+    """Fill each gap of SPEED_UNKNOWN samples from the moving phases beside it, in place.
 
-    For each contiguous run of SPEED_UNKNOWN samples, look at the nearest
-    non-SPEED_UNKNOWN neighbour on each side:
-      * Both neighbours are the same moving phase → assign the gap that
-        phase (a dropout inside an acceleration is still acceleration).
-      * Both neighbours are different moving phases → assign the gap to
-        CRUISE (we know the vehicle was moving but lack derivative info).
-      * Exactly one neighbour is a moving phase (gap at run start/end) →
-        assign the gap to that neighbour's phase.
-      * Neither side is a moving phase (run boundary, IDLE, or another
-        SPEED_UNKNOWN block) → leave as SPEED_UNKNOWN so that
-        ``diagnostic_sample_mask`` still *includes* these samples
-        (IDLE is excluded; SPEED_UNKNOWN is kept per issue #287).
+    One moving phase beside the gap, or the same one on both sides, fills it (a
+    dropout inside an acceleration is still acceleration). Two different ones
+    make it CRUISE: the car moved, but how its speed changed is not known.
+    Without a moving neighbour the gap stays SPEED_UNKNOWN, which
+    ``diagnostic_sample_mask`` keeps, unlike IDLE (issue #287).
     """
-    n = len(phases)
-    i = 0
-    while i < n:
-        if phases[i] != DrivingPhase.SPEED_UNKNOWN:
-            i += 1
+    end = 0
+    for phase, group in groupby(tuple(phases)):
+        start, end = end, end + sum(1 for _ in group)
+        if phase is not DrivingPhase.SPEED_UNKNOWN:
             continue
-        # Find extent of SPEED_UNKNOWN run
-        j = i
-        while j < n and phases[j] == DrivingPhase.SPEED_UNKNOWN:
-            j += 1
-        # j is now one past the end of the gap [i, j)
-
-        left: DrivingPhase | None = phases[i - 1] if i > 0 else None
-        right: DrivingPhase | None = phases[j] if j < n else None
-
-        left_moving = left in _MOVING_PHASES
-        right_moving = right in _MOVING_PHASES
-
-        fill: DrivingPhase | None
-        if left_moving and right_moving:
-            fill = left if left == right else DrivingPhase.CRUISE
-        elif left_moving:
-            fill = left
-        elif right_moving:
-            fill = right
-        else:
-            # Neither side is a moving phase (run boundary, IDLE, or nested
-            # SPEED_UNKNOWN) — leave as SPEED_UNKNOWN.
-            i = j
-            continue
-
-        if fill is None:
-            i = j
-            continue
-
-        phases[i:j] = [fill] * (j - i)
-        i = j
+        beside = _MOVING_PHASES & set(phases[max(start - 1, 0) : start] + phases[end : end + 1])
+        if beside:
+            fill = next(iter(beside)) if len(beside) == 1 else DrivingPhase.CRUISE
+            phases[start:end] = [fill] * (end - start)
 
 
 def segment_run_phases(
     samples: SampleColumns,
-) -> tuple[list[DrivingPhase], list[PhaseSegment]]:
+) -> tuple[list[DrivingPhase], list[DrivingSegment]]:
     """Classify every sample into a driving phase and return contiguous segments.
 
     Returns
     -------
     per_sample_phases : list[DrivingPhase]
         One phase label per sample (same order/length as *samples*).
-    segments : list[PhaseSegment]
+    segments : list[DrivingSegment]
         Contiguous segments of identical phase, sorted by time.
 
     """
@@ -333,12 +280,10 @@ def segment_run_phases(
         slope = slope_at.get(t_s) if t_s is not None else None
         per_sample.append(classify_sample_phase(speed, slope, braking=in_braking(t_s)))
 
-    # Fill SPEED_UNKNOWN gaps that border a moving phase (rules in
-    # ``_interpolate_speed_unknown``).
     _interpolate_speed_unknown(per_sample)
 
     # Build contiguous segments
-    segments: list[PhaseSegment] = []
+    segments: list[DrivingSegment] = []
     seg_start = 0
     for i in range(1, n + 1):
         if i < n and per_sample[i] == per_sample[seg_start]:
@@ -347,27 +292,17 @@ def segment_run_phases(
         seg_end = i - 1
         seg_speeds = [s for s in speeds[seg_start : seg_end + 1] if s is not None]
         seg_times = [t for t in times[seg_start : seg_end + 1] if t is not None]
-        # When no time values are available in this segment, preserve
-        # continuity only if the previous segment had a finite end timestamp;
-        # otherwise leave the time bounds unknown.
-        if seg_times:
-            start_t = min(seg_times)
-            end_t = max(seg_times)
-        elif segments and math.isfinite(segments[-1].end_t_s):
-            start_t = segments[-1].end_t_s
-            end_t = start_t
-        else:
-            start_t = math.nan
-            end_t = math.nan
+        # A segment without times stands at the end of the one before it.
+        untimed_at = segments[-1].end_t_s if segments else None
         segments.append(
-            PhaseSegment(
+            DrivingSegment(
                 phase=per_sample[seg_start],
                 start_idx=seg_start,
                 end_idx=seg_end,
-                start_t_s=start_t,
-                end_t_s=end_t,
-                speed_min_kmh=min(seg_speeds) if seg_speeds else None,
-                speed_max_kmh=max(seg_speeds) if seg_speeds else None,
+                start_t_s=min(seg_times, default=untimed_at),
+                end_t_s=max(seg_times, default=untimed_at),
+                speed_min_kmh=min(seg_speeds, default=None),
+                speed_max_kmh=max(seg_speeds, default=None),
                 sample_count=seg_end - seg_start + 1,
             ),
         )
@@ -376,30 +311,24 @@ def segment_run_phases(
     return per_sample, segments
 
 
-def phase_summary(segments: list[PhaseSegment]) -> DrivingPhaseSummary:
-    """Return a typed snapshot suitable for embedding in the run summary."""
-    phase_counts: dict[str, int] = {}
-    total = 0
-    for seg in segments:
-        key = seg.phase.value
-        phase_counts[key] = phase_counts.get(key, 0) + seg.sample_count
-        total += seg.sample_count
-
-    phase_pcts: dict[str, float] = {}
-    for phase, count in phase_counts.items():
-        phase_pcts[phase] = (count / total * 100.0) if total > 0 else 0.0
-
-    return DrivingPhaseSummary(
-        phase_counts=phase_counts,
-        phase_pcts=phase_pcts,
-        total_samples=total,
-        segment_count=len(segments),
-        has_cruise=phase_counts.get(DrivingPhase.CRUISE.value, 0) > 0,
-        has_acceleration=phase_counts.get(DrivingPhase.ACCELERATION.value, 0) > 0,
-        cruise_pct=phase_pcts.get(DrivingPhase.CRUISE.value, 0.0),
-        idle_pct=phase_pcts.get(DrivingPhase.IDLE.value, 0.0),
-        speed_unknown_pct=phase_pcts.get(DrivingPhase.SPEED_UNKNOWN.value, 0.0),
-    )
+def phase_summary(segments: Sequence[DrivingSegment]) -> PhaseInfoResponse:
+    """The stored summary of how much of the run each driving phase took."""
+    counts: Counter[str] = Counter()
+    for segment in segments:
+        counts[segment.phase.value] += segment.sample_count
+    total = counts.total()
+    percents = {phase: count / total * 100.0 for phase, count in counts.items()}
+    return {
+        "phase_counts": dict(counts),
+        "phase_pcts": percents,
+        "total_samples": total,
+        "segment_count": len(segments),
+        "has_cruise": counts["cruise"] > 0,
+        "has_acceleration": counts["acceleration"] > 0,
+        "cruise_pct": percents.get("cruise", 0.0),
+        "idle_pct": percents.get("idle", 0.0),
+        "speed_unknown_pct": percents.get("speed_unknown", 0.0),
+    }
 
 
 def diagnostic_sample_mask(per_sample_phases: list[DrivingPhase]) -> list[bool]:

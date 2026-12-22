@@ -44,59 +44,29 @@ runs:
             '.github/actions/install-platformio/action.yml'
           ) }}
 
-    - name: Report backend virtualenv cache hit
-      if: ${{ steps.backend-venv-cache.outputs.cache-hit == 'true' }}
-      shell: bash
-      run: 'echo "Backend virtualenv cache hit: reusing .venv."'
-
-    - name: Report backend virtualenv cache miss
-      if: ${{ steps.backend-venv-cache.outputs.cache-hit != 'true' }}
-      shell: bash
-      run: 'echo "Backend virtualenv cache miss: rebuilding .venv."'
-
-    - name: Prepare retry helper
-      shell: bash
-      run: |
-        set -euo pipefail
-
-        retry_helper="${RUNNER_TEMP}/setup-backend-retry.sh"
-        cat > "${retry_helper}" <<'EOF'
-        retry_command() {
-          local max_attempts=$1
-          shift
-          local attempt=1
-
-          while true; do
-            if "$@"; then
-              return 0
-            fi
-
-            if [[ "$attempt" -ge "$max_attempts" ]]; then
-              return 1
-            fi
-
-            local delay=$(( attempt * 5 ))
-            echo "Command failed on attempt ${attempt}/${max_attempts}: $*" >&2
-            echo "Retrying in ${delay}s..." >&2
-            sleep "$delay"
-            attempt=$(( attempt + 1 ))
-          done
-        }
-        EOF
-
     - name: Install dependencies
       if: ${{ steps.backend-venv-cache.outputs.cache-hit != 'true' }}
       shell: bash
       run: |
         set -euo pipefail
-        source "${RUNNER_TEMP}/setup-backend-retry.sh"
+        pip_install() {
+          local attempt
+          for attempt in 1 2 3; do
+            if .venv/bin/python -m pip install "$@"; then
+              return 0
+            fi
+            echo "pip install failed on attempt ${attempt}/3: $*" >&2
+            sleep $(( attempt * 5 ))
+          done
+          return 1
+        }
 
         rm -rf .venv
-        retry_command 3 "${{ steps.setup-python.outputs.python-path }}" -m venv .venv
-        retry_command 3 .venv/bin/python -m pip install --upgrade pip
+        "${{ steps.setup-python.outputs.python-path }}" -m venv .venv
+        pip_install --upgrade pip
         # Reuse the backend dev extra so CI matches the local editable setup.
         # Runtime dependencies at the versions the Pi wheelhouse ships.
-        retry_command 3 .venv/bin/python -m pip install -c apps/server/constraints.txt -e "./apps/server[dev]"
+        pip_install -c apps/server/constraints.txt -e "./apps/server[dev]"
 
     - name: Configure backend virtualenv
       id: backend-python

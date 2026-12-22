@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from test_support.analysis import sample_columns_of, sample_peaks_of, sensor_frames_from_mappings
 from test_support.report_record_builders import analysis_sample_with_peaks as sample
@@ -10,6 +11,7 @@ from vibesensor.analysis.drive_table import DriveTable, build_drive_table
 from vibesensor.analysis.peaks.classification import classify_peak_type
 from vibesensor.analysis.peaks.findings import build_persistent_peak_findings
 from vibesensor.analysis.peaks.scoring import _compute_peak_confidence
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.dsp.vibration_strength import percentile
 
 
@@ -22,7 +24,7 @@ def _findings_at(samples: list[dict], frequency: str) -> list:
     findings = build_persistent_peak_findings(
         table=_table(samples),
         order_finding_freqs=set(),
-        per_sample_phases=None,
+        per_sample_phases=[DrivingPhase.CRUISE] * len(samples),
     )
     return [
         finding
@@ -87,7 +89,7 @@ def test_a_peak_seen_evenly_everywhere_is_baseline_noise() -> None:
                     sample(float(len(samples)) * 0.5, speed, peaks, sensor_name=location)
                 )
 
-    assert _findings_at(samples, "25")[0].peaks.classification == "baseline_noise"
+    assert _findings_at(samples, "25")[0].peak_classification == "baseline_noise"
 
 
 def test_strongest_speed_band_follows_the_amplitude() -> None:
@@ -114,7 +116,7 @@ def _floor(peaks: list[tuple[float, float]], *, floor_amp: float | None = None) 
     if floor_amp is not None:
         row["strength_floor_amp_g"] = floor_amp
     table = _table([row])
-    return float(table.floor_amp_g[0]) if table.has_floor[0] else None
+    return float(table.floor_amp_g[0]) if not np.isnan(table.floor_amp_g[0]) else None
 
 
 def test_noise_floor_falls_back_to_the_quiet_end_of_the_peaks() -> None:

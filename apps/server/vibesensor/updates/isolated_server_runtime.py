@@ -1,34 +1,29 @@
-"""Helpers for isolated local server runtime subprocess runs."""
+"""Run a server on its own ports and data directory, beside the real one.
+
+The release smoke test starts one before an update switches to the release,
+and the e2e tests start one per worker.
+"""
 
 from __future__ import annotations
 
+import contextlib
 import os
-import shutil
 import signal
 import subprocess
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
 import yaml
 
 __all__ = [
-    "IsolatedRuntimePaths",
     "build_isolated_server_config",
     "build_isolated_server_env",
     "build_server_subprocess_cmd",
     "start_server_subprocess",
     "terminate_subprocess",
 ]
-
-
-@dataclass(frozen=True)
-class IsolatedRuntimePaths:
-    root: Path
-    data_dir: Path
-    config_path: Path
 
 
 _SERVER_SUBPROCESS_BOOTSTRAP = "\n".join(
@@ -81,9 +76,8 @@ def build_isolated_server_config(
     port: int,
     udp_data_port: int,
     udp_control_port: int,
-    config_name: str = "runtime.yaml",
-    data_seed_dir: Path | None = None,
-) -> IsolatedRuntimePaths:
+) -> Path:
+    """Write *source_config* for a server on these ports whose files are in *runtime_root*."""
     if udp_data_port > 65535 or udp_control_port > 65535:
         raise ValueError(
             f"UDP ports exceed range: data_port={udp_data_port} control_port={udp_control_port}",
@@ -93,12 +87,7 @@ def build_isolated_server_config(
     runtime_root.mkdir(parents=True, exist_ok=True)
 
     runtime_data = runtime_root / "data"
-    if data_seed_dir is None:
-        runtime_data.mkdir(parents=True, exist_ok=True)
-    else:
-        if not data_seed_dir.is_dir():
-            raise FileNotFoundError(f"Seed data dir does not exist: {data_seed_dir}")
-        shutil.copytree(data_seed_dir, runtime_data)
+    runtime_data.mkdir(exist_ok=True)
 
     server = _mapping_section(data, "server")
     server["host"] = host
@@ -117,21 +106,12 @@ def build_isolated_server_config(
     storage["history_db_path"] = str(runtime_data / "history.db")
     storage["app_log_path"] = str(runtime_data / "app.log")
 
-    config_path = runtime_root / config_name
+    config_path = runtime_root / "runtime.yaml"
     config_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-    return IsolatedRuntimePaths(
-        root=runtime_root,
-        data_dir=runtime_data,
-        config_path=config_path,
-    )
+    return config_path
 
 
-def build_isolated_server_env(
-    runtime_root: Path,
-    *,
-    repo_root: Path | None = None,
-    extra_env: Mapping[str, str] | None = None,
-) -> dict[str, str]:
+def build_isolated_server_env(runtime_root: Path) -> dict[str, str]:
     data_dir = runtime_root / "data"
     firmware_dir = runtime_root / "firmware"
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -141,11 +121,9 @@ def build_isolated_server_env(
     env["PYTHONUNBUFFERED"] = "1"
     env["VIBESENSOR_UPDATE_STATE_PATH"] = str(data_dir / "update_status.json")
     env["VIBESENSOR_FIRMWARE_CACHE_DIR"] = str(firmware_dir)
-    # Without an explicit repo the isolated server's updater points at the empty
-    # runtime root, so it can never see or touch the device's real venv slots.
-    env["VIBESENSOR_REPO_PATH"] = str(repo_root if repo_root is not None else runtime_root)
-    if extra_env:
-        env.update(extra_env)
+    # The updater points at the empty runtime root, so the isolated server can
+    # never see or touch the device's real venv slots.
+    env["VIBESENSOR_REPO_PATH"] = str(runtime_root)
     return env
 
 
@@ -164,52 +142,30 @@ def build_server_subprocess_cmd(
 def start_server_subprocess(
     config_path: Path,
     *,
-    env: Mapping[str, str] | None = None,
-    cwd: Path | None = None,
-    stdout: IO[str] | int | None = subprocess.PIPE,
-    device_config: Path | None = None,
+    env: Mapping[str, str],
+    stdout: IO[str],
+    device_config: Path,
 ) -> subprocess.Popen[str]:
     return subprocess.Popen(
         build_server_subprocess_cmd(config_path, device_config=device_config),
         stdout=stdout,
         stderr=subprocess.STDOUT,
         text=True,
-        env=None if env is None else dict(env),
-        cwd=None if cwd is None else str(cwd),
+        env=dict(env),
         start_new_session=True,
     )
 
 
-def _signal_process_group(
-    process: subprocess.Popen[str],
-    *,
-    signum: int,
-) -> None:
+def terminate_subprocess(process: subprocess.Popen[str], *, timeout_s: float = 10.0) -> None:
+    """Stop *process* and its children: it leads its own session, so its group is all of them."""
     if process.poll() is not None:
         return
-    try:
-        if os.name == "nt":
-            if signum == signal.SIGTERM:
-                process.terminate()
-            else:
-                process.kill()
-            return
-        os.killpg(process.pid, signum)
-    except ProcessLookupError:
-        return
-
-
-def terminate_subprocess(
-    process: subprocess.Popen[str],
-    *,
-    timeout_s: float = 10.0,
-    kill_timeout_s: float = 5.0,
-) -> None:
-    if process.poll() is not None:
-        return
-    _signal_process_group(process, signum=signal.SIGTERM)
+    # Its exit in this instant leaves no group to signal.
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
     try:
         process.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        _signal_process_group(process, signum=signal.SIGKILL)
-        process.wait(timeout=kill_timeout_s)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=5.0)

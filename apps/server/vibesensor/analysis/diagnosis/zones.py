@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from vibesensor.analysis.diagnosis.amplitudes import DOMINANT_RATIO
 from vibesensor.analysis.diagnosis.references import RunReferences
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource
@@ -50,13 +51,12 @@ def fault_zone(
     source = candidate.suspected_source
     if source is VibrationSource.ENGINE:
         return "engine_bay"
-    corners_compared = len(wheels) >= 2
     axles_compared = _axles_compared(wheels)
     top_codes = [
         code
         for row in rows
         if row["amplitude_mg"] is not None
-        and (row["ratio_to_strongest"] or 0.0) >= 1 / 1.5
+        and (row["ratio_to_strongest"] or 0.0) >= 1 / DOMINANT_RATIO
         and (code := location_code_for_label(row["location"])) is not None
     ]
     if source is VibrationSource.BRAKES:
@@ -73,30 +73,31 @@ def fault_zone(
         # Without wheel sensors on both axles, where the drive layout puts the shaft.
         axle = _axle_zone(top_codes) if axles_compared else None
         return axle or _no_propshaft_axle_zone(refs) or "driveshaft_tunnel"
-    if source is VibrationSource.WHEEL_TIRE and not corners_compared:
+    if source is VibrationSource.WHEEL_TIRE:
+        return _wheel_zone(candidate, top_codes, wheels)
+    return top_codes[0] if top_codes else None
+
+
+def _wheel_zone(candidate: Finding, top_codes: list[str], wheels: frozenset[str]) -> str | None:
+    """A wheel fault's corner, else its axle or where it was felt (*top_codes*, strongest first)."""
+    strongest = top_codes[0] if top_codes else None
+    if len(wheels) < 2:
         # No corner to name: where it was felt, unless that is the wheel sensor.
-        return top_codes[0] if top_codes and top_codes[0] not in WHEEL_LOCATION_CODES else None
-    if source is VibrationSource.WHEEL_TIRE and not candidate.weak_spatial_separation:
+        return None if strongest in WHEEL_LOCATION_CODES else strongest
+    if not candidate.weak_spatial_separation:
         # A clearly dominant corner names the zone, as it names the location:
         # the per-location medians over the whole drive dilute a fault that was
         # only there for part of it.
-        location = (
-            candidate.location.strongest_location if candidate.location is not None else None
-        ) or candidate.strongest_location
-        code = location_code_for_label(location) if location else None
+        code = location_code_for_label(candidate.strongest_sensor or "")
         if code in WHEEL_LOCATION_CODES:
             return code
-    if not top_codes:
-        return None
-    if len(top_codes) > 1 and source is VibrationSource.WHEEL_TIRE:
-        top_wheels = [code for code in top_codes if code in WHEEL_LOCATION_CODES]
-        if len(top_wheels) >= _ALL_WHEELS_MIN_CORNERS:
-            return "all_wheels"
-        if len(top_wheels) == 1:
-            # The only wheel sensor near the top names its corner, not its axle.
-            return top_wheels[0]
-        return _axle_zone(top_wheels) or top_codes[0]
-    return top_codes[0]
+    top_wheels = [code for code in top_codes if code in WHEEL_LOCATION_CODES]
+    if len(top_wheels) >= _ALL_WHEELS_MIN_CORNERS:
+        return "all_wheels"
+    if len(top_wheels) == 1:
+        # The only wheel sensor near the top names its corner, not its axle.
+        return top_wheels[0]
+    return _axle_zone(top_wheels) or strongest
 
 
 def spread(candidate: Finding, zone: str | None, wheels: frozenset[str]) -> bool:

@@ -1,22 +1,22 @@
-import type { CSSProperties, TargetedMouseEvent } from "preact";
+import type { CSSProperties } from "preact";
 
 import { historyExportUrl } from "../../api/history";
-import { navigate, speedUnit } from "../../app_store";
-import { fmt, fmtShortTs, fmtTs, formatIntLocale } from "../../format";
-import { lang, t } from "../../i18n";
+import type { HistoryEntry, HistoryInsightsPayload } from "../../api/types";
+import { navigate } from "../../app_store";
+import { t } from "../../i18n";
 import {
-  buildDetails,
-  buildRow,
-  type CheckLine,
-  type ChecksModel,
-  type DetailsModel,
+  buildHeatmap,
+  diagnosedFinding,
   EMPTY_RUN_DETAIL,
-  type FindingsModel,
-  type Formatters,
-  type HeatmapModel,
-  type OwnerPage,
-  type RowModel,
-  type SecondaryFinding,
+  type Finding,
+  failed,
+  otherFindings,
+  type RunDetail,
+  ready,
+  runFacts,
+  runSubtitle,
+  runTitle,
+  runWarnings,
 } from "./history_model";
 import {
   deleteAllInFlight,
@@ -32,26 +32,11 @@ import {
   toggleRun,
 } from "./history_store";
 
-function formatters(): Formatters {
-  const language = lang.value;
-  return {
-    t,
-    fmt,
-    fmtTs,
-    fmtShortTs: (iso) => fmtShortTs(iso, language),
-    formatInt: (value) => formatIntLocale(value, language),
-    speedUnit: speedUnit.value,
-  };
-}
+type OwnerPage = HistoryInsightsPayload["owner"];
+type ChecksPayload = HistoryInsightsPayload["checks"];
 
-/** Run buttons sit inside the run card; keep their clicks to themselves. */
-function action(run: () => void) {
-  return (event: TargetedMouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    run();
-  };
-}
+/** Other candidates listed before "show more". */
+const VISIBLE_FINDINGS = 2;
 
 function EmptyState() {
   return (
@@ -73,62 +58,83 @@ function EmptyState() {
   );
 }
 
-function RunRow(props: { row: RowModel }) {
-  const { row } = props;
+function RunRow(props: {
+  run: HistoryEntry;
+  detail: RunDetail;
+  title: string;
+  isExpanded: boolean;
+}) {
+  const { run, detail, title, isExpanded } = props;
+  const runId = run.run_id;
+  const toggleTitle = t(
+    isExpanded
+      ? "history.close_diagnosis_for_run"
+      : "history.open_diagnosis_for_run",
+    { run: title },
+  );
+  const errorMessage = failed(run) ? run.error_message : null;
   return (
     <div
       class="history-row"
-      data-expanded={row.isExpanded ? "true" : undefined}
+      data-expanded={isExpanded ? "true" : undefined}
       data-run-row="1"
-      data-run={row.runId}
+      data-run={runId}
     >
       <button
         class="history-row__toggle"
         type="button"
-        aria-expanded={row.isExpanded ? "true" : "false"}
-        aria-label={row.toggleTitle}
-        title={row.toggleTitle}
+        aria-expanded={isExpanded ? "true" : "false"}
+        aria-label={toggleTitle}
+        title={toggleTitle}
         data-run-toggle="details"
-        data-run={row.runId}
-        onClick={() => toggleRun(row.runId)}
+        data-run={runId}
+        onClick={() => toggleRun(runId)}
       >
         <span class="history-row__toggle-icon" aria-hidden="true" />
         <span class="history-row__heading">
-          <span class="history-row__title">{row.title}</span>
-          <span class="history-row__subtitle">{row.subtitle}</span>
+          <span class="history-row__title">{title}</span>
+          <span class="history-row__subtitle">{runSubtitle(run, detail)}</span>
         </span>
       </button>
       <div class="history-row__actions">
-        {row.reportPendingHint ? (
-          <span class="history-row__action-hint">{row.reportPendingHint}</span>
-        ) : (
+        {ready(run, "report") ? (
           <button
-            class="btn btn--muted history-row__pdf"
+            class="btn history-row__pdf"
             type="button"
-            disabled={row.pdfLoading}
+            disabled={detail.pdfLoading}
             data-run-action="download-pdf"
-            data-run={row.runId}
-            onClick={action(() => void downloadReport(row.runId))}
+            data-run={runId}
+            onClick={() => void downloadReport(runId)}
           >
-            {row.pdfLabel}
+            {t(
+              detail.pdfLoading
+                ? "history.generating_pdf"
+                : "history.generate_pdf",
+            )}
           </button>
+        ) : (
+          <span class="history-row__action-hint">
+            {t("history.quick_report_pending")}
+          </span>
         )}
       </div>
-      {row.chips.length ? (
+      {run.interrupted || errorMessage ? (
         <div class="history-row__chips">
-          {row.chips.map((chip) => (
-            <span
-              key={chip.key}
-              class={`history-row__chip history-row__chip--${chip.tone}`}
-            >
-              {chip.text}
+          {run.interrupted ? (
+            <span class="history-row__chip history-row__chip--warn">
+              {t("history.interrupted")}
             </span>
-          ))}
+          ) : null}
+          {errorMessage ? (
+            <span class="history-row__chip history-row__chip--muted">
+              {errorMessage}
+            </span>
+          ) : null}
         </div>
       ) : null}
-      {row.pdfError ? (
+      {detail.pdfError ? (
         <div class="history-inline-error history-row__error">
-          {row.pdfError}
+          {detail.pdfError}
         </div>
       ) : null}
     </div>
@@ -263,6 +269,34 @@ function StepBox(props: {
   );
 }
 
+/** One titled block of page 1; nothing when the server left it out. */
+function OwnerSection(props: {
+  title: string | null | undefined;
+  /** A paragraph, or the lines of a list. */
+  content: string | readonly string[] | null | undefined;
+  numbered?: boolean;
+}) {
+  const { title, content } = props;
+  if (!title || !content?.length) {
+    return null;
+  }
+  const List = props.numbered ? "ol" : "ul";
+  return (
+    <section>
+      <h4 class="history-owner__title">{title}</h4>
+      {typeof content === "string" ? (
+        <p class="history-owner__text">{content}</p>
+      ) : (
+        <List class="history-owner__list">
+          {content.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </List>
+      )}
+    </section>
+  );
+}
+
 /** Page 1 of the PDF, as the server words it: the verdict, then what to do. */
 function OwnerSummary(props: { owner: OwnerPage }) {
   const { owner } = props;
@@ -287,38 +321,17 @@ function OwnerSummary(props: { owner: OwnerPage }) {
       <div class="history-owner__body">
         <CarDiagram diagram={owner.diagram} />
         <div class="history-owner__steps">
-          {owner.reasons_title && owner.reasons.length ? (
-            <section>
-              <h4 class="history-owner__title">{owner.reasons_title}</h4>
-              <ol class="history-owner__list">
-                {owner.reasons.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ol>
-            </section>
-          ) : null}
-          {owner.covered_title && owner.covered ? (
-            <section>
-              <h4 class="history-owner__title">{owner.covered_title}</h4>
-              <p class="history-owner__text">{owner.covered}</p>
-            </section>
-          ) : null}
-          {owner.not_covered_title && owner.not_covered.length ? (
-            <section>
-              <h4 class="history-owner__title">{owner.not_covered_title}</h4>
-              <ul class="history-owner__list">
-                {owner.not_covered.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-          {owner.felt_title && owner.felt ? (
-            <section>
-              <h4 class="history-owner__title">{owner.felt_title}</h4>
-              <p class="history-owner__text">{owner.felt}</p>
-            </section>
-          ) : null}
+          <OwnerSection
+            title={owner.reasons_title}
+            content={owner.reasons}
+            numbered
+          />
+          <OwnerSection title={owner.covered_title} content={owner.covered} />
+          <OwnerSection
+            title={owner.not_covered_title}
+            content={owner.not_covered}
+          />
+          <OwnerSection title={owner.felt_title} content={owner.felt} />
           {owner.confirm_title && owner.confirm ? (
             <StepBox
               title={owner.confirm_title}
@@ -327,14 +340,11 @@ function OwnerSummary(props: { owner: OwnerPage }) {
             />
           ) : null}
           {owner.recapture_title && owner.recapture.length ? (
-            <section>
-              <h4 class="history-owner__title">{owner.recapture_title}</h4>
-              <ol class="history-owner__list">
-                {owner.recapture.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ol>
-            </section>
+            <OwnerSection
+              title={owner.recapture_title}
+              content={owner.recapture}
+              numbered
+            />
           ) : (
             <StepBox
               title={owner.next_step_title}
@@ -343,22 +353,17 @@ function OwnerSummary(props: { owner: OwnerPage }) {
               tone="next"
             />
           )}
-          {owner.verify_title && owner.verify ? (
-            <section>
-              <h4 class="history-owner__title">{owner.verify_title}</h4>
-              <p class="history-owner__text">{owner.verify}</p>
-            </section>
-          ) : null}
+          <OwnerSection title={owner.verify_title} content={owner.verify} />
         </div>
       </div>
     </div>
   );
 }
 
-function SecondaryCard(props: { finding: SecondaryFinding }) {
+function FindingBody(props: { finding: Finding }) {
   const { finding } = props;
   return (
-    <li class={`history-finding-card history-finding-card--${finding.tone}`}>
+    <>
       <div class="history-finding-card__header">
         <strong class="history-finding-card__title">{finding.source}</strong>
         <span class="history-finding-card__signal">{finding.signature}</span>
@@ -375,21 +380,43 @@ function SecondaryCard(props: { finding: SecondaryFinding }) {
         {" · "}
         {t("history.findings_speed_band")}: <strong>{finding.speedBand}</strong>
       </div>
+      {finding.alsoAt ? (
+        <div class="history-finding-card__also">{finding.alsoAt}</div>
+      ) : null}
       {finding.evidence ? (
         <p class="history-finding-card__summary">{finding.evidence}</p>
       ) : null}
-    </li>
+    </>
   );
 }
 
-function CheckList(props: { title: string; lines: CheckLine[]; tone: string }) {
+function FindingList(props: { findings: Finding[] }) {
+  return (
+    <ul class="history-findings-list">
+      {props.findings.map((finding, index) => (
+        <li
+          key={index}
+          class={`history-finding-card history-finding-card--${finding.tone}`}
+        >
+          <FindingBody finding={finding} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function CheckList(props: {
+  title: string;
+  lines: ChecksPayload["checked"];
+  tone: string;
+}) {
   const { title, lines, tone } = props;
   if (lines.length === 0) {
     return null;
   }
   return (
     <div class={`history-checks__group history-checks__group--${tone}`}>
-      <div class="history-checks__title">{title}</div>
+      <div class="history-section-title">{title}</div>
       <ul class="history-checks__list">
         {lines.map((line) => (
           <li key={line.label} class="history-checks__item">
@@ -401,7 +428,7 @@ function CheckList(props: { title: string; lines: CheckLine[]; tone: string }) {
   );
 }
 
-function Checks(props: { checks: ChecksModel }) {
+function Checks(props: { checks: ChecksPayload }) {
   const { checks } = props;
   return (
     <div class="history-checks">
@@ -431,78 +458,43 @@ function Checks(props: { checks: ChecksModel }) {
 
 /** The workshop view: the diagnosed finding with its harmonics, the other
  * candidates, and what the run could and couldn't check. */
-function Findings(props: { findings: FindingsModel }) {
-  const { primary, secondaryTitle, visibleSecondary, hiddenSecondary } =
-    props.findings;
+function Findings(props: { summary: HistoryInsightsPayload }) {
+  const { summary } = props;
+  const diagnosed = diagnosedFinding(summary);
+  const others = otherFindings(summary);
+  const hidden = others.slice(VISIBLE_FINDINGS);
   return (
     <>
-      {primary ? (
+      {diagnosed ? (
         <div
-          class={`history-finding-card history-finding-card--primary history-finding-card--${primary.tone}`}
+          class={`history-finding-card history-finding-card--primary history-finding-card--${diagnosed.tone}`}
         >
-          <div class="history-finding-card__header">
-            <strong class="history-finding-card__title">
-              {primary.source}
-            </strong>
-            <span class="history-finding-card__signal">
-              {primary.signature}
-            </span>
-            {primary.confidence ? (
-              <span
-                class={`history-finding-card__confidence history-finding-card__confidence--${primary.tone}`}
-              >
-                {primary.confidence}
-              </span>
-            ) : null}
-          </div>
-          <div class="history-finding-card__meta">
-            {t("history.findings_location")}:{" "}
-            <strong>{primary.location}</strong>
-            {" · "}
-            {t("history.findings_speed_band")}:{" "}
-            <strong>{primary.speedBand}</strong>
-          </div>
-          {primary.alsoAt ? (
-            <div class="history-finding-card__also">{primary.alsoAt}</div>
-          ) : null}
-          {primary.evidence ? (
-            <p class="history-finding-card__summary">{primary.evidence}</p>
-          ) : null}
+          <FindingBody finding={diagnosed} />
         </div>
       ) : null}
-      {secondaryTitle ? (
+      {others.length ? (
         <div class="history-secondary-findings">
-          <div class="history-section-title">{secondaryTitle}</div>
-          <ul class="history-findings-list">
-            {visibleSecondary.map((finding, index) => (
-              <SecondaryCard
-                key={`${finding.source}:${finding.signature}:${index}`}
-                finding={finding}
-              />
-            ))}
-          </ul>
-          {props.findings.showMoreLabel ? (
+          <div class="history-section-title">
+            {t("history.secondary_candidates_title")}
+          </div>
+          <FindingList findings={others.slice(0, VISIBLE_FINDINGS)} />
+          {hidden.length ? (
             <details class="history-secondary-findings__more">
-              <summary>{props.findings.showMoreLabel}</summary>
-              <ul class="history-findings-list">
-                {hiddenSecondary.map((finding, index) => (
-                  <SecondaryCard
-                    key={`${finding.source}:${finding.signature}:hidden:${index}`}
-                    finding={finding}
-                  />
-                ))}
-              </ul>
+              <summary>
+                {t("history.show_more_findings", { count: hidden.length })}
+              </summary>
+              <FindingList findings={hidden} />
             </details>
           ) : null}
         </div>
       ) : null}
-      <Checks checks={props.findings.checks} />
+      <Checks checks={summary.checks} />
     </>
   );
 }
 
-function Heatmap(props: { heatmap: HeatmapModel }) {
-  const { heatmap } = props;
+function Heatmap(props: { summary: HistoryInsightsPayload }) {
+  const heatmap = buildHeatmap(props.summary);
   return (
     <div class="history-heatmap">
       <div class="history-section-title">
@@ -567,26 +559,37 @@ function Heatmap(props: { heatmap: HeatmapModel }) {
 }
 
 function RunDetails(props: {
-  runId: string;
-  name: string;
-  model: DetailsModel;
+  run: HistoryEntry;
+  detail: RunDetail;
+  title: string;
 }) {
-  const { runId, name, model } = props;
+  const { run, detail, title } = props;
+  const { summary, loading } = detail;
+  const runId = run.run_id;
+  const warnings = runWarnings(run, summary);
   return (
     <div class="history-details-card">
-      {model.owner ? (
-        <OwnerSummary owner={model.owner} />
-      ) : model.stateMessage ? (
-        <div class="history-panel-state">{model.stateMessage}</div>
+      {summary ? (
+        <OwnerSummary owner={summary.owner} />
+      ) : (
+        <div class="history-panel-state">
+          {t(
+            loading
+              ? "history.loading_insights"
+              : ready(run, "post_analysis")
+                ? "history.diagnosis_unavailable"
+                : "history.findings_pending",
+          )}
+        </div>
+      )}
+      {detail.error ? (
+        <div class="history-inline-error">{detail.error}</div>
       ) : null}
-      {model.error ? (
-        <div class="history-inline-error">{model.error}</div>
-      ) : null}
-      {model.warnings.length ? (
+      {warnings.length ? (
         <div class="history-warning-list">
-          {model.warnings.map((warning, index) => (
+          {warnings.map((warning, index) => (
             <div
-              key={`${warning.severity}:${warning.title}:${index}`}
+              key={index}
               class={`history-warning-banner history-warning-banner--${warning.severity}`}
             >
               <strong>{warning.title}</strong>
@@ -599,20 +602,20 @@ function RunDetails(props: {
           ))}
         </div>
       ) : null}
-      {model.more ? (
+      {summary ? (
         <details class="history-more">
           <summary class="history-more__summary">
             {t("history.more_details")}
           </summary>
           <div class="history-more__body">
-            <Findings findings={model.more.findings} />
-            <Heatmap heatmap={model.more.heatmap} />
+            <Findings summary={summary} />
+            <Heatmap summary={summary} />
           </div>
         </details>
       ) : null}
       <div class="history-details-footer">
         <dl class="history-details-footer__facts">
-          {model.facts.map((fact) => (
+          {runFacts(run, detail).map((fact) => (
             <div key={fact.label} class="history-details-footer__fact">
               <dt>{fact.label}</dt>
               <dd>{fact.value}</dd>
@@ -621,22 +624,27 @@ function RunDetails(props: {
         </dl>
         <div class="history-details-footer__actions">
           <button
-            class="btn btn--muted"
+            class="btn"
             type="button"
-            disabled={model.reloadDisabled}
+            disabled={loading}
             data-run-action="load-insights"
             data-run={runId}
-            onClick={action(() => void reloadDiagnosis(runId))}
+            onClick={() => void reloadDiagnosis(runId)}
           >
-            {model.reloadLabel}
+            {t(
+              loading
+                ? "history.loading_insights"
+                : summary
+                  ? "history.reload_insights"
+                  : "history.load_insights",
+            )}
           </button>
           <a
-            class="btn btn--muted"
+            class="btn"
             href={historyExportUrl(runId)}
             download={`${runId}.zip`}
             data-run-action="download-raw"
             data-run={runId}
-            onClick={(event) => event.stopPropagation()}
           >
             {t("history.export")}
           </a>
@@ -645,7 +653,7 @@ function RunDetails(props: {
             type="button"
             data-run-action="delete-run"
             data-run={runId}
-            onClick={action(() => void deleteRun(runId, name))}
+            onClick={() => void deleteRun(runId, title)}
           >
             {t("history.delete")}
           </button>
@@ -659,7 +667,6 @@ export function History() {
   const list = runs.value;
   const expanded = expandedRunId.value;
   const detailById = details.value;
-  const f = formatters();
   const loadError = listError.value;
   return (
     <>
@@ -673,7 +680,7 @@ export function History() {
         </div>
         <button
           id="refreshHistoryBtn"
-          class="btn btn--muted history-toolbar__refresh"
+          class="btn history-toolbar__refresh"
           type="button"
           onClick={() => void refreshHistory()}
         >
@@ -695,20 +702,21 @@ export function History() {
           list.map((run) => {
             const detail = detailById[run.run_id] ?? EMPTY_RUN_DETAIL;
             const isExpanded = expanded === run.run_id;
-            const row = buildRow(run, detail, isExpanded, f);
+            const title = runTitle(run, detail);
             return (
               <li
                 key={run.run_id}
                 class="history-list__item"
                 data-expanded={isExpanded ? "true" : undefined}
               >
-                <RunRow row={row} />
+                <RunRow
+                  run={run}
+                  detail={detail}
+                  title={title}
+                  isExpanded={isExpanded}
+                />
                 {isExpanded ? (
-                  <RunDetails
-                    runId={run.run_id}
-                    name={row.title}
-                    model={buildDetails(run, detail, f)}
-                  />
+                  <RunDetails run={run} detail={detail} title={title} />
                 ) : null}
               </li>
             );

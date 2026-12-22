@@ -46,7 +46,3 @@ inline esp_err_t esp_timer_start_once(esp_timer_handle_t, uint64_t) {
   esp_timer_test::start_once_calls()++;
   return esp_timer_test::start_once_result();
 }
-
-inline esp_err_t esp_timer_start_periodic(esp_timer_handle_t, uint64_t) { return ESP_OK; }
-
-inline esp_err_t esp_timer_delete(esp_timer_handle_t) { return ESP_OK; }

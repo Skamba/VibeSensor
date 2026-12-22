@@ -7,10 +7,7 @@ from functools import partial
 
 from vibesensor.common.json_types import JsonObject
 from vibesensor.report.i18n import format_speed, resolve_i18n, tr, tr_text
-from vibesensor.summary.run_context_warning import (
-    RunContextWarningsInput,
-    normalize_run_context_warnings,
-)
+from vibesensor.summary.contracts import SummaryWarningResponse
 
 __all__ = [
     "failing_suitability_warnings",
@@ -117,20 +114,20 @@ def failing_suitability_warnings(
 
 
 def localize_warning_list(
-    warnings: RunContextWarningsInput,
+    warnings: Iterable[SummaryWarningResponse],
     *,
     lang: str,
 ) -> list[JsonObject]:
     """Resolve stored run warnings into the text History shows."""
     localized: list[JsonObject] = []
-    for warning in normalize_run_context_warnings(warnings):
-        detail = _resolve_warning_text(lang, warning.detail).strip()
+    for warning in warnings:
+        detail = _resolve_warning_text(lang, warning.get("detail")).strip()
         localized.append(
             {
-                "code": warning.code,
-                "severity": warning.severity,
-                "applies_to": warning.applies_to,
-                "title": _resolve_warning_text(lang, warning.title),
+                "code": warning["code"],
+                "severity": warning["severity"],
+                "applies_to": warning["applies_to"],
+                "title": _resolve_warning_text(lang, warning["title"]),
                 "detail": detail or None,
             },
         )

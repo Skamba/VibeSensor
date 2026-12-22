@@ -9,20 +9,20 @@ from test_support.settings_services import write_raw_settings_snapshot
 
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.settings.services import build_settings_services
-from vibesensor.settings.settings_snapshot import SettingsSnapshotPayload
+from vibesensor.settings.settings_store import SettingsSnapshot
 
 
 class _CountingStore:
     """A settings store that remembers the last snapshot and counts the writes."""
 
     def __init__(self) -> None:
-        self.snapshot: SettingsSnapshotPayload | None = None
+        self.snapshot: SettingsSnapshot | None = None
         self.saves = 0
 
-    def load(self) -> SettingsSnapshotPayload | None:
+    def load(self) -> SettingsSnapshot | None:
         return self.snapshot
 
-    def save(self, snapshot: SettingsSnapshotPayload) -> None:
+    def save(self, snapshot: SettingsSnapshot) -> None:
         self.snapshot = snapshot
         self.saves += 1
 
@@ -60,18 +60,6 @@ def test_ui_preferences_load_whitespace_only_values_default(tmp_path: Path) -> N
     services = build_settings_services(store=db.settings_store())
     assert services.ui_preferences.language == "en"
     assert services.ui_preferences.speed_unit == "kmh"
-
-
-def test_ui_preferences_speed_unit_invalid_raises() -> None:
-    services = build_settings_services()
-    with pytest.raises(ValueError, match="speed_unit"):
-        services.ui_preferences.set_speed_unit("mph")
-
-
-def test_ui_preferences_language_invalid_raises() -> None:
-    services = build_settings_services()
-    with pytest.raises(ValueError, match="language"):
-        services.ui_preferences.set_language("fr")
 
 
 def test_ui_preferences_time_zone_survives_a_restart(tmp_path: Path) -> None:

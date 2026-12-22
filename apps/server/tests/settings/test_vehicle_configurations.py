@@ -10,8 +10,7 @@ from unittest.mock import patch
 import pytest
 from car_library_validation import validate_vehicle_configurations
 from car_library_validation.source_evidence import (
-    load_car_source_registry,
-    validate_vehicle_configuration_source_evidence,
+    validate_source_evidence,
 )
 from test_support.vehicle_configuration_shards import (
     load_sample_vehicle_configuration_shards,
@@ -77,10 +76,7 @@ def test_source_evidence_validation_flags_loaded_rows_missing_required_evidence_
     }
     write_vehicle_configuration_shard(tmp_path, relative_path, bad_payload)
 
-    issues = validate_vehicle_configuration_source_evidence(
-        _load_configs_from_data_dir(tmp_path),
-        registry=load_car_source_registry(),
-    )
+    issues = validate_source_evidence(_load_configs_from_data_dir(tmp_path))
 
     assert [issue.rule for issue in issues] == ["missing_required_evidence_refs"]
 
@@ -207,7 +203,6 @@ def test_row_without_top_gear_loads_and_serves_an_unknown_top_gear(tmp_path: Pat
     loaded = _load_configs_from_data_dir(tmp_path)
     config = next(config for config in loaded if config.id == row["id"])
     assert (config.top_gear_ratio, config.top_gear_ratio_metadata) == (None, None)
-    assert config.order_reference_trust_for("engine_order") == "backlog_unverified"
     assert config.requires_manual_drivetrain_confirmation is False
     assert not [
         issue

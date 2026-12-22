@@ -4,24 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 
 import pytest
 from test_support.sim_sensors import FakeSimSensor
 
-from vibesensor.simulator import scripted_scenarios, scripted_speed_sync
 from vibesensor.simulator.profiles import PROFILE_LIBRARY
-from vibesensor.simulator.scripted_scenario_catalog import (
+from vibesensor.simulator.scripted_run import ScriptedDrive
+from vibesensor.simulator.scripted_scenarios import (
     SCRIPTED_SCENARIOS,
-    scripted_scenario_names,
-)
-from vibesensor.simulator.scripted_scenario_models import (
     PhaseOverride,
     PhasePulse,
     ScenarioPhase,
     ScriptedScenario,
+    apply_phase,
 )
-from vibesensor.simulator.scripted_scenarios import run_scripted_scenario
-from vibesensor.simulator.scripted_targeting import apply_phase
 
 
 def _make_sensors() -> list[FakeSimSensor]:
@@ -32,21 +29,6 @@ def _make_sensors() -> list[FakeSimSensor]:
         FakeSimSensor("rear-right"),
         FakeSimSensor("trunk"),
     ]
-
-
-def test_scripted_scenario_catalog_exposes_ten_complex_runs() -> None:
-    assert {
-        "accel-front-left-surge",
-        "coastdown-rear-right-rumble",
-        "highway-window-shudder",
-        "launch-engine-flare",
-        "pothole-recovery-loop",
-        "lane-change-left-right",
-        "rear-left-cruise-rumble",
-        "front-right-cruise-shimmy",
-        "driveline-coastdown",
-        "dual-fault-recovery",
-    } <= set(scripted_scenario_names())
 
 
 def test_scripted_scenarios_use_known_profiles() -> None:
@@ -88,299 +70,166 @@ def test_accel_front_left_surge_phase_targets_front_left_and_body_sensors() -> N
     )
 
 
-@pytest.mark.asyncio
-async def test_run_scripted_scenario_advances_speed_and_fires_temporary_pulses(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sensors = [FakeSimSensor("front-left"), FakeSimSensor("trunk")]
-    speed_updates: list[float] = []
-
-    def fake_set_server_speed_override_kmh(
-        host: str,
-        port: int,
-        speed_kmh: float,
-        timeout_s: float,
-    ) -> float:
-        speed_updates.append(speed_kmh)
-        return speed_kmh
-
-    monkeypatch.setattr(
-        scripted_speed_sync,
-        "set_server_speed_override_kmh",
-        fake_set_server_speed_override_kmh,
-    )
-    monkeypatch.setitem(
-        SCRIPTED_SCENARIOS,
-        "unit-test-scripted",
-        ScriptedScenario(
-            name="unit-test-scripted",
-            description="Short async test scenario.",
-            phases=(
-                ScenarioPhase(
-                    name="burst",
-                    duration_s=0.05,
-                    speed_start_kmh=20.0,
-                    speed_end_kmh=50.0,
-                    overrides=(
-                        PhaseOverride(
-                            target="all",
-                            profile_name="rough_road",
-                            scene_gain=0.3,
-                            scene_noise_gain=1.0,
-                            amp_scale=0.6,
-                            noise_scale=1.0,
-                        ),
-                        PhaseOverride(
-                            target="front-left",
-                            profile_name="wheel_mild_imbalance",
-                            scene_gain=0.8,
-                            scene_noise_gain=1.0,
-                            amp_scale=1.0,
-                            noise_scale=1.0,
-                        ),
-                    ),
-                    pulses=(PhasePulse(at_s=0.02, target="front-left", strength=0.4),),
-                ),
-            ),
-        ),
-    )
-
-    stop_event = asyncio.Event()
-    task = asyncio.create_task(
-        run_scripted_scenario(
-            sensors,
-            "unit-test-scripted",
-            stop_event,
-            server_host="127.0.0.1",
-            server_http_port=8000,
-            server_check_timeout=0.1,
-            gps_feed=False,
-            speed_update_period_s=0.01,
-        )
-    )
-    front_left = sensors[0]
-    # Wait for the observable effects instead of a fixed wall-clock window: the
-    # speed sync runs in a worker thread and may lag on a loaded machine.
-    deadline = time.monotonic() + 10.0
-    while not (speed_updates and max(speed_updates) >= 45.0 and front_left.pulses):
-        if task.done() or time.monotonic() > deadline:
-            break
-        await asyncio.sleep(0.005)
-    stop_event.set()
-    await task
-
-    assert speed_updates
-    assert max(speed_updates) >= 45.0
-    assert front_left.pulses
-    assert float(front_left.bump_state.sum()) > 0.0
+_OVERRIDE = PhaseOverride(
+    target="all",
+    profile_name="rough_road",
+    scene_gain=0.3,
+    scene_noise_gain=1.0,
+    amp_scale=0.6,
+    noise_scale=1.0,
+)
 
 
-@pytest.mark.asyncio
-async def test_run_scripted_scenario_retries_speed_sync_after_a_failed_update(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """One slow server response must not freeze the server's speed for the run."""
-    attempts: list[float] = []
+class _Server:
+    """The server's side of a drive: what it was told, failing or slow when asked to be."""
 
-    def flaky_set_server_speed_override_kmh(
-        host: str,
-        port: int,
-        speed_kmh: float,
-        timeout_s: float,
-    ) -> float:
-        attempts.append(speed_kmh)
-        if len(attempts) == 1:
+    def __init__(self, *, failures: int = 0, mark_takes_s: float = 0.0) -> None:
+        self.failures = failures
+        self.mark_takes_s = mark_takes_s
+        self.started = time.monotonic()
+        self.speeds: list[float] = []
+        self.marks: list[tuple[str | None, float]] = []
+
+    def type_in_speed(self, speed_kmh: float) -> float:
+        self.speeds.append(speed_kmh)
+        if len(self.speeds) <= self.failures:
             raise TimeoutError("timed out")
         return speed_kmh
 
-    monkeypatch.setattr(
-        scripted_speed_sync,
-        "set_server_speed_override_kmh",
-        flaky_set_server_speed_override_kmh,
-    )
-    override = PhaseOverride(
-        target="all",
-        profile_name="rough_road",
-        scene_gain=0.3,
-        scene_noise_gain=1.0,
-        amp_scale=0.6,
-        noise_scale=1.0,
-    )
-    monkeypatch.setitem(
-        SCRIPTED_SCENARIOS,
-        "unit-test-hold",
-        ScriptedScenario(
-            name="unit-test-hold",
-            description="Constant-speed hold.",
-            phases=(ScenarioPhase("hold", 5.0, 60.0, 60.0, (override,)),),
-        ),
+    def mark_guided_phase(self, phase: str | None) -> None:
+        self.marks.append((phase, time.monotonic() - self.started))
+        time.sleep(self.mark_takes_s)
+
+
+async def _drive(
+    server: _Server,
+    *phases: ScenarioPhase,
+    until: Callable[[], bool],
+    sensors: list[FakeSimSensor] | None = None,
+    gps_feed: bool = False,
+) -> list[FakeSimSensor]:
+    """Drive *phases* round and round until *until* holds."""
+    sensors = sensors or _make_sensors()
+    drive = ScriptedDrive(
+        sensors,
+        ScriptedScenario(name="test", description="", phases=phases),
+        server,
+        gps_feed=gps_feed,
+        speed_update_period_s=0.01,
     )
     stop_event = asyncio.Event()
-    task = asyncio.create_task(
-        run_scripted_scenario(
-            _make_sensors(),
-            "unit-test-hold",
-            stop_event,
-            server_host="127.0.0.1",
-            server_http_port=8000,
-            server_check_timeout=0.1,
-            gps_feed=False,
-            speed_update_period_s=0.01,
-        )
-    )
-    async with asyncio.timeout(5.0):
-        while len(attempts) < 2:
-            await asyncio.sleep(0.01)
+    task = asyncio.create_task(drive.run(stop_event))
+    async with asyncio.timeout(15.0):
+        while not until() and not task.done():
+            await asyncio.sleep(0.005)
     stop_event.set()
     await task
+    return sensors
 
-    assert attempts[:2] == [60.0, 60.0]
+
+async def test_a_drive_advances_the_speed_and_fires_its_pulses() -> None:
+    server = _Server()
+    sensors = _make_sensors()
+    burst = ScenarioPhase(
+        "burst",
+        0.05,
+        20.0,
+        50.0,
+        (_OVERRIDE,),
+        pulses=(PhasePulse(at_s=0.02, target="front-left", strength=0.4),),
+    )
+
+    await _drive(
+        server,
+        burst,
+        sensors=sensors,
+        until=lambda: bool(sensors[0].pulses) and max(server.speeds, default=0.0) >= 45.0,
+    )
+
+    assert 0.4 in sensors[0].pulses
+    assert not any(sensor.pulses for sensor in sensors[1:])
+    assert max(server.speeds) >= 45.0
 
 
-@pytest.mark.asyncio
-async def test_run_scripted_scenario_marks_guided_phases_on_the_server(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_speed_the_server_did_not_take_is_sent_again(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    marks: list[str | None] = []
-    monkeypatch.setattr(scripted_speed_sync, "set_server_speed_override_kmh", lambda *_args: None)
-    monkeypatch.setattr(
-        scripted_scenarios,
-        "mark_server_guided_phase",
-        lambda _host, _port, phase, _timeout: marks.append(phase),
-    )
-    override = PhaseOverride(
-        target="all",
-        profile_name="rough_road",
-        scene_gain=0.3,
-        scene_noise_gain=1.0,
-        amp_scale=0.6,
-        noise_scale=1.0,
-    )
-    monkeypatch.setitem(
-        SCRIPTED_SCENARIOS,
-        "unit-test-guided",
-        ScriptedScenario(
-            name="unit-test-guided",
-            description="Guided phases then an unguided cool-down.",
-            phases=(
-                ScenarioPhase("sweep", 0.02, 50.0, 90.0, (override,), guided_phase="sweep"),
-                ScenarioPhase("coast", 0.02, 90.0, 70.0, (override,), guided_phase="coast_down"),
-                ScenarioPhase("cool-down", 0.02, 70.0, 70.0, (override,)),
-            ),
-        ),
-    )
-    stop_event = asyncio.Event()
-    task = asyncio.create_task(
-        run_scripted_scenario(
-            _make_sensors(),
-            "unit-test-guided",
-            stop_event,
-            server_host="127.0.0.1",
-            server_http_port=8000,
-            server_check_timeout=0.1,
-            gps_feed=False,
-            speed_update_period_s=0.01,
-        )
-    )
-    async with asyncio.timeout(5.0):
-        while len(marks) < 3:
-            await asyncio.sleep(0.01)
-    stop_event.set()
-    await task
+    """One slow server response must not freeze the server's speed for the run."""
+    server = _Server(failures=2)
 
-    assert marks[:3] == ["sweep", "coast_down", None]
+    sensors = await _drive(
+        server,
+        ScenarioPhase("hold", 5.0, 60.0, 60.0, (_OVERRIDE,)),
+        until=lambda: len(server.speeds) >= 3,
+    )
+
+    assert server.speeds == [60.0, 60.0, 60.0]
+    assert sensors[0].current_speed_kmh == 60.0
+    output = capsys.readouterr().out
+    assert output.count("update failed, retrying: TimeoutError: timed out") == 1
+    assert output.count("speed sync restored") == 1
 
 
-@pytest.mark.asyncio
-async def test_unguided_scenario_never_marks_guided_phases(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    marks: list[str | None] = []
-    monkeypatch.setattr(scripted_speed_sync, "set_server_speed_override_kmh", lambda *_args: None)
-    monkeypatch.setattr(
-        scripted_scenarios,
-        "mark_server_guided_phase",
-        lambda _host, _port, phase, _timeout: marks.append(phase),
+async def test_the_speed_is_not_typed_in_when_a_gps_feed_reports_it() -> None:
+    server = _Server()
+    sensors = _make_sensors()
+
+    await _drive(
+        server,
+        ScenarioPhase("hold", 5.0, 18.0, 18.0, (_OVERRIDE,)),
+        sensors=sensors,
+        gps_feed=True,
+        until=lambda: sensors[0].current_speed_kmh == 18.0,
     )
-    stop_event = asyncio.Event()
-    task = asyncio.create_task(
-        run_scripted_scenario(
-            _make_sensors(),
-            "rear-left-cruise-rumble",
-            stop_event,
-            server_host="127.0.0.1",
-            server_http_port=8000,
-            server_check_timeout=0.1,
-            gps_feed=False,
-            speed_update_period_s=0.01,
-        )
+
+    assert server.speeds == []
+
+
+async def test_a_drive_without_guided_steps_marks_none() -> None:
+    server = _Server()
+
+    await _drive(
+        server,
+        ScenarioPhase("hold", 0.01, 60.0, 60.0, (_OVERRIDE,)),
+        until=lambda: len(server.speeds) >= 2,
     )
-    await asyncio.sleep(0.02)
-    stop_event.set()
-    await task
 
-    assert marks == []
+    assert server.marks == []
 
 
-@pytest.mark.asyncio
-async def test_a_slow_guided_step_marker_marks_each_step_once_and_never_stretches_the_drive(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_the_unguided_end_of_a_guided_drive_ends_the_last_step() -> None:
+    server = _Server()
+
+    await _drive(
+        server,
+        ScenarioPhase("sweep", 0.02, 50.0, 90.0, (_OVERRIDE,), guided_phase="sweep"),
+        ScenarioPhase("coast", 0.02, 90.0, 70.0, (_OVERRIDE,), guided_phase="coast_down"),
+        ScenarioPhase("cool-down", 0.02, 70.0, 70.0, (_OVERRIDE,)),
+        until=lambda: len(server.marks) >= 3,
+    )
+
+    assert [phase for phase, _ in server.marks[:3]] == ["sweep", "coast_down", None]
+
+
+async def test_a_slow_guided_step_marker_marks_each_step_once_and_never_stretches_the_drive() -> (
+    None
+):
     # A loaded server takes 0.6 s to take each mark. The drive keeps its script:
     # four 0.4 s phases still take 1.6 s, and the brake step is marked once, as
     # the driver taps it, not at each of its phases.
-    marks: list[tuple[str | None, float]] = []
-    started = time.monotonic()
+    server = _Server(mark_takes_s=0.6)
 
-    def slow_mark(_host: str, _port: int, phase: str | None, _timeout: float) -> None:
-        marks.append((phase, time.monotonic() - started))
-        time.sleep(0.6)
+    await _drive(
+        server,
+        ScenarioPhase("sweep", 0.4, 50.0, 90.0, (_OVERRIDE,), guided_phase="sweep"),
+        ScenarioPhase("slow-down", 0.4, 90.0, 80.0, (_OVERRIDE,), guided_phase="brake"),
+        ScenarioPhase("stop", 0.4, 80.0, 20.0, (_OVERRIDE,), guided_phase="brake"),
+        ScenarioPhase("speed-up", 0.4, 20.0, 80.0, (_OVERRIDE,), guided_phase="brake"),
+        until=lambda: len(server.marks) >= 3,
+    )
 
-    monkeypatch.setattr(scripted_speed_sync, "set_server_speed_override_kmh", lambda *_args: None)
-    monkeypatch.setattr(scripted_scenarios, "mark_server_guided_phase", slow_mark)
-    override = PhaseOverride(
-        target="all",
-        profile_name="rough_road",
-        scene_gain=0.3,
-        scene_noise_gain=1.0,
-        amp_scale=0.6,
-        noise_scale=1.0,
-    )
-    monkeypatch.setitem(
-        SCRIPTED_SCENARIOS,
-        "unit-test-brake-step",
-        ScriptedScenario(
-            name="unit-test-brake-step",
-            description="A sweep, then a brake step of three phases.",
-            phases=(
-                ScenarioPhase("sweep", 0.4, 50.0, 90.0, (override,), guided_phase="sweep"),
-                ScenarioPhase("slow-down", 0.4, 90.0, 80.0, (override,), guided_phase="brake"),
-                ScenarioPhase("stop", 0.4, 80.0, 20.0, (override,), guided_phase="brake"),
-                ScenarioPhase("speed-up", 0.4, 20.0, 80.0, (override,), guided_phase="brake"),
-            ),
-        ),
-    )
-    stop_event = asyncio.Event()
-    task = asyncio.create_task(
-        run_scripted_scenario(
-            _make_sensors(),
-            "unit-test-brake-step",
-            stop_event,
-            server_host="127.0.0.1",
-            server_http_port=8000,
-            server_check_timeout=0.1,
-            gps_feed=False,
-            speed_update_period_s=0.01,
-        )
-    )
-    async with asyncio.timeout(15.0):
-        while len(marks) < 3:
-            await asyncio.sleep(0.01)
-    stop_event.set()
-    await task
-
-    assert [phase for phase, _ in marks] == ["sweep", "brake", "sweep"]
+    assert [phase for phase, _ in server.marks] == ["sweep", "brake", "sweep"]
     # The second pass starts on schedule at 1.6 s. Starting each phase after
     # its mark made that 2.8 s (and marking every phase, 4 s), so the bound
     # leaves a loaded machine a second of slack.
-    assert marks[2][1] < 2.6
+    assert server.marks[2][1] < 2.6

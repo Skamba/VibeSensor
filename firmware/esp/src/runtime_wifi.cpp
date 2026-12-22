@@ -4,7 +4,6 @@
 #include <WiFi.h>
 #include <string.h>
 
-#include "reliability.h"
 #include "runtime_config.h"
 #include "vibesensor_network.h"
 
@@ -17,12 +16,6 @@ namespace {
 // drains the 200 ms sample handoff queue).
 constexpr uint32_t kWifiScanTimeoutMs = 6000;
 constexpr unsigned long kWifiDisconnectWaitMs = 0;
-
-// last_error codes (HARDENING.md "Status" lists every code). 11 and 12 are the
-// transport's frame drops.
-constexpr uint8_t kWifiErrorScanStart = 13;
-constexpr uint8_t kWifiErrorConnectFailed = 15;
-constexpr uint8_t kWifiErrorReconnectAttempt = 16;
 
 void consume_scan_results(WifiState& state, int found) {
   state.has_target_bssid = false;
@@ -43,54 +36,53 @@ void consume_scan_results(WifiState& state, int found) {
   WiFi.scanDelete();
 }
 
-bool refresh_target_ap(WifiState& state) {
-  int found = WiFi.scanNetworks(/*async=*/false, /*show_hidden=*/true);
-  consume_scan_results(state, found);
-  return state.has_target_bssid;
+// The wait after the n-th failed attempt (n = 0 first): kWifiRetryIntervalMs << n,
+// capped, i.e. 4 s, 8 s, then 10 s, each with +/-12.5 % jitter below the cap.
+uint32_t retry_delay_ms(uint32_t failures, uint32_t random_value) {
+  const uint32_t shift = failures < 6 ? failures : 6;
+  uint32_t delay_ms = kWifiRetryIntervalMs << shift;
+  if (delay_ms > kWifiRetryIntervalMaxMs) {
+    delay_ms = kWifiRetryIntervalMaxMs;
+  }
+  const uint32_t jitter_span = delay_ms / 4;
+  delay_ms += (random_value % jitter_span) - (jitter_span / 2);
+  return delay_ms > kWifiRetryIntervalMaxMs ? kWifiRetryIntervalMaxMs : delay_ms;
 }
 
 void start_ap_scan(WifiState& state, RuntimeStatus& status) {
-  if (state.scan_in_progress) {
-    return;
-  }
   int16_t rc = WiFi.scanNetworks(/*async=*/true, /*show_hidden=*/true);
   if (rc == WIFI_SCAN_RUNNING) {
     state.scan_in_progress = true;
   } else {
-    set_last_error(status, kWifiErrorScanStart);
+    set_last_error(status, kErrorWifiScanStart);
   }
 }
 
-bool poll_ap_scan(WifiState& state) {
+void poll_ap_scan(WifiState& state) {
   if (!state.scan_in_progress) {
-    return false;
+    return;
   }
-  int16_t found = WiFi.scanComplete();
+  const int16_t found = WiFi.scanComplete();
   if (found == WIFI_SCAN_RUNNING) {
-    return false;
+    return;
   }
   state.scan_in_progress = false;
   if (found > 0) {
-    consume_scan_results(state, static_cast<int>(found));
+    consume_scan_results(state, found);
   }
-  return true;
 }
 
 void copy_credential(char* dest, size_t capacity, const char* value) {
-  strncpy(dest, value == nullptr ? "" : value, capacity - 1);
+  strncpy(dest, value, capacity - 1);
   dest[capacity - 1] = '\0';
 }
 
 void begin_target_wifi(const WifiState& state) {
   const char* psk = state.psk[0] != '\0' ? state.psk : nullptr;
   if (state.has_target_bssid && state.target_channel > 0) {
-    WiFi.begin(state.ssid, psk, state.target_channel, state.target_bssid, true);
-    return;
-  }
-  if (psk != nullptr) {
-    WiFi.begin(state.ssid, psk);
+    WiFi.begin(state.ssid, psk, state.target_channel, state.target_bssid);
   } else {
-    WiFi.begin(state.ssid);
+    WiFi.begin(state.ssid, psk);
   }
 }
 
@@ -119,7 +111,7 @@ bool connect_wifi(WifiState& state, RuntimeStatus& status) {
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   WiFi.setScanTimeout(kWifiScanTimeoutMs);
-  refresh_target_ap(state);
+  consume_scan_results(state, WiFi.scanNetworks(/*async=*/false, /*show_hidden=*/true));
   for (uint8_t attempt = 1; attempt <= kWifiInitialConnectAttempts; ++attempt) {
     begin_target_wifi(state);
     uint32_t start_ms = millis();
@@ -133,7 +125,7 @@ bool connect_wifi(WifiState& state, RuntimeStatus& status) {
       return true;
     }
     status.wifi_connect_failures++;
-    set_last_error(status, kWifiErrorConnectFailed);
+    set_last_error(status, kErrorWifiConnect);
     WiFi.disconnect(true, true, kWifiDisconnectWaitMs);
     delay(kWifiRetryBackoffMs);
   }
@@ -155,23 +147,18 @@ void service_wifi(WifiState& state, RuntimeStatus& status) {
     start_ap_scan(state, status);
   }
 
-  if (!vibesensor::reliability::retry_due(now, state.wifi_next_retry_ms)) {
+  // Signed, so it holds across the millis() wrap; 0 means retry at once.
+  if (state.wifi_next_retry_ms != 0 &&
+      static_cast<int32_t>(now - state.wifi_next_retry_ms) < 0) {
     return;
   }
-  state.last_wifi_retry_ms = now;
   status.wifi_reconnect_attempts++;
-  set_last_error(status, kWifiErrorReconnectAttempt);
+  set_last_error(status, kErrorWifiReconnect);
+  // eraseap=false: erasing would write the NVS flash on every retry.
   WiFi.disconnect(true, false, kWifiDisconnectWaitMs);
   begin_target_wifi(state);
-  // The wait after the n-th attempt (n = 0 first) is kWifiRetryIntervalMs << n,
-  // capped: 4 s, 8 s, then 10 s.
-  state.wifi_next_retry_ms =
-      now + vibesensor::reliability::compute_retry_delay_ms(kWifiRetryIntervalMs,
-                                                            kWifiRetryIntervalMaxMs,
-                                                            state.wifi_retry_failures,
-                                                            esp_random());
-  state.wifi_retry_failures =
-      vibesensor::reliability::saturating_inc_u8(state.wifi_retry_failures);
+  state.wifi_next_retry_ms = now + retry_delay_ms(state.wifi_retry_failures, esp_random());
+  state.wifi_retry_failures++;
 }
 
 }  // namespace vibesensor::runtime

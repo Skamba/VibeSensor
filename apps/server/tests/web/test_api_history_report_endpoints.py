@@ -12,7 +12,6 @@ from _history_endpoint_helpers import (
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from test_support.history_db_sql import execute_statements
-from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history.history_db import HistoryDB
 
@@ -74,7 +73,7 @@ def test_report_pdf_is_rendered_again_after_the_run_is_analysed_again(
             ),
         )
         assert history_db.requeue_outdated_analyses() == ["run-1"]
-        history_db.store_analysis("run-1", make_persisted_analysis(analysis))
+        history_db.store_analysis("run-1", analysis)
         second = client.get("/api/history/run-1/report.pdf", params={"lang": "en"})
 
     assert call_count == 2

@@ -26,16 +26,13 @@ from vibesensor.recording.recorder import RunRecorder
 from vibesensor.recording.status_reporting import RunRecorderStatusSnapshot
 from vibesensor.report.service import HistoryReportService
 from vibesensor.settings.services import SettingsServices, build_settings_services
-from vibesensor.speed.gps_speed import GPSSpeedMonitor
+from vibesensor.speed.obd.service import ObdService
+from vibesensor.speed.source_coordinator import SpeedSourceService
 from vibesensor.speed.speed_status import SpeedSourceStatusSnapshot
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.firmware.esp_flash_types import EspFlashStatus
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import UpdateJobStatus, UsbInternetStatus
-from vibesensor.web.history_services import (
-    ProjectedHistoryExportService,
-    ProjectedHistoryRunService,
-)
 
 
 def _update_manager_mock() -> UpdateManager:
@@ -55,7 +52,7 @@ def _update_manager_mock() -> UpdateManager:
 def _esp_flash_manager_mock() -> EspFlashManager:
     manager = create_autospec(EspFlashManager, instance=True, spec_set=True)
     manager.status = EspFlashStatus()
-    manager.list_ports = AsyncMock(return_value=[])
+    manager.list_ports.return_value = []
     manager.start.return_value = 1
     manager.logs_since.return_value = {"from_index": 0, "next_index": 0, "lines": []}
     manager.cancel.return_value = False
@@ -131,9 +128,9 @@ def _ws_broadcaster_mock() -> LiveBroadcaster:
     return create_autospec(LiveBroadcaster, instance=True, spec_set=True)
 
 
-def _gps_monitor_mock() -> GPSSpeedMonitor:
-    gps_monitor = create_autospec(GPSSpeedMonitor, instance=True, spec_set=True)
-    gps_monitor.status_snapshot.return_value = SpeedSourceStatusSnapshot(
+def _speed_source_mock() -> SpeedSourceService:
+    speed_source = create_autospec(SpeedSourceService, instance=True, spec_set=True)
+    speed_source.status_snapshot.return_value = SpeedSourceStatusSnapshot(
         gps_enabled=False,
         connection_state="disconnected",
         device=None,
@@ -153,7 +150,7 @@ def _gps_monitor_mock() -> GPSSpeedMonitor:
         speed_source="manual",
         stale_timeout_s=8.0,
     )
-    return gps_monitor
+    return speed_source
 
 
 @dataclass
@@ -170,7 +167,8 @@ class FakeState:
     processor: SignalProcessor = field(default_factory=_processor_mock)
     control_plane: UDPControlPlane = field(default_factory=_control_plane_mock)
     ws_broadcaster: LiveBroadcaster = field(default_factory=_ws_broadcaster_mock)
-    gps_monitor: GPSSpeedMonitor = field(default_factory=_gps_monitor_mock)
+    speed_source: SpeedSourceService = field(default_factory=_speed_source_mock)
+    obd: ObdService = field(default_factory=lambda: create_autospec(ObdService, instance=True))
     run_recorder: RunRecorder = field(default_factory=_run_recorder_mock)
     settings: SettingsServices = field(default_factory=build_settings_services)
     car_settings: object | None = None
@@ -209,28 +207,11 @@ class FakeState:
         # Keep router assembly tests focused on dependency wiring rather than
         # bespoke history/export service setup in each caller.
         if self.run_service is None:
-            self.run_service = ProjectedHistoryRunService(
-                HistoryRunService(
-                    self.history_db,
-                ),
-                current_car_reader=self.car_settings,
-            )
+            self.run_service = HistoryRunService(self.history_db)
         if self.report_service is None:
             self.report_service = HistoryReportService(
                 self.history_db,
                 pdf_renderer=lambda _prepared: b"%PDF-stub",
             )
         if self.export_service is None:
-            self.export_service = ProjectedHistoryExportService(
-                HistoryExportService(
-                    self.history_db,
-                )
-            )
-
-    @property
-    def speed_source(self) -> GPSSpeedMonitor:
-        return self.gps_monitor
-
-    @property
-    def obd(self) -> GPSSpeedMonitor:
-        return self.gps_monitor
+            self.export_service = HistoryExportService(self.history_db)

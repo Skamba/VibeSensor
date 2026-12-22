@@ -30,6 +30,7 @@ from test_support.history_db_sql import execute_statements
 from vibesensor.analysis import post_analysis_loader
 from vibesensor.analysis.post_analysis_loader import (
     LoadedPostAnalysisRun,
+    RunNotAnalysableError,
     load_post_analysis_run,
 )
 from vibesensor.history.history_db import HistoryDB
@@ -51,16 +52,10 @@ def _store_run(
     db.finalize_run(run_id, "2026-01-01T00:01:00Z", metadata=metadata)
 
 
-def _loaded(db: HistoryDB, run_id: str) -> LoadedPostAnalysisRun:
-    result = load_post_analysis_run(run_id=run_id, db=db)
-    assert isinstance(result, LoadedPostAnalysisRun)
-    return result
-
-
 def test_long_runs_keep_loud_events_when_thinned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(post_analysis_loader, "_MAX_POST_ANALYSIS_SAMPLES", 2)
+    monkeypatch.setattr(post_analysis_loader, "_MAX_POST_ANALYSIS_SAMPLES", 3)
     db = build_history_db(tmp_path)
     _store_run(
         db,
@@ -73,14 +68,14 @@ def test_long_runs_keep_loud_events_when_thinned(
         ],
     )
 
-    result = _loaded(db, "run-capped")
+    result = load_post_analysis_run(run_id="run-capped", db=db)
 
     assert result.total_summary_row_count == 4
     assert result.summary_duration_s == pytest.approx(3.0)
-    assert result.stride == 2
-    assert result.sampling_method == "event_preserving"
-    assert result.event_sample_count == 1
-    assert result.samples.t_s.tolist() == [1.0, 3.0]
+    assert result.sampling.stride == 2
+    assert result.sampling.method == "event_preserving"
+    assert result.sampling.event_count == 1
+    assert result.samples.t_s.tolist() == [1.0, 3.0, 4.0]
 
 
 def _varied_row(index: int) -> dict[str, object]:
@@ -137,12 +132,12 @@ def test_light_pass_picks_the_rows_a_full_decode_would(
     ]
 
     # ... and only the chosen rows are decoded.
-    result = _loaded(db, "run-long")
+    result = load_post_analysis_run(run_id="run-long", db=db)
     selection = post_analysis_loader._select_post_analysis_rows(columns)
     assert len(result.samples) == cap
     _assert_loaded_rows(result, [every_row[index] for index in selection.indices])
-    assert result.sampling_method == "event_preserving"
-    assert result.event_sample_count == selection.event_sample_count > 0
+    assert result.sampling.method == "event_preserving"
+    assert result.sampling.event_count == selection.event_count > 0
     assert result.summary_duration_s == pytest.approx(0.25 * 299)
 
 
@@ -164,7 +159,7 @@ def test_thinning_keeps_every_sensor_across_the_whole_run(
     db = build_history_db(tmp_path)
     _store_run(db, "run-interleaved", rows)
 
-    result = _loaded(db, "run-interleaved")
+    result = load_post_analysis_run(run_id="run-interleaved", db=db)
 
     assert len(result.samples) <= cap
     run_end_s = 0.5 * 19
@@ -183,10 +178,10 @@ def test_a_run_under_the_cap_loads_every_row_in_order(tmp_path: Path) -> None:
     db = build_history_db(tmp_path)
     _store_run(db, "run-short", [_varied_row(index) for index in range(1, 51)])
 
-    result = _loaded(db, "run-short")
+    result = load_post_analysis_run(run_id="run-short", db=db)
 
-    assert result.sampling_method == "full"
-    assert result.stride == 1
+    assert result.sampling.method == "full"
+    assert result.sampling.stride == 1
     _assert_loaded_rows(result, run_samples(db, "run-short"))
 
 
@@ -207,7 +202,7 @@ def test_corrupt_rows_are_skipped(tmp_path: Path) -> None:
         ),
     )
 
-    result = _loaded(db, "run-corrupt")
+    result = load_post_analysis_run(run_id="run-corrupt", db=db)
 
     assert result.samples.t_s.tolist() == [1.0, 2.0, 4.0]
 
@@ -216,7 +211,5 @@ def test_a_run_without_rows_is_reported_empty(tmp_path: Path) -> None:
     db = build_history_db(tmp_path)
     create_analyzing_run(db, "run-empty")
 
-    result = load_post_analysis_run(run_id="run-empty", db=db)
-
-    assert not isinstance(result, LoadedPostAnalysisRun)
-    assert result.error_message == "No samples collected during run"
+    with pytest.raises(RunNotAnalysableError, match="No samples collected during run"):
+        load_post_analysis_run(run_id="run-empty", db=db)

@@ -1,4 +1,4 @@
-"""Shared JSON sanitisation, payload projection, merging, and coercion utilities.
+"""Shared JSON sanitisation, merging, and coercion utilities.
 
 Provides numpy-aware non-finite-float sanitisation and recursive
 dict-merge used across config loading, WebSocket hub, and history.
@@ -15,12 +15,11 @@ import msgspec
 
 from vibesensor.common.json_types import (
     JsonObject,
-    JsonSchemaObject,
-    JsonSchemaValue,
+    JsonScalar,
+    JsonSchemaLeafObject,
     JsonValue,
     is_json_object,
 )
-from vibesensor.domain._numeric import coerce_float
 
 __all__ = [
     "as_float_or_none",
@@ -28,8 +27,6 @@ __all__ = [
     "deep_merge",
     "i18n_ref",
     "json_text_dumps",
-    "payload_object_from_json",
-    "payload_value_from_json",
     "safe_json_dumps",
     "safe_json_loads",
     "sanitize_for_json",
@@ -41,11 +38,11 @@ def as_float_or_none(value: object) -> float | None:
     if type(value) is float:
         # The common case (decoded JSON, typed rows), checked first: it runs per field per row.
         return value if math.isfinite(value) else None
-    if value in (None, "") or isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str, bytes)):
         return None
     try:
-        out = coerce_float(value)
-    except (TypeError, ValueError, OverflowError):
+        out = float(value)
+    except (ValueError, OverflowError):
         return None
     if not math.isfinite(out):
         return None
@@ -60,23 +57,6 @@ def as_int_or_none(value: object) -> int | None:
     return round(out)
 
 
-def payload_value_from_json(value: JsonValue | None) -> JsonSchemaValue:
-    """Project recursive JSON into the bounded schema-safe payload JSON shape."""
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    if isinstance(value, list):
-        return cast(JsonSchemaValue, [payload_value_from_json(item) for item in value])
-    return cast(JsonSchemaValue, payload_object_from_json(value))
-
-
-def payload_object_from_json(value: JsonObject) -> JsonSchemaObject:
-    """Project a JSON object into the bounded schema-safe payload object shape."""
-    return cast(
-        JsonSchemaObject,
-        {key: payload_value_from_json(item) for key, item in value.items()},
-    )
-
-
 LOGGER = logging.getLogger(__name__)
 
 
@@ -88,8 +68,6 @@ def _numpy_as_python(value: object) -> object:
     """``enc_hook`` for :func:`safe_json_dumps`: numpy arrays and scalars as Python values."""
     if hasattr(value, "tolist") and hasattr(value, "ndim"):
         return value.tolist()
-    if hasattr(value, "item"):
-        return value.item()
     raise NotImplementedError
 
 
@@ -146,13 +124,9 @@ def sanitize_for_json(obj: object, *, _max_depth: int = 128) -> tuple[object, bo
         t = type(v)
         if t is int or t is str or t is bool or v is None:
             return v
-        # Numpy array -> Python list (check ndim to distinguish from scalars).
+        # Numpy array -> Python list, numpy scalar -> native Python type.
         if hasattr(v, "tolist") and hasattr(v, "ndim"):
             v = v.tolist()
-            t = type(v)
-        # Numpy scalar -> native Python type via .item().
-        elif hasattr(v, "item"):
-            v = v.item()
             t = type(v)
         if t is float:
             if _isfinite(cast(float, v)):
@@ -195,13 +169,11 @@ def safe_json_loads(value: str | None, *, context: str) -> JsonValue | None:
     try:
         # msgspec reads strict JSON about 3x faster; stdlib json still reads the
         # rest (NaN/Infinity tokens) and reports malformed text.
-        result: JsonValue = msgspec.json.decode(value)
-        return result
+        return cast(JsonValue, msgspec.json.decode(value))
     except msgspec.DecodeError:
         pass
     try:
-        result = json.loads(value)
-        return result
+        return cast(JsonValue, json.loads(value))
     except json.JSONDecodeError:
         LOGGER.warning("Skipping invalid JSON payload while reading %s", context, exc_info=True)
         return None
@@ -231,9 +203,6 @@ def deep_merge(base: JsonObject, override: JsonObject) -> JsonObject:
     return merged
 
 
-def i18n_ref(key: str, **params: JsonValue) -> JsonObject:
-    """Build a language-neutral i18n reference dict."""
-    ref: JsonObject = {"_i18n_key": key}
-    if params:
-        ref.update(params)
-    return ref
+def i18n_ref(key: str, **params: JsonScalar) -> JsonSchemaLeafObject:
+    """A text to be worded later: its i18n key and the values it is filled in with."""
+    return {"_i18n_key": key, **params}

@@ -1,19 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 from _update_manager_test_helpers import FakeRunner
-from test_support.update_status import build_update_status_harness
 
-from vibesensor.updates.models import UpdatePhase, UpdateRequest, UpdateTransport
-from vibesensor.updates.runner import UpdateCommandExecutor
-from vibesensor.updates.status.tracker import UpdateStatusTracker
-from vibesensor.updates.transport.usb_internet import UpdateUsbInternetSession
+from vibesensor.common.command_result import CommandResult
 from vibesensor.updates.usb_status import UsbInternetStatusService
-from vibesensor.updates.usb_status_inspection import parse_nmcli_device_status
-from vibesensor.updates.wifi.wifi_config import build_default_wifi_config
 
 
 def _make_usb_interface(
@@ -47,136 +40,33 @@ class _UsbActivationRunner(FakeRunner):
         timeout: float = 30,
         env: dict[str, str] | None = None,
         privileged: bool = False,
-    ) -> tuple[int, str, str]:
+    ) -> CommandResult:
         self.calls.append((list(args), {"timeout": timeout, "env": env, "privileged": privileged}))
         joined = " ".join(args)
         if "nmcli --wait 15 device up eth0" in joined:
             self._activation_attempted = True
-            return (0, "", "")
+            return CommandResult(0, "", "")
         if "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status" in joined:
             if self._activation_attempted:
-                return (0, "eth0:ethernet:connected:iPhone USB\n", "")
-            return (0, "eth0:ethernet:unavailable:--\n", "")
+                return CommandResult(0, "eth0:ethernet:connected:iPhone USB\n", "")
+            return CommandResult(0, "eth0:ethernet:unavailable:--\n", "")
         if "ip -4 -o addr show dev eth0 scope global" in joined:
             if self._activation_attempted:
-                return (
+                return CommandResult(
                     0,
                     "2: eth0    inet 172.20.10.2/28 brd 172.20.10.15 scope global eth0\n",
                     "",
                 )
-            return (0, "", "")
+            return CommandResult(0, "", "")
         if "ip -4 route show default dev eth0" in joined:
             if self._activation_attempted:
-                return (
+                return CommandResult(
                     0,
                     "default via 172.20.10.1 dev eth0 proto dhcp src 172.20.10.2 metric 100\n",
                     "",
                 )
-            return (0, "", "")
+            return CommandResult(0, "", "")
         return self.default_response
-
-
-class _UsbActivationFailureRunner(FakeRunner):
-    async def run(
-        self,
-        args: list[str],
-        *,
-        timeout: float = 30,
-        env: dict[str, str] | None = None,
-        privileged: bool = False,
-    ) -> tuple[int, str, str]:
-        self.calls.append((list(args), {"timeout": timeout, "env": env, "privileged": privileged}))
-        joined = " ".join(args)
-        if "nmcli --wait 15 device up eth0" in joined:
-            return (4, "", "Error: Connection activation failed: device not ready")
-        if "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status" in joined:
-            return (0, "eth0:ethernet:unavailable:--\n", "")
-        if "ip -4 -o addr show dev eth0 scope global" in joined:
-            return (0, "", "")
-        if "ip -4 route show default dev eth0" in joined:
-            return (0, "", "")
-        return self.default_response
-
-
-def _usb_request() -> UpdateRequest:
-    return UpdateRequest(
-        transport=UpdateTransport.usb_internet,
-        ssid=None,
-        password="",
-    )
-
-
-def _build_usb_session(
-    tmp_path: Path,
-) -> tuple[UpdateUsbInternetSession, AsyncMock, FakeRunner, UpdateStatusTracker]:
-    runner = FakeRunner()
-    tracker = build_update_status_harness(tmp_path / "state.json")
-    status_service = AsyncMock()
-    session = UpdateUsbInternetSession(
-        status_service=status_service,
-        commands=UpdateCommandExecutor(runner=runner),
-        status=tracker,
-        config=build_default_wifi_config(
-            ap_con_name="VibeSensor-AP",
-            wifi_ifname="wlan0",
-        ),
-    )
-    return session, status_service, runner, tracker
-
-
-def test_parse_nmcli_device_status_normalizes_missing_connection_name() -> None:
-    statuses = parse_nmcli_device_status("usb0:ethernet:connected:--\n")
-
-    assert statuses["usb0"].interface_name == "usb0"
-    assert statuses["usb0"].device_type == "ethernet"
-    assert statuses["usb0"].state == "connected"
-    assert statuses["usb0"].connection_name is None
-
-
-def test_a_usb_connection_name_is_read_as_nmcli_escaped_it() -> None:
-    """nmcli -t escapes ``:`` and ``\\``; the name is shown to the user unescaped."""
-    statuses = parse_nmcli_device_status(
-        "usb0:ethernet:connected:Pim\\:s phone \\\\ USB\nusb1:ethernet:connecting:Lab\\\\\n"
-    )
-
-    assert statuses["usb0"].connection_name == "Pim:s phone \\ USB"
-    assert statuses["usb0"].state == "connected"
-    assert statuses["usb1"].connection_name == "Lab\\"
-
-
-@pytest.mark.asyncio
-async def test_usb_internet_lifecycle_noops_preserve_existing_status_state(tmp_path: Path) -> None:
-    session, status_service, runner, tracker = _build_usb_session(tmp_path)
-    tracker.start_job(_usb_request())
-    tracker.transition(UpdatePhase.connecting_usb_internet)
-    tracker.set_uplink_interface("usb0")
-    before = (
-        tracker.status.state,
-        tracker.status.phase,
-        tracker.status.uplink_interface,
-        list(tracker.status.log_tail),
-        list(tracker.status.issues),
-        tracker.status.updated_at,
-        tracker.status.phase_started_at,
-    )
-
-    assert await session.abort_preparation() is None
-    assert await session.complete_success() is None
-    assert await session.cleanup_after_update() is None
-    assert await session.recover_interrupted_update(tracker.status) is None
-
-    after = (
-        tracker.status.state,
-        tracker.status.phase,
-        tracker.status.uplink_interface,
-        list(tracker.status.log_tail),
-        list(tracker.status.issues),
-        tracker.status.updated_at,
-        tracker.status.phase_started_at,
-    )
-    assert after == before
-    assert runner.calls == []
-    status_service.snapshot.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -211,7 +101,7 @@ async def test_usb_internet_snapshot_prefers_connected_ipheth_interface(tmp_path
     runner.set_response(
         "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status",
         0,
-        "usb0:ethernet:connected:iPhone USB\n",
+        "usb0:ethernet:connected:Pim\\:s phone \\\\ USB\n",  # nmcli -t escapes ":" and "\\"
     )
     runner.set_response(
         "ip -4 -o addr show dev usb0 scope global",
@@ -230,7 +120,7 @@ async def test_usb_internet_snapshot_prefers_connected_ipheth_interface(tmp_path
     assert snapshot.detected is True
     assert snapshot.usable is True
     assert snapshot.interface_name == "usb0"
-    assert snapshot.connection_name == "iPhone USB"
+    assert snapshot.connection_name == "Pim:s phone \\ USB"
     assert snapshot.driver == "ipheth"
     assert snapshot.ipv4_addresses == ("172.20.10.2/28",)
     assert snapshot.gateway == "172.20.10.1"
@@ -254,7 +144,7 @@ async def test_usb_internet_snapshot_can_activate_detected_but_unavailable_inter
     runner = _UsbActivationRunner()
     service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     activation_calls = [opts for args, opts in runner.calls if "up" in args]
     assert [opts["privileged"] for opts in activation_calls] == [True]
@@ -282,12 +172,14 @@ async def test_usb_internet_snapshot_reports_activation_failure_in_diagnostic(
         carrier_on=True,
     )
 
-    service = UsbInternetStatusService(
-        runner=_UsbActivationFailureRunner(),
-        sys_class_net=sys_class_net,
+    runner = FakeRunner()
+    runner.set_response(
+        "device up eth0", 4, "", "Error: Connection activation failed: device not ready"
     )
+    runner.set_response("device status", 0, "eth0:ethernet:unavailable:--\n")
+    service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     assert snapshot.detected is True
     assert snapshot.usable is False
@@ -324,7 +216,7 @@ async def test_usb_internet_snapshot_reports_no_carrier_hint_without_activation(
     runner.set_response("ip -4 route show default dev eth0", 0, "")
     service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     assert snapshot.detected is True
     assert snapshot.usable is False
@@ -362,6 +254,7 @@ async def test_usb_interface_is_found_by_its_usb_device_path_and_needs_a_default
 
     assert snapshot.detected is True
     assert snapshot.interface_name == "eth1"
+    assert snapshot.connection_name == "USB LAN"
     assert snapshot.has_default_route is False
     assert snapshot.usable is False
 
@@ -409,7 +302,7 @@ async def test_the_hotspot_radio_is_never_taken_for_usb_internet(tmp_path: Path)
     )
     service = UsbInternetStatusService(runner=runner, sys_class_net=sys_root / "class" / "net")
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     inspected = {args[args.index("dev") + 1] for args, _ in runner.calls if args[0] == "ip"}
     activated = [args[-1] for args, _ in runner.calls if args[-3:-1] == ["device", "up"]]
@@ -459,7 +352,7 @@ async def test_a_failing_probe_is_named_and_the_link_is_not_called_usable(
     runner.set_response("route show default dev usb0", 0, _USB_ROUTE)
     service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     assert snapshot.detected is True
     assert snapshot.usable is False

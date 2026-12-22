@@ -1,68 +1,11 @@
-"""Shared builders for runtime and registry lifecycle tests."""
+"""Builders for sensor registries and the HELLO/DATA messages they track."""
 
 from __future__ import annotations
 
-import asyncio
-from typing import Any
-from unittest.mock import AsyncMock, create_autospec
-
 import numpy as np
 
-from test_support.power import sensorless_power_monitor
-from vibesensor.app.lifecycle import LifecycleManager, LifecycleRuntime
-from vibesensor.clock.run_times import RunTimeCorrector
-from vibesensor.health.state import RuntimeHealthState
-from vibesensor.history.history_db import HistoryDB
-from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.protocol_messages import DataMessage, HelloMessage
 from vibesensor.ingest.registry import SensorRegistry
-from vibesensor.ingest.udp_control_tx import UDPControlPlane
-from vibesensor.live.broadcaster import LiveBroadcaster
-from vibesensor.live.processing_loop import ProcessingLoop, ProcessingLoopState
-from vibesensor.recording.raw_capture_writer import RunRawCaptureWriter
-from vibesensor.recording.recorder import RunRecorder
-from vibesensor.speed.gps_speed import GPSSpeedMonitor
-from vibesensor.speed.obd.service import ObdService
-from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
-from vibesensor.updates.manager import UpdateManager
-
-
-class StubRecord:
-    sample_rate_hz: int = 800
-    frame_samples: int = 1024
-
-
-class StubRegistry:
-    def __init__(self) -> None:
-        self._sensors: dict[str, StubRecord] = {}
-
-    def evict_stale(self) -> None:
-        pass
-
-    def active_sensor_ids(self) -> list[str]:
-        return list(self._sensors.keys())
-
-    def get(self, sensor_id: str) -> StubRecord | None:
-        return self._sensors.get(sensor_id)
-
-
-class StubProcessor:
-    def __init__(self) -> None:
-        self.compute_all_calls = 0
-
-    def sensors_with_recent_data(self, sensor_ids: list[str], max_age_s: float = 3.0) -> list[str]:
-        return list(sensor_ids)
-
-    def compute_all(
-        self,
-        sensor_ids: list[str],
-        sample_rates_hz: dict[str, int] | None = None,
-    ) -> dict[str, Any]:
-        self.compute_all_calls += 1
-        return {}
-
-    def evict_sensors(self, active: set[str]) -> None:
-        pass
 
 
 def build_registry(
@@ -119,76 +62,5 @@ def build_registry_with_hello(
 ) -> tuple[SensorRegistry, bytes]:
     registry = build_registry()
     hello = make_hello_message(sensor_id_hex)
-    registry.update_from_hello(hello, ("10.4.0.2", hello.control_port), now=1.0)
+    registry.update_from_hello(hello, ("10.4.0.2", hello.control_port))
     return registry, hello.sensor_id
-
-
-def fail_on_process_exit(reason: str) -> None:
-    """``exit_process`` for lifecycle tests: the real one would end the pytest process."""
-    raise AssertionError(f"the server would have ended its process: {reason}")
-
-
-def build_runtime(**overrides: Any):
-    registry = overrides.pop("registry", StubRegistry())
-    processor = overrides.pop("processor", StubProcessor())
-    control_plane = overrides.pop("control_plane", create_autospec(UDPControlPlane, instance=True))
-    gps_monitor = overrides.pop("gps_monitor", create_autospec(GPSSpeedMonitor, instance=True))
-    obd_runner = overrides.pop("obd_runner", create_autospec(ObdService, instance=True))
-    if not isinstance(getattr(obd_runner, "run", None), AsyncMock):
-        obd_runner.run = AsyncMock(side_effect=asyncio.CancelledError)
-    history_db = overrides.pop("history_db", create_autospec(HistoryDB, instance=True))
-    run_times = overrides.pop("run_times", None)
-    if run_times is None:
-        run_times = create_autospec(RunTimeCorrector, instance=True)
-        run_times.watch = AsyncMock(side_effect=asyncio.CancelledError)
-    diagnostics = overrides.pop("run_recorder", None)
-    if diagnostics is None:
-        diagnostics = create_autospec(RunRecorder, instance=True)
-        diagnostics.raw_capture = create_autospec(RunRawCaptureWriter, instance=True)
-    update_manager = overrides.pop("update_manager", create_autospec(UpdateManager, instance=True))
-    esp_flash_manager = overrides.pop(
-        "esp_flash_manager", create_autospec(EspFlashManager, instance=True)
-    )
-    ingest_diagnostics = overrides.pop("ingest_diagnostics", IngestDiagnosticsCollector())
-    processing_state = ProcessingLoopState()
-    health_state = RuntimeHealthState()
-    lifecycle_runtime = LifecycleRuntime(
-        health_state=health_state,
-        history_db_path=":memory:",
-        udp_data_host="0.0.0.0",
-        udp_data_port=5005,
-        shutdown_analysis_timeout_s=5.0,
-        registry=registry,
-        processor=processor,
-        ingest_diagnostics=ingest_diagnostics,
-        control_plane=control_plane,
-        processing_loop=ProcessingLoop(
-            state=processing_state,
-            fft_update_hz=10,
-            sample_rate_hz=800,
-            fft_n=2048,
-            registry=registry,
-            processor=processor,
-            control_plane=control_plane,
-        ),
-        ws_broadcaster=overrides.pop(
-            "ws_broadcaster", create_autospec(LiveBroadcaster, instance=True)
-        ),
-        run_recorder=diagnostics,
-        gps_monitor=gps_monitor,
-        gpsd_port=2947,
-        obd_runner=obd_runner,
-        update_manager=update_manager,
-        esp_flash_manager=esp_flash_manager,
-        history_db=history_db,
-        run_times=run_times,
-        power_monitor=overrides.pop("power_monitor", sensorless_power_monitor()),
-    )
-    lifecycle = LifecycleManager(
-        runtime=lifecycle_runtime,
-        start_udp_receiver=AsyncMock(),
-        exit_process=fail_on_process_exit,
-    )
-    for name, value in overrides.items():
-        setattr(lifecycle_runtime, name, value)
-    return lifecycle_runtime, lifecycle

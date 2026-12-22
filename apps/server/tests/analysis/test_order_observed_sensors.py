@@ -16,34 +16,30 @@ import numpy as np
 import pytest
 from test_support.analysis import (
     matched_windows,
+    order_match,
     run_analysis,
     sample_columns_of,
     sample_peaks_of,
 )
 from test_support.core import standard_metadata, wheel_hz
+from test_support.sensor_frames import sensor_frame_from_mapping
 from test_support.synthetic_samples import make_sample
 
 from vibesensor.analysis._reference_resolution import ESTIMATED_RPM_SOURCE
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
 from vibesensor.analysis.orders.fixed_tones import ringing_tones
-from vibesensor.analysis.orders.matching import (
-    OrderMatchAccumulator,
-    _clear_shares,
-    _corroboration,
-    _off_the_line,
-    _sensors_that_hear,
-)
+from vibesensor.analysis.orders.match_accumulator import OrderMatchAccumulator
+from vibesensor.analysis.orders.matching import _clear_shares, _corroboration, _sensors_that_hear
+from vibesensor.analysis.orders.order_line import _off_the_line
 from vibesensor.analysis.orders.physics import order_hypotheses
 from vibesensor.analysis.orders.scoring import (
-    OrderFindingBuildContext,
-    OrderFindingScore,
     score_order_finding,
 )
+from vibesensor.domain.finding import Finding
 from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.dsp.constants import FFT_N, SAMPLE_RATE_HZ
 from vibesensor.dsp.order_bands import WHEEL_ORDER_PATH_COMPLIANCE
 from vibesensor.dsp.window_spectrum import WindowSpectrum
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 # E1 at 2.72 x T1 in top gear (ratio 0.8): engine orders fall between wheel orders.
 _E1_PER_T1 = 2.72
@@ -464,20 +460,11 @@ def _accumulator(
         if heard_locations is None
         else heard_locations
     )
-    return OrderMatchAccumulator(
-        possible=_WINDOWS * len(_LOCATIONS),
-        matches=matched_windows(points, [_FLOOR_G] * len(points)),
-        ref_sources={"speed+tire"},
-        possible_by_speed_bin={},
-        matched_by_speed_bin={},
-        possible_by_phase={},
-        matched_by_phase={},
+    return order_match(
+        matched_windows(points, [_FLOOR_G] * len(points)),
         possible_by_location=dict.fromkeys(_LOCATIONS, _WINDOWS),
         matched_by_location=matched,
-        has_phases=False,
-        compliance=1.0,
         heard_locations=heard_at,
-        corroboration=float(len(heard_at)),
     )
 
 
@@ -516,20 +503,20 @@ def test_an_order_heard_in_its_braking_cells_alone_is_rated_there_where_more_oft
     assert match.heard_match_rate == pytest.approx(heard_rate)
 
 
-def _wheel_score(match: OrderMatchAccumulator, *, match_rate: float = 1.0) -> OrderFindingScore:
-    context = OrderFindingBuildContext(
+def _wheel_score(match: OrderMatchAccumulator, *, match_rate: float = 1.0) -> Finding:
+    wheel_1x = next(h for h in order_hypotheses() if h.key == "wheel_1x")
+    return score_order_finding(
+        wheel_1x,
+        match,
         effective_match_rate=match_rate,
         focused_speed_band=None,
         per_location_dominant=False,
-        match_rate=match_rate,
         min_match_rate=0.25,
         constancy=0.0,
         steadiness=0.0,
         connected_locations=set(_LOCATIONS),
-        lang="en",
+        wheel_shared_fraction=0.0,
     )
-    wheel_1x = next(h for h in order_hypotheses() if h.key == "wheel_1x")
-    return score_order_finding(wheel_1x, match, context=context)
 
 
 def test_only_sensors_that_hear_an_order_corroborate_it() -> None:
@@ -569,20 +556,11 @@ def _heard_half_the_drive(*, floor_matches: bool) -> OrderMatchAccumulator:
                 heard=heard,
             )
         )
-    return OrderMatchAccumulator(
-        possible=_WINDOWS * len(_LOCATIONS),
-        matches=matched_windows(points, [_FLOOR_G if point.heard else 0.003 for point in points]),
-        ref_sources={"speed+tire"},
-        possible_by_speed_bin={},
-        matched_by_speed_bin={},
-        possible_by_phase={},
-        matched_by_phase={},
+    return order_match(
+        matched_windows(points, [_FLOOR_G if point.heard else 0.003 for point in points]),
         possible_by_location=dict.fromkeys(_LOCATIONS, _WINDOWS),
         matched_by_location={_LOCATIONS[0]: len(points)},
-        has_phases=False,
-        compliance=1.0,
         heard_locations=frozenset({_LOCATIONS[0]}),
-        corroboration=1.0,
     )
 
 
@@ -594,9 +572,9 @@ def test_floor_level_matches_add_nothing_to_an_orders_score() -> None:
         result = _wheel_score(_heard_half_the_drive(floor_matches=floor_matches), match_rate=0.5)
         return (
             result.confidence,
-            result.absolute_strength_db,
-            result.mean_relative_error,
-            result.frequency_correlation,
+            result.vibration_strength_db,
+            result.evidence.mean_relative_error,
+            result.evidence.frequency_correlation,
             result.ranking_score,
         )
 

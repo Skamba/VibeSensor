@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import math
-from types import MappingProxyType
+from typing import Any
 
 import pytest
 
 from vibesensor.domain.car import Car, CarSnapshot
-from vibesensor.domain.order_reference import (
-    order_reference_mapping_from_spec,
-    order_reference_spec_from_mapping,
-)
-from vibesensor.domain.tire_spec import AxleTireSetup
+from vibesensor.domain.drive_layout import Axle, final_drive_axle_for, has_propshaft
+from vibesensor.domain.order_reference import order_reference_spec_from_mapping
+from vibesensor.domain.vehicle_configuration import VehicleDrivetrain, VehicleFuelType
 
 
 def _order_settings(**overrides: float) -> dict[str, float]:
@@ -42,13 +40,14 @@ class TestOrderReferenceSpecFromSettings:
             tire_diameter_uncertainty_pct=1.0,
             final_drive_uncertainty_pct=0.1,
             gear_uncertainty_pct=0.2,
+            tire_deflection_factor=0.97,
         )
-        spec = order_reference_spec_from_mapping(settings, deflection_factor=0.97)
+        spec = order_reference_spec_from_mapping(settings)
         assert spec is not None
-        assert spec.tire_spec.width_mm == 285.0
+        assert spec.tire_setup.boundary_tire_spec.width_mm == 285.0
         assert spec.final_drive_ratio == 3.08
         assert spec.current_gear_ratio == 0.64
-        assert spec.tire_spec.deflection_factor == 0.97
+        assert spec.tire_setup.boundary_tire_spec.deflection_factor == 0.97
 
     def test_missing_non_tire_keys_default_to_zero(self) -> None:
         settings = {"tire_width_mm": 205.0, "tire_aspect_pct": 55.0, "rim_in": 16.0}
@@ -66,8 +65,7 @@ class TestOrderReferenceSpecFromSettings:
     )
     def test_tire_circumference(self, deflection_factor: float, effective_factor: float) -> None:
         spec = order_reference_spec_from_mapping(
-            {"tire_width_mm": 285.0, "tire_aspect_pct": 30.0, "rim_in": 21.0},
-            deflection_factor=deflection_factor,
+            _order_settings(tire_deflection_factor=deflection_factor)
         )
         assert spec is not None
         # 21" rim + 2 x 85.5 mm sidewall = 704.4 mm diameter
@@ -87,7 +85,7 @@ class TestOrderReferenceSpecFromSettings:
         )
         assert spec is not None
         assert spec.tire_setup.is_staggered is True
-        assert spec.tire_spec.width_mm == 275.0
+        assert spec.tire_setup.boundary_tire_spec.width_mm == 275.0
         assert spec.tire_circumference_m == spec.tire_setup.rear.circumference_m
 
     def test_staggered_axles_turn_their_wheels_at_their_own_tires_rate(self) -> None:
@@ -145,193 +143,51 @@ class TestOrderReferenceSpecFromSettings:
         assert without_drive.supports_wheel_reference is True
 
 
-class TestCarOrderReferenceSpec:
-    @pytest.mark.parametrize(
-        (
-            "car",
-            "expected_name",
-            "expected_car_type",
-            "expected_display_name",
-            "expected_tire_width_mm",
-            "expected_tire_aspect_pct",
-            "expected_rim_in",
-        ),
-        [
-            pytest.param(
-                Car(),
-                "Unnamed Car",
-                "sedan",
-                "Unnamed Car (sedan)",
-                None,
-                None,
-                None,
-                id="defaults",
-            ),
-            pytest.param(
-                Car(name="Track Tool", car_type="coupe"),
-                "Track Tool",
-                "coupe",
-                "Track Tool (coupe)",
-                None,
-                None,
-                None,
-                id="custom-type",
-            ),
-            pytest.param(
-                Car(name="Test", aspects=_order_settings()),
-                "Test",
-                "sedan",
-                "Test (sedan)",
-                285.0,
-                30.0,
-                21.0,
-                id="tire-aspects",
-            ),
-        ],
-    )
-    def test_car_derived_properties(
-        self,
-        car: Car,
-        expected_name: str,
-        expected_car_type: str,
-        expected_display_name: str,
-        expected_tire_width_mm: float | None,
-        expected_tire_aspect_pct: float | None,
-        expected_rim_in: float | None,
-    ) -> None:
-        assert car.name == expected_name
-        assert car.car_type == expected_car_type
-        assert car.display_name == expected_display_name
-        assert car.tire_width_mm == expected_tire_width_mm
-        assert car.tire_aspect_pct == expected_tire_aspect_pct
-        assert car.rim_in == expected_rim_in
+def _car(**fields: Any) -> Car:
+    return Car(id="car-1", name="Test", car_type="sedan", **fields)
 
-    @pytest.mark.parametrize(
-        "key",
-        [
-            pytest.param("tire_width_mm", id="width"),
-            pytest.param("tire_aspect_pct", id="aspect"),
-            pytest.param("rim_in", id="rim"),
-        ],
-    )
-    def test_car_rejects_zero_tire_dimension(self, key: str) -> None:
-        with pytest.raises(ValueError, match="positive finite"):
-            Car(aspects={key: 0.0})
 
-    def test_car_with_tire_aspects_has_spec(self) -> None:
-        car = Car(
-            aspects=_order_settings(final_drive_ratio=3.08),
-        )
-        assert car.order_reference_spec is not None
-        assert car.order_reference_spec.final_drive_ratio == 3.08
+def test_car_keeps_the_references_of_an_incomplete_tire_size_as_given() -> None:
+    aspects = {"tire_width_mm": 285.0, "final_drive_ratio": 3.08}
 
-    @pytest.mark.parametrize(
-        "aspects",
-        [
-            pytest.param({"final_drive_ratio": 3.08}, id="no-tire-aspects"),
-            pytest.param(None, id="no-aspects"),
-        ],
-    )
-    def test_car_without_tire_aspects_has_no_spec(self, aspects: dict[str, float] | None) -> None:
-        assert Car(aspects=aspects).order_reference_spec is None
+    assert dict(_car(aspects=aspects).aspects) == aspects
 
-    def test_car_with_deflection_factor(self) -> None:
-        car = Car(
-            aspects=_order_settings(tire_deflection_factor=0.97),
-        )
-        assert car.order_reference_spec is not None
-        assert car.order_reference_spec.tire_spec.deflection_factor == 0.97
 
-    def test_car_projects_boundary_aspects_from_typed_spec(self) -> None:
-        spec = order_reference_spec_from_mapping(
-            {
-                "tire_width_mm": 245.0,
-                "tire_aspect_pct": 40.0,
-                "rim_in": 18.0,
-                "final_drive_ratio": 3.23,
-                "current_gear_ratio": 0.82,
-                "tire_deflection_factor": 0.97,
-            },
-        )
-        assert spec is not None
+_TUNING = {
+    "speed_uncertainty_pct": 1.0,
+    "tire_diameter_uncertainty_pct": 1.0,
+    "final_drive_uncertainty_pct": 0.1,
+    "gear_uncertainty_pct": 0.2,
+    "tire_deflection_factor": 0.97,
+}
+_FRONT = {"front_tire_width_mm": 245.0, "front_tire_aspect_pct": 40.0, "front_rim_in": 21.0}
+_REAR = {"rear_tire_width_mm": 275.0, "rear_tire_aspect_pct": 35.0, "rear_rim_in": 21.0}
 
-        car = Car(
-            order_reference_spec=spec,
-            aspects={"tire_width_mm": 100.0, "tire_aspect_pct": 20.0, "rim_in": 10.0},
-        )
 
-        assert car.order_reference_spec is spec
-        assert dict(car.aspects) == order_reference_mapping_from_spec(spec)
-        assert car.tire_width_mm == 245.0
-        assert car.tire_aspect_pct == 40.0
-        assert car.rim_in == 18.0
+def test_car_with_staggered_tires_has_the_speed_axles_size_as_its_one_size() -> None:
+    car = _car(aspects={**_FRONT, **_REAR, "default_axle_for_speed": "rear", **_TUNING})
 
-    def test_car_projects_staggered_tire_setup_into_boundary_and_axle_fields(self) -> None:
-        spec = order_reference_spec_from_mapping(
-            {
-                "front_tire_width_mm": 245.0,
-                "front_tire_aspect_pct": 40.0,
-                "front_rim_in": 21.0,
-                "rear_tire_width_mm": 275.0,
-                "rear_tire_aspect_pct": 35.0,
-                "rear_rim_in": 21.0,
-                "default_axle_for_speed": "rear",
-            }
-        )
-        assert spec is not None
+    assert dict(car.aspects) == {
+        "tire_width_mm": 275.0,
+        "tire_aspect_pct": 35.0,
+        "rim_in": 21.0,
+        **_FRONT,
+        **_REAR,
+        "default_axle_for_speed": "rear",
+        **_TUNING,
+    }
 
-        car = Car(order_reference_spec=spec)
 
-        assert car.tire_setup == AxleTireSetup(
-            front=spec.tire_setup.front,
-            rear=spec.tire_setup.rear,
-            default_axle_for_speed="rear",
-            source_confidence=None,
-        )
-        assert dict(car.aspects) == {
-            "tire_width_mm": 275.0,
-            "tire_aspect_pct": 35.0,
-            "rim_in": 21.0,
-            "speed_uncertainty_pct": 0.0,
-            "tire_diameter_uncertainty_pct": 0.0,
-            "final_drive_uncertainty_pct": 0.0,
-            "gear_uncertainty_pct": 0.0,
-            "tire_deflection_factor": 1.0,
-            "front_tire_width_mm": 245.0,
-            "front_tire_aspect_pct": 40.0,
-            "front_rim_in": 21.0,
-            "rear_tire_width_mm": 275.0,
-            "rear_tire_aspect_pct": 35.0,
-            "rear_rim_in": 21.0,
-            "default_axle_for_speed": "rear",
-        }
+def test_car_with_the_same_tires_all_round_keeps_only_the_one_size() -> None:
+    same_rear = {key.replace("front", "rear"): value for key, value in _FRONT.items()}
+    car = _car(aspects={**_FRONT, **same_rear, "default_axle_for_speed": "rear", **_TUNING})
 
-    def test_car_order_reference_properties_do_not_fall_back_to_aspects(self) -> None:
-        car = Car(
-            aspects={
-                "tire_width_mm": 245.0,
-                "tire_aspect_pct": 40.0,
-                "rim_in": 18.0,
-                "final_drive_ratio": 3.23,
-            },
-        )
-        assert car.order_reference_spec is not None
-
-        object.__setattr__(
-            car,
-            "_aspects",
-            MappingProxyType(
-                {
-                    "tire_width_mm": 999.0,
-                    "tire_aspect_pct": 1.0,
-                    "rim_in": 1.0,
-                },
-            ),
-        )
-
-        assert car.tire_width_mm == 245.0
-        assert car.tire_aspect_pct == 40.0
-        assert car.rim_in == 18.0
+    assert dict(car.aspects) == {
+        "tire_width_mm": 245.0,
+        "tire_aspect_pct": 40.0,
+        "rim_in": 21.0,
+        **_TUNING,
+    }
 
 
 def test_car_snapshot_aspects_mapping_is_immutable() -> None:
@@ -346,53 +202,25 @@ def test_car_snapshot_aspects_mapping_is_immutable() -> None:
 
 
 @pytest.mark.parametrize(
-    ("car_fields", "driven_axles", "final_drive_axle", "propshaft"),
+    ("layout", "fuel_type", "given_axle", "final_drive_axle", "propshaft"),
     [
-        pytest.param(dict(), (), None, None, id="not-given"),
-        pytest.param(dict(drive_layout="FWD"), ("front",), "front", False, id="fwd"),
-        pytest.param(dict(drive_layout="RWD"), ("rear",), "rear", True, id="rwd"),
-        pytest.param(
-            dict(drive_layout="FWD", final_drive_axle="rear"),
-            ("front",),
-            "front",
-            False,
-            id="fwd-ratio-is-always-the-front-one",
-        ),
-        pytest.param(dict(drive_layout="AWD"), ("front", "rear"), None, True, id="awd"),
-        pytest.param(
-            dict(drive_layout="AWD", fuel_type="EV", final_drive_axle="rear"),
-            ("front", "rear"),
-            "rear",
-            False,
-            id="dual-motor-ev",
-        ),
-        pytest.param(
-            dict(drive_layout="RWD", fuel_type="EV"), ("rear",), "rear", False, id="rear-motor-ev"
-        ),
-        pytest.param(
-            dict(drive_layout="AWD", fuel_type="PHEV", final_drive_axle="front"),
-            ("front", "rear"),
-            "front",
-            False,
-            id="e-awd-phev-engine-drives-the-front-axle",
-        ),
-        pytest.param(
-            dict(drive_layout="AWD", fuel_type="PHEV", final_drive_axle="rear"),
-            ("front", "rear"),
-            "rear",
-            True,
-            id="awd-phev-with-propshaft",
-        ),
+        pytest.param(None, None, None, None, None, id="not-given"),
+        pytest.param("FWD", None, None, "front", False, id="fwd"),
+        pytest.param("RWD", None, None, "rear", True, id="rwd"),
+        pytest.param("FWD", None, "rear", "front", False, id="fwd-ratio-is-always-the-front-one"),
+        pytest.param("AWD", None, None, None, True, id="awd"),
+        pytest.param("AWD", "EV", "rear", "rear", False, id="dual-motor-ev"),
+        pytest.param("RWD", "EV", None, "rear", False, id="rear-motor-ev"),
+        pytest.param("AWD", "PHEV", "front", "front", False, id="e-awd-engine-drives-the-front"),
+        pytest.param("AWD", "PHEV", "rear", "rear", True, id="awd-phev-with-propshaft"),
     ],
 )
-def test_drive_layout_derives_driven_axles_final_drive_axle_and_propshaft(
-    car_fields: dict[str, str],
-    driven_axles: tuple[str, ...],
-    final_drive_axle: str | None,
+def test_drive_layout_derives_the_final_drive_axle_and_propshaft(
+    layout: VehicleDrivetrain | None,
+    fuel_type: VehicleFuelType | None,
+    given_axle: Axle | None,
+    final_drive_axle: Axle | None,
     propshaft: bool | None,
 ) -> None:
-    car = Car(**car_fields)  # type: ignore[arg-type]
-
-    assert car.driven_axles == driven_axles
-    assert car.final_drive_axle == final_drive_axle
-    assert car.propshaft is propshaft
+    assert final_drive_axle_for(layout, given_axle) == final_drive_axle
+    assert has_propshaft(layout, fuel_type, final_drive_axle) is propshaft

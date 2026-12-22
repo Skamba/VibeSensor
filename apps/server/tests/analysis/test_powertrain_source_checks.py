@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from test_support.analysis import run_analysis
+from test_support.analysis import run_analysis, source_check_results
 from test_support.core import ALL_WHEEL_SENSORS, FINAL_DRIVE, standard_metadata, wheel_hz
-from test_support.report_rendering import report_view_for
+from test_support.report_rendering import report_conditions, report_view_for
 from test_support.synthetic_samples import make_engine_order_samples, make_noise_samples
 
 
@@ -24,13 +24,6 @@ def _car(fuel_type: str, **overrides: Any) -> dict[str, Any]:
     return standard_metadata(
         car_name="Test car", active_car_snapshot={"fuel_type": fuel_type}, **overrides
     )
-
-
-def _checks(summary: dict[str, Any]) -> dict[str, tuple[str, str | None]]:
-    return {
-        check["source"]: (check["status"], check["reason"])
-        for check in summary["diagnosis"]["source_checks"]
-    }
 
 
 def _gps(samples: list[dict[str, Any]], *, rpm: float | None = None) -> list[dict[str, Any]]:
@@ -49,9 +42,12 @@ def test_an_ev_has_no_engine_check_and_its_motor_is_the_driveline_order() -> Non
         _car("EV"),
     )
     view = report_view_for(summary)
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
 
-    assert _checks(summary)["engine"] == ("not_applicable", "electric_car")
+    assert source_check_results(summary["diagnosis"])["engine"] == (
+        "not_applicable",
+        "electric_car",
+    )
     assert view.mechanic.ruled_out[1:] == (
         "Electric motor: no vibration found at once or twice per motor revolution",
         "Combustion engine: not applicable: an electric car has no combustion engine",
@@ -68,7 +64,10 @@ def test_an_ev_has_no_engine_check_and_its_motor_is_the_driveline_order() -> Non
     # The motor check needs no top gear: the motor turns at wheel speed x reduction ratio.
     assert conditions["Powertrain"].startswith("electric (EV): the motor is checked at once")
     assert "(wheel speed × reduction ratio)" in conditions["Powertrain"]
-    assert _checks(summary)["driveline"] == ("ruled_out", "no_matching_order")
+    assert source_check_results(summary["diagnosis"])["driveline"] == (
+        "ruled_out",
+        "no_matching_order",
+    )
     assert "electrical and gear-mesh orders are not analyzed" in conditions["Powertrain"]
     assert f"{FINAL_DRIVE:.2f}" in conditions["Reduction ratio (final drive)"]
     assert "Top gear ratio" not in conditions
@@ -97,9 +96,7 @@ def test_an_evs_speed_check_names_its_motor_not_a_drivetrain() -> None:
 def test_an_ev_motor_vibration_is_named_the_motor_not_the_engine() -> None:
     motor_hz = wheel_hz(80.0) * FINAL_DRIVE
     samples = _gps(
-        make_engine_order_samples(
-            sensors=ALL_WHEEL_SENSORS, n_samples=40, _engine_hz_override=motor_hz
-        )
+        make_engine_order_samples(sensors=ALL_WHEEL_SENSORS, n_samples=40, engine_order_hz=motor_hz)
     )
     guided = [{"phase": "coast_down", "start_t_s": 28.0, "end_t_s": 40.0}]
     summary = run_analysis(samples, _car("EV", guided_phases=guided))
@@ -125,9 +122,12 @@ def test_a_plug_in_hybrid_without_obd_hedges_the_engine_check() -> None:
         _gps(make_noise_samples(sensors=ALL_WHEEL_SENSORS, n_samples=30)), _car("PHEV")
     )
     view = report_view_for(summary)
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
 
-    assert _checks(summary)["engine"] == ("ruled_out_estimated", "engine_may_be_off")
+    assert source_check_results(summary["diagnosis"])["engine"] == (
+        "ruled_out_estimated",
+        "engine_may_be_off",
+    )
     assert view.mechanic.ruled_out[2] == (
         "Engine: no match with the engine orders estimated for top gear, but a plug-in"
         " hybrid's engine may have been off; not conclusive"
@@ -148,7 +148,10 @@ def test_obd_rpm_showing_the_engine_off_leaves_the_engine_untested() -> None:
     view = report_view_for(summary)
 
     assert summary["diagnosis"]["conditions"]["rpm_source"] == "measured"
-    assert _checks(summary)["engine"] == ("not_testable", "engine_not_running")
+    assert source_check_results(summary["diagnosis"])["engine"] == (
+        "not_testable",
+        "engine_not_running",
+    )
     assert view.mechanic.ruled_out[2] == (
         "Engine: not testable: OBD-II RPM shows the engine was off for most of the drive"
     )
@@ -162,18 +165,19 @@ def test_obd_rpm_showing_the_engine_running_checks_a_hybrid_engine() -> None:
         _gps(make_noise_samples(sensors=ALL_WHEEL_SENSORS, n_samples=30), rpm=2100.0),
         _car("PHEV"),
     )
-    conditions = {fact.label: fact.value for fact in report_view_for(summary).mechanic.conditions}
+    conditions = report_conditions(report_view_for(summary))
 
-    assert _checks(summary)["engine"] == ("ruled_out", "no_matching_order")
+    assert source_check_results(summary["diagnosis"])["engine"] == (
+        "ruled_out",
+        "no_matching_order",
+    )
     assert "checked only while OBD-II RPM showed it running" in conditions["Powertrain"]
 
 
 def test_the_report_says_when_the_powertrain_is_not_known() -> None:
     summary = run_analysis(_gps(make_noise_samples(sensors=ALL_WHEEL_SENSORS, n_samples=30)))
-    conditions = {fact.label: fact.value for fact in report_view_for(summary).mechanic.conditions}
-    conditions_nl = {
-        fact.label: fact.value for fact in report_view_for(summary, lang="nl").mechanic.conditions
-    }
+    conditions = report_conditions(report_view_for(summary))
+    conditions_nl = report_conditions(report_view_for(summary, lang="nl"))
 
     assert conditions["Powertrain"] == "not provided; analyzed as a car with a combustion engine"
     assert conditions_nl["Aandrijving"].startswith("niet opgegeven")
@@ -197,6 +201,9 @@ def test_obd_reading_0_rpm_while_driving_a_combustion_car_is_not_an_engine_off()
 
         assert summary["diagnosis"]["source"] == "engine"
         assert noise["diagnosis"]["conditions"]["rpm_source"] == "estimated_top_gear"
-        assert _checks(noise)["engine"] == ("ruled_out_estimated", "top_gear_assumed")
+        assert source_check_results(noise["diagnosis"])["engine"] == (
+            "ruled_out_estimated",
+            "top_gear_assumed",
+        )
         for text in texts:
             assert "hybrid" not in text.lower() and "engine was off" not in text.lower(), text

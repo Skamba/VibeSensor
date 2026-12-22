@@ -7,30 +7,20 @@ changed constant without a regeneration fails here.
 
 from __future__ import annotations
 
-import importlib.util
 import sys
-from types import ModuleType
 
 import pytest
+from test_support.scripts import load_script
 
 from tests._paths import REPO_ROOT
 from vibesensor.app.config_defaults import DEFAULT_CONFIG
 from vibesensor.ingest import protocol_wire
 from vibesensor.ingest.registry import FIRMWARE_CONTROL_PORT_BASE
 
-
-def _load(relative_path: str) -> ModuleType:
-    path = REPO_ROOT / relative_path
-    spec = importlib.util.spec_from_file_location(f"{path.stem}_for_tests", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-contract_doc = _load("tools/config/generate_contract_reference_doc.py")
-firmware_contracts = _load("tools/firmware/generate_protocol_contract_fixtures.py")
+contract_doc = load_script(REPO_ROOT / "tools/config/generate_contract_reference_doc.py")
+firmware_contracts = load_script(
+    REPO_ROOT / "tools/firmware/generate_protocol_contract_fixtures.py"
+)
 
 
 def test_protocol_doc_is_up_to_date() -> None:
@@ -58,19 +48,6 @@ def test_protocol_doc_lists_every_field_of_every_packet() -> None:
     )
     assert f"| `{protocol_wire.CMD_SYNC_CLOCK}` |\n\n- HELLO `capabilities`" in rendered
     assert "| CMD_SYNC_CLOCK (clock exchange" in rendered
-
-
-def test_protocol_doc_check_mode_reports_drift(
-    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    stale = tmp_path / "protocol.md"
-    stale.write_text("# stale\n", encoding="utf-8")
-    monkeypatch.setattr(contract_doc, "PROTOCOL_DOC_PATH", stale)
-    monkeypatch.setattr(sys, "argv", ["generate_contract_reference_doc.py", "--check"])
-
-    assert contract_doc.main() == 1
-    assert "out of date" in capsys.readouterr().err
-    assert stale.read_text(encoding="utf-8") == "# stale\n"
 
 
 def test_firmware_contract_headers_are_up_to_date(monkeypatch: pytest.MonkeyPatch) -> None:

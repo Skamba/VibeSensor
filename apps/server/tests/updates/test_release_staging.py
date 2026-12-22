@@ -17,7 +17,7 @@ from test_support.update_status import build_update_status_harness
 from vibesensor.common.exceptions import UpdateCleanupError, UpdateReleaseError
 from vibesensor.updates.models import UpdatePhase, UpdateRequest, UpdateTransport
 from vibesensor.updates.release_staging import ServerReleaseStager
-from vibesensor.updates.releases.models import ReleaseInfo
+from vibesensor.updates.releases.release_fetcher import ReleaseInfo
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 
 _WHEEL = b"wheel-bytes"

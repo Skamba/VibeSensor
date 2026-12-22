@@ -28,10 +28,10 @@ import anyio
 from vibesensor.app.background_tasks import (
     BackgroundTaskCoordinator,
     TaskSupervisor,
-    task_failure_message,
 )
 from vibesensor.app.liveness_watchdog import LivenessWatchdog, LoopHeartbeat
 from vibesensor.app.process_exit import ExitProcess, exit_process_for_restart
+from vibesensor.common.failure_utils import bounded_failure_message
 from vibesensor.health.state import RuntimeHealthState
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
@@ -93,7 +93,7 @@ class LifecycleRuntime:
     """The runtime services ``LifecycleManager`` starts and stops (built by ``app.composition``)."""
 
     health_state: RuntimeHealthState
-    history_db_path: str | Path | None
+    history_db_path: Path
     udp_data_host: str
     udp_data_port: int
     registry: SensorRegistry
@@ -193,10 +193,7 @@ class LifecycleManager:
 
     def _validate_startup(self) -> None:
         """Run lightweight startup precondition checks (warnings only)."""
-        db_path = self._runtime.history_db_path
-        data_dir = Path(db_path).parent if isinstance(db_path, str | Path) else None
-        if data_dir is None or str(db_path) == ":memory:":
-            return
+        data_dir = self._runtime.history_db_path.parent
         try:
             free_mb = shutil.disk_usage(data_dir).free // (1024 * 1024)
             if free_mb < self._LOW_DISK_THRESHOLD_MB:
@@ -234,7 +231,7 @@ class LifecycleManager:
                 await run_phase()
             self._health_state.mark_ready()
         except (OSError, RuntimeError) as exc:
-            self._health_state.mark_failed(phase_name, task_failure_message(exc))
+            self._health_state.mark_failed(phase_name, bounded_failure_message(exc))
             raise
 
     def _startup_phases(self) -> list[StartupPhase]:
@@ -242,47 +239,23 @@ class LifecycleManager:
         return [
             ("udp_receiver", self._start_udp_transport),
             ("control_plane", r.control_plane.start),
-            (
-                "processing-loop",
-                lambda: self._start_supervised(
-                    lambda: r.processing_loop.run(),
-                    "processing-loop",
-                    critical=True,
-                ),
-            ),
-            (
-                "ws-broadcast",
-                lambda: self._start_supervised(lambda: r.ws_broadcaster.run(), "ws-broadcast"),
-            ),
-            (
-                "metrics-log",
-                lambda: self._start_supervised(
-                    lambda: r.run_recorder.run(),
-                    "metrics-log",
-                    critical=True,
-                ),
-            ),
-            (
-                "gps-speed",
-                lambda: self._start_supervised(
-                    lambda: r.gps_monitor.run(port=r.gpsd_port),
-                    "gps-speed",
-                ),
-            ),
-            (
-                "obd-speed",
-                lambda: self._start_supervised(lambda: r.obd_runner.run(), "obd-speed"),
-            ),
-            (
-                "clock-watch",
-                lambda: self._start_supervised(lambda: r.run_times.watch(), "clock-watch"),
-            ),
-            (
-                "power-watch",
-                lambda: self._start_supervised(lambda: r.power_monitor.run(), "power-watch"),
-            ),
+            self._service_phase("processing-loop", lambda: r.processing_loop.run(), critical=True),
+            self._service_phase("ws-broadcast", lambda: r.ws_broadcaster.run()),
+            self._service_phase("metrics-log", lambda: r.run_recorder.run(), critical=True),
+            self._service_phase("gps-speed", lambda: r.gps_monitor.run(port=r.gpsd_port)),
+            self._service_phase("obd-speed", lambda: r.obd_runner.run()),
+            self._service_phase("clock-watch", lambda: r.run_times.watch()),
+            self._service_phase("power-watch", lambda: r.power_monitor.run()),
             ("update-startup-recover", self._start_update_recovery),
         ]
+
+    def _service_phase(
+        self, name: str, coro_factory: Callable[[], Awaitable[object]], *, critical: bool = False
+    ) -> StartupPhase:
+        async def start() -> None:
+            self._start_supervised(coro_factory, name, critical=critical)
+
+        return name, start
 
     async def _start_udp_transport(self) -> None:
         r = self._runtime
@@ -296,13 +269,13 @@ class LifecycleManager:
             sync_clock_now=r.control_plane.send_sync_clock,
         )
         if consumer is not None:
-            await self._start_supervised(
+            self._start_supervised(
                 consumer.process_queue,
                 "udp-data-consumer",
                 critical=True,
             )
 
-    async def _start_supervised(
+    def _start_supervised(
         self,
         coro_factory: Callable[[], Awaitable[object]],
         name: str,

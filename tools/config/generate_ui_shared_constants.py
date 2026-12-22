@@ -2,131 +2,42 @@
 
 from __future__ import annotations
 
-import ast
 import json
-import sys
-from pathlib import Path
-from typing import TypeGuard
 
-ROOT = Path(__file__).resolve().parents[2]
-DOMAIN_ROOT = ROOT / "apps" / "server" / "vibesensor" / "domain"
-SERVER_ROOT = ROOT / "apps" / "server" / "vibesensor"
-LOCATIONS_PATH = DOMAIN_ROOT / "locations.py"
-ANALYSIS_SETTINGS_PATH = DOMAIN_ROOT / "analysis_settings.py"
-DSP_CONSTANTS_PATH = SERVER_ROOT / "dsp" / "constants.py"
-VIBRATION_STRENGTH_PATH = SERVER_ROOT / "dsp" / "vibration_strength.py"
-LOCATION_SCORING_PATH = SERVER_ROOT / "analysis" / "location_scoring.py"
-
-
-def _is_string_dict(value: object) -> TypeGuard[dict[str, str]]:
-    return isinstance(value, dict) and all(
-        isinstance(key, str) and isinstance(item, str) for key, item in value.items()
-    )
-
-
-def _is_numeric_dict(value: object) -> TypeGuard[dict[str, int | float]]:
-    return isinstance(value, dict) and all(
-        isinstance(key, str)
-        and isinstance(item, (int, float))
-        and not isinstance(item, bool)
-        for key, item in value.items()
-    )
-
-
-def _load_literal_constant(module_path: Path, constant_name: str) -> object:
-    tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
-    for node in tree.body:
-        value_node: ast.expr | None = None
-        if isinstance(node, ast.AnnAssign):
-            target = node.target
-            if (
-                isinstance(target, ast.Name)
-                and target.id == constant_name
-                and node.value is not None
-            ):
-                value_node = node.value
-        elif isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == constant_name:
-                    value_node = node.value
-                    break
-        if value_node is None:
-            continue
-        return ast.literal_eval(value_node)
-    msg = f"Could not find {constant_name} in {module_path}"
-    raise ValueError(msg)
-
-
-def _load_string_dict_constant(module_path: Path, constant_name: str) -> dict[str, str]:
-    value = _load_literal_constant(module_path, constant_name)
-    if not _is_string_dict(value):
-        msg = f"{module_path}::{constant_name} must be a dict[str, str] literal"
-        raise ValueError(msg)
-    return dict(value)
-
-
-def _load_numeric_dict_constant(
-    module_path: Path, constant_name: str
-) -> dict[str, int | float]:
-    value = _load_literal_constant(module_path, constant_name)
-    if not _is_numeric_dict(value):
-        msg = f"{module_path}::{constant_name} must be a dict[str, number] literal"
-        raise ValueError(msg)
-    return dict(value)
-
-
-def _load_bounds_dict_constant(
-    module_path: Path, constant_name: str
-) -> dict[str, dict[str, int | float]]:
-    value = _load_literal_constant(module_path, constant_name)
-    if not isinstance(value, dict) or not all(
-        isinstance(key, str)
-        and isinstance(bounds, tuple)
-        and len(bounds) == 2
-        and all(
-            isinstance(item, (int, float)) and not isinstance(item, bool)
-            for item in bounds
-        )
-        for key, bounds in value.items()
-    ):
-        msg = f"{module_path}::{constant_name} must be a dict[str, (min, max)] literal"
-        raise ValueError(msg)
-    return {key: {"min": bounds[0], "max": bounds[1]} for key, bounds in value.items()}
-
-
-def _load_number_constant(module_path: Path, constant_name: str) -> int | float:
-    value = _load_literal_constant(module_path, constant_name)
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        msg = f"{module_path}::{constant_name} must be a numeric literal"
-        raise ValueError(msg)
-    return value
-
-
-def _load_string_constant(module_path: Path, constant_name: str) -> str:
-    value = _load_literal_constant(module_path, constant_name)
-    if not isinstance(value, str):
-        msg = f"{module_path}::{constant_name} must be a string literal"
-        raise ValueError(msg)
-    return value
+from vibesensor.analysis.location_analysis import NEAR_TIE_DOMINANCE_THRESHOLD
+from vibesensor.domain.analysis_settings import (
+    ANALYSIS_SETTINGS_BOUNDS,
+    ANALYSIS_SETTINGS_DEFAULTS,
+)
+from vibesensor.domain.capture_readiness import capture_capabilities
+from vibesensor.domain.car import WEAK_FIELD_CONFIDENCES
+from vibesensor.domain.locations import LOCATION_CODES
+from vibesensor.dsp.constants import (
+    FFT_N,
+    PEAK_BANDWIDTH_HZ,
+    PEAK_SEPARATION_HZ,
+    SAMPLE_RATE_HZ,
+    SPECTRUM_MAX_HZ,
+    SPECTRUM_MIN_HZ,
+)
+from vibesensor.dsp.vibration_strength import (
+    CALIBRATION_PROFILE_ID,
+    PEAK_DETECTOR_VERSION,
+    STRENGTH_ALGORITHM_VERSION,
+)
 
 
 def _render_export(name: str, value: object) -> str:
     return f"export const {name} = {json.dumps(value, indent=2)} as const;\n"
 
 
-_REFERENCE_GRADES = ("missing", "estimate", "checked")
-
-
-def _reference_provenances() -> tuple[tuple[str, ...], dict[str, str]]:
-    """The weak provenances, and one provenance of each grade the rule tells apart."""
-    from vibesensor.domain.car import WEAK_FIELD_CONFIDENCES
-
-    weak = tuple(sorted(WEAK_FIELD_CONFIDENCES))
-    return weak, {
-        "missing": "missing",
-        "estimate": weak[0],
-        "checked": "official_exact",
-    }
+_WEAK_PROVENANCES = sorted(WEAK_FIELD_CONFIDENCES)
+# One provenance of each grade the capture rule tells apart.
+_PROVENANCE_OF = {
+    "missing": "missing",
+    "estimate": _WEAK_PROVENANCES[0],
+    "checked": "official_exact",
+}
 
 
 def _render_car_capture_capabilities() -> str:
@@ -137,18 +48,15 @@ def _render_car_capture_capabilities() -> str:
     ``<fuel>|<tire>|<final drive>|<top gear>``; each row is wheel, driveline,
     engine. The car pages look a car up here instead of restating the rule.
     """
-    from vibesensor.domain.capture_readiness import capture_capabilities
-
-    _weak, provenance_of = _reference_provenances()
     lines = ["export const carCaptureCapabilities = {"]
     for fuel in ("ICE", "PHEV", "EV"):
         for tire in ("missing", "checked"):
-            for final_drive in _REFERENCE_GRADES:
-                for top_gear in _REFERENCE_GRADES:
+            for final_drive in _PROVENANCE_OF:
+                for top_gear in _PROVENANCE_OF:
                     capabilities = capture_capabilities(
-                        tire=provenance_of[tire],
-                        final_drive=provenance_of[final_drive],
-                        top_gear=provenance_of[top_gear],
+                        tire=_PROVENANCE_OF[tire],
+                        final_drive=_PROVENANCE_OF[final_drive],
+                        top_gear=_PROVENANCE_OF[top_gear],
                         fuel_type=fuel,
                     )
                     row = [
@@ -163,68 +71,40 @@ def _render_car_capture_capabilities() -> str:
 
 
 def render_ui_shared_constants_module() -> str:
-    location_codes = _load_string_dict_constant(LOCATIONS_PATH, "LOCATION_CODES")
-    analysis_settings = _load_numeric_dict_constant(
-        ANALYSIS_SETTINGS_PATH, "ANALYSIS_SETTINGS_DEFAULTS"
-    )
-    live_analysis_config = {
-        "sampleRateHz": _load_number_constant(DSP_CONSTANTS_PATH, "SAMPLE_RATE_HZ"),
-        "fftWindowSizeSamples": _load_number_constant(DSP_CONSTANTS_PATH, "FFT_N"),
-        "spectrumMinHz": _load_number_constant(DSP_CONSTANTS_PATH, "SPECTRUM_MIN_HZ"),
-        "spectrumMaxHz": _load_number_constant(DSP_CONSTANTS_PATH, "SPECTRUM_MAX_HZ"),
-        "peakBandwidthHz": _load_number_constant(
-            VIBRATION_STRENGTH_PATH, "PEAK_BANDWIDTH_HZ"
-        ),
-        "peakSeparationHz": _load_number_constant(
-            VIBRATION_STRENGTH_PATH, "PEAK_SEPARATION_HZ"
-        ),
-        "strengthAlgorithmVersion": _load_string_constant(
-            VIBRATION_STRENGTH_PATH, "STRENGTH_ALGORITHM_VERSION"
-        ),
-        "peakDetectorVersion": _load_string_constant(
-            VIBRATION_STRENGTH_PATH, "PEAK_DETECTOR_VERSION"
-        ),
-        "calibrationProfileId": _load_string_constant(
-            VIBRATION_STRENGTH_PATH, "CALIBRATION_PROFILE_ID"
-        ),
-    }
-    return (
-        "// Generated from backend-owned shared constants\n"
-        "// Do not edit manually; run make sync-contracts\n\n"
-        + _render_export("defaultLocationCodes", list(location_codes.keys()))
-        + "\n"
-        + _render_export("defaultAnalysisSettings", analysis_settings)
-        + "\n"
+    exports = [
+        _render_export("defaultLocationCodes", list(LOCATION_CODES)),
+        _render_export("defaultAnalysisSettings", ANALYSIS_SETTINGS_DEFAULTS),
         # The range the server accepts for each setting; a request outside is refused.
-        + _render_export(
+        _render_export(
             "analysisSettingsBounds",
-            _load_bounds_dict_constant(
-                ANALYSIS_SETTINGS_PATH, "ANALYSIS_SETTINGS_BOUNDS"
-            ),
-        )
-        + "\n"
-        + _render_export("defaultLiveAnalysisConfig", live_analysis_config)
-        + "\n"
+            {
+                name: {"min": low, "max": high}
+                for name, (low, high) in ANALYSIS_SETTINGS_BOUNDS.items()
+            },
+        ),
+        _render_export(
+            "defaultLiveAnalysisConfig",
+            {
+                "sampleRateHz": SAMPLE_RATE_HZ,
+                "fftWindowSizeSamples": FFT_N,
+                "spectrumMinHz": SPECTRUM_MIN_HZ,
+                "spectrumMaxHz": SPECTRUM_MAX_HZ,
+                "peakBandwidthHz": PEAK_BANDWIDTH_HZ,
+                "peakSeparationHz": PEAK_SEPARATION_HZ,
+                "strengthAlgorithmVersion": STRENGTH_ALGORITHM_VERSION,
+                "peakDetectorVersion": PEAK_DETECTOR_VERSION,
+                "calibrationProfileId": CALIBRATION_PROFILE_ID,
+            },
+        ),
         # Live calls one sensor the strongest only past the ratio the report's
         # location scoring calls a tie.
-        + _render_export(
-            "nearTieDominanceThreshold",
-            _load_number_constant(
-                LOCATION_SCORING_PATH, "NEAR_TIE_DOMINANCE_THRESHOLD"
-            ),
-        )
-        + "\n"
+        _render_export("nearTieDominanceThreshold", NEAR_TIE_DOMINANCE_THRESHOLD),
         # Library confidences that make a car reference an estimate
         # (``domain.car.reference_is_estimate``).
-        + _render_export("weakReferenceProvenances", list(_reference_provenances()[0]))
-        + "\n"
-        + _render_car_capture_capabilities()
+        _render_export("weakReferenceProvenances", _WEAK_PROVENANCES),
+        _render_car_capture_capabilities(),
+    ]
+    return (
+        "// Generated from backend-owned shared constants\n"
+        "// Do not edit manually; run make sync-contracts\n\n" + "\n".join(exports)
     )
-
-
-def main() -> None:
-    sys.stdout.write(render_ui_shared_constants_module())
-
-
-if __name__ == "__main__":
-    main()

@@ -1,11 +1,9 @@
-"""Guard build_ui_static.py through CLI-visible artifacts and process boundaries."""
+"""tools/build_ui_static.py: the UI build it packages, and the record that verifies it."""
 
 from __future__ import annotations
 
-import builtins
-import hashlib
-import importlib.util
-import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,152 +11,106 @@ from pathlib import Path
 import pytest
 
 from tests._paths import REPO_ROOT
+from vibesensor.updates.status.runtime_details import (
+    UI_BUILD_METADATA_FILE,
+    collect_runtime_details,
+)
 
-_BUILD_UI_STATIC = REPO_ROOT / "tools" / "build_ui_static.py"
-_UI_BOOTSTRAP_HELPER = REPO_ROOT / "tools" / "ui" / "ensure_ui_bootstrap.mjs"
-
-
-def _load_temp_build_ui_static(tmp_path: Path):
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True, exist_ok=True)
-    script_path = repo / "tools" / "build_ui_static.py"
-    script_path.parent.mkdir(parents=True, exist_ok=True)
-    script_path.write_text(_BUILD_UI_STATIC.read_text(encoding="utf-8"), encoding="utf-8")
-    helper_path = repo / "tools" / "ui" / "ensure_ui_bootstrap.mjs"
-    helper_path.parent.mkdir(parents=True, exist_ok=True)
-    helper_path.write_text(_UI_BOOTSTRAP_HELPER.read_text(encoding="utf-8"), encoding="utf-8")
-
-    ui_dir = repo / "apps" / "ui"
-    ui_dir.mkdir(parents=True, exist_ok=True)
-    (ui_dir / "node_modules").mkdir()
-    package_lock = ui_dir / "package-lock.json"
-    package_lock.write_text('{"lockfileVersion": 3}\n', encoding="utf-8")
-    lock_hash = hashlib.sha256(package_lock.read_bytes()).hexdigest()
-    (ui_dir / ".npm-ci-lock.sha256").write_text(f"{lock_hash}\n", encoding="utf-8")
-    (ui_dir / "dist").mkdir()
-
-    static_dir = repo / "apps" / "server" / "vibesensor" / "static"
-    static_dir.mkdir(parents=True, exist_ok=True)
-
-    spec = importlib.util.spec_from_file_location("build_ui_static_local", script_path)
-    assert spec is not None and spec.loader is not None, f"Unable to load {script_path}"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module, repo, ui_dir, static_dir
+_IMAGE_VALIDATION = REPO_ROOT / "infra/pi-image/pi-gen/lib/image_validation.sh"
+_FAKE_NPM = """#!/bin/sh
+echo "npm $*" >>"$FAKE_LOG"
+[ "$*" = "run build" ] || exit 0
+mkdir -p dist/assets
+echo ui >dist/index.html
+echo js >dist/assets/app.js
+"""
 
 
-def _install_fake_subprocess(
-    monkeypatch: pytest.MonkeyPatch,
-    module,
-    ui_dir: Path,
-    *,
-    git_head: str = "deadbeef",
-) -> list[list[str]]:
-    commands: list[list[str]] = []
-    dist_dir = ui_dir / "dist"
-
-    def _fake_run(
-        command: list[str],
-        cwd: str | Path | None = None,
-        check: bool = False,
-        capture_output: bool = False,
-        text: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        del cwd, check, capture_output, text
-        command_list = [str(part) for part in command]
-        commands.append(command_list)
-        if command_list[:2] == ["git", "-C"]:
-            return subprocess.CompletedProcess(command_list, 0, stdout=f"{git_head}\n", stderr="")
-        if command_list[:3] == ["npm", "run", "build"]:
-            (dist_dir / "index.html").write_text(
-                f"<!doctype html>\n<!-- {command_list[2]} -->\n",
-                encoding="utf-8",
-            )
-            (dist_dir / "bundle.js").write_text("// built\n", encoding="utf-8")
-        return subprocess.CompletedProcess(command_list, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(module.subprocess, "run", _fake_run)
-    return commands
+def _build(repo: Path, *args: str) -> list[str]:
+    """Build the UI of a fake checkout; return the commands that ran."""
+    (repo / "tools").mkdir(parents=True)
+    script = shutil.copy(REPO_ROOT / "tools/build_ui_static.py", repo / "tools")
+    (repo / "apps/ui/src").mkdir(parents=True)
+    (repo / "apps/ui/src/main.ts").write_text("export {};\n", encoding="utf-8")
+    stale = repo / "apps/server/vibesensor/static/stale.js"
+    stale.parent.mkdir(parents=True)
+    stale.touch()
+    log = repo / "commands.log"
+    for name, text in (
+        ("npm", _FAKE_NPM),
+        ("node", '#!/bin/sh\necho "node ${1##*/}" >>"$FAKE_LOG"\n'),
+    ):
+        path = repo / "bin" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o755)
+    env = {**os.environ, "PATH": f"{repo / 'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(log)}
+    # -S: its callers have no installed packages, so it may use only the standard library.
+    subprocess.run([sys.executable, "-S", script, *args], env=env, check=True)
+    assert not stale.exists()
+    return log.read_text(encoding="utf-8").splitlines()
 
 
-def _npm_run_labels(commands: list[list[str]]) -> list[str]:
-    return [command[2] for command in commands if command[:2] == ["npm", "run"]]
-
-
-def test_build_ui_static_builds_and_syncs_static_assets(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize(
+    ("args", "commands"),
+    [
+        ([], ["node ensure_ui_bootstrap.mjs", "npm run typecheck", "npm run build"]),
+        (["--skip-typecheck"], ["node ensure_ui_bootstrap.mjs", "npm run build"]),
+    ],
+)
+def test_a_device_verifies_the_packaged_ui(
+    tmp_path: Path, args: list[str], commands: list[str]
 ) -> None:
-    module, repo, ui_dir, static_dir = _load_temp_build_ui_static(tmp_path)
-    commands = _install_fake_subprocess(monkeypatch, module, ui_dir)
+    assert _build(tmp_path / "repo", *args) == commands
 
-    module.main([])
+    # A device has neither .git nor apps/ui: only the packaged assets and their record.
+    device_root = tmp_path / "device"
+    device_root.mkdir()
+    static_dir = tmp_path / "repo/apps/server/vibesensor/static"
+    details = collect_runtime_details(device_root, packaged_static=static_dir)
+    assert details.assets_verified is True
+    assert details.static_build_source_hash
 
-    assert commands[0][0] == "node"
-    assert Path(commands[0][1]).name == "ensure_ui_bootstrap.mjs"
-    assert _npm_run_labels(commands) == ["typecheck", "build"]
-    assert any(
-        command[0] == "node" and Path(command[1]).name == "ensure_ui_bootstrap.mjs"
-        for command in commands
+
+@pytest.mark.parametrize(
+    ("damage", "problem"),
+    [
+        (None, None),
+        ("no_record", "missing UI build record"),
+        ("changed_asset", "does not match the assets"),
+    ],
+)
+def test_image_validation_requires_ui_assets_that_match_their_record(
+    tmp_path: Path, damage: str | None, problem: str | None
+) -> None:
+    _build(tmp_path / "repo")
+    rootfs = tmp_path / "rootfs"
+    static_dir = (
+        rootfs / "opt/VibeSensor/apps/server/.venv/lib/python3.13/site-packages/vibesensor/static"
     )
-    assert (static_dir / "index.html").read_text(
-        encoding="utf-8"
-    ) == "<!doctype html>\n<!-- build -->\n"
-    metadata = json.loads((static_dir / module.UI_BUILD_METADATA_FILE).read_text(encoding="utf-8"))
-    assert set(metadata) == {"git_commit", "static_assets_hash", "ui_source_hash"}
-    assert metadata["git_commit"] == "deadbeef"
-    assert metadata["ui_source_hash"]
-    assert metadata["static_assets_hash"]
-    assert (
-        capsys.readouterr().out.strip()
-        == f"Synced {ui_dir / 'dist'} -> {repo / 'apps' / 'server' / 'vibesensor' / 'static'}"
+    shutil.copytree(tmp_path / "repo/apps/server/vibesensor/static", static_dir)
+    if damage == "no_record":
+        (static_dir / UI_BUILD_METADATA_FILE).unlink()
+    elif damage == "changed_asset":
+        (static_dir / "assets/app.js").write_text("changed\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            f'. "{_IMAGE_VALIDATION}"; assert_packaged_ui_build_record "{rootfs}"',
+        ],
+        env={**os.environ, "REPO_ROOT": str(REPO_ROOT), "VS_PYTHON_BIN": sys.executable},
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
-
-def test_build_ui_static_still_skips_typecheck_when_requested(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module, _repo, ui_dir, static_dir = _load_temp_build_ui_static(tmp_path)
-    commands = _install_fake_subprocess(monkeypatch, module, ui_dir)
-
-    module.main(["--skip-typecheck"])
-
-    assert _npm_run_labels(commands) == ["build"]
-    assert (static_dir / "index.html").read_text(
-        encoding="utf-8"
-    ) == "<!doctype html>\n<!-- build -->\n"
-
-
-def test_build_ui_static_passes_skip_npm_ci_to_shared_bootstrap(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module, _repo, ui_dir, _static_dir = _load_temp_build_ui_static(tmp_path)
-    commands = _install_fake_subprocess(monkeypatch, module, ui_dir)
-
-    module.main(["--skip-npm-ci", "--skip-typecheck"])
-
-    bootstrap_command = next(command for command in commands if command[0] == "node")
-    assert "--skip-npm-ci" in bootstrap_command
-    assert _npm_run_labels(commands) == ["build"]
-
-
-def test_build_ui_static_stays_importable_without_msgspec(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    original_import = builtins.__import__
-
-    def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "msgspec":
-            raise ModuleNotFoundError(name)
-        return original_import(name, globals, locals, fromlist, level)
-
-    monkeypatch.setattr(builtins, "__import__", _guarded_import)
-
-    module, _repo, _ui_dir, _static_dir = _load_temp_build_ui_static(tmp_path)
-
-    assert module.UI_BUILD_METADATA_FILE == ".vibesensor-ui-build.json"
+    if problem is None:
+        assert result.returncode == 0, result.stdout + result.stderr
+    else:
+        assert result.returncode == 1
+        assert "do not match their build record" in result.stdout
+        assert problem in result.stderr

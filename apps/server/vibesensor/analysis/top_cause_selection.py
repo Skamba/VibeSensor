@@ -1,103 +1,53 @@
-"""Top-cause selection, ranking helpers, and confidence presentation.
-
-Ranking helper ``group_findings_by_source`` was previously in a separate
-``ranking`` module but merged here because this module is its primary
-consumer and no other production module needs it independently.
-
-Core selection and ranking logic operates on domain ``Finding`` objects.
-"""
+"""Select a run's top causes: the best finding of each source, ranked."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import replace as _dc_replace
+from dataclasses import replace
 
 from vibesensor.domain.finding import Finding
-from vibesensor.domain.finding_evidence import Signature
 from vibesensor.domain.finding_types import VibrationSource
 
-# ---------------------------------------------------------------------------
-# Source grouping (domain-first)
-# ---------------------------------------------------------------------------
+# A cause this many points of score (out of 100) under the best one is dropped.
+_DROP_OFF_POINTS = 15.0
+_MAX_CAUSES = 3
 
 
-def group_findings_by_source(
-    findings: Sequence[Finding],
-) -> list[tuple[float, Finding]]:
-    """Group findings by source and return ranked representatives.
+def group_findings_by_source(findings: Sequence[Finding]) -> list[Finding]:
+    """The best finding of each source, highest score first.
 
-    Wheel/tire findings at distinct ``strongest_location`` values are kept
-    in separate groups so that multi-corner faults surface independently.
-    Other sources group by ``suspected_source`` only.
-
-    Collects unique order labels from all members of a source group
-    and attaches them as signatures on the representative Finding.
-
-    Returns ``(score, representative_domain)``
-    pairs sorted by score descending.
+    Wheel findings at different corners count as different sources, so faults
+    at several corners surface separately. Each representative carries the order
+    labels of its whole group as its signatures.
     """
-    groups: dict[str, list[Finding]] = defaultdict(list)
-    for f in findings:
-        loc_norm = (f.strongest_location or "").strip().lower()
-        if f.suspected_source is VibrationSource.WHEEL_TIRE and loc_norm:
-            key = f"{f.suspected_source}::{loc_norm}"
-        else:
-            key = str(f.suspected_source)
-        groups[key].append(f)
-
-    grouped: list[tuple[float, Finding]] = []
-    for members in groups.values():
-        members_sorted = sorted(
-            members,
-            key=lambda f: f.phase_adjusted_score,
-            reverse=True,
+    groups: dict[tuple[VibrationSource, str], list[Finding]] = defaultdict(list)
+    for finding in findings:
+        source = finding.suspected_source
+        corner = (
+            (finding.strongest_location or "").strip().lower()
+            if source is VibrationSource.WHEEL_TIRE
+            else ""
         )
-        best = members_sorted[0]
-        # Collect unique order labels from all group members as signatures
-        seen: set[str] = set()
-        sigs: list[Signature] = []
-        for m in members_sorted:
-            label = m.order.strip() if m.order else ""
-            if label and label not in seen:
-                seen.add(label)
-                sigs.append(Signature.from_label(label, source=best.suspected_source))
-        if sigs:
-            best = _dc_replace(best, signatures=tuple(sigs))
-        grouped.append((best.phase_adjusted_score, best))
+        groups[source, corner].append(finding)
 
-    grouped.sort(key=lambda item: item[0], reverse=True)
-    return grouped
+    representatives: list[Finding] = []
+    for members in groups.values():
+        members.sort(key=_score, reverse=True)
+        labels = dict.fromkeys(member.order.strip() for member in members if member.order)
+        signatures = tuple(label for label in labels if label)
+        representatives.append(replace(members[0], signatures=signatures))
+    return sorted(representatives, key=_score, reverse=True)
 
 
-# ---------------------------------------------------------------------------
-# Top-cause selection
-# ---------------------------------------------------------------------------
+def _score(finding: Finding) -> float:
+    return finding.phase_adjusted_score
 
 
-def select_top_causes(
-    findings: Sequence[Finding],
-    *,
-    drop_off_points: float = 15.0,
-    max_causes: int = 3,
-) -> tuple[Finding, ...]:
-    """Group findings by source, rank, and trim by drop-off.
-
-    Returns domain Finding objects for the selected top causes.
-    """
-    surfaceable = [f for f in findings if f.should_surface]
-    if not surfaceable:
+def select_top_causes(findings: Sequence[Finding]) -> tuple[Finding, ...]:
+    """The best finding of each source, as far as they score near the best one."""
+    causes = group_findings_by_source([f for f in findings if f.should_surface])
+    if not causes:
         return ()
-
-    grouped = group_findings_by_source(surfaceable)
-    best_score_pct = grouped[0][0] * 100.0
-    threshold_pct = best_score_pct - drop_off_points
-
-    selected: list[Finding] = []
-    for score, finding in grouped:
-        if (score * 100.0) >= threshold_pct or not selected:
-            selected.append(finding)
-        if len(selected) >= max_causes:
-            break
-
-    return tuple(selected)
+    threshold_pct = _score(causes[0]) * 100.0 - _DROP_OFF_POINTS
+    return tuple(cause for cause in causes if _score(cause) * 100.0 >= threshold_pct)[:_MAX_CAUSES]

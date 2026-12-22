@@ -8,22 +8,22 @@ from unittest.mock import MagicMock
 import pytest
 
 from vibesensor.updates.firmware.firmware_bundle import safe_extractall
-from vibesensor.updates.firmware.firmware_release_fetcher import GitHubReleaseFetcher
-from vibesensor.updates.firmware.firmware_types import FirmwareCacheConfig
+from vibesensor.updates.firmware.firmware_release_fetcher import FirmwareReleaseFetcher
 from vibesensor.updates.releases.github_api import (
-    GitHubApiAssetRecord,
     GitHubApiClient,
-    GitHubApiReleaseRecord,
+    GitHubAsset,
+    GitHubRelease,
 )
 
 
-def _make_fetcher(
-    channel: str = "stable",
-    *,
-    client: GitHubApiClient | None = None,
-) -> GitHubReleaseFetcher:
-    config = FirmwareCacheConfig(firmware_repo="Skamba/VibeSensor", channel=channel)
-    return GitHubReleaseFetcher(config, client=client)
+def _fetcher(
+    releases: list[GitHubRelease], *, channel: str = "stable", pinned_tag: str = ""
+) -> FirmwareReleaseFetcher:
+    client = MagicMock(spec=GitHubApiClient)
+    client.list_releases.return_value = releases
+    return FirmwareReleaseFetcher(
+        repo="Skamba/VibeSensor", channel=channel, pinned_tag=pinned_tag, client=client
+    )
 
 
 def _make_zip(entries: dict[str, str | bytes]) -> io.BytesIO:
@@ -36,8 +36,8 @@ def _make_zip(entries: dict[str, str | bytes]) -> io.BytesIO:
     return buf
 
 
-def _asset_record(name: str, url: str) -> GitHubApiAssetRecord:
-    return GitHubApiAssetRecord(name=name, url=url)
+def _asset_record(name: str, url: str) -> GitHubAsset:
+    return GitHubAsset(name=name, url=url)
 
 
 def _release_record(
@@ -45,9 +45,9 @@ def _release_record(
     tag_name: str,
     draft: bool,
     prerelease: bool,
-    assets: list[GitHubApiAssetRecord],
-) -> GitHubApiReleaseRecord:
-    return GitHubApiReleaseRecord(
+    assets: list[GitHubAsset],
+) -> GitHubRelease:
+    return GitHubRelease(
         tag_name=tag_name,
         draft=draft,
         prerelease=prerelease,
@@ -125,36 +125,9 @@ def _release_record(
 def test_find_release_prefers_combined_release_assets(
     channel: str,
     expected_tag: str,
-    releases: list[GitHubApiReleaseRecord],
+    releases: list[GitHubRelease],
 ) -> None:
-    client = MagicMock(spec=GitHubApiClient)
-    client.get_typed_json.return_value = releases
-    fetcher = _make_fetcher(channel, client=client)
-    selected = fetcher.find_release()
-    assert selected.tag_name == expected_tag
-
-
-def test_find_release_raises_when_no_firmware_assets() -> None:
-    releases = [
-        _release_record(
-            tag_name="server-v2026.2.27",
-            draft=False,
-            prerelease=False,
-            assets=[
-                _asset_record(
-                    "vibesensor-2026.2.27-py3-none-any.whl",
-                    "https://api.github.com/a",
-                )
-            ],
-        ),
-    ]
-
-    client = MagicMock(spec=GitHubApiClient)
-    client.get_typed_json.return_value = releases
-    fetcher = _make_fetcher(client=client)
-
-    with pytest.raises(ValueError, match="No eligible firmware release found"):
-        fetcher.find_release()
+    assert _fetcher(releases, channel=channel).find_release().tag_name == expected_tag
 
 
 # ---------------------------------------------------------------------------
@@ -200,10 +173,12 @@ def test_a_pinned_tag_fetches_exactly_that_release_whatever_the_channel() -> Non
             requested.append(url)
             return pinned
 
-    config = FirmwareCacheConfig(
-        firmware_repo="Skamba/VibeSensor", channel="stable", pinned_tag="server-v2026.3.1-rc1"
+    fetcher = FirmwareReleaseFetcher(
+        repo="Skamba/VibeSensor",
+        channel="stable",
+        pinned_tag="server-v2026.3.1-rc1",
+        client=_GitHub(token="", context="firmware"),
     )
-    fetcher = GitHubReleaseFetcher(config, client=_GitHub(token="", context="firmware"))
 
     release = fetcher.find_release()
 
@@ -214,11 +189,6 @@ def test_a_pinned_tag_fetches_exactly_that_release_whatever_the_channel() -> Non
 
 
 def test_a_draft_release_is_never_selected_and_none_eligible_is_an_error() -> None:
-    from vibesensor.updates.firmware.firmware_release_selection import (
-        find_firmware_asset,
-        select_firmware_release,
-    )
-
     fw = [_asset_record("vibesensor-fw-v1.zip", "https://api.github.com/fw")]
     wheel_only = [_asset_record("vibesensor-1-py3-none-any.whl", "https://api.github.com/w")]
     draft = _release_record(tag_name="server-v3", draft=True, prerelease=False, assets=fw)
@@ -227,14 +197,13 @@ def test_a_draft_release_is_never_selected_and_none_eligible_is_an_error() -> No
     )
     stable = _release_record(tag_name="server-v1", draft=False, prerelease=False, assets=fw)
 
-    assert (
-        select_firmware_release([draft, no_bundle, stable], channel="stable", firmware_repo="o/r")
-        is stable
-    )
+    assert _fetcher([draft, no_bundle, stable]).find_release() is stable
+    # A channel without a release of its kind takes the newest bundle there is.
+    assert _fetcher([draft, no_bundle, stable], channel="prerelease").find_release() is stable
     with pytest.raises(ValueError, match="No eligible firmware release found for channel 'stable'"):
-        select_firmware_release([draft, no_bundle], channel="stable", firmware_repo="o/r")
+        _fetcher([draft, no_bundle]).find_release()
     with pytest.raises(ValueError, match="No firmware bundle asset found in release 'server-v2'"):
-        find_firmware_asset(no_bundle)
+        _fetcher([]).find_firmware_asset(no_bundle)
 
 
 def test_a_firmware_asset_is_downloaded_as_the_binary_with_the_token_and_a_size_cap(
@@ -242,7 +211,6 @@ def test_a_firmware_asset_is_downloaded_as_the_binary_with_the_token_and_a_size_
 ) -> None:
     """Without ``Accept: application/octet-stream`` GitHub's asset URL answers JSON."""
     from vibesensor.updates.firmware import firmware_release_fetcher
-    from vibesensor.updates.releases.github_api import GitHubApiAssetRecord
 
     requests: list[dict[str, object]] = []
 
@@ -251,17 +219,17 @@ def test_a_firmware_asset_is_downloaded_as_the_binary_with_the_token_and_a_size_
         Path(str(kwargs["dest"])).write_bytes(b"PK")
 
     monkeypatch.setattr(firmware_release_fetcher, "download_release_asset", fake_download)
-    fetcher = GitHubReleaseFetcher(
-        FirmwareCacheConfig(cache_dir=str(tmp_path), github_token="ghp_test")
+    fetcher = FirmwareReleaseFetcher(
+        repo="o/r", channel="stable", client=GitHubApiClient(token="ghp_test")
     )
-    dest = tmp_path / "downloads" / "bundle.zip"
+    dest = tmp_path / "bundle.zip"
 
-    path = fetcher.download_asset(
-        GitHubApiAssetRecord(name="vibesensor-fw.zip", url="https://api.github.com/assets/9"),
+    fetcher.download_asset(
+        GitHubAsset(name="vibesensor-fw.zip", url="https://api.github.com/assets/9"),
         dest,
     )
 
-    assert path == dest and dest.read_bytes() == b"PK"
+    assert dest.read_bytes() == b"PK"
     [request] = requests
     headers = request["headers"]
     assert isinstance(headers, dict)

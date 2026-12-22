@@ -9,12 +9,10 @@ import {
   capabilityNoteKey,
   type FuelType,
 } from "../../capabilities";
-import { fmt, formatSpeed, type SpeedUnit } from "../../format";
+import { fmt, formatInt, formatSpeed } from "../../format";
+import { t } from "../../i18n";
 
 /** Text for the server's capture-readiness checks. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
-type FormatInt = (value: number) => string;
 
 export type Readiness = NonNullable<
   RecordingStatusPayload["capture_readiness"]
@@ -23,6 +21,19 @@ export type ReadinessCheck = Readiness["checks"][number];
 /** The server's reason codes (`ReadinessReason` in `domain/capture_readiness.py`). */
 export type ReadinessReason = NonNullable<ReadinessCheck["reason_key"]>;
 type ReadinessCheckKey = ReadinessCheck["check_key"];
+
+/** The page a button on Live opens; `open-add-car` also opens the car wizard. */
+export type LiveAction =
+  | "open-history"
+  | "open-cars"
+  | "open-add-car"
+  | "open-sensors"
+  | "open-speed-source";
+
+export interface ActionButton {
+  action: LiveAction;
+  label: string;
+}
 
 export interface ChecklistItem {
   checkKey: ReadinessCheckKey;
@@ -50,7 +61,6 @@ const KNOWN_REASONS: Record<ReadinessCheckKey, readonly ReadinessReason[]> = {
   ],
   reference_ready: [
     "active_car_missing",
-    "speed_source_missing",
     "speed_source_not_live",
     "speed_source_fallback_active",
     "speed_sample_stale",
@@ -76,31 +86,24 @@ export function findCheck(
   );
 }
 
-export function detailCount(
+function detailNumber(
   check: ReadinessCheck,
   key: string,
   fallback = 0,
 ): number {
   const value = check.details?.[key];
-  return Math.max(
-    0,
-    Math.ceil(
-      typeof value === "number" && Number.isFinite(value) ? value : fallback,
-    ),
-  );
+  return typeof value === "number" ? value : fallback;
 }
 
-function detailNumber(check: ReadinessCheck, key: string): number {
-  const value = check.details?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-export function checkDetail(
+export function detailCount(
   check: ReadinessCheck,
-  t: Translate,
-  formatInt: FormatInt,
-  unit: SpeedUnit,
-): string {
+  key: string,
+  fallback = 0,
+): number {
+  return Math.max(0, Math.ceil(detailNumber(check, key, fallback)));
+}
+
+export function checkDetail(check: ReadinessCheck): string {
   const key = check.check_key;
   const group = key in KNOWN_REASONS ? key : "capture_ready";
   const reasonKey = check.reason_key ?? null;
@@ -128,8 +131,6 @@ export function checkDetail(
       vars = {
         minimumSpeed: formatSpeed(
           detailCount(check, "minimum_speed_kmh", 20),
-          unit,
-          t,
           0,
         ),
       };
@@ -140,37 +141,34 @@ export function checkDetail(
   return t(`dashboard.capture_readiness.${group}.${reason}`, vars);
 }
 
+/** The first check in *state*; `capture_ready` only repeats the others. */
+export function leadingCheck(
+  readiness: Readiness,
+  state: ReadinessCheck["state"],
+): ReadinessCheck | null {
+  return (
+    readiness.checks.find(
+      (check) => check.state === state && check.check_key !== "capture_ready",
+    ) ?? null
+  );
+}
+
 /** The most relevant problem (or warning, when ready) as one sentence. */
-export function readinessSummary(
-  readiness: Readiness | null,
-  t: Translate,
-  formatInt: FormatInt,
-  unit: SpeedUnit,
-): string {
+export function readinessSummary(readiness: Readiness | null): string {
   if (!readiness) {
     return "";
   }
-  const wanted = readiness.is_ready ? "warn" : "fail";
-  const primary = readiness.checks.find(
-    (check) => check.state === wanted && check.check_key !== "capture_ready",
-  );
-  if (primary) {
-    return checkDetail(primary, t, formatInt, unit);
-  }
-  if (readiness.is_ready) {
-    return "";
-  }
-  const overall = findCheck(readiness, "capture_ready");
-  return overall ? checkDetail(overall, t, formatInt, unit) : "";
+  const check = readiness.is_ready
+    ? leadingCheck(readiness, "warn")
+    : (leadingCheck(readiness, "fail") ??
+      findCheck(readiness, "capture_ready"));
+  return check ? checkDetail(check) : "";
 }
 
 /** Checks to list; while setting up only the ones still failing. */
 export function checklist(
   readiness: Readiness | null,
   setupMode: boolean,
-  t: Translate,
-  formatInt: FormatInt,
-  unit: SpeedUnit,
 ): ChecklistItem[] {
   return CHECK_ORDER.map((key) => findCheck(readiness, key))
     .filter(
@@ -189,19 +187,19 @@ export function checklist(
             : check.state
         }`,
       ),
-      detail: checkDetail(check, t, formatInt, unit),
+      detail: checkDetail(check),
     }));
 }
 
 // --- "This run can test" -------------------------------------------------------
 
-export interface CapabilityItem {
+interface CapabilityItem {
   family: CapabilityFamily;
   label: string;
   mark: CapabilityMark;
   note: string | null;
-  /** Where the user can fix it, with the button text. */
-  fix: { target: "cars" | "speed_source"; label: string } | null;
+  /** Where the driver can fix it. */
+  fix: ActionButton | null;
 }
 
 export interface CapabilityModel {
@@ -210,15 +208,15 @@ export interface CapabilityModel {
   manualNote: string | null;
 }
 
-const CAPABILITY_FIX: Record<string, "cars" | "speed_source"> = {
-  missing_tire: "cars",
-  missing_final_drive: "cars",
-  estimated_final_drive: "cars",
-  estimated_ratios: "cars",
-  missing_top_gear: "cars",
-  missing_ratios: "cars",
-  estimated_top_gear: "speed_source",
-  hybrid_estimated: "speed_source",
+const CAPABILITY_FIX: Record<string, LiveAction> = {
+  missing_tire: "open-cars",
+  missing_final_drive: "open-cars",
+  estimated_final_drive: "open-cars",
+  estimated_ratios: "open-cars",
+  missing_top_gear: "open-cars",
+  missing_ratios: "open-cars",
+  estimated_top_gear: "open-speed-source",
+  hybrid_estimated: "open-speed-source",
 };
 
 /**
@@ -231,7 +229,6 @@ export function capabilityModel(
   fuelType: FuelType,
   manualSpeedText: string,
   fallbackReason: string | null,
-  t: Translate,
 ): CapabilityModel | null {
   if (!capabilities) {
     return null;
@@ -247,8 +244,8 @@ export function capabilityModel(
       note: noteKey ? t(noteKey) : null,
       fix: fix
         ? {
-            target: fix,
-            label: t(`dashboard.capabilities.fix.${family}.${value}`),
+            action: fix,
+            label: t(`dashboard.capabilities.fix.${value}`),
           }
         : null,
     };

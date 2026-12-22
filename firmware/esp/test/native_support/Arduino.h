@@ -8,7 +8,6 @@
 #include <vector>
 
 using String = std::string;
-using byte = uint8_t;
 
 class IPAddress {
  public:
@@ -114,7 +113,3 @@ struct HardwareSerial {
 };
 
 static HardwareSerial Serial;
-
-#ifndef PI
-#define PI 3.14159265358979323846
-#endif

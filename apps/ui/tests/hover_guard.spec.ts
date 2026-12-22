@@ -58,3 +58,11 @@ test("every :hover rule applies only where a pointer can hover", () => {
 
   expect(unguarded).toEqual([]);
 });
+
+test("every custom property a style reads without a fallback is declared", () => {
+  const css = Object.values(STYLESHEETS).join("\n");
+  const declared = new Set(css.match(/--[\w-]+(?=\s*:)/g));
+  const read = [...css.matchAll(/var\((--[\w-]+)\)/g)].map(([, name]) => name);
+
+  expect(read.filter((name) => !declared.has(name))).toEqual([]);
+});

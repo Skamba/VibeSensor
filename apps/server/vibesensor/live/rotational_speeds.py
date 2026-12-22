@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from vibesensor.common.type_checks import NUMERIC_TYPES
 from vibesensor.common.units import SECONDS_PER_MINUTE
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.engine_profile import UNKNOWN_ENGINE_ORDERS, EngineOrder
 from vibesensor.domain.order_reference import order_reference_spec_from_snapshot
-from vibesensor.domain.speed_source import SpeedSource
+from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.dsp.order_bands import build_order_bands, vehicle_orders_hz
 from vibesensor.live.payload_types import (
     RotationalSpeedMode,
@@ -21,17 +20,17 @@ from vibesensor.speed.speed_source_config import ResolvedSpeedSource
 
 
 def rotational_basis_speed_source(
-    selected_source: str,
+    selected_source: SpeedSourceKind,
     *,
     gps_enabled: bool,
     resolution_source: ResolvedSpeedSource,
 ) -> str:
     """Determine the basis speed source label for rotational RPM display."""
-    return SpeedSource.resolve_basis_label(
-        str(selected_source or "gps"),
-        gps_enabled=gps_enabled,
-        resolution_source=resolution_source,
-    )
+    if resolution_source == "fallback_manual":
+        return "fallback_manual"
+    if selected_source is SpeedSourceKind.GPS and not gps_enabled:
+        return "unknown"
+    return selected_source.value
 
 
 def build_rotational_speeds_payload(
@@ -51,17 +50,11 @@ def build_rotational_speeds_payload(
     ``speed_unavailable``. The engine bands are *engine_orders* (the active
     car's engine profile's).
     """
-    measured_rpm = (
-        float(measured_engine_rpm)
-        if isinstance(measured_engine_rpm, NUMERIC_TYPES)
-        and not isinstance(measured_engine_rpm, bool)
-        and measured_engine_rpm > 0
-        else None
-    )
+    engine_measured = measured_engine_rpm is not None and measured_engine_rpm > 0
     orders_hz = vehicle_orders_hz(
         speed_mps=speed_mps,
         settings=analysis_settings,
-        measured_engine_rpm=measured_rpm,
+        measured_engine_rpm=measured_engine_rpm,
     )
     spec = order_reference_spec_from_snapshot(analysis_settings)
     wheel_missing: RotationalSpeedReason | None = (
@@ -91,7 +84,7 @@ def build_rotational_speeds_payload(
         "driveshaft": _value(orders_hz.get("drive_hz"), mode="calculated", missing=drive_missing),
         "engine": _value(
             orders_hz.get("engine_hz"),
-            mode="measured" if measured_rpm is not None else "calculated",
+            mode="measured" if engine_measured else "calculated",
             missing=engine_missing,
         ),
         "order_bands": bands or None,

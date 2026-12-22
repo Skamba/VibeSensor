@@ -30,14 +30,14 @@ class RecordingRegistry:
         self._results = list(results or [])
         self._sample_rate_hz = sample_rate_hz
         self._update_error = update_error
-        self.update_calls: list[tuple[object, tuple[str, int], float]] = []
+        self.update_calls: list[tuple[object, tuple[str, int], float | None]] = []
         self.queue_drops: list[str | None] = []
         self.parse_errors: list[str | None] = []
 
     def update_from_data(
-        self, msg, addr: tuple[str, int], now_ts: float, *, now_mono: float | None = None
+        self, msg, addr: tuple[str, int], *, now_mono: float | None = None
     ) -> DataUpdateResult:
-        self.update_calls.append((msg, addr, now_ts))
+        self.update_calls.append((msg, addr, now_mono))
         if self._update_error is not None:
             raise self._update_error
         if self._results:
@@ -351,7 +351,6 @@ def test_datagram_queue_backpressure_rate_limits_drop_warnings(
         registry=registry,
         processor=processor,
         queue_maxsize=1,
-        queue_drop_log_interval_s=10.0,
     )
     pkt = pack_data(
         bytes.fromhex("010203040506"),
@@ -360,7 +359,7 @@ def test_datagram_queue_backpressure_rate_limits_drop_warnings(
         samples=np.zeros((1, 3), dtype=np.int16),
     )
     proto.datagram_received(pkt, ("127.0.0.1", 10001))
-    monotonic_ticks = iter([0.0, 100.0, 0.0, 101.0, 0.0, 102.0, 0.0, 115.0])
+    monotonic_ticks = iter([0.0, 100.0, 0.0, 101.0, 0.0, 101.5, 0.0, 115.0])
 
     def _fake_monotonic() -> float:
         return next(monotonic_ticks, 116.0)

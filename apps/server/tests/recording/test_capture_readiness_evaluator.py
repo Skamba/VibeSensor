@@ -76,7 +76,7 @@ def _observation(
             fallback_active=speed_status.fallback_active,
             live_source_selected=speed_status.live_source_selected,
         ),
-        obd=obd,
+        obd=obd or CaptureReadinessObdObservation(rpm=None, rpm_age_s=None),
     )
 
 

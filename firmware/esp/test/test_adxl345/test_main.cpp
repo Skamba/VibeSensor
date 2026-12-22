@@ -59,13 +59,9 @@ void test_rate_codes_cover_the_sensor_output_data_rates() {
 void test_begin_configures_the_bus_and_the_sensor_in_order() {
   TwoWire bus = make_bus();
   ADXL345 adxl = make_driver(bus);
-  FailureKind failure = FailureKind::kConfigWrite;
 
-  TEST_ASSERT_FALSE(adxl.available());
-  TEST_ASSERT_TRUE(adxl.begin(&failure));
+  TEST_ASSERT_TRUE(adxl.begin());
 
-  expect_failure(FailureKind::kNone, failure);
-  TEST_ASSERT_TRUE(adxl.available());
   TEST_ASSERT_EQUAL_INT(kSdaPin, bus.sda_pin);
   TEST_ASSERT_EQUAL_INT(kSclPin, bus.scl_pin);
   TEST_ASSERT_EQUAL_UINT32(400000, bus.clock_hz);
@@ -86,25 +82,20 @@ void test_begin_rejects_a_device_that_is_not_an_adxl345() {
   TwoWire bus = make_bus();
   bus.registers[kRegDevId] = 0xE6;
   ADXL345 adxl = make_driver(bus);
-  FailureKind failure = FailureKind::kNone;
 
-  TEST_ASSERT_FALSE(adxl.begin(&failure));
+  TEST_ASSERT_FALSE(adxl.begin());
 
-  expect_failure(FailureKind::kDeviceIdMismatch, failure);
-  TEST_ASSERT_FALSE(adxl.available());
   TEST_ASSERT_EQUAL_UINT32(0, bus.register_writes.size());
 }
 
-void test_begin_reports_a_silent_bus_as_a_device_id_read_failure() {
+void test_a_silent_bus_is_a_device_id_read_failure() {
   TwoWire bus = make_bus();
   bus.device_addr = 0x1D;  // nothing answers at 0x53
   ADXL345 adxl = make_driver(bus);
-  FailureKind failure = FailureKind::kNone;
 
-  TEST_ASSERT_FALSE(adxl.begin(&failure));
+  TEST_ASSERT_FALSE(adxl.begin());
 
-  expect_failure(FailureKind::kDeviceIdRead, failure);
-  TEST_ASSERT_FALSE(adxl.available());
+  expect_failure(FailureKind::kDeviceIdRead, adxl.recover_bus());
 }
 
 void test_begin_stops_at_the_first_config_write_the_sensor_does_not_acknowledge() {
@@ -112,12 +103,9 @@ void test_begin_stops_at_the_first_config_write_the_sensor_does_not_acknowledge(
   // Transaction 0 addresses DEVID, 1 writes POWER_CTL, 2 writes DATA_FORMAT.
   bus.nack_transaction = 2;
   ADXL345 adxl = make_driver(bus);
-  FailureKind failure = FailureKind::kNone;
 
-  TEST_ASSERT_FALSE(adxl.begin(&failure));
+  TEST_ASSERT_FALSE(adxl.begin());
 
-  expect_failure(FailureKind::kConfigWrite, failure);
-  TEST_ASSERT_FALSE(adxl.available());
   TEST_ASSERT_EQUAL_UINT32(1, bus.register_writes.size());
   expect_write(bus, 0, kRegPowerCtl, 0x00);
 }
@@ -129,34 +117,22 @@ void test_fifo_entries_are_the_low_six_bits_of_fifo_status() {
   // Bit 7 is FIFO_TRIG; the entry count is bits 0..5 (33 = FIFO plus output register).
   bus.registers[kRegFifoStatus] = 0x80 | 33;
   size_t entries = 0;
-  FailureKind failure = FailureKind::kFifoStatusRead;
 
-  TEST_ASSERT_TRUE(adxl.read_fifo_entries(&entries, &failure));
+  expect_failure(FailureKind::kNone, adxl.read_fifo_entries(&entries));
 
-  expect_failure(FailureKind::kNone, failure);
   TEST_ASSERT_EQUAL_UINT32(33, entries);
   TEST_ASSERT_EQUAL_HEX8(kRegFifoStatus, bus.reads.back().reg);
   TEST_ASSERT_EQUAL_UINT32(1, bus.reads.back().len);
 }
 
-void test_fifo_entries_read_fails_before_begin_and_on_a_bus_error() {
+void test_fifo_entries_read_fails_on_a_bus_error() {
   TwoWire bus = make_bus();
   ADXL345 adxl = make_driver(bus);
-  size_t entries = 7;
-  FailureKind failure = FailureKind::kNone;
-
-  // Not initialised: no bus traffic, and not reported as a bus failure.
-  TEST_ASSERT_FALSE(adxl.read_fifo_entries(&entries, &failure));
-  expect_failure(FailureKind::kNone, failure);
-  TEST_ASSERT_EQUAL_UINT32(0, entries);
-  TEST_ASSERT_EQUAL_UINT32(0, bus.reads.size());
-
   TEST_ASSERT_TRUE(adxl.begin());
   bus.registers[kRegFifoStatus] = 5;
   bus.nack_transaction = 6;  // begin() used transactions 0..5
-  entries = 7;
-  TEST_ASSERT_FALSE(adxl.read_fifo_entries(&entries, &failure));
-  expect_failure(FailureKind::kFifoStatusRead, failure);
+  size_t entries = 7;
+  expect_failure(FailureKind::kFifoStatusRead, adxl.read_fifo_entries(&entries));
   TEST_ASSERT_EQUAL_UINT32(0, entries);
 }
 
@@ -168,13 +144,12 @@ void test_fifo_samples_are_decoded_as_little_endian_signed_xyz() {
   bus.fifo_entries.push_back({0x34, 0x12, 0xFF, 0xFF, 0x00, 0x80});
   bus.fifo_entries.push_back({0x00, 0x01, 0x9C, 0xFF, 0xFF, 0x7F});
   int16_t xyz[6] = {};
-  FailureKind failure = FailureKind::kFifoDataRead;
   const size_t reads_before = bus.reads.size();
 
-  const size_t count = adxl.read_fifo_samples(xyz, 2, &failure);
+  size_t count = 0;
+  expect_failure(FailureKind::kNone, adxl.read_fifo_samples(xyz, 2, &count));
 
   TEST_ASSERT_EQUAL_UINT32(2, count);
-  expect_failure(FailureKind::kNone, failure);
   const int16_t expected[6] = {0x1234, -1, -32768, 256, -100, 32767};
   TEST_ASSERT_EQUAL_INT16_ARRAY(expected, xyz, 6);
   // One 6-byte read of DATAX0..DATAZ1 per entry: a longer read would run past
@@ -202,30 +177,15 @@ void test_fifo_drain_returns_the_samples_read_before_a_bus_error() {
   // begin() made read 0 (DEVID); the drain makes reads 1, 2, 3. Read 2 fails on the bus.
   bus.failed_read = 2;
   int16_t xyz[9] = {};
-  FailureKind failure = FailureKind::kNone;
 
-  const size_t count = adxl.read_fifo_samples(xyz, 3, &failure);
+  size_t count = 0;
+  expect_failure(FailureKind::kFifoDataRead, adxl.read_fifo_samples(xyz, 3, &count));
 
   TEST_ASSERT_EQUAL_UINT32(1, count);
-  expect_failure(FailureKind::kFifoDataRead, failure);
   const int16_t first[3] = {1, 2, 3};
   TEST_ASSERT_EQUAL_INT16_ARRAY(first, xyz, 3);
   // The third entry was never requested.
   TEST_ASSERT_EQUAL_UINT32(3, bus.reads.size());
-}
-
-void test_fifo_drain_does_nothing_before_begin_or_without_a_buffer() {
-  TwoWire bus = make_bus();
-  ADXL345 adxl = make_driver(bus);
-  bus.fifo_entries.push_back({1, 0, 2, 0, 3, 0});
-  int16_t xyz[3] = {};
-
-  TEST_ASSERT_EQUAL_UINT32(0, adxl.read_fifo_samples(xyz, 1));
-  TEST_ASSERT_TRUE(adxl.begin());
-  TEST_ASSERT_EQUAL_UINT32(0, adxl.read_fifo_samples(nullptr, 1));
-  TEST_ASSERT_EQUAL_UINT32(0, adxl.read_fifo_samples(xyz, 0));
-
-  TEST_ASSERT_EQUAL_UINT32(1, bus.fifo_entries.size());
 }
 
 void test_bus_recovery_restarts_the_bus_and_rechecks_the_identity() {
@@ -233,11 +193,9 @@ void test_bus_recovery_restarts_the_bus_and_rechecks_the_identity() {
   ADXL345 adxl = make_driver(bus);
   TEST_ASSERT_TRUE(adxl.begin());
   const size_t writes_after_begin = bus.register_writes.size();
-  FailureKind failure = FailureKind::kFifoDataRead;
 
-  TEST_ASSERT_TRUE(adxl.recover_bus(&failure));
+  expect_failure(FailureKind::kNone, adxl.recover_bus());
 
-  expect_failure(FailureKind::kNone, failure);
   // begin() on a started bus is a no-op in the core, so the driver must end
   // the bus first for the I2C driver to really start again.
   TEST_ASSERT_EQUAL_INT(2, bus.bus_inits);
@@ -247,8 +205,7 @@ void test_bus_recovery_restarts_the_bus_and_rechecks_the_identity() {
   TEST_ASSERT_EQUAL_UINT32(writes_after_begin, bus.register_writes.size());
 
   bus.registers[kRegDevId] = 0x00;
-  TEST_ASSERT_FALSE(adxl.recover_bus(&failure));
-  expect_failure(FailureKind::kDeviceIdMismatch, failure);
+  expect_failure(FailureKind::kDeviceIdMismatch, adxl.recover_bus());
 }
 
 // A full re-initialisation (the sampling task's reinit after repeated
@@ -273,13 +230,12 @@ int main(int argc, char** argv) {
   RUN_TEST(test_rate_codes_cover_the_sensor_output_data_rates);
   RUN_TEST(test_begin_configures_the_bus_and_the_sensor_in_order);
   RUN_TEST(test_begin_rejects_a_device_that_is_not_an_adxl345);
-  RUN_TEST(test_begin_reports_a_silent_bus_as_a_device_id_read_failure);
+  RUN_TEST(test_a_silent_bus_is_a_device_id_read_failure);
   RUN_TEST(test_begin_stops_at_the_first_config_write_the_sensor_does_not_acknowledge);
   RUN_TEST(test_fifo_entries_are_the_low_six_bits_of_fifo_status);
-  RUN_TEST(test_fifo_entries_read_fails_before_begin_and_on_a_bus_error);
+  RUN_TEST(test_fifo_entries_read_fails_on_a_bus_error);
   RUN_TEST(test_fifo_samples_are_decoded_as_little_endian_signed_xyz);
   RUN_TEST(test_fifo_drain_returns_the_samples_read_before_a_bus_error);
-  RUN_TEST(test_fifo_drain_does_nothing_before_begin_or_without_a_buffer);
   RUN_TEST(test_bus_recovery_restarts_the_bus_and_rechecks_the_identity);
   RUN_TEST(test_a_second_begin_restarts_the_bus);
   return UNITY_END();

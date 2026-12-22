@@ -4,14 +4,6 @@ const DEFAULT_TIMEOUT_MS = 10000;
 const WHITESPACE_RE = /\s+/g;
 const DEFAULT_TIMEOUT_MESSAGE = "Request timed out.";
 
-function composeSignal(
-  timeoutSignal: AbortSignal,
-  externalSignal?: AbortSignal,
-): AbortSignal {
-  if (!externalSignal) return timeoutSignal;
-  return AbortSignal.any([timeoutSignal, externalSignal]);
-}
-
 function formatBodySnippet(text: string): string {
   const compact = text.trim().replace(WHITESPACE_RE, " ");
   return compact.slice(0, 160);
@@ -30,6 +22,26 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
   }
+}
+
+/** Rejects with an `ApiError` when the server refused the request. */
+export async function throwIfRefused(response: Response): Promise<void> {
+  if (response.ok) {
+    return;
+  }
+  const bodyText = await response.text();
+  let message = `${response.status} ${response.statusText}`;
+  try {
+    const { detail } = JSON.parse(bodyText) ?? {};
+    if (detail !== undefined) {
+      message = String(detail);
+    }
+  } catch {
+    if (bodyText.trim()) {
+      message = `${message}: ${formatBodySnippet(bodyText)}`;
+    }
+  }
+  throw new ApiError(response.status, message);
 }
 
 /**
@@ -57,7 +69,7 @@ export async function fetchOrNetworkError(
   try {
     return await fetch(url, init);
   } catch (error) {
-    // An abort (a timeout or a caller's cancel) keeps its own error.
+    // Our own timeout keeps its error.
     if (error instanceof DOMException || init?.signal?.aborted) {
       throw error;
     }
@@ -69,7 +81,7 @@ export async function fetchOrNetworkError(
 }
 
 /** A server route as "METHOD /path/{param}" (generated from its OpenAPI document). */
-export type ApiRoute = keyof routes;
+type ApiRoute = keyof routes;
 
 type PathParamName<S extends string> =
   S extends `${string}{${infer Name}}${infer Rest}`
@@ -123,24 +135,18 @@ export function apiUrl(
   return resolveCall(call).url;
 }
 
-export interface ApiJsonResponse<T> {
-  status: number;
-  body: T | undefined;
-}
-
-/** How to send a call besides its route: a JSON body, a timeout, a cancel signal. */
+/** How to send a call besides its route. */
 interface ApiJsonInit {
   /** Sent as the JSON request body. */
   json?: unknown;
   timeoutMs?: number;
-  signal?: AbortSignal;
 }
 
-/** Calls the route and returns its status and parsed body. */
-export async function apiJsonResponse<T = unknown>(
+/** Calls the route and returns its parsed body; `undefined` when it has none. */
+export async function apiJson<T = unknown>(
   call: ApiCall & ApiJsonInit,
-): Promise<ApiJsonResponse<T>> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: externalSignal, json } = call;
+): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, json } = call;
   const { method, url } = resolveCall(call);
   const requestInit: RequestInit = { method };
   if (json !== undefined) {
@@ -155,44 +161,24 @@ export async function apiJsonResponse<T = unknown>(
       ),
     timeoutMs,
   );
-  const signal = composeSignal(
-    timeoutController.signal,
-    externalSignal ?? undefined,
-  );
   try {
     const response = await fetchOrNetworkError(url, {
       ...requestInit,
-      signal,
+      signal: timeoutController.signal,
     });
+    await throwIfRefused(response);
     const bodyText = await response.text();
-    if (!response.ok) {
-      let detail = `${response.status} ${response.statusText}`;
-      try {
-        const payload = bodyText ? JSON.parse(bodyText) : null;
-        if (
-          payload &&
-          typeof payload === "object" &&
-          typeof payload.detail !== "undefined"
-        ) {
-          detail = String(payload.detail);
-        }
-      } catch {
-        if (bodyText.trim())
-          detail = `${detail}: ${formatBodySnippet(bodyText)}`;
-      }
-      throw new ApiError(response.status, detail);
-    }
     if (response.status === 204 || !bodyText.trim()) {
-      return { status: response.status, body: undefined };
+      return undefined as T;
     }
 
     const contentType = response.headers.get("content-type") || "";
     if (!contentType.includes("application/json")) {
-      return { status: response.status, body: bodyText as T };
+      return bodyText as T;
     }
 
     try {
-      return { status: response.status, body: JSON.parse(bodyText) as T };
+      return JSON.parse(bodyText) as T;
     } catch {
       const status = `${response.status} ${response.statusText}`;
       throw new InvalidResponseError(
@@ -202,12 +188,4 @@ export async function apiJsonResponse<T = unknown>(
   } finally {
     globalThis.clearTimeout(timeoutId);
   }
-}
-
-/** Calls the route and returns its parsed body. */
-export async function apiJson<T = unknown>(
-  call: ApiCall & ApiJsonInit,
-): Promise<T> {
-  const response = await apiJsonResponse<T>(call);
-  return response.body as T;
 }

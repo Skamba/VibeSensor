@@ -1,22 +1,17 @@
-"""ESP flash state, API payload shapes, and service protocols."""
+"""ESP flash state and API payload shapes."""
 
 from __future__ import annotations
 
-import asyncio
 import enum
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol, TypedDict
+from typing import TypedDict
 
 __all__ = [
     "SENSOR_FIRMWARE_ENV",
-    "EspFlashHistoryEntry",
     "EspFlashState",
     "EspFlashStatus",
-    "FlashCommandRunner",
     "FlashLogResponse",
     "SerialPortInfo",
-    "SerialPortProvider",
 ]
 
 # The PlatformIO env built for the supported sensor (M5Stack ATOM Lite,
@@ -55,22 +50,8 @@ class SerialPortInfo:
 
 
 @dataclass
-class EspFlashHistoryEntry:
-    """Record of a completed or cancelled ESP32 flash job."""
-
-    job_id: int
-    state: EspFlashState
-    selected_port: str | None
-    auto_detect: bool
-    started_at: float
-    finished_at: float | None
-    exit_code: int | None
-    error: str | None
-
-
-@dataclass
 class EspFlashStatus:
-    """Current real-time status of the ESP32 flash manager."""
+    """One ESP32 flash job: live while it runs, then a history entry; idle before the first."""
 
     state: EspFlashState = EspFlashState.idle
     phase: str = "idle"
@@ -83,23 +64,3 @@ class EspFlashStatus:
     exit_code: int | None = None
     error: str | None = None
     log_count: int = 0
-
-
-class SerialPortProvider(Protocol):
-    """Serial port discovery abstraction for testability."""
-
-    async def list_ports(self) -> list[SerialPortInfo]: ...
-
-
-class FlashCommandRunner(Protocol):
-    """Process runner abstraction for streaming command output."""
-
-    async def run(
-        self,
-        args: list[str],
-        *,
-        cwd: str,
-        line_cb: Callable[[str], None],
-        cancel_event: asyncio.Event,
-        timeout_s: float | None = None,
-    ) -> int: ...

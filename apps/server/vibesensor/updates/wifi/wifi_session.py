@@ -1,25 +1,21 @@
+"""Wi-Fi transport: the hotspot's radio joins an uplink for the update, then returns."""
+
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 
 from vibesensor.common.exceptions import UpdateTransportError
-from vibesensor.updates.models import (
-    UpdateJobStatus,
-    UpdatePhase,
-    UpdateRequest,
-    UpdateState,
-    UpdateTransport,
-)
+from vibesensor.updates.models import UpdatePhase, UpdateRequest, UpdateState
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
-from vibesensor.updates.transport.uplink_readiness import UpdateUplinkReadiness
-from vibesensor.updates.wifi.wifi_config import UpdateWifiConfig
+from vibesensor.updates.uplink_readiness import wait_for_dns_ready
 from vibesensor.updates.wifi.wifi_diagnostics import parse_wifi_diagnostics
-from vibesensor.updates.wifi.wifi_hotspot_recovery import UpdateHotspotRecovery
-from vibesensor.updates.wifi.wifi_uplink_setup import UpdateUplinkProvisioner
+from vibesensor.updates.wifi.wifi_hotspot_recovery import UpdateHotspot
+from vibesensor.updates.wifi.wifi_uplink_setup import UPLINK_FALLBACK_DNS, UpdateWifiUplink
 
-_HOTSPOT_RESTORE_PHASES = frozenset(
+__all__ = ["UpdateWifiSession"]
+
+_HOTSPOT_MAY_BE_DOWN_PHASES = frozenset(
     {
         UpdatePhase.stopping_hotspot,
         UpdatePhase.connecting_wifi,
@@ -31,152 +27,81 @@ _HOTSPOT_RESTORE_PHASES = frozenset(
 )
 
 
-@dataclass(frozen=True, slots=True)
-class WifiHotspotCleanupPlan:
-    """Interpret updater status into one hotspot-cleanup control plan."""
-
-    restore_hotspot: bool
-    transition_to_restore_phase: bool
-
-
-def _cleanup_plan(status: UpdateJobStatus) -> WifiHotspotCleanupPlan:
-    if status.state == UpdateState.running:
-        return WifiHotspotCleanupPlan(restore_hotspot=True, transition_to_restore_phase=True)
-    return WifiHotspotCleanupPlan(
-        restore_hotspot=status.phase in _HOTSPOT_RESTORE_PHASES,
-        transition_to_restore_phase=False,
-    )
-
-
 class UpdateWifiSession:
-    """Wi-Fi transport session for updater startup, success, and cleanup."""
+    """Hand the radio from the hotspot to an uplink and back."""
 
-    __slots__ = (
-        "_config",
-        "_dns_readiness",
-        "_hotspot",
-        "_status",
-        "_uplink",
-    )
-    transport = UpdateTransport.wifi
+    __slots__ = ("_commands", "_hotspot", "_status", "_uplink")
 
     def __init__(
         self,
         *,
         commands: UpdateCommandExecutor,
         status: UpdateStatusTracker,
-        config: UpdateWifiConfig,
+        ap_con_name: str,
+        wifi_ifname: str,
     ) -> None:
+        self._commands = commands
         self._status = status
-        self._config = config
-        self._hotspot = UpdateHotspotRecovery(
-            commands=commands,
-            status=status,
-            config=config,
-        )
-        self._dns_readiness = UpdateUplinkReadiness(
-            commands=commands,
-            status=status,
-            config=config,
-        )
-        self._uplink = UpdateUplinkProvisioner(
-            commands=commands,
-            status=status,
-            config=config,
-        )
+        self._hotspot = UpdateHotspot(commands=commands, status=status, ap_con_name=ap_con_name)
+        self._uplink = UpdateWifiUplink(commands=commands, status=status, wifi_ifname=wifi_ifname)
 
-    async def _stop_hotspot(self) -> bool:
-        """Stop the hotspot before the updater attempts to join an uplink."""
-
-        return await self._hotspot.stop_hotspot()
-
-    async def _connect_uplink(self, ssid: str, password: str) -> None:
-        """Create and connect the transient uplink profile for this update run."""
-
-        self._status.log(f"Connecting to Wi-Fi network: {ssid}")
-        await self._uplink.prepare_uplink_connection(ssid, password)
-        await self._uplink.bring_uplink_up(ssid, password)
-        fallback = self._config.uplink_fallback_dns
-        self._status.log(
-            f"Wi-Fi connected successfully (client DNS fallback={fallback})",
-        )
-        await self._dns_readiness.wait_for_dns_ready()
-
-    async def prepare(self, request: UpdateRequest) -> UpdateWifiSession:
-        """Prepare the updater's Wi-Fi transport before release work begins."""
-
+    async def prepare(self, request: UpdateRequest) -> None:
         self._status.transition(UpdatePhase.stopping_hotspot)
-        if not await self._stop_hotspot():
-            raise UpdateTransportError(
-                "Failed to stop the hotspot before Wi-Fi update setup",
-                phase=UpdatePhase.stopping_hotspot.value,
-            )
+        await self._hotspot.stop()
         self._status.transition(UpdatePhase.connecting_wifi)
         assert request.ssid is not None  # noqa: S101
-        await self._connect_uplink(request.ssid, request.password)
-        return self
+        self._status.log(f"Connecting to Wi-Fi network: {request.ssid}")
+        await self._uplink.connect(request.ssid, request.password)
+        self._status.log(
+            f"Wi-Fi connected successfully (client DNS fallback={UPLINK_FALLBACK_DNS})"
+        )
+        await wait_for_dns_ready(
+            self._commands,
+            self._status,
+            phase=UpdatePhase.connecting_wifi,
+            subject="uplink",
+            failure_message="Connected to Wi-Fi, but internet/DNS is not ready",
+        )
 
     async def abort_preparation(self) -> None:
-        """Rollback partial Wi-Fi setup after transport preparation fails."""
+        """Bring the hotspot back after a failed or cancelled ``prepare``."""
 
-        await self._cleanup_and_restore_hotspot(
-            prefix="prepare_abort",
-            failure_message="Failed to restore hotspot after transport preparation failure",
-        )
+        await self._recover_hotspot("prepare_abort", "transport preparation failure")
 
-    async def _restore_hotspot(self) -> bool:
-        """Restore the hotspot after update work completes or is interrupted."""
+    async def recover_interrupted_update(self) -> None:
+        """Bring the hotspot back after a server restart interrupted an update."""
 
-        return await self._hotspot.restore_hotspot()
+        await self._recover_hotspot("startup_recover", "interrupted update")
 
-    async def recover_interrupted_update(self, _status: UpdateJobStatus) -> None:
-        """Recover updater Wi-Fi state after a previously interrupted job."""
-
-        await self._cleanup_and_restore_hotspot(
-            prefix="startup_recover",
-            failure_message="Failed to restore hotspot after interrupted update",
-        )
+    async def _recover_hotspot(self, log_prefix: str, cause: str) -> None:
+        self._status.log(f"{log_prefix}: restoring hotspot")
+        if await self._hotspot.restore():
+            self._status.log(f"{log_prefix}: hotspot restored successfully")
+            return
+        self._status.add_issue("cleanup", f"Failed to restore hotspot after {cause}")
+        self._status.log(f"{log_prefix}: hotspot restore failed")
 
     async def complete_success(self) -> None:
-        """Restore the hotspot and then finalize the Wi-Fi update as successful."""
+        """Bring the hotspot back before the update is reported as successful."""
 
         self._status.transition(UpdatePhase.restoring_hotspot)
         self._status.log("Restoring hotspot...")
-        restored = await self._restore_hotspot()
-        if not restored:
+        if not await self._hotspot.restore():
             raise UpdateTransportError(
-                "Failed to restore hotspot after update",
-                phase=UpdatePhase.restoring_hotspot.value,
+                "Failed to restore hotspot after update", phase=UpdatePhase.restoring_hotspot
             )
 
     async def cleanup_after_update(self) -> None:
-        """Restore hotspot ownership and attach cleanup diagnostics after a run."""
+        """Bring the hotspot back unless ``complete_success`` did; attach Wi-Fi diagnostics."""
 
         status = self._status.status
-        plan = _cleanup_plan(status)
-        if plan.restore_hotspot:
-            if plan.transition_to_restore_phase:
+        running = status.state is UpdateState.running
+        if running or status.phase in _HOTSPOT_MAY_BE_DOWN_PHASES:
+            if running:
                 self._status.transition(UpdatePhase.restoring_hotspot)
             self._status.log("Restoring hotspot...")
-            restored = await asyncio.shield(self._restore_hotspot())
-            if not restored:
-                self._status.add_issue(
-                    "cleanup",
-                    "Failed to restore hotspot during cleanup",
-                )
+            if not await asyncio.shield(self._hotspot.restore()):
+                self._status.add_issue("cleanup", "Failed to restore hotspot during cleanup")
                 self._status.log("Cleanup hotspot restore failed")
-        self._status.extend_issues(await asyncio.to_thread(parse_wifi_diagnostics))
-
-    async def _cleanup_and_restore_hotspot(
-        self,
-        *,
-        prefix: str,
-        failure_message: str,
-    ) -> None:
-        self._status.log(f"{prefix}: restoring hotspot")
-        restored = await self._restore_hotspot()
-        if restored:
-            self._status.log(f"{prefix}: hotspot restored successfully")
-            return
-        self._status.add_issue("cleanup", failure_message)
-        self._status.log(f"{prefix}: hotspot restore failed")
+        for issue in await asyncio.to_thread(parse_wifi_diagnostics):
+            self._status.add_issue(issue.phase, issue.message, issue.detail)

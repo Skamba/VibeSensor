@@ -6,7 +6,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from test_support.routes import iter_api_routes
 
-from vibesensor.web.middleware import install_local_mutation_safety_middleware
+from vibesensor.web.middleware import LocalMutationSafetyMiddleware
 from vibesensor.web.router import create_router
 
 _UNSAFE_METHODS = {"DELETE", "PATCH", "POST", "PUT"}
@@ -14,7 +14,7 @@ _UNSAFE_METHODS = {"DELETE", "PATCH", "POST", "PUT"}
 
 def _test_client(base_url: str = "http://vibesensor.local") -> TestClient:
     app = FastAPI()
-    install_local_mutation_safety_middleware(app)
+    app.add_middleware(LocalMutationSafetyMiddleware)
 
     @app.get("/state")
     async def read_state() -> dict[str, bool]:

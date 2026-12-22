@@ -11,13 +11,14 @@ from test_support.core import ALL_WHEEL_SENSORS, wheel_hz
 from test_support.synthetic_samples import make_sample
 
 from vibesensor.analysis.orders.heuristics import detect_diffuse_excitation
-from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.orders.statistics import (
+    PHASES_THREE_BONUS,
+    PRESENCE_RAMP,
+    WEAK_CONFIDENCE_CAP,
+    ZONE_LOCALIZATION_CONFIDENCE,
     compute_matched_speed_phase_evidence,
+    compute_order_confidence,
     compute_phase_stats,
-)
-from vibesensor.analysis.orders.statistics import (
-    compute_order_confidence as _compute_order_confidence,
 )
 from vibesensor.analysis.speed_profile_helpers import speed_constancy, speed_steadiness
 from vibesensor.domain.order_match import OrderMatchObservation
@@ -36,7 +37,7 @@ def _grid(low: float, high: float, step: float) -> list[float]:
 
 
 class TestComputeOrderConfidence:
-    """Direct unit tests for _compute_order_confidence."""
+    """Direct unit tests for compute_order_confidence."""
 
     _DEFAULTS: dict[str, Any] = {
         "effective_match_rate": 0.60,
@@ -57,15 +58,22 @@ class TestComputeOrderConfidence:
         "n_connected_locations": 3,
         "no_wheel_sensors": False,
         "path_compliance": 1.0,
+        "weak_separation_edge": None,
+        "zone_source": False,
+        "zone_match_rate": 0.0,
+        "wheel_shared_fraction": 0.0,
     }
 
     @classmethod
     def _call(cls, **overrides: Any) -> float:
-        return _compute_order_confidence(**{**cls._DEFAULTS, **overrides})
+        inputs = {**cls._DEFAULTS, **overrides}
+        # Unless given, nothing rescued the order: it was heard at that rate over the run.
+        inputs.setdefault("run_match_rate", inputs["effective_match_rate"])
+        return compute_order_confidence(**inputs)
 
     def test_bonuses_do_not_lift_a_negligible_order_over_the_cap(self) -> None:
         """Road noise matched on every sensor in every phase stays at the cap."""
-        cap = ORDER_CONFIDENCE_SETTINGS.weak_confidence_cap
+        cap = WEAK_CONFIDENCE_CAP
         noise = self._call(
             absolute_strength_db=6.4,
             effective_match_rate=0.9,
@@ -149,7 +157,7 @@ class TestComputeOrderConfidence:
 
     def test_an_established_zone_scores_like_a_clearly_dominant_corner(self) -> None:
         located = {**self._ZONE, "zone_source": False, "weak_spatial_separation": False}
-        located["localization_confidence"] = ORDER_CONFIDENCE_SETTINGS.zone_localization_confidence
+        located["localization_confidence"] = ZONE_LOCALIZATION_CONFIDENCE
         assert self._call(**self._ZONE, absolute_strength_db=19.0) == pytest.approx(
             self._call(**located, absolute_strength_db=19.0)
         )
@@ -207,7 +215,7 @@ class TestComputeOrderConfidence:
         # through its best speed band or location (rescued to 0.80 here): at
         # most Weak, as an order heard just often enough. At the minimum the
         # two agree, so a hair more of the run no longer turns Strong into Weak.
-        cap = ORDER_CONFIDENCE_SETTINGS.weak_confidence_cap
+        cap = WEAK_CONFIDENCE_CAP
         clean = {"error_score": 1.0, "corr_val": 1.0}
         assert self._call(**clean, effective_match_rate=0.80) >= 0.70
         rescued = [
@@ -223,13 +231,13 @@ class TestComputeOrderConfidence:
         scores = [self._call(phase_evidence=count) for count in _grid(0.0, 3.0, 0.05)]
         assert min(_steps(scores)) >= -1e-12
         assert max(_steps(scores)) <= 0.002
-        assert scores[-1] / scores[0] == pytest.approx(ORDER_CONFIDENCE_SETTINGS.phases_three_bonus)
+        assert scores[-1] / scores[0] == pytest.approx(PHASES_THREE_BONUS)
 
     def test_an_order_heard_just_often_enough_is_at_most_weak(self) -> None:
-        cap = ORDER_CONFIDENCE_SETTINGS.weak_confidence_cap
+        cap = WEAK_CONFIDENCE_CAP
         assert self._call(effective_match_rate=0.25, error_score=1.0, corr_val=1.0) <= cap
         # Once heard often enough, the minimum no longer limits the score.
-        settled = 0.25 + ORDER_CONFIDENCE_SETTINGS.presence_ramp
+        settled = 0.25 + PRESENCE_RAMP
         assert self._call(effective_match_rate=settled) == self._call(
             effective_match_rate=settled, min_match_rate=0.0
         )
@@ -401,7 +409,6 @@ def test_braking_is_slowing_down_not_one_more_phase_for_the_bonus() -> None:
     # Before braking had its own label, these spectra were all "deceleration":
     # splitting them may not turn two phases into three.
     _per_phase, phases, graded = compute_phase_stats(
-        True,
         {"cruise": 20, "deceleration": 10, "braking": 10},
         {"cruise": 10, "deceleration": 5, "braking": 5},
         min_match_rate=0.25,
@@ -417,7 +424,6 @@ def test_a_phase_just_over_the_minimum_rate_counts_a_little_for_the_bonus() -> N
     counts = []
     for matched in range(20, 41):
         _per_phase, phases, graded = compute_phase_stats(
-            True,
             {"cruise": 100, "deceleration": 100},
             {"cruise": matched, "deceleration": 80},
             min_match_rate=0.25,

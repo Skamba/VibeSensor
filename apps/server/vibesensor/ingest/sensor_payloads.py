@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, TypedDict
 
-from vibesensor.domain.sensor import normalize_sensor_id
 from vibesensor.domain.sensor_firmware import FirmwareStatus, firmware_status
+from vibesensor.ingest.protocol_messages import sensor_id_mac
 from vibesensor.ingest.registry import SensorSnapshot
 from vibesensor.ingest.sensor_metadata import default_sensor_name
-from vibesensor.settings.sensor_config import SensorConfigPayload
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
@@ -18,7 +16,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "SensorApiRow",
-    "build_sensor_api_row",
     "snapshot_for_api",
 ]
 
@@ -42,45 +39,6 @@ class SensorApiRow(TypedDict, total=True):
     frame_samples: int
 
 
-def build_sensor_api_row(
-    snapshot: SensorSnapshot,
-    *,
-    bundled_firmware_version: str = "",
-    sensors_by_mac: Mapping[str, SensorConfigPayload] | None = None,
-) -> SensorApiRow:
-    """Build a single sensor row for HTTP and WebSocket payloads.
-
-    ``bundled_firmware_version`` is the firmware the Pi would flash ("" when unknown).
-    ``sensors_by_mac`` is the stored sensor settings, which own each sensor's
-    assigned name and location.
-    """
-
-    normalized_sensor_id = normalize_sensor_id(snapshot.sensor_id)
-    name, location_code = resolve_sensor_presentation(
-        sensor_id=snapshot.sensor_id,
-        sensors_by_mac=sensors_by_mac or {},
-        fallback_name=snapshot.name,
-    )
-    row: SensorApiRow = {
-        "id": normalized_sensor_id,
-        "mac_address": ":".join(
-            normalized_sensor_id[idx : idx + 2] for idx in range(0, len(normalized_sensor_id), 2)
-        ),
-        "name": name,
-        "connected": snapshot.connected,
-        "location_code": location_code,
-        "firmware_version": snapshot.firmware_version,
-        "firmware_status": firmware_status(snapshot.firmware_version, bundled_firmware_version),
-        "sample_rate_hz": snapshot.sample_rate_hz,
-        "last_seen_age_ms": snapshot.last_seen_age_ms,
-        "frames_total": snapshot.frames_total,
-        "dropped_frames": snapshot.dropped_frames,
-        "frame_loss_recent": snapshot.frame_loss_recent,
-        "frame_samples": snapshot.frame_samples,
-    }
-    return row
-
-
 def snapshot_for_api(
     registry: SensorRegistry,
     *,
@@ -92,12 +50,14 @@ def snapshot_for_api(
 
     Besides the sensors the registry holds, a sensor with a stored location that
     the registry no longer holds (offline since before the server started, or
-    evicted) is listed as disconnected.
+    evicted) is listed as disconnected. The stored settings own each sensor's name
+    and location; ``bundled_firmware_version`` is the firmware the Pi would flash
+    ("" when unknown).
     """
 
     sensors_by_mac = sensor_metadata_reader.get_sensors() if sensor_metadata_reader else {}
     snapshots = registry.sensor_snapshots(now_mono=now_mono)
-    held = {normalize_sensor_id(snapshot.sensor_id) for snapshot in snapshots}
+    held = {snapshot.sensor_id for snapshot in snapshots}
     snapshots.extend(
         SensorSnapshot(
             sensor_id=sensor_id,
@@ -105,14 +65,33 @@ def snapshot_for_api(
             connected=False,
         )
         for sensor_id, sensor in sensors_by_mac.items()
-        if sensor["location_code"] and sensor_id not in held
+        if sensor.location_code and sensor_id not in held
     )
     snapshots.sort(key=lambda snapshot: snapshot.sensor_id)
-    return [
-        build_sensor_api_row(
-            snapshot,
-            bundled_firmware_version=bundled_firmware_version,
+    rows: list[SensorApiRow] = []
+    for snapshot in snapshots:
+        name, location_code = resolve_sensor_presentation(
+            sensor_id=snapshot.sensor_id,
             sensors_by_mac=sensors_by_mac,
+            fallback_name=snapshot.name,
         )
-        for snapshot in snapshots
-    ]
+        rows.append(
+            {
+                "id": snapshot.sensor_id,
+                "mac_address": sensor_id_mac(snapshot.sensor_id),
+                "name": name,
+                "connected": snapshot.connected,
+                "location_code": location_code,
+                "firmware_version": snapshot.firmware_version,
+                "firmware_status": firmware_status(
+                    snapshot.firmware_version, bundled_firmware_version
+                ),
+                "sample_rate_hz": snapshot.sample_rate_hz,
+                "last_seen_age_ms": snapshot.last_seen_age_ms,
+                "frames_total": snapshot.frames_total,
+                "dropped_frames": snapshot.dropped_frames,
+                "frame_loss_recent": snapshot.frame_loss_recent,
+                "frame_samples": snapshot.frame_samples,
+            }
+        )
+    return rows

@@ -5,17 +5,16 @@ import type {
   SpeedSourceRequest,
   SpeedSourceStatusPayload,
 } from "../../api/types";
-import { fmt, formatSpeed, type SpeedUnit } from "../../format";
+import { fmt, formatSpeed, speedUnit, yesNo } from "../../format";
+import { t } from "../../i18n";
 import {
   fallbackReasonKey,
-  gpsReceiverMissing,
+  noLiveSpeedReasonKey,
   resolveEffectiveSpeedSource,
   type SpeedSourceSnapshot,
 } from "../../speed_source";
 
 /** Pure text, validation, and ordering for the speed source page. */
-
-type Translate = (key: string, vars?: Record<string, unknown>) => string;
 
 export interface ChoiceState {
   selected: boolean;
@@ -36,31 +35,15 @@ const CONNECTION_STATE_KEYS: Record<string, string> = {
 };
 const MAC_RE = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i;
 
-const SOURCE_TITLE_KEYS: Record<SpeedSourceKind, string> = {
+export const SOURCE_TITLE_KEYS: Record<SpeedSourceKind, string> = {
   gps: "settings.speed.gps",
   obd2: "settings.speed.obd",
   manual: "settings.speed.manual",
 };
 
 /** The saved choice, named as its card is. */
-export function selectedSourceLabel(
-  source: SpeedSourceKind,
-  t: Translate,
-): string {
+export function selectedSourceLabel(source: SpeedSourceKind): string {
   return t(SOURCE_TITLE_KEYS[source]);
-}
-
-/** Why the chosen live source gives no speed at all (and no fallback is set). */
-function noSpeedReasonKey(
-  settings: SpeedSourceSnapshot,
-  status: SpeedSourceStatusPayload | null,
-): string {
-  if (settings.speedSource === "obd2") {
-    return "speed.fallback_reason.obd2";
-  }
-  return gpsReceiverMissing(settings.speedSource, status)
-    ? "speed.gps_no_receiver.title"
-    : "speed.fallback_reason.gps_no_fix";
 }
 
 /**
@@ -68,18 +51,14 @@ function noSpeedReasonKey(
  * source, the typed-in speed, the typed-in fallback standing in for a live
  * source that gives none (and why), or no speed at all.
  */
-export function liveSourceText(
-  input: {
-    settings: SpeedSourceSnapshot;
-    status: SpeedSourceStatusPayload | null;
-    /** The live source's current speed, km/h. */
-    liveSpeedKph: number | null;
-    unit: SpeedUnit;
-  },
-  t: Translate,
-): string {
-  const { settings, status, unit } = input;
-  const speed = (kph: number | null) => formatSpeed(kph, unit, t, 1);
+export function liveSourceText(input: {
+  settings: SpeedSourceSnapshot;
+  status: SpeedSourceStatusPayload | null;
+  /** The live source's current speed, km/h. */
+  liveSpeedKph: number | null;
+}): string {
+  const { settings, status } = input;
+  const speed = (kph: number | null) => formatSpeed(kph, 1);
   const reason = fallbackReasonKey(settings, status);
   if (reason) {
     return t("settings.speed.live_fallback", {
@@ -94,7 +73,7 @@ export function liveSourceText(
     });
   }
   if (effective === "gps" || effective === "obd2") {
-    const source = selectedSourceLabel(effective, t);
+    const source = selectedSourceLabel(effective);
     return input.liveSpeedKph === null
       ? t("settings.speed.live_waiting", { source })
       : t("settings.speed.live_source", {
@@ -103,7 +82,7 @@ export function liveSourceText(
         });
   }
   return t("settings.speed.live_none", {
-    reason: t(noSpeedReasonKey(settings, status)),
+    reason: t(noLiveSpeedReasonKey(settings.speedSource, status)),
   });
 }
 
@@ -111,16 +90,15 @@ export function choiceState(options: {
   active: boolean;
   pending: boolean;
   error: boolean;
-  t: Translate;
 }): ChoiceState {
-  const { active, pending, error, t } = options;
+  const { active, pending, error } = options;
   return {
     selected: active,
     state: error ? "error" : pending ? "draft" : active ? "active" : null,
     badge: pending
       ? t("settings.speed.choice_pending")
       : active
-        ? t("settings.speed.choice_active")
+        ? t("settings.speed.selected")
         : null,
   };
 }
@@ -128,7 +106,6 @@ export function choiceState(options: {
 export function configuredDeviceText(
   mac: string | null,
   name: string | null,
-  t: Translate,
 ): string {
   if (name && mac) {
     return `${name} (${mac})`;
@@ -168,37 +145,24 @@ export function compareDevices(
 export function deviceBadges(
   device: ObdDevicePayload,
   configuredMac: string | null,
-  t: Translate,
 ): DeviceBadge[] {
-  const badges: DeviceBadge[] = [];
-  if (device.mac_address === configuredMac) {
-    badges.push({
-      label: t("settings.speed.obd_configured_badge"),
-      active: true,
-    });
-  }
-  if (device.paired) {
-    badges.push({ label: t("settings.speed.obd_paired_badge"), active: false });
-  }
-  if (device.trusted) {
-    badges.push({
-      label: t("settings.speed.obd_trusted_badge"),
-      active: false,
-    });
-  }
-  if (device.connected) {
-    badges.push({
-      label: t("settings.speed.obd_connected_badge"),
-      active: true,
-    });
-  }
-  return badges;
+  const badges: Array<[applies: boolean, name: string, active: boolean]> = [
+    [device.mac_address === configuredMac, "configured", true],
+    [device.paired, "paired", false],
+    [device.trusted, "trusted", false],
+    [device.connected, "connected", true],
+  ];
+  return badges
+    .filter(([applies]) => applies)
+    .map(([, name, active]) => ({
+      label: t(`settings.speed.obd_${name}_badge`),
+      active,
+    }));
 }
 
 export function deviceActionLabel(
   device: ObdDevicePayload,
   pairingMac: string | null,
-  t: Translate,
 ): string {
   if (pairingMac === device.mac_address) {
     return t("settings.speed.obd_pairing");
@@ -214,29 +178,31 @@ export function deviceActionLabel(
 const MAX_MANUAL_SPEED_KMH = 500;
 
 /** A saved manual speed (km/h) as the field shows it, in the display unit. */
-export function manualSpeedFieldValue(
-  speedKph: number | null,
-  unit: SpeedUnit,
-): string {
+export function manualSpeedFieldValue(speedKph: number | null): string {
   if (speedKph == null) {
     return "";
   }
   // Two decimals in m/s read back as the same 0.1 km/h when saved again.
   return String(
-    unit === "mps" ? Math.round((speedKph / 3.6) * 100) / 100 : speedKph,
+    speedUnit.value === "mps"
+      ? Math.round((speedKph / 3.6) * 100) / 100
+      : speedKph,
   );
 }
 
 /** The highest manual speed the field accepts, in the display unit. */
-export function maxManualSpeed(unit: SpeedUnit): number {
-  return unit === "mps"
+export function maxManualSpeed(): number {
+  return speedUnit.value === "mps"
     ? Math.floor((MAX_MANUAL_SPEED_KMH / 3.6) * 10) / 10
     : MAX_MANUAL_SPEED_KMH;
 }
 
+/** What stops a save, and the control to focus for it. */
+export type SaveProblem = "manual_speed" | "stale_timeout" | "obd_device";
+
 export type SaveCheck =
   | { ok: true; request: SpeedSourceRequest }
-  | { ok: false; problem: "manual_speed" | "stale_timeout" | "obd_device" };
+  | { ok: false; problem: SaveProblem };
 
 /**
  * Validates the draft before saving. The radio draft wins; otherwise the
@@ -246,14 +212,13 @@ export type SaveCheck =
 export function checkSave(draft: {
   source: SpeedSourceKind;
   manualSpeed: string;
-  speedUnit: SpeedUnit;
   staleTimeout: string;
   obdDeviceMac: string | null;
 }): SaveCheck {
   const manualRaw = draft.manualSpeed.trim();
   const manualValue = Number(manualRaw);
   const manualKph =
-    draft.speedUnit === "mps"
+    speedUnit.value === "mps"
       ? Math.round(manualValue * 3.6 * 10) / 10
       : manualValue;
   const manualSpeedKph =
@@ -291,13 +256,7 @@ export function checkSave(draft: {
   return { ok: true, request };
 }
 
-function yesNo(value: boolean, t: Translate): string {
-  return t(
-    value ? "settings.speed.fallback_yes" : "settings.speed.fallback_no",
-  );
-}
-
-function ageText(seconds: number | null, t: Translate): string | null {
+function ageText(seconds: number | null): string | null {
   return seconds != null
     ? t("settings.speed.last_update_value", {
         value: {
@@ -308,70 +267,61 @@ function ageText(seconds: number | null, t: Translate): string | null {
     : null;
 }
 
-export interface DiagnosticRow {
-  id: string;
-  labelKey: string;
-  value: string;
+function knownText(
+  keys: Record<string, string>,
+  code: string | null | undefined,
+): string | null | undefined {
+  return code && keys[code] ? t(keys[code]) : code;
 }
 
-export function gpsDiagnostics(
-  status: SpeedSourceStatusPayload | null,
-  unit: SpeedUnit,
-  t: Translate,
-): DiagnosticRow[] {
-  const row = (id: string, labelKey: string, value: string | undefined) => ({
-    id,
-    labelKey,
-    value: status && value !== undefined ? value : "--",
-  });
-  return [
-    row(
-      "gpsStatusState",
-      "settings.speed.connection_state",
-      status
-        ? CONNECTION_STATE_KEYS[status.connection_state]
-          ? t(CONNECTION_STATE_KEYS[status.connection_state])
-          : status.connection_state
-        : undefined,
-    ),
-    row("gpsStatusDevice", "settings.speed.device", status?.device ?? "--"),
-    row(
-      "gpsStatusLastUpdate",
-      "settings.speed.last_update",
-      status
-        ? (ageText(status.last_update_age_s, t) ??
-            t("settings.speed.last_update_never"))
-        : undefined,
-    ),
-    row(
-      "gpsStatusRawSpeed",
-      "settings.speed.raw_speed",
-      status ? formatSpeed(status.raw_speed_kmh, unit, t, 1) : undefined,
-    ),
-    row(
-      "gpsStatusEffectiveSpeed",
-      "settings.speed.effective_speed",
-      status ? formatSpeed(status.effective_speed_kmh, unit, t, 1) : undefined,
-    ),
-    row(
-      "gpsStatusLastError",
-      "settings.speed.last_error",
-      status?.last_error ?? "--",
-    ),
-    row(
-      "gpsStatusReconnect",
-      "settings.speed.reconnect_in",
-      status?.reconnect_delay_s != null
-        ? `${fmt(status.reconnect_delay_s, 1)}s`
-        : "--",
-    ),
-    row(
-      "gpsStatusFallback",
-      "settings.speed.fallback_active",
-      status ? yesNo(status.fallback_active, t) : undefined,
-    ),
-  ];
-}
+const withUnit = (
+  value: number | null | undefined,
+  digits: number,
+  unit: string,
+) => (value == null ? null : `${fmt(value, digits)}${unit}`);
+
+/** A diagnostics row: its element id, label key, and value read from the status. */
+type Diagnostic<Status> = [
+  id: string,
+  labelKey: string,
+  read: (status: Status) => string | null | undefined,
+];
+
+const GPS_DIAGNOSTICS: ReadonlyArray<Diagnostic<SpeedSourceStatusPayload>> = [
+  [
+    "gpsStatusState",
+    "settings.speed.connection_state",
+    (gps) => knownText(CONNECTION_STATE_KEYS, gps.connection_state),
+  ],
+  ["gpsStatusDevice", "settings.speed.device", (gps) => gps.device],
+  [
+    "gpsStatusLastUpdate",
+    "settings.speed.last_update",
+    (gps) =>
+      ageText(gps.last_update_age_s) ?? t("settings.speed.last_update_never"),
+  ],
+  [
+    "gpsStatusRawSpeed",
+    "settings.speed.raw_speed",
+    (gps) => formatSpeed(gps.raw_speed_kmh, 1),
+  ],
+  [
+    "gpsStatusEffectiveSpeed",
+    "settings.speed.effective_speed",
+    (gps) => formatSpeed(gps.effective_speed_kmh, 1),
+  ],
+  ["gpsStatusLastError", "settings.speed.last_error", (gps) => gps.last_error],
+  [
+    "gpsStatusReconnect",
+    "settings.speed.reconnect_in",
+    (gps) => withUnit(gps.reconnect_delay_s, 1, "s"),
+  ],
+  [
+    "gpsStatusFallback",
+    "settings.speed.fallback_active",
+    (gps) => yesNo(gps.fallback_active),
+  ],
+];
 
 const OBD_POLL_MODE_KEYS: Record<string, string> = {
   rpm_only: "settings.speed.obd_mode_rpm_only",
@@ -380,117 +330,115 @@ const OBD_POLL_MODE_KEYS: Record<string, string> = {
   rpm_priority_backoff: "settings.speed.obd_mode_rpm_priority_backoff",
 };
 
-export function obdDiagnostics(
-  obd: ObdStatusPayload | null,
-  t: Translate,
+const OBD_DIAGNOSTICS: ReadonlyArray<Diagnostic<ObdStatusPayload>> = [
+  [
+    "obdStatusConfiguredDevice",
+    "settings.speed.obd_configured_device",
+    (obd) =>
+      configuredDeviceText(
+        obd.configured_device_mac,
+        obd.configured_device_name,
+      ),
+  ],
+  ["obdStatusPairing", "settings.speed.obd_paired", (obd) => yesNo(obd.paired)],
+  [
+    "obdStatusTrusted",
+    "settings.speed.obd_trusted",
+    (obd) => yesNo(obd.trusted),
+  ],
+  [
+    "obdStatusConnected",
+    "settings.speed.obd_connected",
+    (obd) => yesNo(obd.connected),
+  ],
+  [
+    "obdStatusRfcommChannel",
+    "settings.speed.obd_rfcomm_channel",
+    (obd) => obd.rfcomm_channel?.toString(),
+  ],
+  [
+    "obdStatusLastRpm",
+    "settings.speed.obd_last_rpm",
+    (obd) => withUnit(obd.last_rpm, 0, ""),
+  ],
+  [
+    "obdStatusRpmAge",
+    "settings.speed.obd_rpm_age",
+    (obd) => ageText(obd.rpm_sample_age_s),
+  ],
+  [
+    "obdStatusTargetCadence",
+    "settings.speed.obd_target_cadence",
+    ({ rpm_target_interval_ms: interval }) =>
+      interval != null && interval > 0
+        ? `${fmt(1000 / interval, 1)} Hz (${fmt(interval, 0)} ms)`
+        : null,
+  ],
+  [
+    "obdStatusEffectiveCadence",
+    "settings.speed.obd_effective_cadence",
+    (obd) => withUnit(obd.rpm_effective_hz, 1, " Hz"),
+  ],
+  [
+    "obdStatusRequestRtt",
+    "settings.speed.obd_request_rtt",
+    (obd) => withUnit(obd.request_rtt_ms, 0, " ms"),
+  ],
+  [
+    "obdStatusTimeouts",
+    "settings.speed.obd_timeouts",
+    (obd) => String(obd.timeout_count),
+  ],
+  [
+    "obdStatusErrors",
+    "settings.speed.obd_errors",
+    (obd) => String(obd.error_count),
+  ],
+  [
+    "obdStatusMode",
+    "settings.speed.obd_mode",
+    (obd) => knownText(OBD_POLL_MODE_KEYS, obd.poll_mode),
+  ],
+  [
+    "obdStatusBackoff",
+    "settings.speed.obd_backoff_active",
+    (obd) => yesNo(obd.backoff_active),
+  ],
+  [
+    "obdStatusRawResponse",
+    "settings.speed.obd_raw_response",
+    (obd) => obd.last_raw_response,
+  ],
+  [
+    "obdStatusDebugHint",
+    "settings.speed.obd_debug_hint",
+    (obd) => obd.debug_hint,
+  ],
+];
+
+export interface DiagnosticRow {
+  id: string;
+  label: string;
+  value: string;
+}
+
+function diagnosticRows<Status>(
+  diagnostics: ReadonlyArray<Diagnostic<Status>>,
+  status: Status | null,
 ): DiagnosticRow[] {
-  const value = (text: string | null | undefined) =>
-    obd && text != null ? text : "--";
-  const target = obd?.rpm_target_interval_ms;
-  return [
-    {
-      id: "obdStatusConfiguredDevice",
-      labelKey: "settings.speed.obd_configured_device",
-      value: obd
-        ? configuredDeviceText(
-            obd.configured_device_mac,
-            obd.configured_device_name,
-            t,
-          )
-        : "--",
-    },
-    {
-      id: "obdStatusPairing",
-      labelKey: "settings.speed.obd_paired",
-      value: value(obd && yesNo(obd.paired, t)),
-    },
-    {
-      id: "obdStatusTrusted",
-      labelKey: "settings.speed.obd_trusted",
-      value: value(obd && yesNo(obd.trusted, t)),
-    },
-    {
-      id: "obdStatusConnected",
-      labelKey: "settings.speed.obd_connected",
-      value: value(obd && yesNo(obd.connected, t)),
-    },
-    {
-      id: "obdStatusRfcommChannel",
-      labelKey: "settings.speed.obd_rfcomm_channel",
-      value: value(
-        obd?.rfcomm_channel != null ? String(obd.rfcomm_channel) : null,
-      ),
-    },
-    {
-      id: "obdStatusLastRpm",
-      labelKey: "settings.speed.obd_last_rpm",
-      value: value(obd?.last_rpm != null ? fmt(obd.last_rpm, 0) : null),
-    },
-    {
-      id: "obdStatusRpmAge",
-      labelKey: "settings.speed.obd_rpm_age",
-      value: value(obd ? ageText(obd.rpm_sample_age_s, t) : null),
-    },
-    {
-      id: "obdStatusTargetCadence",
-      labelKey: "settings.speed.obd_target_cadence",
-      value: value(
-        target != null && target > 0
-          ? `${fmt(1000 / target, 1)} Hz (${fmt(target, 0)} ms)`
-          : null,
-      ),
-    },
-    {
-      id: "obdStatusEffectiveCadence",
-      labelKey: "settings.speed.obd_effective_cadence",
-      value: value(
-        obd?.rpm_effective_hz != null
-          ? `${fmt(obd.rpm_effective_hz, 1)} Hz`
-          : null,
-      ),
-    },
-    {
-      id: "obdStatusRequestRtt",
-      labelKey: "settings.speed.obd_request_rtt",
-      value: value(
-        obd?.request_rtt_ms != null ? `${fmt(obd.request_rtt_ms, 0)} ms` : null,
-      ),
-    },
-    {
-      id: "obdStatusTimeouts",
-      labelKey: "settings.speed.obd_timeouts",
-      value: value(obd ? String(obd.timeout_count) : null),
-    },
-    {
-      id: "obdStatusErrors",
-      labelKey: "settings.speed.obd_errors",
-      value: value(obd ? String(obd.error_count) : null),
-    },
-    {
-      id: "obdStatusMode",
-      labelKey: "settings.speed.obd_mode",
-      value: value(
-        obd?.poll_mode != null
-          ? OBD_POLL_MODE_KEYS[obd.poll_mode]
-            ? t(OBD_POLL_MODE_KEYS[obd.poll_mode])
-            : obd.poll_mode
-          : null,
-      ),
-    },
-    {
-      id: "obdStatusBackoff",
-      labelKey: "settings.speed.obd_backoff_active",
-      value: value(obd && yesNo(obd.backoff_active, t)),
-    },
-    {
-      id: "obdStatusRawResponse",
-      labelKey: "settings.speed.obd_raw_response",
-      value: value(obd?.last_raw_response),
-    },
-    {
-      id: "obdStatusDebugHint",
-      labelKey: "settings.speed.obd_debug_hint",
-      value: value(obd?.debug_hint),
-    },
-  ];
+  return diagnostics.map(([id, labelKey, read]) => ({
+    id,
+    label: t(labelKey),
+    value: (status && read(status)) ?? "--",
+  }));
+}
+
+export function gpsDiagnostics(
+  status: SpeedSourceStatusPayload | null,
+): DiagnosticRow[] {
+  return diagnosticRows(GPS_DIAGNOSTICS, status);
+}
+
+export function obdDiagnostics(obd: ObdStatusPayload | null): DiagnosticRow[] {
+  return diagnosticRows(OBD_DIAGNOSTICS, obd);
 }

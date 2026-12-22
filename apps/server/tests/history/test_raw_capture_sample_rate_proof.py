@@ -30,8 +30,7 @@ def _proof_state(tmp_path: Path, t0s_us: list[int]) -> str:
         )
     manifest = store.finalize_run("run")
     assert manifest is not None
-    sensor = manifest.sensor_manifest("sensor-a")
-    assert sensor is not None
+    (sensor,) = manifest.sensors
     return sensor.sample_rate_proof_state
 
 

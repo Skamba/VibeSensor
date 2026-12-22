@@ -8,6 +8,7 @@ import pytest
 
 from vibesensor.common.exceptions import PersistenceError
 from vibesensor.history.history_db import HistoryDB
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.settings.sensor_settings import SensorSettingsService
 from vibesensor.settings.services import build_settings_services
 from vibesensor.settings.settings_store import SettingsSnapshotStore
@@ -23,9 +24,9 @@ def test_assign_sensor_location_sets_and_gets_sensor() -> None:
     settings.assign_sensor_location("aa:bb:cc:dd:ee:ff", "front_left_wheel")
 
     sensors = settings.get_sensors()
-    assert "aabbccddeeff" in sensors
-    assert sensors["aabbccddeeff"]["name"] == "Front Left Wheel"
-    assert sensors["aabbccddeeff"]["location_code"] == "front_left_wheel"
+    assert sensors == {
+        "aabbccddeeff": SensorConfig(name="Front Left Wheel", location_code="front_left_wheel")
+    }
 
 
 def test_assign_sensor_location_rejects_duplicate_location() -> None:
@@ -48,10 +49,7 @@ def test_assign_sensor_location_can_clear_back_to_sensor_defaults() -> None:
     settings.assign_sensor_location("aa:bb:cc:dd:ee:ff", "front_left_wheel")
     settings.assign_sensor_location("aa:bb:cc:dd:ee:ff", "")
 
-    assert settings.get_sensors()["aabbccddeeff"] == {
-        "name": "aabbccddeeff",
-        "location_code": "",
-    }
+    assert settings.get_sensors()["aabbccddeeff"] == SensorConfig(name="aabbccddeeff")
 
 
 def test_assign_sensor_location_rolls_back_new_sensor_on_persist_error(
@@ -79,8 +77,6 @@ def test_sensor_settings_round_trip_through_shared_snapshot(tmp_path) -> None:
 
     reloaded = build_settings_services(store=db.settings_store())
     sensors = reloaded.sensor_settings.get_sensors()
-    assert "aabbccddeeff" in sensors
-    assert sensors["aabbccddeeff"] == {
-        "name": "Front Left Wheel",
-        "location_code": "front_left_wheel",
+    assert sensors == {
+        "aabbccddeeff": SensorConfig(name="Front Left Wheel", location_code="front_left_wheel")
     }

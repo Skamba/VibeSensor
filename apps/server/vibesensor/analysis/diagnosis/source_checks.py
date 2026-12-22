@@ -17,6 +17,7 @@ from vibesensor.domain.finding_types import ConfidenceLevel, VibrationSource
 from vibesensor.summary.diagnosis_contracts import (
     SourceCheck,
     SourceCheckReason,
+    SourceCheckStatus,
     SpeedDependenceValue,
 )
 
@@ -35,8 +36,8 @@ def build_source_checks(
     speed_dependence: SpeedDependenceValue | None,
     *,
     braked: bool,
-    same_rhythm: VibrationSource | None = None,
-    no_fault: bool = False,
+    same_rhythm: VibrationSource | None,
+    no_fault: bool,
 ) -> list[SourceCheck]:
     """What the run checked each source family for, and with what result.
 
@@ -44,8 +45,7 @@ def build_source_checks(
     residual a healthy car has) is ruled out as ``faint_only``, not listed as a
     candidate the verdict contradicts.
     """
-    rpm_source = refs.rpm_source
-    capabilities = refs.capabilities
+    diagnosed = candidate.suspected_source if candidate is not None else None
     surfaced = [
         finding
         for finding in findings
@@ -53,122 +53,75 @@ def build_source_checks(
         and finding.should_surface
         and finding.confidence_level is not ConfidenceLevel.WEAK
     ]
+    found = {finding.suspected_source for finding in surfaced}
     seen = {
         finding.suspected_source for finding in surfaced if not (no_fault and is_faint(finding))
     }
-    faint_only = {finding.suspected_source for finding in surfaced} - seen
-    if candidate is not None:
-        seen.add(candidate.suspected_source)
-    checks: list[SourceCheck] = []
-    for source in _ORDER_SOURCES:
+
+    def check(source: VibrationSource) -> tuple[SourceCheckStatus, SourceCheckReason | None]:
         if source is VibrationSource.ENGINE and refs.electric:
-            checks.append(
-                {"source": str(source), "status": "not_applicable", "reason": "electric_car"}
-            )
-            continue
+            return "not_applicable", "electric_car"
+        if source is diagnosed:
+            return "candidate", None
         # The neutral coast-down excludes a source whatever its order match says,
         # and without needing its order reference.
-        coast_reason = _coast_ruled_out_reason(source, speed_dependence)
-        if coast_reason is not None and (
-            candidate is None or source is not candidate.suspected_source
-        ):
-            checks.append({"source": str(source), "status": "ruled_out", "reason": coast_reason})
-            continue
+        if (coast_reason := _coast_ruled_out_reason(source, speed_dependence)) is not None:
+            return "ruled_out", coast_reason
         if source in seen:
-            checks.append({"source": str(source), "status": "candidate", "reason": None})
-            continue
-        if source in faint_only:
-            checks.append({"source": str(source), "status": "ruled_out", "reason": "faint_only"})
-            continue
+            return "candidate", None
+        if source in found:
+            return "ruled_out", "faint_only"
         if source is same_rhythm:
             # Without measured RPM it turns at the diagnosed order's rhythm (the
             # engine in some gear, or a road-speed order in top gear).
-            checks.append(
-                {
-                    "source": str(source),
-                    "status": "not_testable",
-                    "reason": "same_rhythm_as_candidate",
-                }
-            )
-            continue
-        if source is VibrationSource.BRAKES:
-            checks.append(_brakes_check(refs, capabilities.wheel, braked=braked))
-            continue
-        if (
-            source is VibrationSource.WHEEL_TIRE
-            and candidate is not None
-            and candidate.suspected_source is VibrationSource.BRAKES
-        ):
+            return "not_testable", "same_rhythm_as_candidate"
+        if source is VibrationSource.WHEEL_TIRE and diagnosed is VibrationSource.BRAKES:
             # The wheel order was there, but only while braking: not a wheel or tire.
-            checks.append(
-                {"source": str(source), "status": "ruled_out", "reason": "only_while_braking"}
-            )
-            continue
-        # The references decide what the family can be tested for, as before the
-        # run (``capture_capabilities``): measured RPM places the engine orders
-        # without the speed, tire or drive ratios.
-        capability = _family_capability(source, capabilities)
-        measured_engine = capability == "measured"
-        reason: SourceCheckReason | None
-        if measured_engine:
-            # Measured RPM also shows when the engine ran; with it off for most of
-            # the drive (a hybrid driving electrically) its orders were not tested.
-            reason = None if refs.engine_ran else "engine_not_running"
-        elif (untested := _UNTESTED_REASONS.get(capability)) is not None:
-            # A missing reference, or a typed-in speed: every order was placed at
-            # that speed, so no match proves nothing unless the car held it.
-            reason = untested
-        elif refs.speed_missing or (source is VibrationSource.ENGINE and rpm_source == "none"):
-            # With a top-gear ratio the RPM is estimated from the speed: no RPM
-            # then means the drive had no live speed to estimate it from.
-            reason = "speed_missing"
-        else:
-            reason = None
-        if reason is not None:
-            checks.append({"source": str(source), "status": "not_testable", "reason": reason})
-            continue
-        estimate = None if measured_engine else _estimate_reason(capability, refs)
-        checks.append(
-            {
-                "source": str(source),
-                "status": "ruled_out" if estimate is None else "ruled_out_estimated",
-                "reason": estimate or "no_matching_order",
-            }
-        )
+            return "ruled_out", "only_while_braking"
+        return _unmatched_check(source, refs, braked=braked)
+
+    checks: list[SourceCheck] = []
+    for source in _ORDER_SOURCES:
+        status, reason = check(source)
+        checks.append({"source": str(source), "status": status, "reason": reason})
     return checks
 
 
-def _brakes_check(refs: RunReferences, wheel: WheelCapability, *, braked: bool) -> SourceCheck:
-    """Brake judder is a wheel order while braking: it needs the tire size and real braking.
+def _unmatched_check(
+    source: VibrationSource, refs: RunReferences, *, braked: bool
+) -> tuple[SourceCheckStatus, SourceCheckReason]:
+    """What finding no order of *source* proves: what the run could test decides.
 
-    *wheel* is what the references let the run test for wheel orders. An EV's or
-    PHEV's stops may have been on regeneration alone, so its brakes are ruled
-    out only with a hedge.
+    The references decide that as before the run (``capture_capabilities``):
+    measured RPM places the engine orders without the speed, tire or drive ratios.
     """
-    reason: SourceCheckReason | None
-    if (untested := _UNTESTED_REASONS.get(wheel)) is not None:
-        # A typed-in speed never drops, so braking cannot be seen.
-        reason = untested
-    elif refs.speed_missing:
-        reason = "speed_missing"
-    elif not braked:
-        # Coasting is not braking: judder shows only with the brakes on.
-        reason = "no_braking"
-    elif refs.electric or refs.hybrid:
-        # Regenerative braking slows an EV or PHEV at up to about 0.3 g, often
-        # without the discs: a firm stop need not have tested them.
-        return {
-            "source": str(VibrationSource.BRAKES),
-            "status": "ruled_out_estimated",
-            "reason": "regen_braking",
-        }
-    else:
-        return {
-            "source": str(VibrationSource.BRAKES),
-            "status": "ruled_out",
-            "reason": "no_matching_order",
-        }
-    return {"source": str(VibrationSource.BRAKES), "status": "not_testable", "reason": reason}
+    capability = _family_capability(source, refs.capabilities)
+    if capability == "measured":
+        # Measured RPM also shows when the engine ran; with it off for most of
+        # the drive (a hybrid driving electrically) its orders were not tested.
+        if not refs.engine_ran:
+            return "not_testable", "engine_not_running"
+        return "ruled_out", "no_matching_order"
+    if (untested := _UNTESTED_REASONS.get(capability)) is not None:
+        # A missing reference, or a typed-in speed: every order was placed at
+        # that speed, so no match proves nothing unless the car held it (and
+        # it never drops, so braking cannot be seen).
+        return "not_testable", untested
+    if refs.speed_missing or (source is VibrationSource.ENGINE and refs.rpm_source == "none"):
+        # With a top-gear ratio the RPM is estimated from the speed: no RPM
+        # then means the drive had no live speed to estimate it from.
+        return "not_testable", "speed_missing"
+    if source is VibrationSource.BRAKES:
+        if not braked:
+            # Coasting is not braking: judder shows only with the brakes on.
+            return "not_testable", "no_braking"
+        if refs.electric or refs.hybrid:
+            # Regenerative braking slows an EV or PHEV at up to about 0.3 g, often
+            # without the discs: a firm stop need not have tested them.
+            return "ruled_out_estimated", "regen_braking"
+    if (estimate := _estimate_reason(capability, refs)) is not None:
+        return "ruled_out_estimated", estimate
+    return "ruled_out", "no_matching_order"
 
 
 # What a family's capability leaves untested (``capture_capabilities``).

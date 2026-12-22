@@ -205,7 +205,6 @@ ignore_imports = [
   "vibesensor.recording.recorder -> vibesensor.analysis.post_analysis_summary",
   "vibesensor.recording.guided_brake_stops -> vibesensor.analysis.phase_segmentation",
   "vibesensor.recording.capture_readiness_evaluator -> vibesensor.analysis.constants",
-  "vibesensor.recording.capture_readiness_evaluator -> vibesensor.analysis.speed_profile_helpers",
 ]
 
 [tool.deptry]

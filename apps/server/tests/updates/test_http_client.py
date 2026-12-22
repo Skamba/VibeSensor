@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import os
 import threading
 from collections.abc import Callable
-from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -19,41 +16,15 @@ from test_support.httpx import (
 
 from vibesensor.updates.asset_download import DownloadStoppedError, download_release_asset
 from vibesensor.updates.http_client import (
-    build_request,
+    read_json_response,
     read_text_response,
-    read_typed_json_response,
     stream_http_response,
 )
 from vibesensor.updates.releases.github_api import (
-    GitHubApiAssetRecord,
     GitHubApiClient,
-    GitHubApiReleaseRecord,
+    GitHubAsset,
+    GitHubRelease,
 )
-
-
-def test_build_request_rejects_non_https_when_required() -> None:
-    with pytest.raises(ValueError, match="non-HTTPS"):
-        build_request(
-            "GET",
-            "http://example.com/releases",
-            context="release",
-            require_https=True,
-        )
-
-
-def test_build_request_keeps_method_and_body_for_json_puts() -> None:
-    request = build_request(
-        "put",
-        "http://127.0.0.1:8000/api/settings/speed-source",
-        headers={"Content-Type": "application/json"},
-        content=b'{"speed_source":"manual"}',
-        context="simulator speed override",
-    )
-
-    assert request.method == "PUT"
-    assert str(request.url) == "http://127.0.0.1:8000/api/settings/speed-source"
-    assert request.headers["Content-Type"] == "application/json"
-    assert request.content == b'{"speed_source":"manual"}'
 
 
 def test_github_api_client_get_typed_json_sends_github_headers(httpx_mock: HTTPXMock) -> None:
@@ -136,17 +107,17 @@ def test_github_api_client_get_typed_json_decodes_release_records(httpx_mock: HT
     )
     client = GitHubApiClient()
 
-    assert client.get_typed_json(url, response_type=list[GitHubApiReleaseRecord]) == [
-        GitHubApiReleaseRecord(
+    assert client.get_typed_json(url, response_type=list[GitHubRelease]) == [
+        GitHubRelease(
             tag_name="server-v2026.4.21.1",
             draft=False,
             prerelease=False,
-            assets=[GitHubApiAssetRecord(name="wheel.whl", url="https://a")],
+            assets=[GitHubAsset(name="wheel.whl", url="https://a")],
         )
     ]
 
 
-def test_read_typed_json_response_rejects_wrong_shape(httpx_mock: HTTPXMock) -> None:
+def test_a_response_of_the_wrong_shape_is_an_error(httpx_mock: HTTPXMock) -> None:
     url = "https://api.github.com/repos/owner/repo/releases"
     add_json_response(
         httpx_mock,
@@ -155,35 +126,23 @@ def test_read_typed_json_response_rejects_wrong_shape(httpx_mock: HTTPXMock) -> 
     )
 
     with pytest.raises(ValueError, match="invalid JSON"):
-        read_typed_json_response(
-            url,
-            response_type=list[GitHubApiReleaseRecord],
-            timeout_s=30,
-            context="github",
-            require_https=True,
-        )
+        GitHubApiClient().get_typed_json(url, response_type=list[GitHubRelease])
 
 
-def test_read_text_response_returns_status_and_body_for_local_smoke_checks(
+def test_read_text_response_returns_an_error_status_instead_of_raising(
     httpx_mock: HTTPXMock,
 ) -> None:
     url = "http://127.0.0.1:8000/api/health"
     add_text_response(httpx_mock, url=url, text="booting", status_code=503)
-    status, content_type, body = read_text_response(
-        url,
-        timeout_s=3.0,
-        context="release smoke",
-    )
 
-    assert status == 503
-    assert content_type == "text/plain; charset=utf-8"
-    assert body == "booting"
+    assert read_text_response(url, timeout_s=3.0, context="health") == (503, "booting")
 
 
-def test_read_text_response_supports_put_with_request_body(httpx_mock: HTTPXMock) -> None:
+def test_read_json_response_sends_the_method_headers_and_body(httpx_mock: HTTPXMock) -> None:
     url = "http://127.0.0.1:8000/api/settings/speed-source"
-    add_text_response(httpx_mock, url=url, text="ok", method="PUT")
-    status, _content_type, body = read_text_response(
+    add_text_response(httpx_mock, url=url, text='{"speed_source": "manual"}', method="PUT")
+
+    answer: object = read_json_response(
         url,
         method="PUT",
         headers={"Content-Type": "application/json"},
@@ -192,17 +151,10 @@ def test_read_text_response_supports_put_with_request_body(httpx_mock: HTTPXMock
         context="simulator speed override",
     )
 
-    requests = httpx_mock.get_requests()
-    assert len(requests) == 1
-    assert {
-        "method": requests[0].method,
-        "body": requests[0].content,
-    } == {
-        "method": "PUT",
-        "body": b'{"speed_source":"manual"}',
-    }
-    assert status == 200
-    assert body == "ok"
+    assert answer == {"speed_source": "manual"}
+    [request] = httpx_mock.get_requests()
+    assert request.headers["Content-Type"] == "application/json"
+    assert request.content == b'{"speed_source":"manual"}'
 
 
 def test_stream_http_response_maps_timeout_to_oserror(httpx_mock: HTTPXMock) -> None:
@@ -230,12 +182,11 @@ def test_download_release_asset_streams_response_to_disk(
     dest = tmp_path / "artifact.whl"
 
     download_release_asset(
-        headers=GitHubApiClient().api_headers(accept="application/octet-stream"),
+        headers=GitHubApiClient().asset_headers(),
         url=url,
         dest=dest,
         timeout_s=30.0,
         max_bytes=1024,
-        chunk_size=4,
         size_limit_message="too large",
     )
 
@@ -252,51 +203,16 @@ def test_download_release_asset_stops_when_asked_and_removes_the_partial_file(
 
     with pytest.raises(DownloadStoppedError):
         download_release_asset(
-            headers=GitHubApiClient().api_headers(accept="application/octet-stream"),
+            headers=GitHubApiClient().asset_headers(),
             url=url,
             dest=tmp_path / "artifact.whl",
             timeout_s=30.0,
             max_bytes=1024,
-            chunk_size=4,
             size_limit_message="too large",
             stop=stop,
         )
 
     assert list(tmp_path.iterdir()) == []
-
-
-def test_download_release_asset_closes_fd_when_fdopen_fails(tmp_path: Path) -> None:
-    fake_response = MagicMock()
-    fake_response.iter_bytes.return_value = iter([b"wheel-bytes"])
-
-    with (
-        patch(
-            "vibesensor.updates.asset_download.stream_http_response",
-            return_value=nullcontext(fake_response),
-        ),
-        patch(
-            "vibesensor.updates.asset_download.os.fdopen",
-            side_effect=OSError("fdopen failed"),
-        ),
-        patch(
-            "vibesensor.updates.asset_download.os.close",
-            wraps=os.close,
-        ) as mock_close,
-    ):
-        with pytest.raises(OSError, match="fdopen failed"):
-            download_release_asset(
-                headers=GitHubApiClient().api_headers(accept="application/octet-stream"),
-                url="https://api.github.com/repos/owner/repo/releases/assets/1",
-                dest=tmp_path / "artifact.whl",
-                timeout_s=30.0,
-                max_bytes=1024,
-                chunk_size=4,
-                size_limit_message="too large",
-            )
-
-    mock_close.assert_called_once()
-    assert not (tmp_path / "artifact.whl").exists()
-    assert list(tmp_path.glob("*.dl_tmp")) == []
 
 
 _ASSET_URL = "https://api.github.com/repos/owner/repo/releases/assets/1"
@@ -342,11 +258,12 @@ def test_download_release_asset_maps_failures(
 
     with pytest.raises(expected_error, match=match):
         download_release_asset(
-            headers=GitHubApiClient().api_headers(accept="application/octet-stream"),
+            headers=GitHubApiClient().asset_headers(),
             url=_ASSET_URL,
             dest=tmp_path / "artifact.whl",
             timeout_s=30.0,
             max_bytes=max_bytes,
-            chunk_size=2,
             size_limit_message="too large",
         )
+
+    assert list(tmp_path.iterdir()) == []

@@ -4,20 +4,15 @@
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-primary-container: #ede9fe;
   --md-sys-color-on-primary-container: #2e1065;
-  --md-sys-color-secondary: #5b5d6e;
-  --md-sys-color-on-secondary: #ffffff;
   --md-sys-color-surface: #f8f9fb;
   --md-sys-color-surface-container: #ffffff;
   --md-sys-color-surface-container-high: #f1f2f6;
-  --md-sys-color-surface-container-highest: #e8eaef;
   --md-sys-color-on-surface: #1a1c24;
   --md-sys-color-on-surface-variant: #52555e;
   --md-sys-color-outline: #c4c7d0;
   --md-sys-color-outline-variant: #dcdfe6;
   --md-sys-color-tertiary: #0f9d58;
-  --md-sys-color-on-tertiary: #ffffff;
   --md-sys-color-error: #c5221f;
-  --md-sys-color-on-error: #ffffff;
   --md-sys-color-focus: #a78bfa;
 
   /* Accent/status palette and semantic tokens */
@@ -26,7 +21,6 @@
   --brand-400: #8b5cf6;
   --success-400: #29b56c;
   --success-700: #0b7a44;
-  --danger-400: #d64e4b;
   --danger-700: #9f1b18;
   --warning: #b7791f;
   --on-fill: #ffffff;
@@ -35,10 +29,12 @@
   --pill-muted-text: #4a4d5a;
   --pill-ok-bg: #dff4e8;
   --pill-ok-text: #0b6a3d;
+  --pill-ok-border: rgba(11, 122, 68, 0.18);
   --pill-warn-bg: #fff3cd;
   --pill-warn-text: #8a6d1d;
   --pill-bad-bg: #fae3e3;
   --pill-bad-text: #8c2b2b;
+  --pill-bad-border: #f0c4c4;
   --button-danger-quiet-surface: #fff4f4;
   --button-danger-quiet-border: #efc1c1;
   --button-danger-quiet-text: #9f1b18;
@@ -53,8 +49,6 @@
   --capture-readiness-warn-border: #ead9b3;
   --capture-readiness-fail-surface: #fff5f5;
   --capture-readiness-fail-border: #efc1c1;
-  --row-even: #fafafc;
-  --row-hover: #f3f0fe;
   --chart-grid: #dcdfe6;
   --tooltip-bg: rgba(15, 17, 23, 0.96);
   --tooltip-fg: #f3f5ff;
@@ -68,13 +62,16 @@
 
   --radius-sm: 10px;
   --radius-md: 14px;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 6px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
   --header-brandmark-height: 46px;
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* `hidden` hides an element whatever display its class sets. */
+[hidden] {
+  display: none !important;
 }
 
 body {
@@ -94,16 +91,13 @@ body {
 
 [data-variant="muted"] {
   --variant-surface: var(--pill-muted-bg);
-  --variant-banner-surface: var(--pill-muted-bg);
   --variant-text: var(--pill-muted-text);
   --variant-border: var(--md-sys-color-outline-variant);
 }
 
 [data-variant="ok"] {
   --variant-surface: var(--pill-ok-bg);
-  --variant-banner-surface: var(--pill-ok-bg);
   --variant-text: var(--pill-ok-text);
-  --variant-border: transparent;
 }
 
 [data-variant="warn"] {
@@ -115,9 +109,8 @@ body {
 
 [data-variant="bad"] {
   --variant-surface: var(--pill-bad-bg);
-  --variant-banner-surface: var(--pill-bad-bg);
   --variant-text: var(--pill-bad-text);
-  --variant-border: #f0c4c4;
+  --variant-border: var(--pill-bad-border);
 }
 
 [data-readiness-state] {
@@ -131,7 +124,7 @@ body {
 [data-readiness-state="ready"] {
   --readiness-surface: var(--pill-ok-bg);
   --readiness-text: var(--pill-ok-text);
-  --readiness-border: rgba(11, 122, 68, 0.18);
+  --readiness-border: var(--pill-ok-border);
   --readiness-marker-surface: var(--md-sys-color-tertiary);
   --readiness-marker-text: var(--on-fill);
 }
@@ -147,7 +140,7 @@ body {
 [data-readiness-state="blocked"] {
   --readiness-surface: var(--pill-bad-bg);
   --readiness-text: var(--pill-bad-text);
-  --readiness-border: #f0c4c4;
+  --readiness-border: var(--pill-bad-border);
   --readiness-marker-surface: var(--md-sys-color-error);
   --readiness-marker-text: var(--on-fill);
 }

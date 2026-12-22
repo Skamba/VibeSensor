@@ -107,7 +107,6 @@ def _quarantine(db_path: Path, reason: str, *, now: datetime) -> Path:
 def open_history_db(
     db_path: Path,
     *,
-    corruption_reporter: Callable[[str], None] | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> HistoryDB:
     """Open the history DB at *db_path*, setting an unusable file aside first.
@@ -118,10 +117,10 @@ def open_history_db(
     file.
     """
     try:
-        return HistoryDB(db_path, corruption_reporter=corruption_reporter)
+        return HistoryDB(db_path)
     except (IncompatibleHistoryDatabaseError, sqlite3.DatabaseError) as exc:
         reason = _unusable_reason(exc)
-        if reason is None or str(db_path) == ":memory:":
+        if reason is None:
             raise
         LOGGER.critical(
             "History DB at %s cannot be used by this version (%s): %s. "
@@ -140,4 +139,4 @@ def open_history_db(
         "docs/operational-runbooks.md to restore them.",
         target,
     )
-    return HistoryDB(db_path, corruption_reporter=corruption_reporter)
+    return HistoryDB(db_path)

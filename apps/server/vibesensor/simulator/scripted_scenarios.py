@@ -1,106 +1,205 @@
+"""The scripted drives: what each phase does to which sensors.
+
+They are read from ``data/scripted_scenarios/*.yaml``, in the order of its index.
+"""
+
 from __future__ import annotations
 
-import asyncio
-from urllib.error import URLError
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated
 
-from vibesensor.simulator import scripted_scenario_catalog as _scenario_catalog
-from vibesensor.simulator import scripted_targeting as _targeting
-from vibesensor.simulator.scripted_scenario_models import PhasePulse, phase_speed_kmh
-from vibesensor.simulator.scripted_speed_sync import apply_scripted_speed
-from vibesensor.simulator.server_http import mark_server_guided_phase
+import yaml
+from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
+
+from vibesensor.common.data_files import resolve_static_data_file
+from vibesensor.common.units import KMH_TO_MPS
+from vibesensor.recording.run_schema import GuidedPhaseName
+from vibesensor.simulator.sim_scene import normalize_wheel_slot
 from vibesensor.simulator.sim_sensor import SimSensor
 
-__all__ = ["run_scripted_scenario"]
+__all__ = [
+    "SCRIPTED_SCENARIOS",
+    "PhaseOverride",
+    "PhasePulse",
+    "ScenarioPhase",
+    "ScriptedScenario",
+    "ScriptedScenarioDataError",
+    "apply_phase",
+    "load_scripted_scenarios",
+    "matches_target",
+    "phase_speed_kmh",
+    "target_sensors",
+    "target_specificity",
+]
 
-_NOT_MARKED = object()
+
+@dataclass(frozen=True, slots=True)
+class PhaseOverride:
+    """How the sensors matching ``target`` vibrate during a phase."""
+
+    target: str
+    profile_name: str
+    scene_gain: float
+    scene_noise_gain: float
+    amp_scale: float
+    noise_scale: float
 
 
-def _pulse_order_key(pulse: PhasePulse) -> float:
-    return pulse.at_s
+@dataclass(frozen=True, slots=True)
+class PhasePulse:
+    at_s: float
+    target: str
+    strength: float
 
 
-async def run_scripted_scenario(
-    sensors: list[SimSensor],
-    scenario_name: str,
-    stop_event: asyncio.Event,
-    *,
-    server_host: str,
-    server_http_port: int,
-    server_check_timeout: float,
-    gps_feed: bool,
-    speed_update_period_s: float = 0.5,
-) -> None:
-    scenario = _scenario_catalog.get_scripted_scenario(scenario_name)
-    guided = any(phase.guided_phase is not None for phase in scenario.phases)
-    loop = asyncio.get_running_loop()
-    speed_sync_failing = False
-    cycle = 0
-    # The step the server was last told of: a driver taps each step once.
-    marked: object = _NOT_MARKED
-    # Each phase starts when the one before it was scripted to end, so a slow
-    # server response never stretches the drive.
-    phase_start = loop.time()
+@dataclass(frozen=True, slots=True)
+class ScenarioPhase:
+    name: str
+    duration_s: float
+    speed_start_kmh: float
+    speed_end_kmh: float
+    overrides: Annotated[tuple[PhaseOverride, ...], Field(min_length=1)]
+    pulses: tuple[PhasePulse, ...] = ()
+    # The guided test-drive step the driver would mark when this phase starts.
+    guided_phase: GuidedPhaseName | None = None
+    # The gearbox ratio the engine drives through in this phase (a lower gear);
+    # ``None`` keeps the car's own gear, its top gear. Only engine orders follow it.
+    gear_ratio: float | None = None
+    # The bend the road takes: its radius, positive turning left, negative
+    # turning right; ``None`` is straight on.
+    turn_radius_m: float | None = None
+    # The road's grade (%, uphill positive) the phase drives on; the car gets
+    # there along a vertical curve from the grade before.
+    grade_pct: float = 0.0
 
-    while not stop_event.is_set():
-        cycle += 1
-        print(f"[scenario] scripted={scenario.name} cycle={cycle} phases={len(scenario.phases)}")
-        for phase in scenario.phases:
-            if stop_event.is_set():
-                return
+    @property
+    def accel_mps2(self) -> float:
+        """The phase's steady longitudinal acceleration (its speed changes linearly)."""
+        if self.duration_s <= 0:
+            return 0.0
+        return (self.speed_end_kmh - self.speed_start_kmh) * KMH_TO_MPS / self.duration_s
 
-            _targeting.apply_phase(sensors, scenario.name, phase)
-            print(
-                f"[scenario] phase={phase.name} "
-                f"speed={phase.speed_start_kmh:.1f}->{phase.speed_end_kmh:.1f}km/h "
-                f"duration={phase.duration_s:.1f}s"
+    @property
+    def curvature_1pm(self) -> float:
+        return 0.0 if not self.turn_radius_m else 1.0 / self.turn_radius_m
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True, slots=True)
+class ScriptedScenario:
+    name: str
+    description: str
+    phases: Annotated[tuple[ScenarioPhase, ...], Field(min_length=1)]
+
+
+def phase_speed_kmh(phase: ScenarioPhase, elapsed_s: float) -> float:
+    if phase.duration_s <= 0:
+        return phase.speed_end_kmh
+    ratio = min(max(elapsed_s / phase.duration_s, 0.0), 1.0)
+    return phase.speed_start_kmh + ((phase.speed_end_kmh - phase.speed_start_kmh) * ratio)
+
+
+# -- loading ------------------------------------------------------------------
+
+_INDEX_FILE_NAME = "index.yaml"
+_INDEX_ADAPTER = TypeAdapter(dict[str, list[str]])
+_SCENARIO_ADAPTER = TypeAdapter(ScriptedScenario)
+
+
+class ScriptedScenarioDataError(RuntimeError):
+    """Raised when bundled scripted-scenario artifacts are missing or invalid."""
+
+
+def _load_yaml[T](path: Path, adapter: TypeAdapter[T]) -> T:
+    try:
+        return adapter.validate_python(yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError, ValidationError) as exc:
+        raise ScriptedScenarioDataError(
+            f"Could not load scripted scenario resource {path}: {exc}"
+        ) from exc
+
+
+def load_scripted_scenarios(resource_dir: Path | None = None) -> dict[str, ScriptedScenario]:
+    if resource_dir is None:
+        resource_dir = resolve_static_data_file(f"scripted_scenarios/{_INDEX_FILE_NAME}").parent
+    scenarios: dict[str, ScriptedScenario] = {}
+    for name in _load_yaml(resource_dir / _INDEX_FILE_NAME, _INDEX_ADAPTER)["scenarios"]:
+        path = resource_dir / f"{name}.yaml"
+        scenario = _load_yaml(path, _SCENARIO_ADAPTER)
+        if scenario.name != name:
+            raise ScriptedScenarioDataError(
+                f"Scenario file {path} must declare name {name!r}, got {scenario.name!r}"
             )
-            if guided and phase.guided_phase != marked:
-                try:
-                    await asyncio.to_thread(
-                        mark_server_guided_phase,
-                        server_host,
-                        server_http_port,
-                        phase.guided_phase,
-                        server_check_timeout,
-                    )
-                except (URLError, OSError, TimeoutError, ValueError) as exc:
-                    print(f"[scenario] guided phase marker failed: {type(exc).__name__}: {exc}")
-                else:
-                    marked = phase.guided_phase
-            pending_pulses = sorted(phase.pulses, key=_pulse_order_key)
-            last_speed_kmh: float | None = None
+        scenarios[name] = scenario
+    return scenarios
 
-            while not stop_event.is_set():
-                elapsed_s = loop.time() - phase_start
-                while pending_pulses and elapsed_s >= pending_pulses[0].at_s:
-                    pulse = pending_pulses.pop(0)
-                    for sensor in _targeting.target_sensors(sensors, pulse.target):
-                        sensor.pulse(pulse.strength)
 
-                speed_kmh = phase_speed_kmh(phase, elapsed_s)
-                if (
-                    last_speed_kmh is None
-                    or abs(speed_kmh - last_speed_kmh) >= 0.5
-                    or elapsed_s >= phase.duration_s
-                ):
-                    sync_error = await apply_scripted_speed(
-                        sensors,
-                        speed_kmh,
-                        server_host=server_host,
-                        server_http_port=server_http_port,
-                        server_check_timeout=server_check_timeout,
-                        gps_feed=gps_feed,
-                    )
-                    if sync_error is not None and not speed_sync_failing:
-                        print(sync_error)
-                    elif sync_error is None and speed_sync_failing:
-                        print("[scenario] speed sync restored")
-                    speed_sync_failing = sync_error is not None
-                    # A failed update is retried on the next tick.
-                    last_speed_kmh = None if speed_sync_failing else speed_kmh
+SCRIPTED_SCENARIOS: dict[str, ScriptedScenario] = load_scripted_scenarios()
 
-                remaining_s = phase.duration_s - elapsed_s
-                if remaining_s <= 0:
-                    break
-                await asyncio.sleep(min(speed_update_period_s, remaining_s))
-            phase_start += phase.duration_s
+
+# -- applying a phase ---------------------------------------------------------
+
+# The sensors a group target takes in, by their wheel slot (``None``: on the body).
+_GROUPS: dict[str, Callable[[str | None], bool]] = {
+    "wheels": lambda slot: slot is not None,
+    "wheel": lambda slot: slot is not None,
+    "body": lambda slot: slot is None,
+    "body-sensors": lambda slot: slot is None,
+    "front-axle": lambda slot: slot is not None and slot.startswith("front-"),
+    "rear-axle": lambda slot: slot is not None and slot.startswith("rear-"),
+    "left-side": lambda slot: slot is not None and slot.endswith("-left"),
+    "right-side": lambda slot: slot is not None and slot.endswith("-right"),
+}
+
+
+def _normalized(name: str) -> str:
+    return name.strip().lower().replace("_", "-").replace(" ", "-")
+
+
+def matches_target(sensor_name: str, target: str) -> bool:
+    """Whether *target* (``all``, a sensor group, a name or a corner) takes in the sensor."""
+    slot = normalize_wheel_slot(sensor_name)
+    key = _normalized(target)
+    if key in _GROUPS:
+        return _GROUPS[key](slot)
+    if key in {"all", _normalized(sensor_name)}:
+        return True
+    return slot is not None and slot == normalize_wheel_slot(target)
+
+
+def target_sensors(sensors: list[SimSensor], target: str) -> list[SimSensor]:
+    return [sensor for sensor in sensors if matches_target(sensor.name, target)]
+
+
+def target_specificity(target: str) -> int:
+    """Rank a scripted target: ``all`` < sensor groups < one named sensor/corner."""
+    key = _normalized(target)
+    if key == "all":
+        return 0
+    return 1 if key in _GROUPS else 2
+
+
+def apply_phase(sensors: list[SimSensor], scenario_name: str, phase: ScenarioPhase) -> None:
+    """Apply a phase's overrides, most specific target last.
+
+    Overrides cascade by specificity rather than file order, so a
+    single-corner fault (``rear-left``) is never silently replaced by a
+    broader group override that also matches it (``left-side``). File order
+    is kept among overrides of equal specificity.
+    """
+    scene_label = f"scripted:{scenario_name}:{phase.name}"
+    for sensor in sensors:
+        sensor.scene_mode = scene_label
+        sensor.gear_ratio = phase.gear_ratio
+        sensor.current_accel_mps2 = phase.accel_mps2
+        sensor.current_curvature_1pm = phase.curvature_1pm
+        sensor.current_grade_pct = phase.grade_pct
+    for override in sorted(phase.overrides, key=lambda item: target_specificity(item.target)):
+        for sensor in target_sensors(sensors, override.target):
+            sensor.profile_name = override.profile_name
+            sensor.scene_gain = override.scene_gain
+            sensor.scene_noise_gain = override.scene_noise_gain
+            sensor.amp_scale = override.amp_scale
+            sensor.noise_scale = override.noise_scale

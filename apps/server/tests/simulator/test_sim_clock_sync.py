@@ -77,9 +77,8 @@ def test_sim_clock_sync_rounds_put_t0_in_the_server_clock_domain() -> None:
 
     record = registry.get(sim.sensor_id.hex())
     assert record is not None
-    assert record.sync_rtt_us is not None
-    assert record.sync_rtt_us < 50_000
-    assert record.last_sync_monotonic_us is not None
+    assert record.clock.estimate is not None
+    assert record.clock.estimate.round_trip_us < 50_000
     assert sim.clock_offset_us != 0
     server_now_us = int(time.monotonic() * 1_000_000)
     assert abs((sim.device_time_us() + sim.clock_offset_us) - server_now_us) < 5_000
@@ -124,7 +123,7 @@ def test_a_connecting_sensor_is_on_the_server_clock_right_after_its_hello() -> N
     record = registry.get(sim.sensor_id.hex())
     assert record is not None
     assert sim.handshake_complete is True
-    assert record.clock_offset_applied is True
+    assert record.clock.offset_applied is True
     server_now_us = int(time.monotonic() * 1_000_000)
     assert abs((sim.device_time_us() + sim.clock_offset_us) - server_now_us) < 5_000
     # HELLO_ACK, then the measuring and the applying exchange.
@@ -164,7 +163,7 @@ def test_a_sensor_streaming_before_its_hello_is_synced_from_its_data() -> None:
             t0_us = sim.device_time_us() + sim.clock_offset_us
             samples = np.zeros((sim.frame_samples, 3), dtype=np.int16)
             packet = pack_data(sim.sensor_id, next(seq), t0_us, samples)
-            data_protocol._process_datagram(packet, data_addr)
+            data_protocol._process_datagram(packet, data_addr, received_mono_s=time.monotonic())
 
     def deliver_control(packets: list[tuple[bytes, tuple[str, int]]], start: int) -> None:
         for packet, addr in packets[start:]:
@@ -189,7 +188,7 @@ def test_a_sensor_streaming_before_its_hello_is_synced_from_its_data() -> None:
 
     record = registry.get(sim.sensor_id.hex())
     assert record is not None
-    assert record.clock_offset_applied is True
+    assert record.clock.offset_applied is True
     server_now_us = int(time.monotonic() * 1_000_000)
     assert abs((sim.device_time_us() + sim.clock_offset_us) - server_now_us) <= max_offset_error_us
     stream_frames(1)

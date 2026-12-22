@@ -1,72 +1,53 @@
+"""Turn the hotspot script's diagnostic files into update issues."""
+
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
 from vibesensor.updates.models import UpdateIssue
-from vibesensor.updates.runner import sanitize_log_line
+
+LOGGER = logging.getLogger(__name__)
 
 _FAILURE_MARKERS = ("failed", "error", "timeout")
 _WIFI_DIAG_DIR = "/var/log/wifi"
+_HOTSPOT_LOG_LINES = 100
 _MAX_HOTSPOT_LOG_ISSUES = 5
-_WIFI_LOGGER = logging.getLogger(__name__)
 
 
 def parse_wifi_diagnostics(log_dir: str = _WIFI_DIAG_DIR) -> list[UpdateIssue]:
-    """Parse wifi diagnostic files into structured issues."""
-    issues: list[UpdateIssue] = []
-    log_path = Path(log_dir)
-    if not log_path.is_dir():
-        return issues
+    """Return the failures named in the hotspot summary and at the end of its log."""
 
-    summary = log_path / "summary.txt"
-    if summary.is_file():
-        try:
-            text = summary.read_text(encoding="utf-8", errors="replace")
-            for line in text.splitlines():
-                line = line.strip()
-                lower_line = line.lower()
-                if not lower_line.startswith("status="):
-                    continue
-                status_value = lower_line.split("=", 1)[1].strip()
-                if any(marker in status_value for marker in _FAILURE_MARKERS):
-                    issues.append(
-                        UpdateIssue(
-                            phase="diagnostics",
-                            message="Hotspot summary reports failure",
-                            detail=sanitize_log_line(line),
-                        ),
-                    )
-        except OSError:
-            _WIFI_LOGGER.debug(
-                "Unable to read wifi summary diagnostics from %s",
-                summary,
-                exc_info=True,
-            )
+    root = Path(log_dir)
+    summary_failures = [
+        line.strip()
+        for line in _read_lines(root / "summary.txt")
+        if line.strip().lower().startswith("status=") and _names_a_failure(line)
+    ]
+    log_failures = [
+        line
+        for line in _read_lines(root / "hotspot.log")[-_HOTSPOT_LOG_LINES:]
+        if _names_a_failure(line)
+    ]
+    return [
+        UpdateIssue("diagnostics", message, line)
+        for message, lines in (
+            ("Hotspot summary reports failure", summary_failures),
+            ("Hotspot log issue", log_failures[:_MAX_HOTSPOT_LOG_ISSUES]),
+        )
+        for line in lines
+    ]
 
-    hotspot_log = log_path / "hotspot.log"
-    if hotspot_log.is_file():
-        try:
-            text = hotspot_log.read_text(encoding="utf-8", errors="replace")
-            hotspot_issues: list[UpdateIssue] = []
-            for line in text.splitlines()[-100:]:
-                lower = line.lower()
-                if any(marker in lower for marker in _FAILURE_MARKERS):
-                    hotspot_issues.append(
-                        UpdateIssue(
-                            phase="diagnostics",
-                            message="Hotspot log issue",
-                            detail=sanitize_log_line(line),
-                        ),
-                    )
-                    if len(hotspot_issues) >= _MAX_HOTSPOT_LOG_ISSUES:
-                        break
-            issues.extend(hotspot_issues)
-        except OSError:
-            _WIFI_LOGGER.debug(
-                "Unable to read hotspot diagnostics from %s",
-                hotspot_log,
-                exc_info=True,
-            )
 
-    return issues
+def _names_a_failure(line: str) -> bool:
+    return any(marker in line.lower() for marker in _FAILURE_MARKERS)
+
+
+def _read_lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        LOGGER.debug("Unable to read Wi-Fi diagnostics from %s", path, exc_info=True)
+        return []

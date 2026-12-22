@@ -8,9 +8,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from vibesensor.dsp.fft_analysis import SpectralAnalysisComputer
 from vibesensor.ingest.sensor_units import ADXL345_SCALE_G_PER_LSB
-from vibesensor.live.compute import SignalMetricsComputer
-from vibesensor.live.models import ProcessorConfig
 from vibesensor.simulator.commands import (
     apply_one_wheel_mild_scenario,
     apply_road_fixed_scenario,
@@ -22,15 +21,7 @@ from vibesensor.simulator.wheel_kinematics import DriveState
 
 _ORDER_KEYS = ("wheel_1x", "wheel_2x", "shaft_1x", "engine_1x", "engine_2x")
 
-_TEST_PROCESSOR_CONFIG = ProcessorConfig(
-    sample_rate_hz=800,
-    waveform_seconds=4,
-    waveform_display_hz=4,
-    fft_n=200,
-    spectrum_min_hz=0.0,
-    spectrum_max_hz=200.0,
-    accel_scale_g_per_lsb=None,
-)
+_COMPUTER = SpectralAnalysisComputer(fft_n=200, spectrum_min_hz=0.0, spectrum_max_hz=200.0)
 
 
 _SENSORS = ("front-left", "front-right", "rear-left", "rear-right", "trunk")
@@ -56,12 +47,11 @@ def _measure_p95_strength_db(
     *,
     frames: int = 60,
 ) -> float:
-    computer = SignalMetricsComputer(_TEST_PROCESSOR_CONFIG)
     strengths: list[float] = []
     for _ in range(frames):
         frame = sensor.make_frame().astype(np.float32).T
-        result = computer.compute_fft_spectrum(frame, sensor.sample_rate_hz)
-        strengths.append(float(result["strength_metrics"]["vibration_strength_db"]))
+        result = _COMPUTER.compute_fft_spectrum(frame, sensor.sample_rate_hz)
+        strengths.append(result.strength["vibration_strength_db"])
     return float(np.percentile(strengths, 95))
 
 

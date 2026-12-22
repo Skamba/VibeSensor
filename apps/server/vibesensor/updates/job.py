@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from vibesensor.common.exceptions import UpdateCleanupError, UpdateError, UpdateReleaseError
@@ -32,24 +33,28 @@ from vibesensor.updates.models import (
     UpdateRequest,
     UpdateState,
     UpdateTerminalState,
-    UpdateValidationConfig,
+    UpdateTransport,
 )
 from vibesensor.updates.release_staging import ServerReleaseStager
-from vibesensor.updates.releases.models import ReleaseInfo
-from vibesensor.updates.releases.release_fetcher import ServerReleaseFetcher
-from vibesensor.updates.releases.version_policy import select_update_release
+from vibesensor.updates.releases.release_fetcher import (
+    ReleaseInfo,
+    ServerReleaseFetcher,
+    select_update_release,
+)
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.runtime_details import collect_runtime_details
 from vibesensor.updates.status.tracker import UpdateStatusTracker
-from vibesensor.updates.transport.coordinator import UpdateTransportCoordinator
-from vibesensor.updates.transport.lifecycles import PreparedUpdateTransport
+from vibesensor.updates.usb_internet import UpdateUsbInternetSession
 from vibesensor.updates.validation import validate_prerequisites
 from vibesensor.updates.venv_install import ReleaseVenvInstaller
 from vibesensor.updates.venv_slots import VenvSlots
+from vibesensor.updates.wifi.wifi_session import UpdateWifiSession
 
-__all__ = ["UPDATE_RESTART_UNIT", "UPDATE_SERVICE_NAME", "UpdateJob"]
+__all__ = ["UPDATE_RESTART_UNIT", "UPDATE_SERVICE_NAME", "UpdateJob", "UpdateTransportSession"]
 
 LOGGER = logging.getLogger(__name__)
+
+type UpdateTransportSession = UpdateWifiSession | UpdateUsbInternetSession
 
 UPDATE_RESTART_UNIT = "vibesensor-post-update-restart"
 UPDATE_SERVICE_NAME = "vibesensor.service"
@@ -82,8 +87,7 @@ class UpdateJob:
         "_slots",
         "_stager",
         "_status",
-        "_transport",
-        "_validation_config",
+        "_transports",
     )
 
     def __init__(
@@ -91,24 +95,22 @@ class UpdateJob:
         *,
         status: UpdateStatusTracker,
         commands: UpdateCommandExecutor,
-        transport: UpdateTransportCoordinator,
+        transports: Mapping[UpdateTransport, UpdateTransportSession],
         release_fetcher: ServerReleaseFetcher,
         stager: ServerReleaseStager,
         firmware_refresher: FirmwareRefresher,
         installer: ReleaseVenvInstaller,
         slots: VenvSlots,
-        validation_config: UpdateValidationConfig,
         repo: Path,
     ) -> None:
         self._status = status
         self._commands = commands
-        self._transport = transport
+        self._transports = transports
         self._release_fetcher = release_fetcher
         self._stager = stager
         self._firmware_refresher = firmware_refresher
         self._installer = installer
         self._slots = slots
-        self._validation_config = validation_config
         self._repo = repo
         # Set once a restart into the new release is scheduled: this process is
         # about to end, so nothing that must outlive it may start.
@@ -122,15 +124,15 @@ class UpdateJob:
     # -- the update flow ---------------------------------------------------
 
     async def run(self, request: UpdateRequest) -> None:
-        prepared_transport: PreparedUpdateTransport | None = None
+        prepared_transport: UpdateTransportSession | None = None
         try:
             await validate_prerequisites(
                 commands=self._commands,
                 status=self._status,
-                config=self._validation_config,
+                slots=self._slots,
                 request=request,
             )
-            prepared_transport = await self._transport.prepare(request)
+            prepared_transport = await self._prepare_transport(request)
 
             current_version = _current_server_version()
             self._status.transition(UpdatePhase.checking)
@@ -149,6 +151,22 @@ class UpdateJob:
         finally:
             await self._finalize(prepared_transport, prior_error=sys.exc_info()[1])
 
+    async def _prepare_transport(self, request: UpdateRequest) -> UpdateTransportSession:
+        transport = self._transports[request.transport]
+        try:
+            await transport.prepare(request)
+        except BaseException as exc:
+            # Any failure or a cancellation part-way through can leave the hotspot
+            # stopped; roll back whatever preparation did, then re-raise.
+            try:
+                await transport.abort_preparation()
+            except (OSError, UpdateError) as rollback_error:
+                exc.add_note(
+                    f"Transport rollback after preparation failure also failed: {rollback_error}"
+                )
+            raise
+        return transport
+
     async def _find_latest_release(self) -> ReleaseInfo:
         try:
             return await asyncio.to_thread(self._release_fetcher.find_latest_release)
@@ -160,46 +178,34 @@ class UpdateJob:
 
     async def _refresh_firmware_only(
         self,
-        prepared_transport: PreparedUpdateTransport,
+        prepared_transport: UpdateTransportSession,
         latest_tag: str,
     ) -> None:
-        refresh_result = await self._firmware_refresher.refresh_esp_firmware(
-            pinned_tag=latest_tag,
-        )
-        if not refresh_result.succeeded:
-            raise UpdateReleaseError(
-                refresh_result.message,
-                phase=refresh_result.phase,
-                detail=refresh_result.detail,
-                log_message="ESP firmware refresh failed; refresh-only update did not complete",
-            )
+        try:
+            await self._firmware_refresher.refresh_esp_firmware(pinned_tag=latest_tag)
+        except UpdateReleaseError as exc:
+            exc.log_message = "ESP firmware refresh failed; refresh-only update did not complete"
+            raise
         await prepared_transport.complete_success()
         await self._finish_success("No server update needed; ESP firmware checked")
 
     async def _install_release(
         self,
-        prepared_transport: PreparedUpdateTransport,
+        prepared_transport: UpdateTransportSession,
         release: ReleaseInfo,
     ) -> None:
         async with self._stager.stage(release) as staged_release:
-            refresh_result = await self._firmware_refresher.refresh_esp_firmware(
-                pinned_tag=staged_release.release.tag,
-            )
-            if not refresh_result.succeeded:
-                self._status.add_issue(
-                    refresh_result.phase,
-                    refresh_result.message,
-                    refresh_result.detail,
-                )
-                self._status.log(
-                    "ESP firmware refresh failed; continuing with existing cache",
-                )
+            try:
+                await self._firmware_refresher.refresh_esp_firmware(pinned_tag=release.tag)
+            except UpdateReleaseError as exc:
+                self._status.add_issue(UpdatePhase.downloading, str(exc), exc.detail)
+                self._status.log("ESP firmware refresh failed; continuing with existing cache")
             self._status.transition(UpdatePhase.installing)
             self._status.log("Installing update...")
             slot = await self._installer.install(
                 staged_release.wheel_path,
                 staged_release.wheelhouse_dir,
-                str(staged_release.release.version),
+                release.version,
             )
         await prepared_transport.complete_success()
         self._installer.activate(slot)
@@ -243,21 +249,34 @@ class UpdateJob:
 
     async def _finalize(
         self,
-        prepared_transport: PreparedUpdateTransport | None,
+        prepared_transport: UpdateTransportSession | None,
         *,
         prior_error: BaseException | None = None,
     ) -> None:
         """Always clean up the transport and refresh runtime details after a run."""
 
         try:
-            await self._transport.cleanup_after_update(prepared_transport)
+            if prepared_transport is not None:
+                await self._clean_up_transport(prepared_transport)
             await self._refresh_runtime_details()
         except UpdateCleanupError as exc:
             if prior_error is None:
                 raise
             if isinstance(prior_error, asyncio.CancelledError):
-                raise UpdateCleanupError(f"Cleanup failed after cancellation: {exc}") from exc
+                raise UpdateCleanupError(
+                    f"Cleanup failed after cancellation: {exc}", phase="cleanup"
+                ) from exc
             prior_error.add_note(f"Cleanup also failed: {exc}")
+
+    @staticmethod
+    async def _clean_up_transport(transport: UpdateTransportSession) -> None:
+        try:
+            await transport.cleanup_after_update()
+        except (OSError, UpdateError) as exc:
+            LOGGER.exception("update: transport cleanup error")
+            raise UpdateCleanupError(
+                "Transport cleanup failed", phase="cleanup", detail=str(exc)
+            ) from exc
 
     async def _refresh_runtime_details(self) -> None:
         try:
@@ -294,10 +313,8 @@ class UpdateJob:
                 terminal_state=UpdateTerminalState.workflow_failed,
             )
         status = self._status.status
-        if status.terminal_state in _CLEANUP_FAILED_TERMINAL_STATES:
-            await self._transport.recover_interrupted(status)
-            return
-        if status.state != UpdateState.running or status.finished_at is not None:
-            return
-        self._status.mark_interrupted("Update interrupted by server restart")
-        await self._transport.recover_interrupted(status)
+        if status.terminal_state not in _CLEANUP_FAILED_TERMINAL_STATES:
+            if status.state != UpdateState.running or status.finished_at is not None:
+                return
+            self._status.mark_interrupted("Update interrupted by server restart")
+        await self._transports[status.transport].recover_interrupted_update()

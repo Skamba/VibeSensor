@@ -3,7 +3,7 @@ sync_stage_repo_snapshot() {
   mkdir -p "${STAGE_REPO_DIR}"
 
   rsync -a --delete \
-    --exclude ".git/" \
+    --exclude ".git" \
     --exclude ".github/" \
     --exclude ".githooks/" \
     --exclude ".venv/" \
@@ -14,27 +14,21 @@ sync_stage_repo_snapshot() {
     --exclude "__pycache__/" \
     --exclude "*.pyc" \
     --exclude "artifacts/" \
-    --exclude '$MNT/' \
     --exclude "apps/ui/" \
     --exclude "apps/server/tests/" \
     --exclude "apps/server/tests_e2e/" \
     --exclude "docs/" \
-    --exclude "examples/" \
     --exclude "firmware/" \
     --exclude "hardware/" \
     --exclude "tools/tests/" \
     --exclude "infra/pi-image/pi-gen/.cache/" \
-    --exclude "infra/pi-image/pi-gen/.pip-cache-stage/" \
     --exclude "infra/pi-image/pi-gen/out/" \
     "${REPO_ROOT}/" "${STAGE_REPO_DIR}/"
 }
 
-stage_app_artifacts() {
-  mkdir -p "${STAGE_REPO_DIR}/apps/server/vibesensor/static"
-  rsync -a --delete "${APP_PUBLIC_DIR}/" "${STAGE_REPO_DIR}/apps/server/vibesensor/static/"
-
+stage_app_wheel() {
   mkdir -p "${STAGE_STEP_DIR}/files/opt/vibesensor-artifacts/wheels"
-  cp -f "${APP_WHEEL_PATH}" "${STAGE_STEP_DIR}/files/opt/vibesensor-artifacts/wheels/${APP_WHEEL_FILE}"
+  cp -f "${APP_WHEEL_PATH}" "${STAGE_STEP_DIR}/files/opt/vibesensor-artifacts/wheels/"
 }
 
 render_stage_templates() {
@@ -49,7 +43,7 @@ render_stage_templates() {
   render_template_file \
     "${TEMPLATE_ROOT}/stage-vibesensor/00-vibesensor/00-run.sh.template" \
     "${STAGE_STEP_DIR}/00-run.sh" \
-    "__APP_WHEEL_FILE__" "${APP_WHEEL_FILE}" \
+    "__APP_WHEEL_FILE__" "$(basename "${APP_WHEEL_PATH}")" \
     "__ALLOW_MISSING_BASELINE_FIRMWARE__" "${ALLOW_MISSING_BASELINE_FIRMWARE}" \
     "__SSH_FIRST_BOOT_DEBUG__" "${SSH_FIRST_BOOT_DEBUG}"
   chmod +x "${STAGE_STEP_DIR}/00-run.sh"
@@ -75,7 +69,6 @@ render_stage_templates() {
     "${TEMPLATE_ROOT}/pi-gen-config.template" \
     "${PI_GEN_DIR}/config" \
     "__IMG_SUFFIX__" "${IMG_SUFFIX}" \
-    "__PI_IMAGE_RELEASE__" "${PI_IMAGE_RELEASE}" \
     "__VS_FIRST_USER_NAME__" "${VS_FIRST_USER_NAME}" \
     "__VS_FIRST_USER_PASS__" "${VS_FIRST_USER_PASS}" \
     "__VS_WPA_COUNTRY__" "${VS_WPA_COUNTRY}"
@@ -83,6 +76,6 @@ render_stage_templates() {
 
 prepare_pi_gen_stage() {
   sync_stage_repo_snapshot
-  stage_app_artifacts
+  stage_app_wheel
   render_stage_templates
 }

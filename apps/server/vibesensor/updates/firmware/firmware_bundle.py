@@ -3,32 +3,23 @@
 from __future__ import annotations
 
 import hashlib
-import os
-import tempfile
 import zipfile
 import zlib
-from collections.abc import Mapping
 from pathlib import Path
 
 import msgspec
 
-from vibesensor.common.json_types import is_json_object
-from vibesensor.updates.firmware.firmware_types import (
-    BundleMeta,
-    FlashManifest,
-    FlashManifestRecord,
-    ManifestEnvironment,
-    ManifestSegment,
-)
+from vibesensor.updates.artifact_validation import sha256_file
+from vibesensor.updates.boot_check import write_json_atomic
 
 __all__ = [
     "MANIFEST_FILE",
-    "bundle_meta_from_json",
-    "bundle_meta_to_json",
+    "BundleMeta",
+    "FlashManifest",
+    "ManifestEnvironment",
+    "ManifestSegment",
     "dir_sha256",
     "extract_bundle_archive",
-    "flash_manifest_record_from_json",
-    "parse_manifest",
     "read_manifest",
     "read_meta",
     "safe_extractall",
@@ -41,23 +32,41 @@ _META_FILE = "_meta.json"
 MANIFEST_FILE = "flash.json"
 
 
-def flash_manifest_record_from_json(raw: bytes | str) -> FlashManifestRecord:
-    """Decode ``flash.json``; a field of the wrong type is an error, never blanked."""
-    return msgspec.json.decode(raw, type=FlashManifestRecord)
+class ManifestSegment(msgspec.Struct, kw_only=True, frozen=True):
+    """One image of a build: where it is in the bundle and where it goes in flash."""
+
+    file: str = ""
+    offset: str = ""
+    sha256: str = ""
 
 
-def bundle_meta_from_json(raw: bytes | str) -> BundleMeta:
-    try:
-        return msgspec.json.decode(raw, type=BundleMeta)
-    except msgspec.ValidationError as exc:
-        decoded = msgspec.json.decode(raw)
-        if not is_json_object(decoded):
-            raise ValueError("Firmware bundle metadata root must be a JSON object") from exc
-        return _bundle_meta_from_object(decoded)
+class ManifestEnvironment(msgspec.Struct, kw_only=True, frozen=True):
+    """A PlatformIO build env: its chip, the version its image reports, and its segments.
+
+    ``firmware_version`` is empty for bundles built before firmware version stamping.
+    """
+
+    name: str = ""
+    chip: str = ""
+    firmware_version: str = ""
+    segments: list[ManifestSegment] = []
 
 
-def bundle_meta_to_json(meta: BundleMeta) -> bytes:
-    return msgspec.json.encode(meta) + b"\n"
+class FlashManifest(msgspec.Struct, kw_only=True, frozen=True):
+    """A bundle's ``flash.json``; a field of the wrong type is an error, never blanked."""
+
+    generated_from: str = ""
+    environments: list[ManifestEnvironment] = []
+
+
+class BundleMeta(msgspec.Struct, kw_only=True, frozen=True):
+    """Where a bundle came from; its ``_meta.json``."""
+
+    tag: str = ""
+    asset: str = ""
+    timestamp: str = ""
+    sha256: str = ""
+    source: str = ""  # "downloaded" or "baseline"
 
 
 def safe_extractall(zf: zipfile.ZipFile, dest: Path) -> None:
@@ -86,33 +95,6 @@ def extract_bundle_archive(zip_path: Path, dest_dir: Path) -> Path:
     return dest_dir
 
 
-def parse_manifest(record: FlashManifestRecord) -> FlashManifest:
-    """The domain manifest of a decoded ``flash.json``, every segment kept as listed."""
-    envs: list[ManifestEnvironment] = []
-    for env_record in record.environments:
-        if not env_record.name:
-            continue
-        envs.append(
-            ManifestEnvironment(
-                name=env_record.name,
-                chip=env_record.chip,
-                firmware_version=env_record.firmware_version,
-                segments=[
-                    ManifestSegment(
-                        file=segment.file,
-                        offset=segment.offset,
-                        sha256=segment.sha256,
-                    )
-                    for segment in env_record.segments
-                ],
-            )
-        )
-    return FlashManifest(
-        generated_from=record.generated_from,
-        environments=envs,
-    )
-
-
 def read_manifest(bundle_dir: Path) -> FlashManifest:
     """Parse a bundle's manifest without checking its binaries.
 
@@ -125,10 +107,9 @@ def read_manifest(bundle_dir: Path) -> FlashManifest:
             "Run the updater while online or reinstall the Pi image.",
         )
     try:
-        manifest_record = flash_manifest_record_from_json(manifest_path.read_bytes())
-    except (msgspec.DecodeError, OSError, ValueError) as exc:
+        return msgspec.json.decode(manifest_path.read_bytes(), type=FlashManifest)
+    except (msgspec.DecodeError, OSError) as exc:
         raise ValueError(f"Firmware manifest is corrupt in {bundle_dir}: {exc}") from exc
-    return parse_manifest(manifest_record)
 
 
 def validate_bundle(bundle_dir: Path) -> FlashManifest:
@@ -157,7 +138,7 @@ def validate_bundle(bundle_dir: Path) -> FlashManifest:
                     "The bundle is incomplete.",
                 )
             if seg.sha256:
-                actual = hashlib.sha256(seg_path.read_bytes()).hexdigest()
+                actual = sha256_file(seg_path)
                 if actual != seg.sha256:
                     raise ValueError(
                         f"Checksum mismatch for '{seg.file}': expected {seg.sha256}, "
@@ -207,54 +188,23 @@ def read_meta(bundle_dir: Path) -> BundleMeta | None:
     if not meta_path.is_file():
         return None
     try:
-        return bundle_meta_from_json(meta_path.read_bytes())
-    except (msgspec.DecodeError, OSError, ValueError) as exc:
+        return msgspec.json.decode(meta_path.read_bytes(), type=BundleMeta)
+    except (msgspec.DecodeError, OSError) as exc:
         raise ValueError(f"Firmware bundle metadata is corrupt in {bundle_dir}: {exc}") from exc
 
 
 def write_meta(bundle_dir: Path, meta: BundleMeta) -> None:
-    """Atomically write metadata to the bundle directory.
-
-    Uses a temp-file + ``os.replace`` so a crash mid-write never leaves
-    a truncated ``_meta.json``.
-    """
-    meta_path = bundle_dir / _META_FILE
-    payload = bundle_meta_to_json(meta)
-    fd, tmp = tempfile.mkstemp(
-        dir=str(bundle_dir),
-        prefix="._meta_",
-        suffix=".tmp",
-    )
-    try:
-        os.write(fd, payload)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    Path(tmp).replace(meta_path)
-
-
-def _bundle_meta_from_object(payload: Mapping[str, object]) -> BundleMeta:
-    return BundleMeta(
-        tag=str(payload.get("tag", "")),
-        asset=str(payload.get("asset", "")),
-        timestamp=str(payload.get("timestamp", "")),
-        sha256=str(payload.get("sha256", "")),
-        source=str(payload.get("source", "")),
-    )
+    write_json_atomic(bundle_dir / _META_FILE, msgspec.to_builtins(meta))
 
 
 def dir_sha256(directory: Path) -> str:
     """Compute a SHA256 hash over all files in a directory (sorted, deterministic)."""
-    h = hashlib.sha256()
-    _update = h.update  # local-bind for the tight read loop
-    for fpath in sorted(directory.rglob("*")):
-        if fpath.is_file():
-            _update(str(fpath.relative_to(directory)).encode())
-            _update(b"\0")  # separator between path and content
-            with fpath.open("rb") as f:
-                while True:
-                    chunk = f.read(65536)
-                    if not chunk:
-                        break
-                    _update(chunk)
-    return h.hexdigest()
+    digest = hashlib.sha256()
+    for path in sorted(directory.rglob("*")):
+        if path.is_file():
+            digest.update(str(path.relative_to(directory)).encode())
+            digest.update(b"\0")  # separator between path and content
+            with path.open("rb") as file:
+                while chunk := file.read(65536):
+                    digest.update(chunk)
+    return digest.hexdigest()

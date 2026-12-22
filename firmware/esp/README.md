@@ -20,7 +20,7 @@ board-specific assumptions earlier.
 - FIFO overflows are counted, with the samples they lost, and start a new frame
 - The task watchdog (15 s) covers both the loop task and the sampling task: a
   sensor that stops sampling resets itself instead of staying connected
-  without data (see `HARDENING.md`)
+  without data
 - Bounded sample handoff queue decouples sensor acquisition from Wi-Fi, ACK, LED,
   and status/reporting work in the main loop
 - No synthetic vibration injection in production builds
@@ -33,14 +33,15 @@ Authoritative protocol and port contract: `docs/protocol.md`
 ```
 firmware/esp/
 ├── src/
-│   ├── main.cpp              Setup/loop orchestration only
-│   ├── runtime_config.h      Runtime constants and build-flag overrides
-│   ├── runtime_status.*      Shared counters and status reporting
-│   ├── runtime_queue.*       Frame queue state and ACK compaction
-│   ├── runtime_sampling.*    Sampling task: FIFO drain, retries, re-init
-│   ├── runtime_transport.*   HELLO/DATA/ACK send/receive handling
-│   ├── runtime_wifi.*        Wi-Fi scan, connect, and retry flow
-│   └── runtime_led.*         Identify LED state machine
+│   ├── main.cpp              Startup and the order the loop task services things
+│   ├── runtime_config.h      Runtime constants and their compile-time checks
+│   ├── runtime_status.*      Counters, error codes, the periodic status line
+│   ├── runtime_queue.*       Frames: built from samples, queued until acknowledged
+│   ├── runtime_sampling.*    Sampling task: FIFO drain, retries, re-init, and the
+│   │                         handoff of its samples to the loop task
+│   ├── runtime_transport.*   HELLO, DATA, commands and ACKs over UDP
+│   ├── runtime_wifi.*        Wi-Fi credentials, scan, connect and retry
+│   └── runtime_led.*         Identify blink on the onboard RGB LED
 ├── lib/
 │   ├── adxl345/              I2C driver for ADXL345 accelerometer
 │   ├── sample_timing/        Sample clock, resampler, poll dither (host-tested)
@@ -51,32 +52,17 @@ firmware/esp/
 └── platformio.ini            PlatformIO build config
 ```
 
-## Runtime module layout
-
-- `main.cpp` owns startup wiring and the non-sampling service order.
-- `runtime_queue.*` owns buffered frame state, enqueue/drop behavior, and ACK
-  compaction.
-- `runtime_sample_handoff.*` owns the bounded raw-sample handoff queue between
-  the sampling task and the main loop.
-- `runtime_sampling.*` owns the dedicated sampling task, ADXL345 runtime, FIFO
-  drain, read retry / bus recovery / re-init policy; the timing maths lives in
-  `lib/sample_timing`.
-- `runtime_transport.*` owns HELLO, DATA, ACK, and control-packet handling.
-- `runtime_wifi.*` owns target AP discovery plus reconnect/backoff behavior.
-- `runtime_led.*` owns identify blinking for the single onboard RGB LED.
-- `runtime_status.*` owns counters, last-error tracking, and periodic status
-  snapshots.
+The sampling task alone uses `Wire` and the ADXL345; the loop task does the rest.
 
 ## Error Handling
 
-- **I2C init**: Every register write during `ADXL345::begin()` is validated;
-  if any write fails the sensor is marked unavailable and the sampling task
-  falls back to bounded reinit attempts instead of injecting held or synthetic
-  samples.
-- **I2C reads**: FIFO status reads and FIFO data reads are classified
-  separately. The sampling task tries one immediate retry, then one fast
-  bus-recovery + retry step, before escalating to the heavier ADXL reinit path.
-  Both restart the I2C driver with `Wire.end()` then `Wire.begin()`: the
+- **I2C init**: every register write in `ADXL345::begin()` is checked. If one
+  fails the sensor stays unused and is re-initialised every
+  `kSensorReinitCooldownMs`; no sample is ever held or made up.
+- **I2C reads**: a failed FIFO drain is retried once at once, then once more after
+  a bus recovery. Only after `kSensorReinitErrorThreshold` failed polls in a row,
+  or when another device id answers, is the sensor re-initialised. Recovery and
+  re-init restart the I2C driver with `Wire.end()` then `Wire.begin()`: the
   core's `begin()` on a started bus does nothing.
 - **Sensor not sampling**: a sensor that answers I2C but makes no sample for
   `kSensorNoDataTimeoutUs` (max(250 ms, 10 sample periods)) is re-initialised
@@ -91,8 +77,41 @@ firmware/esp/
   counted (to within one sample).
 - **Wi-Fi**: Automatic reconnect with exponential backoff: 4 s
   (`kWifiRetryIntervalMs`), 8 s, then the 10 s cap, each +/-12.5 %.
-- **Error codes**: `last_error=code@ms` in the status line; `HARDENING.md`
-  lists every code.
+- **Watchdog**: the loop task and the sampling task are both in the task watchdog
+  (15 s; reset reason `task_wdt` in the boot log). The sampling task feeds it only
+  on polls its timer starts, so both a hung I2C transaction and a dead timer
+  reset the sensor. It waits at most 250 ms for the timer, then polls and re-arms
+  it anyway. If the task or its timer cannot be created, the sensor restarts
+  after 2 s.
+
+## Status line
+
+Every 10 s the serial log gets one line,
+`status wifi=... q=size/capacity drop={...} tx_fail={...} sensor={...} wifi_retry={...} sync={...} parse={...} last_error=code@ms`:
+
+- `drop`: frames dropped because the queue was full, the frame was too old, or its
+  retransmits ran out
+- `tx_fail`: DATA packets that failed to pack, begin or send
+- `sensor.err`: polls that failed after every retry, of which `stat` / `data`
+  failed on the FIFO status / data registers
+- `sensor.ovf`: polls that found the ADXL345 FIFO full (one at boot is normal: the
+  FIFO fills before the first poll)
+- `sensor.lost`: samples lost to FIFO overflows, as measured by the sample clock
+- `sensor.resync`: sample-clock restarts (each starts a new frame)
+- `sensor.bus` / `sensor.reinit`: successful / attempted bus recoveries and
+  re-initialisations
+- `sensor.nodata`: re-initialisations because the sensor made no sample
+- `sensor.handoff`: samples dropped because the handoff queue was full; `sq` is
+  its fill after the last sample, and its capacity
+- `sensor.fifo`: FIFO entries found by the latest poll
+- `sensor.read` / `sensor.samples`: samples read from the sensor / resampled
+  samples produced (800 per second)
+- `sensor.rate_mhz`: the sensor's own sample rate as the clock tracks it (mHz)
+- `sensor.clk_err_us`: latest FIFO-depth timing estimate minus the clock
+- `wifi_retry`: reconnect attempts, and failed connects at boot
+- `parse`: invalid commands / DATA_ACKs
+- `last_error`: the latest error; `ErrorCode` in `src/runtime_status.h` lists the
+  codes, `0` means none yet
 
 ## Build and Flash
 
@@ -219,9 +238,6 @@ The firmware has no on-device provisioning flow: credentials come from the Pi
 flasher's NVS image or the build-time defaults, never from the sensor at
 runtime. The offline-first Pi hotspot remains the deployment authority.
 
-Runtime-critical firmware parameters can be overridden without editing source by
-adding build flags in `platformio.ini` (`build_flags`).
-
 Shared ESP32 build settings live in the `env:firmware_esp32` base environment
 inside `platformio.ini`. Board-specific environments extend that base and pin
 third-party firmware libraries through PlatformIO registry dependencies, including
@@ -266,40 +282,14 @@ always flashes the `m5stack_atom` environment by name (`SENSOR_FIRMWARE_ENV` in
 `chip` to esptool, so other envs in the bundle (such as the ESP32-C3 build) are
 never picked by position. Release validation fails when `m5stack_atom` is missing.
 
-Supported override macros:
+## Tuning
 
-- `VIBESENSOR_SAMPLE_RATE_HZ`
-- `VIBESENSOR_FRAME_SAMPLES`
-- `VIBESENSOR_MAX_UDP_PAYLOAD` (default and maximum 1460: WiFiUDP's packet
-  buffer; a longer packet would leave as two datagrams the server rejects)
-- `VIBESENSOR_SERVER_DATA_PORT`
-- `VIBESENSOR_SERVER_CONTROL_PORT`
-- `VIBESENSOR_CONTROL_PORT_BASE`
-- `VIBESENSOR_FRAME_QUEUE_LEN_TARGET`
-- `VIBESENSOR_FRAME_QUEUE_LEN_MIN`
-- `VIBESENSOR_WIFI_CONNECT_TIMEOUT_MS`
-- `VIBESENSOR_WIFI_RETRY_BACKOFF_MS`
-- `VIBESENSOR_WIFI_RETRY_INTERVAL_MS`
-- `VIBESENSOR_WIFI_INITIAL_CONNECT_ATTEMPTS`
-- `VIBESENSOR_WIFI_SCAN_INTERVAL_MS`
-- `VIBESENSOR_SAMPLING_TASK_CORE`
-- `VIBESENSOR_SAMPLING_POLL_INTERVAL_US` / `VIBESENSOR_SAMPLING_POLL_JITTER_US`
-  (FIFO poll interval and its dither; keep the jitter, see "Sampling cadence note")
-
-Example:
-
-```ini
-build_flags =
-  -D CORE_DEBUG_LEVEL=0
-  -D VIBESENSOR_SAMPLE_RATE_HZ=400
-  -D VIBESENSOR_FRAME_SAMPLES=80
-  -D VIBESENSOR_WIFI_RETRY_INTERVAL_MS=2500
-```
-
-Settings that still remain in `src/runtime_config.h`:
-
-- `kSensorName`
-- I2C settings (`kI2cSdaPin`, `kI2cSclPin`, `kAdxlI2cAddr`)
+Sample rate, frame size, queue lengths, Wi-Fi timing, the poll interval and the
+pin mapping are plain constants in `src/runtime_config.h`. `static_assert`s next
+to them reject combinations that cannot work (a rate the ADXL345 does not have, a
+frame that does not fit one datagram, a poll interval too long for the FIFO).
+Keep the poll jitter, see "Sampling cadence note". The UDP ports come from the
+server's defaults through `include/vibesensor_contracts.h`.
 
 ## Sample timing
 
@@ -319,50 +309,34 @@ by a few tenths of a percent over seconds.
   time of the frame's first sample, as the protocol says; the server needs no
   knowledge of the sensor's oscillator.
 
-Before this (firmware up to cf117a43e) a per-sample one-shot timer was re-armed
-with a relative step, so callback latency stretched every period: the sensor
-delivered ~742-758 samples/s while `t0_us` advanced on the nominal 800 Hz
-schedule, falling ~55 ms per second behind real time, and the FIFO overflowed
-silently. Measured after the change: 799.6 samples/s at the Pi (2.5 min), the
-lag of `t0_us` behind the recording start stays at 40-70 ms over 10 minutes
-(was 14.5 s and growing), and the overflow counter stays at its boot value.
+Measured on hardware: 799.6 samples/s at the Pi (2.5 min), and `t0_us` stays
+40-70 ms behind the recording start over 10 minutes. Do not pace samples with a
+timer instead: earlier firmware re-armed a one-shot timer per sample, and callback
+latency put `t0_us` ~55 ms per second behind real time.
 
 ## Sampling cadence note
 
-The I2C read cadence must not be periodic. #507 found that fixed 8-sample FIFO
-bursts imprinted a line plus harmonics on the spectrum (the bus/supply activity
-of each read couples into the measurement); #508 randomised the refill sizes
-through a prefetch ring and added this note. 062b29fe2 changed the
-randomisation to a deterministic dither, and 322861d41 ("isolate sampling
-from loop work") made refills fully deterministic again and deleted the note;
-raw run 41079ae1 then showed a 47.03 Hz line with harmonics at ~1 LSB on all
-three axes.
+The I2C read cadence must not be periodic: the bus and supply activity of each
+read couples into the measurement, so a fixed cadence imprints a line plus
+harmonics on the spectrum (#507, #508; it came back at 47.03 Hz once when a
+later change made the refills deterministic again).
 
-The poll interval is now drawn uniformly from
-`VIBESENSOR_SAMPLING_POLL_INTERVAL_US` +/- `VIBESENSOR_SAMPLING_POLL_JITTER_US`
+The poll interval is therefore drawn uniformly from
+`kSamplingPollIntervalUs` +/- `kSamplingPollJitterUs`
 (10 +/- 5 ms, xorshift32), so burst sizes vary between ~4 and ~13 samples with
 bounded work per poll. A/B at rest on hardware (45 s raw captures, Hann FFT,
 LSB):
 
 | Poll cadence | Line | x / y / z |
 |---|---|---|
-| fixed 10 ms (`JITTER_US=0`) | 97.65 Hz (poll rate) | 1.13 / 1.26 / 1.36, plus 195.3 Hz and +/-9.8 Hz sidebands |
+| fixed 10 ms (no jitter) | 97.65 Hz (poll rate) | 1.13 / 1.26 / 1.36, plus 195.3 Hz and +/-9.8 Hz sidebands |
 | dithered 10 +/- 5 ms | none above the ~0.1 LSB floor | 0.11 / 0.13 / 0.15 at 97.65 Hz |
 
 Do not make the poll or burst cadence periodic again.
 
-The ADXL345/I2C path uses bounded staged recovery inside the sampling task:
-- one immediate retry after a transient read failure
-- one fast bus reinitialization + retry step before heavier recovery
-- full ADXL reinit only after the lighter path is exhausted or the failure class
-  points at deeper sensor-state loss
-
-On ESP32 dual-core builds, the sampling task is now pinned explicitly instead of
-inheriting the startup core. By default it targets the opposite core from the
-configured Arduino loop task (`CONFIG_ARDUINO_RUNNING_CORE` / `ARDUINO_RUNNING_CORE`);
-if the loop task is configured with no affinity, the firmware falls back to core
-`0`. Override with `VIBESENSOR_SAMPLING_TASK_CORE=<core>` when you need a
-different placement.
+The sampling task is pinned to the core the Arduino loop task does not use (core
+0 on the ATOM Lite, whose loop task runs on core 1; the single core of an
+ESP32-C3).
 
 Default ATOM Lite Unit-port mapping used in this repo (4-pin Unit cable):
 

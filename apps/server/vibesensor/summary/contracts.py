@@ -3,8 +3,7 @@
 ``AnalysisSummary`` is the one definition of the persisted analysis summary
 (``runs.analysis_json``) and of the ``HistoryRunResponse.analysis`` OpenAPI
 schema.
-``FindingPayload`` lives in ``finding_payload_parts``; endpoint-specific HTTP
-wrappers stay in ``web.models.history``.
+Endpoint-specific HTTP wrappers stay in ``web.models.history``.
 """
 
 from __future__ import annotations
@@ -15,26 +14,7 @@ from pydantic import ConfigDict, with_config
 
 from vibesensor.common.json_types import JsonSchemaObject, JsonSchemaValue
 from vibesensor.summary.analysis_metadata import AnalysisMetadataPayload
-from vibesensor.summary.analysis_views import PhaseSpeedBreakdownRow, SpeedBreakdownRow
-from vibesensor.summary.diagnosis_contracts import DiagnosisPayload
-from vibesensor.summary.finding_payload_parts import FindingPayload
-
-__all__ = [
-    "AnalysisSummary",
-    "AnalysisSummaryCoreResponse",
-    "LocationIntensitySummaryResponse",
-    "PayloadObject",
-    "PayloadValue",
-    "PhaseInfoResponse",
-    "PhaseIntensityStatsResponse",
-    "PhaseSegmentSummaryResponse",
-    "PhaseTimelineEntryResponse",
-    "RunSuitabilityCheck",
-    "SpeedStatsResponse",
-    "StrengthBucketDistributionResponse",
-    "SummaryWarningResponse",
-    "SuspectedVibrationOriginPayload",
-]
+from vibesensor.summary.diagnosis_contracts import ConfidenceLevelValue, DiagnosisPayload
 
 _FORBID_EXTRA = ConfigDict(extra="forbid")
 # Nested rows ignore unknown keys so older persisted summaries keep validating;
@@ -43,6 +23,157 @@ _IGNORE_EXTRA = ConfigDict(extra="ignore")
 
 type PayloadObject = JsonSchemaObject
 type PayloadValue = JsonSchemaValue
+
+
+@with_config(_IGNORE_EXTRA)
+class SensorLevel(TypedDict):
+    """HTTP contract for an order's own level at one sensor (``SensorOrderLevel``).
+
+    ``level_g`` is the order alone, read at its line in every window at the
+    speeds it is heard (band RMS over the local floor); ``floor_g`` is that
+    local floor; ``windows`` how many windows were read.
+    """
+
+    location: str
+    level_g: float
+    floor_g: float
+    windows: int
+
+
+@with_config(_IGNORE_EXTRA)
+class MatchedPoint(TypedDict, total=False):
+    """HTTP contract for one serialized finding matched-point observation."""
+
+    t_s: float | None
+    speed_kmh: float | None
+    predicted_hz: float | None
+    matched_hz: float | None
+    rel_error: float | None
+    amp: float | None
+    location: str | None
+    phase: str | None
+    heard: bool
+
+
+@with_config(_IGNORE_EXTRA)
+class PhaseEvidence(TypedDict, total=False):
+    """HTTP contract for optional driving-phase evidence attached to a finding."""
+
+    cruise_fraction: float | None
+    phases_detected: list[str]
+
+
+@with_config(_IGNORE_EXTRA)
+class LocationHotspotPayload(TypedDict, total=False):
+    """HTTP contract for serialized location-hotspot evidence."""
+
+    dominance_ratio: float | None
+    location_count: int | None
+    top_location: str | None
+    ambiguous_location: bool | None
+    ambiguous_locations: list[str]
+    localization_confidence: float | None
+    weak_spatial_separation: bool | None
+
+
+@with_config(_IGNORE_EXTRA)
+class FindingEvidenceMetrics(TypedDict, total=False):
+    """HTTP contract for serialized evidence metrics attached to a finding."""
+
+    match_rate: float | None
+    global_match_rate: float | None
+    focused_speed_band: str | None
+    mean_relative_error: float | None
+    mean_noise_floor_db: float | None
+    snr_db: float | None
+    vibration_strength_db: float | None
+    possible_samples: int | None
+    matched_samples: int | None
+    frequency_correlation: float | None
+    per_phase_confidence: dict[str, float] | None
+    phases_with_evidence: int | None
+    presence_ratio: float | None
+    median_intensity_db: float | None
+    p95_intensity_db: float | None
+    max_intensity_db: float | None
+    burstiness: float | None
+    run_noise_baseline_db: float | None
+    sample_count: int | None
+    total_samples: int | None
+    spatial_concentration: float | None
+    spatial_uniformity: float | None
+    speed_uniformity: float | None
+
+
+@with_config(_IGNORE_EXTRA)
+class SpeedBreakdownRow(TypedDict):
+    """Typed HTTP contract for one speed-band aggregate row."""
+
+    speed_range: str
+    count: int
+    mean_vibration_strength_db: float | None
+    max_vibration_strength_db: float | None
+
+
+@with_config(_IGNORE_EXTRA)
+class PhaseSpeedBreakdownRow(TypedDict):
+    """Typed HTTP contract for one phase-aware speed aggregate row."""
+
+    phase: str
+    count: int
+    mean_speed_kmh: float | None
+    max_speed_kmh: float | None
+    mean_vibration_strength_db: float | None
+    max_vibration_strength_db: float | None
+
+
+@with_config(_FORBID_EXTRA)
+class AmplitudeMetric(TypedDict, total=False):
+    """HTTP contract for finding amplitude/strength metadata."""
+
+    name: str | None
+    value: float | None
+    units: str | None
+    definition: JsonSchemaValue
+
+
+@with_config(_FORBID_EXTRA)
+class FindingPayload(TypedDict, total=False):
+    """Canonical shared contract for one serialized finding payload.
+
+    Boundary serializers and HTTP models should import this TypedDict directly
+    so future field changes have one source of truth. It intentionally includes
+    a few presentation-oriented projections (``evidence_summary``,
+    ``frequency_hz_or_order``, ``amplitude_metric``, and the action-defined
+    ``confidence_level``) alongside the domain-owned finding data.
+    """
+
+    finding_id: Required[str]
+    finding_key: str | None
+    suspected_source: Required[str]
+    confidence: Required[float | None]
+    frequency_hz: float | None
+    finding_kind: str | None
+    severity: str | None
+    matched_points: list[MatchedPoint]
+    sensor_levels: list[SensorLevel]
+    location_hotspot: LocationHotspotPayload | None
+    strongest_location: str | None
+    strongest_speed_band: str | None
+    dominant_phase: str | None
+    dominance_ratio: float | None
+    weak_spatial_separation: bool | None
+    diffuse_excitation: bool | None
+    phase_evidence: PhaseEvidence | None
+    evidence_metrics: FindingEvidenceMetrics | None
+    ranking_score: float | None
+    peak_classification: str | None
+    signatures_observed: list[str]
+    order: str | None
+    evidence_summary: Required[str]
+    frequency_hz_or_order: Required[float | str]
+    amplitude_metric: Required[AmplitudeMetric]
+    confidence_level: ConfidenceLevelValue | None
 
 
 @with_config(_FORBID_EXTRA)

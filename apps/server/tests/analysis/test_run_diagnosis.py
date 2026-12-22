@@ -6,25 +6,29 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from test_support.analysis import run_analysis, sample_columns_of, sample_peaks_of
+from test_support.analysis import (
+    run_analysis,
+    sample_columns_of,
+    sample_peaks_of,
+    source_check_results,
+)
 from test_support.core import engine_hz, standard_metadata, wheel_hz
 from test_support.findings import make_finding
+from test_support.sensor_frames import sensor_frame_from_mapping
 from test_support.synthetic_samples import make_engine_order_samples, make_sample
 
 from vibesensor.analysis.diagnosis.build import build_diagnosis
 from vibesensor.analysis.drive_table import build_drive_table
-from vibesensor.analysis.orders.tracking import window_duration_s
+from vibesensor.analysis.orders.windows import window_duration_s
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_evidence import FindingEvidence
 from vibesensor.domain.finding_types import VibrationSource
 from vibesensor.domain.order_match import OrderMatchObservation, SensorOrderLevel
-from vibesensor.domain.run_capture import RunCapture
 from vibesensor.domain.test_run import TestRun
 from vibesensor.dsp.vibration_strength import vibration_strength_db_scalar
 from vibesensor.dsp.window_spectrum import tone_line_level_g
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.sample_peaks import SamplePeaks
-from vibesensor.recording.sensor_frame_fields import sensor_frame_from_mapping
 
 SENSORS = ["front-left", "front-right", "rear-left", "rear-right"]
 
@@ -73,7 +77,6 @@ def _order_finding(
 
 def _diagnosis(*findings: Finding, metadata: dict[str, Any] | None = None) -> Any:
     test_run = TestRun(
-        capture=RunCapture(run_id="run-1"),
         findings=findings,
         top_causes=findings,
     )
@@ -183,9 +186,7 @@ def test_an_order_rows_db_is_over_its_locations_floor_as_every_other_db() -> Non
         for index, floor_g in enumerate((0.001, 0.002, 0.004))
     ]
     diagnosis = build_diagnosis(
-        test_run=TestRun(
-            capture=RunCapture(run_id="run-1"), findings=(finding,), top_causes=(finding,)
-        ),
+        test_run=TestRun(findings=(finding,), top_causes=(finding,)),
         samples=sample_columns_of(samples),
         drive_table=build_drive_table(sample_columns_of(samples), sample_peaks_of(samples)),
         metadata=metadata,
@@ -252,9 +253,7 @@ def test_one_sensor_is_always_said_and_caps_a_corner_fault_at_moderate(
         amps={"Front Left Wheel": 0.15},
         weak_spatial=weak_spatial,
     )
-    test_run = TestRun(
-        capture=RunCapture(run_id="run-1"), findings=(finding,), top_causes=(finding,)
-    )
+    test_run = TestRun(findings=(finding,), top_causes=(finding,))
     diagnosis = build_diagnosis(
         test_run=test_run,
         samples=sample_columns_of([]),
@@ -328,9 +327,7 @@ def test_a_no_fault_run_lists_no_order_it_found_only_faintly() -> None:
 
     assert diagnosis["verdict"] == "no_fault"
     assert diagnosis["order_findings"] == []
-    checks = {
-        check["source"]: (check["status"], check["reason"]) for check in diagnosis["source_checks"]
-    }
+    checks = source_check_results(diagnosis)
     assert checks["wheel/tire"] == ("ruled_out", "faint_only")
 
 

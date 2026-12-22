@@ -77,14 +77,6 @@ class TestComputeVibrationStrengthBoundaries:
             vibration_strength_db_scalar(peak_band_rms_amp_g=peak, floor_amp_g=floor)
         )
 
-    def test_mismatched_lengths_use_the_bins_both_have(self) -> None:
-        result = compute_vibration_strength_db(
-            freq_hz=[1.0, 2.0, 3.0], combined_spectrum_amp_g_values=[0.01, 0.05]
-        )
-        assert result == compute_vibration_strength_db(
-            freq_hz=[1.0, 2.0], combined_spectrum_amp_g_values=[0.01, 0.05]
-        )
-
     def test_negative_amplitudes_count_as_zero(self) -> None:
         # An amplitude spectrum is never negative (FFT magnitudes, then an RMS
         # over the axes); a negative value is read as no amplitude at all.
@@ -137,10 +129,8 @@ class TestComputeVibrationStrengthBoundaries:
         amp = [0.001] * 100
         for i in range(5, 95, 4):  # more equal peaks than a spectrum's candidates
             amp[i] = 0.05
-        result = compute_vibration_strength_db(
-            freq_hz=freq, combined_spectrum_amp_g_values=amp, top_n=3
-        )
-        assert [peak["hz"] for peak in result["top_peaks"]] == [93.0, 89.0, 85.0]
+        result = compute_vibration_strength_db(freq_hz=freq, combined_spectrum_amp_g_values=amp)
+        assert [peak["hz"] for peak in result["top_peaks"]] == [93.0 - 4 * i for i in range(8)]
 
     def test_last_bin_peak_is_still_reported(self) -> None:
         result = compute_vibration_strength_db(

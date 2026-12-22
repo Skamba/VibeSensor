@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,42 +13,32 @@ from vibesensor.updates.models import (
     UpdatePhase,
     UpdateRequest,
     UpdateState,
-    UpdateTransport,
+    UpdateTerminalState,
 )
 from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.tracker import UpdateStatusTracker
-from vibesensor.updates.wifi.wifi_config import build_default_wifi_config
 from vibesensor.updates.wifi.wifi_session import UpdateWifiSession
 
 
-def _build_session(
-    tmp_path: Path,
-    *,
-    restore_retries: int = 3,
-    restore_delay_s: float = 0.01,
-) -> tuple[UpdateWifiSession, FakeRunner, UpdateStatusTracker]:
+@pytest.fixture(autouse=True)
+def _no_restore_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("vibesensor.updates.wifi.wifi_hotspot_recovery.HOTSPOT_RESTORE_DELAY_S", 0)
+
+
+def _build_session(tmp_path: Path) -> tuple[UpdateWifiSession, FakeRunner, UpdateStatusTracker]:
     runner = FakeRunner()
     status = build_update_status_harness(tmp_path / "state.json")
-    config = replace(
-        build_default_wifi_config(ap_con_name="VibeSensor-AP", wifi_ifname="wlan0"),
-        hotspot_restore_retries=restore_retries,
-        hotspot_restore_delay_s=restore_delay_s,
-    )
-    commands = UpdateCommandExecutor(runner=runner)
     session = UpdateWifiSession(
-        commands=commands,
+        commands=UpdateCommandExecutor(runner=runner, status=status),
         status=status,
-        config=config,
+        ap_con_name="VibeSensor-AP",
+        wifi_ifname="wlan0",
     )
     return session, runner, status
 
 
 def _wifi_request(ssid: str = "TestNet", password: str = "") -> UpdateRequest:
-    return UpdateRequest(
-        transport=UpdateTransport.wifi,
-        ssid=ssid,
-        password=password,
-    )
+    return UpdateRequest(ssid, password)
 
 
 def _seed_checked_phase(tracker: UpdateStatusTracker) -> None:
@@ -71,7 +60,7 @@ async def test_recover_interrupted_update_restores_hotspot_successfully(
 ) -> None:
     session, _runner, tracker = _build_session(tmp_path)
 
-    await session.recover_interrupted_update(tracker.status)
+    await session.recover_interrupted_update()
 
     assert any("startup_recover: restoring hotspot" in line for line in tracker.status.log_tail)
     assert any(
@@ -84,24 +73,19 @@ async def test_prepare_stops_hotspot_and_connects_uplink(tmp_path: Path) -> None
     session, _runner, tracker = _build_session(tmp_path)
     tracker.start_job(_wifi_request(password="pass123"))
 
-    prepared_transport = await session.prepare(_wifi_request(password="pass123"))
+    await session.prepare(_wifi_request(password="pass123"))
 
     assert tracker.status.phase == UpdatePhase.connecting_wifi
-    assert prepared_transport is session
     assert any("Stopping hotspot..." in line for line in tracker.status.log_tail)
     assert any("Wi-Fi connected successfully" in line for line in tracker.status.log_tail)
 
 
 @pytest.mark.asyncio
 async def test_recover_interrupted_update_records_restore_failure(tmp_path: Path) -> None:
-    session, runner, tracker = _build_session(
-        tmp_path,
-        restore_retries=1,
-        restore_delay_s=0,
-    )
+    session, runner, tracker = _build_session(tmp_path)
     runner.set_response("connection up VibeSensor-AP", 10, "", "failed")
 
-    await session.recover_interrupted_update(tracker.status)
+    await session.recover_interrupted_update()
 
     assert any(
         issue.message == "Failed to restore hotspot after interrupted update"
@@ -114,11 +98,7 @@ async def test_recover_interrupted_update_records_restore_failure(tmp_path: Path
 
 @pytest.mark.asyncio
 async def test_cleanup_restore_hotspot_records_issue_on_failure(tmp_path: Path) -> None:
-    session, runner, tracker = _build_session(
-        tmp_path,
-        restore_retries=1,
-        restore_delay_s=0,
-    )
+    session, runner, tracker = _build_session(tmp_path)
     _seed_installing_phase(tracker)
     runner.set_response("connection up VibeSensor-AP", 10, "", "failed")
 
@@ -167,11 +147,7 @@ async def test_complete_success_restores_hotspot_without_marking_terminal_state(
 
 @pytest.mark.asyncio
 async def test_complete_success_raises_when_restore_fails(tmp_path: Path) -> None:
-    session, runner, tracker = _build_session(
-        tmp_path,
-        restore_retries=1,
-        restore_delay_s=0,
-    )
+    session, runner, tracker = _build_session(tmp_path)
     _seed_checked_phase(tracker)
     runner.set_response("connection up VibeSensor-AP", 10, "", "failed")
 
@@ -217,10 +193,42 @@ async def test_cleanup_restore_orchestration_skips_restore_when_no_longer_needed
 async def test_cleanup_restore_preserves_failure_phase(tmp_path: Path) -> None:
     session, _runner, tracker = _build_session(tmp_path)
     _seed_installing_phase(tracker)
-    tracker.fail(UpdatePhase.installing, "install failed")
+    tracker.fail(
+        UpdatePhase.installing, "install failed", terminal_state=UpdateTerminalState.workflow_failed
+    )
 
     await session.cleanup_after_update()
 
     assert tracker.status.state == UpdateState.failed
     assert tracker.status.phase == UpdatePhase.installing
     assert any("Restoring hotspot..." in line for line in tracker.status.log_tail)
+
+
+@pytest.mark.asyncio
+async def test_prepare_continues_when_the_hotspot_is_already_down(tmp_path: Path) -> None:
+    session, runner, tracker = _build_session(tmp_path)
+    tracker.start_job(_wifi_request(password="pass123"))
+    runner.set_response("connection down VibeSensor-AP", 10, "", "inactive")
+
+    await session.prepare(_wifi_request(password="pass123"))
+
+    assert any("may already be inactive" in line for line in tracker.status.log_tail)
+
+
+@pytest.mark.asyncio
+async def test_hotspot_restore_retries_and_survives_a_failed_uplink_cleanup(
+    tmp_path: Path,
+) -> None:
+    session, runner, tracker = _build_session(tmp_path)
+    runner.set_response("connection down VibeSensor-Uplink", 10, "", "down failed")
+    runner.set_response_sequence(
+        "connection up VibeSensor-AP", (10, "", "failed"), (10, "", "failed"), (0, "", "")
+    )
+
+    await session.abort_preparation()
+
+    assert tracker.status.issues == []
+    log = "\n".join(tracker.status.log_tail)
+    assert "attempting AP recovery anyway" in log
+    assert "down failed" in log
+    assert "Hotspot restored on attempt 3" in log

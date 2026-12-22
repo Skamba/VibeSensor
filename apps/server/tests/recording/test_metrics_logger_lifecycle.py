@@ -1,263 +1,134 @@
-"""Integration test for RunRecorder full lifecycle with a real HistoryDB."""
+"""Starting, restarting and stopping a run with a real HistoryDB."""
 
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 import pytest
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.polling import wait_until
-
-from vibesensor.history.history_db import HistoryDB
-
-# -- Test ----------------------------------------------------------------------
+from test_support.recorder import started_run, started_run_with_sample
+from test_support.synthetic_samples import live_metrics
 
 
 def test_start_append_stop_produces_complete_run_in_db(
-    make_logger,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    make_logger, history_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Full lifecycle: start -> append -> stop -> analyze -> complete with a real DB."""
-    history_db = HistoryDB(tmp_path / "history.db")
-    fake_analysis = {
-        "findings": [],
-        "top_causes": [],
-        "warnings": [],
-        "score": 42,
-        "details": "looks good",
-    }
     monkeypatch.setattr(
         "vibesensor.recording.recorder.build_post_analysis_summary",
-        lambda _run: make_persisted_analysis(
-            {
-                **fake_analysis,
-                "analysis_metadata": {},
-            }
-        ),
+        lambda _run: {
+            "findings": [],
+            "top_causes": [],
+            "warnings": [],
+            "score": 42,
+            "analysis_metadata": {},
+        },
     )
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
 
-    logger.start_recording()
-    snapshot = logger._lifecycle.snapshot()
-    assert snapshot is not None
-    run_id = snapshot.run_id
-    start_time_utc = snapshot.start_time_utc
-    start_mono = snapshot.start_mono_s
-    logger._sample_flush.append_records(run_id, start_time_utc, start_mono)
-
+    run_id = started_run_with_sample(logger).run_id
     logger.stop_recording()
 
-    def _status():
+    def _status() -> str | None:
         run = history_db.get_run(run_id)
         return run.status.value if run is not None else None
 
     assert wait_until(lambda: _status() == "complete", timeout_s=3.0)
-
     stored = history_db.get_run(run_id).analysis
     assert stored is not None
     assert stored["score"] == 42
-    assert stored["details"] == "looks good"
-    assert "analysis_metadata" in stored
 
 
-def test_start_and_stop_recording_emit_structured_run_lifecycle_events(
+def test_run_lifecycle_events_and_what_the_status_keeps_of_a_stopped_run(
     make_logger,
     history_db,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    logger = make_logger(history_db=history_db)
+    logger = make_logger()
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
 
     with caplog.at_level(logging.INFO, logger="vibesensor.recording.recorder"):
-        started = logger.start_recording()
-        assert started.run_id is not None
-        snapshot = logger._lifecycle.snapshot()
-        assert snapshot is not None
-        logger._sample_flush.append_records(
-            snapshot.run_id,
-            snapshot.start_time_utc,
-            snapshot.start_mono_s,
-        )
+        first = started_run_with_sample(logger)
+        second = started_run_with_sample(logger)
         stopped = logger.stop_recording()
 
-    lifecycle_records = [rec for rec in caplog.records if rec.message == "run_lifecycle"]
-    assert [rec.run_action for rec in lifecycle_records] == ["started", "stopped"]
-
-    start_record, stop_record = lifecycle_records
-    assert start_record.event == "run_lifecycle"
-    assert start_record.run_id == snapshot.run_id
-    assert start_record.start_time_utc == snapshot.start_time_utc
-    assert not hasattr(start_record, "stop_reason")
-
-    assert stop_record.event == "run_lifecycle"
-    assert stop_record.run_id == snapshot.run_id
-    assert stop_record.start_time_utc == snapshot.start_time_utc
-    assert stop_record.stop_reason == "manual"
-    assert stop_record.samples_written > 0
-    assert stop_record.samples_dropped == 0
-    assert isinstance(stop_record.end_time_utc, str)
+    events = [record for record in caplog.records if record.message == "run_lifecycle"]
+    assert [(e.run_action, e.run_id, getattr(e, "stop_reason", None)) for e in events] == [
+        ("started", first.run_id, None),
+        ("stopped", first.run_id, "restart"),
+        ("started", second.run_id, None),
+        ("stopped", second.run_id, "manual"),
+    ]
+    assert events[0].start_time_utc == events[1].start_time_utc == first.start_time_utc
+    for stop_event in (events[1], events[3]):
+        assert stop_event.samples_written == 1
+        assert stop_event.samples_dropped == 0
+        assert isinstance(stop_event.end_time_utc, str)
 
     # Until the next start, the status names the stopped run and keeps its sample count.
     assert stopped.run_id is None
-    assert stopped.last_run_id == snapshot.run_id
-    assert stopped.samples_written == stop_record.samples_written
+    assert stopped.last_run_id == second.run_id
+    assert stopped.samples_written == 1
     restarted = logger.start_recording()
     assert restarted.last_run_id is None
     assert restarted.samples_written == 0
 
 
-def test_restart_recording_emits_stop_then_start_lifecycle_events(
-    make_logger,
-    history_db,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    logger = make_logger(history_db=history_db)
-    monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
-    first_status = logger.start_recording()
-    assert first_status.run_id is not None
-    first_snapshot = logger._lifecycle.snapshot()
-    assert first_snapshot is not None
-    logger._sample_flush.append_records(
-        first_snapshot.run_id,
-        first_snapshot.start_time_utc,
-        first_snapshot.start_mono_s,
-    )
-
-    caplog.clear()
-    with caplog.at_level(logging.INFO, logger="vibesensor.recording.recorder"):
-        second_status = logger.start_recording()
-
-    assert second_status.run_id is not None
-    assert second_status.run_id != first_snapshot.run_id
-    second_snapshot = logger._lifecycle.snapshot()
-    assert second_snapshot is not None
-    lifecycle_records = [rec for rec in caplog.records if rec.message == "run_lifecycle"]
-    assert [rec.run_action for rec in lifecycle_records] == ["stopped", "started"]
-
-    stop_record, start_record = lifecycle_records
-    assert stop_record.event == "run_lifecycle"
-    assert stop_record.run_id == first_snapshot.run_id
-    assert stop_record.stop_reason == "restart"
-    assert stop_record.samples_written > 0
-    assert stop_record.samples_dropped == 0
-
-    assert start_record.event == "run_lifecycle"
-    assert start_record.run_id == second_status.run_id
-    assert start_record.start_time_utc == second_snapshot.start_time_utc
-
-
 @pytest.mark.parametrize("action", ["start_recording", "stop_recording"])
-def test_run_transition_holds_lock_during_flush_and_finalize(make_logger, action: str) -> None:
+def test_run_transition_holds_lock_during_flush_and_finalize(
+    make_logger, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
     """White-box: the final flush and finalize of the active run happen under the recorder lock."""
     logger = make_logger()
     logger.start_recording()
-    active = logger.registry.get("aabbccddee01")
-    assert active is not None
-    active.frames_total = 1
+    logger.registry.get("aabbccddee01").frames_total = 1
+    lock_owned: list[tuple[str, bool]] = []
 
-    flush_lock_owned: list[bool] = []
-    finalize_lock_owned: list[bool] = []
-
-    def fake_append_records(*args, **kwargs) -> None:
-        flush_lock_owned.append(logger._lock._is_owned())
-        return None
-
-    def fake_finalize_run(*args, **kwargs) -> bool:
-        finalize_lock_owned.append(logger._lock._is_owned())
+    def note(step: str) -> bool:
+        lock_owned.append((step, logger._lock._is_owned()))
         return True
 
-    logger._sample_flush.append_records = fake_append_records
-    logger._persistence.finalize_run = fake_finalize_run
+    monkeypatch.setattr(logger._persistence, "append_rows", lambda _run, _rows: note("flush"))
+    monkeypatch.setattr(logger._persistence, "finalize_run", lambda _run, _end: note("finalize"))
 
     getattr(logger, action)()
 
-    assert flush_lock_owned == [True]
-    assert finalize_lock_owned == [True]
+    assert lock_owned == [("flush", True), ("finalize", True)]
 
 
-def test_start_recording_flushes_active_signal_buffers(
-    make_logger,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_start_recording_flushes_active_signal_buffers(make_logger) -> None:
     logger = make_logger()
-    flush_calls: list[tuple[str, str]] = []
-
-    def fake_flush_sensor_buffer(
-        sensor_id: str,
-        *,
-        reason: str = "sensor reset",
-    ) -> None:
-        flush_calls.append((sensor_id, reason))
-
-    monkeypatch.setattr(logger.processor, "flush_sensor_buffer", fake_flush_sensor_buffer)
 
     logger.start_recording()
     logger.start_recording()
 
-    assert flush_calls == [
-        ("aabbccddee01", "recording run start"),
-        ("aabbccddee01", "recording run start"),
-    ]
+    assert logger.processor.flush_calls == [("aabbccddee01", "recording run start")] * 2
 
 
 def test_stop_recording_refreshes_recent_metrics_before_final_flush(
-    make_logger,
-    monkeypatch: pytest.MonkeyPatch,
+    make_logger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     logger = make_logger()
-    logger.start_recording()
-    active = logger.registry.get("aabbccddee01")
-    assert active is not None
-    active.frames_total = 1
-    active.latest_metrics = {"combined": {"peaks": []}}
-
-    compute_calls: list[tuple[str, int | None]] = []
-    captured_rows = []
-    original_append_rows = logger._persistence.append_rows
-
-    refreshed_metrics = {
-        "combined": {
-            "peaks": [{"hz": 15.0, "amp": 0.12}],
-            "strength_metrics": {
-                "vibration_strength_db": 18.0,
-                "strength_bucket": "l2",
-                "peak_amp_g": 0.12,
-                "noise_floor_amp_g": 0.003,
-                "top_peaks": [
-                    {
-                        "hz": 15.0,
-                        "amp": 0.12,
-                        "vibration_strength_db": 18.0,
-                        "strength_bucket": "l2",
-                    },
-                ],
-            },
-        },
-    }
-
-    def fake_compute_metrics(sensor_id: str, sample_rate_hz: int | None = None):
-        compute_calls.append((sensor_id, sample_rate_hz))
-        active.latest_metrics = refreshed_metrics
-        return refreshed_metrics
-
-    def capture_append_rows(*, run_id: str, start_time_utc: str, rows):
-        captured_rows.extend(rows)
-        return original_append_rows(
-            run_id=run_id,
-            start_time_utc=start_time_utc,
-            rows=rows,
-        )
-
-    monkeypatch.setattr(logger.processor, "compute_metrics", fake_compute_metrics)
-    monkeypatch.setattr(logger._persistence, "append_rows", capture_append_rows)
     monkeypatch.setattr(logger.post_analysis, "schedule", lambda _run_id: None)
+    started_run(logger)
+    active = logger.registry.get("aabbccddee01")
+    active.frames_total = 1
+    active.latest_metrics = live_metrics(with_spectrum=False)
+    compute_calls: list[tuple[str, int | None]] = []
+    strengths_db: list[float | None] = []
+
+    def compute_metrics(sensor_id: str, sample_rate_hz: int | None = None) -> None:
+        compute_calls.append((sensor_id, sample_rate_hz))
+        active.latest_metrics = live_metrics(strength_db=18.0)
+
+    monkeypatch.setattr(logger.processor, "compute_metrics", compute_metrics)
+    monkeypatch.setattr(
+        logger._persistence,
+        "append_rows",
+        lambda _run, rows: strengths_db.extend(row.vibration_strength_db for row in rows),
+    )
 
     logger.stop_recording()
 
     assert compute_calls == [("aabbccddee01", 800)]
-    assert captured_rows
-    assert captured_rows[-1].vibration_strength_db == 18.0
+    assert strengths_db == [18.0]

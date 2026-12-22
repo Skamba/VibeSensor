@@ -136,11 +136,11 @@ def vehicle_configuration_from_row(row: VehicleConfigurationRow) -> VehicleConfi
 
     ratios = row["ratios"]
     default_tire_setup = _tire_setup_from_row(row["tires"]["default"])
-    drivetrain_value = row["drivetrain"]["value"]
-    final_drive_front = (
-        ratios["final_drive_front"]["value"] if "final_drive_front" in ratios else None
-    )
-    final_drive_rear = ratios["final_drive_rear"]["value"] if "final_drive_rear" in ratios else None
+    top_gear, top_gear_metadata = _ratio_from_row(ratios.get("top_gear_ratio"))
+    final_drive_front, final_drive_front_metadata = _ratio_from_row(ratios.get("final_drive_front"))
+    final_drive_rear, final_drive_rear_metadata = _ratio_from_row(ratios.get("final_drive_rear"))
+    transfer_case_ratio, _ = _ratio_from_row(ratios.get("transfer_case_ratio"))
+    gear_ratios = ratios.get("gear_ratios")
     return VehicleConfiguration(
         id=row["id"],
         brand=row["brand"],
@@ -155,31 +155,19 @@ def vehicle_configuration_from_row(row: VehicleConfigurationRow) -> VehicleConfi
         engine_code=row.get("engine_code"),
         engine_name=row.get("engine_name"),
         fuel_type=row["fuel_type"],
-        drivetrain=drivetrain_value,
+        drivetrain=row["drivetrain"]["value"],
         drivetrain_metadata=_metadata_from_row(row["drivetrain"]),
         transmission_name=row["transmission"]["name"],
         transmission_metadata=_metadata_from_row(row["transmission"]),
-        top_gear_ratio=(ratios["top_gear_ratio"]["value"] if "top_gear_ratio" in ratios else None),
-        top_gear_ratio_metadata=(
-            _metadata_from_row(ratios["top_gear_ratio"]) if "top_gear_ratio" in ratios else None
-        ),
-        gear_ratios=(tuple(ratios["gear_ratios"]["value"]) if "gear_ratios" in ratios else None),
-        gear_ratios_metadata=(
-            _metadata_from_row(ratios["gear_ratios"]) if "gear_ratios" in ratios else None
-        ),
+        top_gear_ratio=top_gear,
+        top_gear_ratio_metadata=top_gear_metadata,
+        gear_ratios=tuple(gear_ratios["value"]) if gear_ratios is not None else None,
+        gear_ratios_metadata=(_metadata_from_row(gear_ratios) if gear_ratios is not None else None),
         final_drive_front=final_drive_front,
-        final_drive_front_metadata=(
-            _metadata_from_row(ratios["final_drive_front"])
-            if "final_drive_front" in ratios
-            else None
-        ),
+        final_drive_front_metadata=final_drive_front_metadata,
         final_drive_rear=final_drive_rear,
-        final_drive_rear_metadata=(
-            _metadata_from_row(ratios["final_drive_rear"]) if "final_drive_rear" in ratios else None
-        ),
-        transfer_case_ratio=(
-            ratios["transfer_case_ratio"]["value"] if "transfer_case_ratio" in ratios else None
-        ),
+        final_drive_rear_metadata=final_drive_rear_metadata,
+        transfer_case_ratio=transfer_case_ratio,
         default_tire=default_tire_setup.boundary_tire_spec,
         tire_options=tuple(
             _tire_option_from_row(option) for option in row["tires"].get("options", [])
@@ -213,6 +201,12 @@ def _metadata_from_row(row: VehicleFieldMetadataRow) -> VehicleFieldMetadata:
     )
 
 
+def _ratio_from_row(
+    row: VehicleNumericFieldRow | None,
+) -> tuple[float | None, VehicleFieldMetadata | None]:
+    return (None, None) if row is None else (row["value"], _metadata_from_row(row))
+
+
 def _tire_spec_from_dimensions_row(row: VehicleTireDimensionsRow) -> TireSpec:
     return TireSpec(
         width_mm=float(row["width_mm"]),
@@ -224,13 +218,10 @@ def _tire_spec_from_dimensions_row(row: VehicleTireDimensionsRow) -> TireSpec:
 def _tire_setup_from_row(row: VehicleTireSetupRow) -> AxleTireSetup:
     front = _tire_spec_from_dimensions_row(row["front"])
     rear = _tire_spec_from_dimensions_row(row["rear"]) if "rear" in row else front
-    default_axle_for_speed = row.get("default_axle_for_speed")
-    if default_axle_for_speed not in {"front", "rear", "average"}:
-        default_axle_for_speed = "rear"
     return AxleTireSetup(
         front=front,
         rear=rear,
-        default_axle_for_speed=default_axle_for_speed,
+        default_axle_for_speed=row.get("default_axle_for_speed", "rear"),
         source_confidence=row["confidence"],
     )
 

@@ -9,26 +9,28 @@ import numpy as np
 import pytest
 from test_support.analysis import (
     matched_windows,
+    order_match,
     run_analysis,
     sample_columns_of,
     sample_peaks_of,
     sensor_frames_from_mappings,
 )
-from test_support.core import standard_metadata, wheel_hz
+from test_support.core import canonicalize_run_context_metadata, standard_metadata, wheel_hz
 from test_support.findings import make_finding
 from test_support.synthetic_samples import make_sample
 
 from vibesensor.analysis._reference_resolution import ESTIMATED_RPM_SOURCE
-from vibesensor.analysis._run_input import normalize_run_metadata
 from vibesensor.analysis.drive_table import build_drive_table
 from vibesensor.analysis.orders.brake_attribution import only_while_braking
 from vibesensor.analysis.orders.heuristics import suppress_engine_aliases
+from vibesensor.analysis.orders.match_accumulator import OrderMatchAccumulator
 from vibesensor.analysis.orders.match_rate import (
     compute_effective_match_rate,
     order_min_match_rate,
 )
-from vibesensor.analysis.orders.matching import OrderMatchAccumulator
-from vibesensor.analysis.orders.physics import ReferenceColumns, reference_columns
+from vibesensor.analysis.orders.physics import reference_columns
+from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 
@@ -185,19 +187,12 @@ def _make_accumulator(
         )
         for idx in range(matched)
     ]
-    speed_bins = matched_speed_bins or {"60-70": matched}
-    return OrderMatchAccumulator(
-        possible=possible,
-        matches=matched_windows(matched_points, [0.005] * matched, samples=sample_indices),
-        ref_sources={"speed+tire"},
+    return order_match(
+        matched_windows(matched_points, [0.005] * matched, samples=sample_indices),
         possible_by_speed_bin={"60-70": possible},
-        matched_by_speed_bin=speed_bins,
-        possible_by_phase={},
-        matched_by_phase={},
+        matched_by_speed_bin=matched_speed_bins or {"60-70": matched},
         possible_by_location={"front_left": possible},
         matched_by_location={"front_left": matched},
-        has_phases=False,
-        compliance=1.0,
     )
 
 
@@ -239,23 +234,15 @@ def _brake_check(*, front_left_clear_in_band: int, clear_amp: float) -> bool:
         for t_s, kmh, loc, phase, amp in rows
     ]
     matches = matched_windows(points, [0.001] * len(rows))
-    match = OrderMatchAccumulator(
-        possible=len(rows),
-        matches=matches,
-        ref_sources={"speed+tire"},
-        possible_by_speed_bin={},
-        matched_by_speed_bin={},
-        possible_by_phase={},
-        matched_by_phase={},
+    match = order_match(
+        matches,
         possible_by_location={},
         matched_by_location={},
-        has_phases=True,
-        compliance=1.0,
         heard_locations=frozenset({"front-left", "front-right"}),
         possible_sample=np.arange(len(rows), dtype=np.intp),
         possible_location=matches.location,
     )
-    return only_while_braking(match, samples, [row[3] for row in rows])
+    return only_while_braking(match, samples, [DrivingPhase(row[3]) for row in rows])
 
 
 def test_brake_judder_is_judged_at_each_sensor_against_its_own_braking_level() -> None:
@@ -299,14 +286,11 @@ def test_engine_order_is_a_wheel_alias_only_when_weaker(
     engine_confidence: float, engine_ranking: float, expected_confidence: float
 ) -> None:
     findings = [
-        (0.5, make_finding(suspected_source="wheel/tire", confidence=0.60, ranking_score=0.5)),
-        (
-            engine_ranking,
-            make_finding(
-                suspected_source="engine",
-                confidence=engine_confidence,
-                ranking_score=engine_ranking,
-            ),
+        make_finding(suspected_source="wheel/tire", confidence=0.60, ranking_score=0.5),
+        make_finding(
+            suspected_source="engine",
+            confidence=engine_confidence,
+            ranking_score=engine_ranking,
         ),
     ]
 
@@ -320,8 +304,8 @@ def test_an_engine_order_is_an_alias_of_brake_judder_as_of_any_wheel_order() -> 
     # Brake judder is a wheel order heard only while braking: an engine order
     # weaker on both measures is its alias like that of any wheel order.
     findings = [
-        (0.5, make_finding(suspected_source="brakes", confidence=0.60, ranking_score=0.5)),
-        (0.4, make_finding(suspected_source="engine", confidence=0.50, ranking_score=0.4)),
+        make_finding(suspected_source="brakes", confidence=0.60, ranking_score=0.5),
+        make_finding(suspected_source="engine", confidence=0.50, ranking_score=0.4),
     ]
 
     result = suppress_engine_aliases(findings)
@@ -431,42 +415,41 @@ def test_spread_engine_tone_loses_to_a_clearly_louder_wheel_at_its_corner(
     assert (diagnosis["source"], diagnosis["order_code"]) == (source, order_code)
 
 
-def _context(overrides: dict | None = None):
-    return normalize_run_metadata(run_metadata_from_mapping(overrides or {}), file_name="test")
-
-
-def _driveshaft(
-    sample: dict, overrides: dict | None, tire_circumference_m: float | None
-) -> ReferenceColumns:
+def _driveshaft_hz(sample: dict, **metadata: float) -> float:
     frames = sensor_frames_from_mappings([sample])
-    return reference_columns(
+    references = reference_columns(
         "driveshaft",
         build_drive_table(sample_columns_of(frames), sample_peaks_of(frames)),
-        _context(overrides),
-        tire_circumference_m,
+        run_metadata_from_mapping(
+            canonicalize_run_context_metadata({"run_id": "test", **metadata})
+        ),
     )
+    return float(references.hz[0])
 
 
 @pytest.mark.parametrize(
-    ("sample", "overrides", "tire_m"),
+    ("sample", "metadata"),
     [
-        ({"speed_kmh": 80.0}, {"final_drive_ratio": 3.5}, None),
-        ({"speed_kmh": 80.0, "final_drive_ratio": 0.0}, {}, 2.0),
-        ({"speed_kmh": 80.0, "final_drive_ratio": -1.0}, {}, 2.0),
+        ({"speed_kmh": 80.0}, {"final_drive_ratio": 3.5}),
+        ({"speed_kmh": 80.0, "final_drive_ratio": 0.0}, {"tire_circumference_m": 2.0}),
+        ({"speed_kmh": 80.0, "final_drive_ratio": -1.0}, {"tire_circumference_m": 2.0}),
     ],
-    ids=["no-tire-circ", "zero-final-drive", "negative-final-drive"],
+    ids=["no-tire", "zero-final-drive", "negative-final-drive"],
 )
 def test_driveshaft_order_needs_tire_and_final_drive(
-    sample: dict, overrides: dict, tire_m: float | None
+    sample: dict, metadata: dict[str, float]
 ) -> None:
-    assert not _driveshaft(sample, overrides, tire_m).known[0]
+    assert np.isnan(_driveshaft_hz(sample, **metadata))
 
 
 def test_driveshaft_order_is_wheel_rate_times_final_drive() -> None:
     # 72 km/h = 20 m/s on a 2.0 m tire: 10 wheel turns/s, 35 shaft turns/s at 3.5:1.
-    result = _driveshaft({"speed_kmh": 72.0, "final_drive_ratio": 3.5}, None, 2.0)
-    assert result.known[0]
-    assert result.hz[0] == pytest.approx(35.0)
+    hz = _driveshaft_hz(
+        {"speed_kmh": 72.0, "final_drive_ratio": 3.5},
+        tire_circumference_m=2.0,
+        tire_deflection_factor=ANALYSIS_SETTINGS_DEFAULTS["tire_deflection_factor"],
+    )
+    assert hz == pytest.approx(35.0)
 
 
 def test_a_driving_phase_rescues_the_match_rate_of_an_order_there_alone() -> None:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import shutil
@@ -10,12 +9,14 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from test_support.venv_slots import make_legacy_venv, simulate_slot_command
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.updates.manager import UpdateManager
-from vibesensor.updates.models import UpdateTransport
+from vibesensor.updates.models import UpdateRequest, UpdateTransport
 from vibesensor.updates.runner import CommandRunner
 from vibesensor.updates.runtime import build_update_manager
 from vibesensor.updates.status.payload_codec import UpdateStateStore
@@ -52,19 +53,21 @@ class OfflineReleaseFetcher:
 class FakeRunner(CommandRunner):
     def __init__(self) -> None:
         self.calls: list[tuple[list[str], dict]] = []
-        self.responses: list[tuple[str, tuple[int, str, str]]] = []
-        self.response_sequences: list[tuple[str, deque[tuple[int, str, str]]]] = []
-        self.default_response: tuple[int, str, str] = (0, "", "")
+        self.responses: list[tuple[str, CommandResult]] = []
+        self.response_sequences: list[tuple[str, deque[CommandResult]]] = []
+        self.default_response: CommandResult = CommandResult(0, "", "")
 
     def set_response(self, match_substr: str, rc: int, stdout: str = "", stderr: str = "") -> None:
-        self.responses.append((match_substr, (rc, stdout, stderr)))
+        self.responses.append((match_substr, CommandResult(rc, stdout, stderr)))
 
     def set_response_sequence(
         self,
         match_substr: str,
         *responses: tuple[int, str, str],
     ) -> None:
-        self.response_sequences.append((match_substr, deque(responses)))
+        self.response_sequences.append(
+            (match_substr, deque(CommandResult(*response) for response in responses))
+        )
 
     async def run(
         self,
@@ -73,7 +76,7 @@ class FakeRunner(CommandRunner):
         timeout: float = 30,
         env: dict[str, str] | None = None,
         privileged: bool = False,
-    ) -> tuple[int, str, str]:
+    ) -> CommandResult:
         self.calls.append((list(args), {"timeout": timeout, "env": env, "privileged": privileged}))
         joined = " ".join(args)
         for match_substr, response_queue in self.response_sequences:
@@ -131,14 +134,6 @@ def seed_runtime_artifacts(repo: Path, *, valid: bool = True) -> None:
     )
 
 
-async def cancel_task(mgr: UpdateManager) -> None:
-    task = mgr.job_task
-    if task is not None:
-        mgr.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await task
-
-
 async def run_update(
     mgr: UpdateManager,
     ssid: str = "TestNet",
@@ -151,9 +146,9 @@ async def run_update(
 ) -> None:
     with patch_validation_environment(tool_lookup=tool_lookup, effective_uid=effective_uid):
         if transport == UpdateTransport.usb_internet:
-            mgr.start(transport=transport)
+            mgr.start(UpdateRequest(transport=transport))
         else:
-            mgr.start(ssid, password, transport=transport)
+            mgr.start(UpdateRequest(ssid, password))
         task = mgr.job_task
         assert task is not None
         await asyncio.wait_for(task, timeout=timeout)
@@ -173,6 +168,21 @@ def patch_release_fetcher(current_version: str = "2025.6.15") -> Iterator[MagicM
         yield mock_fetcher
 
 
+def build_test_update_manager(repo: Path, **overrides: Any) -> UpdateManager:
+    """``build_update_manager`` wired as on a device, with a checkout at *repo*."""
+    wiring: dict[str, Any] = {
+        "ap_con_name": "VibeSensor-AP",
+        "wifi_ifname": "wlan0",
+        "server_port": 80,
+        "history_db_path": repo / "history.db",
+        "history_db_corrupt": False,
+        "flash_running": lambda: False,
+        "repo_path": str(repo),
+        "server_release_fetcher": OfflineReleaseFetcher(),
+    }
+    return build_update_manager(**(wiring | overrides))
+
+
 def setup_update_env(
     tmp_path: Path,
     *,
@@ -186,15 +196,13 @@ def setup_update_env(
         runner.set_response("python3 -c pass", 0)
     repo = tmp_path / "repo"
     make_legacy_venv(repo / "apps" / "server" / ".venv")
-    kwargs: dict[str, object] = {
-        "runner": runner,
-        "repo_path": str(repo),
-        "state_store": UpdateStateStore(tmp_path / "update_status.json"),
-        "server_release_fetcher": server_release_fetcher or OfflineReleaseFetcher(),
-    }
-    if usb_internet_service is not None:
-        kwargs["usb_internet_service"] = usb_internet_service
-    mgr = build_update_manager(**kwargs)
+    mgr = build_test_update_manager(
+        repo,
+        runner=runner,
+        state_store=UpdateStateStore(tmp_path / "update_status.json"),
+        server_release_fetcher=server_release_fetcher or OfflineReleaseFetcher(),
+        usb_internet_service=usb_internet_service,
+    )
     if seed_artifacts:
         seed_runtime_artifacts(repo, valid=True)
     return mgr, runner, repo

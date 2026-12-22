@@ -13,12 +13,12 @@ from test_support.httpx import add_json_response
 from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
 from vibesensor.dsp.order_bands import vehicle_orders_hz
-from vibesensor.settings.analysis_settings_codec import (
+from vibesensor.settings.analysis_settings import (
     analysis_settings_snapshot_from_mapping,
 )
 from vibesensor.simulator import sim_runtime
 from vibesensor.simulator.profiles import DEFAULT_SPEED_KMH, SIMULATOR_CAR
-from vibesensor.simulator.server_http import fetch_active_car
+from vibesensor.simulator.server_http import SimServer
 from vibesensor.simulator.sim_sensor import SimSensor, make_sensor_id
 from vibesensor.simulator.wheel_kinematics import DriveState, SimTire
 
@@ -41,14 +41,14 @@ def _bmw_orders_hz(speed_kmh: float) -> dict[str, float]:
     return orders
 
 
-def test_fetch_active_car_drives_the_active_cars_tires_and_ratios(httpx_mock: HTTPXMock) -> None:
+def test_the_simulator_drives_the_active_cars_tires_and_ratios(httpx_mock: HTTPXMock) -> None:
     add_json_response(
         httpx_mock,
         url="http://127.0.0.1:8000/api/settings/analysis",
         payload=_BMW_F30_320I,
     )
 
-    car = fetch_active_car("127.0.0.1", 8000, 1.0)
+    car = SimServer("127.0.0.1", 8000, 1.0).active_car()
 
     # New tires at their reference load roll as the analysis assumes for them,
     # to within the analysis's own 1 % tire-diameter uncertainty.
@@ -72,7 +72,7 @@ async def test_active_car_order_loop_moves_wheel_tone_onto_active_car_wheel_orde
         final_drive_ratio=3.077,
         top_gear_ratio=0.64,
     )
-    monkeypatch.setattr(sim_runtime, "fetch_active_car", lambda _host, _port, _timeout: bmw)
+    monkeypatch.setattr(SimServer, "active_car", lambda _server: bmw)
     sensor = SimSensor(
         name="rear-left",
         sensor_id=make_sensor_id(3),
@@ -93,9 +93,7 @@ async def test_active_car_order_loop_moves_wheel_tone_onto_active_car_wheel_orde
         sim_runtime.active_car_order_loop(
             [sensor],
             stop_event,
-            server_host="127.0.0.1",
-            server_http_port=8000,
-            server_check_timeout=0.5,
+            SimServer("127.0.0.1", 8000, 0.5),
             poll_interval_s=0.01,
         )
     )

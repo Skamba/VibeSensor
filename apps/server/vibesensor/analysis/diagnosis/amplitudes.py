@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import numpy.typing as npt
 
-from vibesensor.analysis.location_scoring import NEAR_TIE_DOMINANCE_THRESHOLD
+from vibesensor.analysis.location_analysis import NEAR_TIE_DOMINANCE_THRESHOLD
 from vibesensor.analysis.phase_segmentation import TimeSpanLookup
 from vibesensor.common.units import G_TO_MG
 from vibesensor.domain.finding import Finding
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 
 # The first location leads the next by this amplitude ratio: "stronger at", not "similar".
-_DOMINANT_RATIO = 1.5
+DOMINANT_RATIO = 1.5
 
 # With no cause found, the run still felt a vibration when a sensor's peaks
 # (p95) stand out of the spectrum around them by the elevated strength band
@@ -80,12 +80,10 @@ def tone_mg(level_g: float, bin_hz: float) -> float:
 def location_floors(located: LocatedSamples, table: DriveTable) -> dict[str, float]:
     """Each location's median sample floor (``DriveTable.floor_amp_g``)."""
     floors: dict[str, list[float]] = defaultdict(list)
-    for location, has_floor, floor_amp in zip(
-        located.locations(), table.has_floor.tolist(), table.floor_amp_g.tolist(), strict=True
-    ):
-        if has_floor:
+    for location, floor_amp in zip(located.locations(), table.floor_amp_g.tolist(), strict=True):
+        if not isnan(floor_amp):
             floors[location].append(floor_amp)
-    return {location: median(values) for location, values in floors.items() if values}
+    return {location: median(values) for location, values in floors.items()}
 
 
 def _with_ratios(
@@ -297,7 +295,7 @@ def location_dominant(rows: Sequence[LocationAmplitudeRow]) -> bool:
     top = [row for row in rows if row["amplitude_mg"] is not None][:2]
     if len(top) != 2 or not top[1]["ratio_to_strongest"]:
         return False
-    return (top[0]["amplitude_mg"] or 0.0) / (top[1]["amplitude_mg"] or 1.0) >= _DOMINANT_RATIO
+    return (top[0]["amplitude_mg"] or 0.0) / (top[1]["amplitude_mg"] or 1.0) >= DOMINANT_RATIO
 
 
 def strongest_row_location(rows: Sequence[LocationAmplitudeRow]) -> str | None:

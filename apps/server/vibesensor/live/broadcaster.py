@@ -18,23 +18,35 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import anyio
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
+from vibesensor.common.failure_utils import bounded_failure_message
 from vibesensor.common.json_utils import json_text_dumps, sanitize_for_json
 from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
 from vibesensor.live.payload_types import LiveWsPayload, WsErrorPayload
-from vibesensor.live.runtime_failures import BroadcastTickLoopFailure
 
 if TYPE_CHECKING:
     from vibesensor.live.ws_payload_projection import LiveWsPayloadProjector
 
-__all__ = ["ERROR_PAYLOAD_TEXT", "LiveBroadcaster"]
+__all__ = [
+    "ERROR_PAYLOAD_TEXT",
+    "UI_HEAVY_PUSH_HZ",
+    "UI_PUSH_HZ",
+    "BroadcastTickLoopFailure",
+    "LiveBroadcaster",
+]
 
 LOGGER = logging.getLogger(__name__)
+
+UI_PUSH_HZ: Final[int] = 10
+"""How often the live payload is sent to the browsers (Hz)."""
+
+UI_HEAVY_PUSH_HZ: Final[int] = 4
+"""How often it includes the spectra (Hz)."""
 
 SEND_TIMEOUT_S = 0.5
 """Per-connection send timeout; slower connections are dropped."""
@@ -53,6 +65,18 @@ _BUILD_FAILURE_EXCEPTIONS = (
 )
 _ERROR_PAYLOAD: WsErrorPayload = {"error": "payload_build_failed"}
 ERROR_PAYLOAD_TEXT = json_text_dumps(_ERROR_PAYLOAD)
+
+
+class BroadcastTickLoopFailure(RuntimeError):
+    """Repeated broadcast-loop failure escalated to outer runtime supervision."""
+
+    def __init__(self, *, consecutive_failures: int, cause: Exception) -> None:
+        self.consecutive_failures = consecutive_failures
+        self.cause = cause
+        super().__init__(
+            "WebSocket broadcast tick failed "
+            f"{consecutive_failures} consecutive times: {bounded_failure_message(cause)}"
+        )
 
 
 @dataclass(eq=False, slots=True)

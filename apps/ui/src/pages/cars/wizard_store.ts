@@ -11,31 +11,29 @@ import type {
   CarLibraryVariant,
 } from "../../api/types";
 import type { FuelType } from "../../capabilities";
-import { fmt } from "../../format";
-import { t } from "../../i18n";
 import { carSettings } from "../../settings_store";
 import { createAndActivateCar, saveCarEdits } from "./cars_store";
 import {
   carRequest,
   type DriveLayout,
-  type EngineChoice,
   EMPTY_MANUAL_INPUTS,
+  type EngineChoice,
   editRequest,
   editTarget,
+  firstInvalidField,
+  gearboxOptions,
   INITIAL_WIZARD_STATE,
   type ManualField,
   type ManualInputs,
   parseTireSize,
   type RatioField,
   ratioInputsFromGearbox,
-  resolveGearboxes,
-  resolveTireOptions,
   SPECS_STEP,
   tireInputsFromOption,
   tireOptionForInputs,
+  tireOptions,
   tireSizeFromInputs,
   type WizardState,
-  wizardCarName,
 } from "./wizard_model";
 
 export type FocusTarget =
@@ -51,15 +49,13 @@ export type FocusTarget =
   | "variant-option"
   | ManualField;
 
+/** A brand or model list read from the car library. */
 export interface LibraryOptions<T> {
-  status: "idle" | "loading" | "error" | "ready";
-  message: string | null;
+  status: "loading" | "error" | "ready";
   options: readonly T[];
 }
 
-function idle<T>(): LibraryOptions<T> {
-  return { status: "idle", message: null, options: [] };
-}
+const NOTHING_LISTED: LibraryOptions<never> = { status: "ready", options: [] };
 
 /** Model label used when manual specs are chosen before any model was named. */
 const MANUAL_FALLBACK_MODEL = "Custom";
@@ -67,12 +63,9 @@ const MANUAL_FALLBACK_MODEL = "Custom";
 export const isOpen = signal(false);
 export const wizard = signal<WizardState>(INITIAL_WIZARD_STATE);
 export const manualInputs = signal<ManualInputs>(EMPTY_MANUAL_INPUTS);
-export const brandOptions = signal(idle<string>());
-export const modelOptions = signal(idle<CarLibraryModel>());
-export const variantOptions = signal<readonly CarLibraryVariant[]>([]);
-export const tireOptions = signal<readonly CarLibraryTireOption[]>([]);
-export const gearboxOptions = signal<readonly CarLibraryGearbox[]>([]);
-export const noGearboxesMessage = signal<string | null>(null);
+export const brandOptions = signal<LibraryOptions<string>>(NOTHING_LISTED);
+export const modelOptions =
+  signal<LibraryOptions<CarLibraryModel>>(NOTHING_LISTED);
 /** What the user typed to narrow the brand or model list; empty for each new list. */
 export const listFilter = signal("");
 /**
@@ -90,13 +83,11 @@ export const tireSizeUnreadable = computed(() => {
   const text = tireSizeText.value;
   return Boolean(text.trim()) && parseTireSize(text) === null;
 });
-export const focusRequest = signal<{ target: FocusTarget; seq: number } | null>(
-  null,
-);
-export const step = computed(() => wizard.value.step);
+/** What to focus; each request is a new object, so a repeat focuses again. */
+export const focusRequest = signal<{ target: FocusTarget } | null>(null);
 
 function focus(target: FocusTarget): void {
-  focusRequest.value = { target, seq: (focusRequest.peek()?.seq ?? 0) + 1 };
+  focusRequest.value = { target };
 }
 
 function update(patch: Partial<WizardState>): void {
@@ -108,165 +99,96 @@ function resetSpecsForm(inputs: ManualInputs): void {
   tireSizeDraft.value = null;
 }
 
+const NO_PICKS = {
+  selectedVariant: null,
+  selectedGearbox: null,
+  selectedTire: null,
+};
+
 /**
- * Clears every option list after `step`, so stale choices never show, and the
- * specs: values prefilled for another car must not be saved as the user's.
+ * Moves on with a choice. The specs start over: values prefilled for another
+ * car must not be saved as the user's.
  */
-function resetOptionsAfter(step: "brand" | "model" | "variant"): void {
-  resetSpecsForm(EMPTY_MANUAL_INPUTS);
-  if (step === "brand") {
-    modelOptions.value = idle();
-  }
-  if (step !== "variant") {
-    variantOptions.value = [];
-  }
-  tireOptions.value = [];
-  gearboxOptions.value = [];
-  noGearboxesMessage.value = null;
+async function choose(patch: Partial<WizardState>): Promise<void> {
+  batch(() => {
+    update({ ...NO_PICKS, ...patch });
+    resetSpecsForm(EMPTY_MANUAL_INPUTS);
+  });
+  await loadCurrentStep();
 }
 
 // Each load belongs to one wizard step; closing or moving on invalidates it.
 let loadGeneration = 0;
 
-function stillCurrent(
-  generation: number,
-  matches: (s: WizardState) => boolean,
-) {
-  return isOpen.value && generation === loadGeneration && matches(wizard.value);
-}
-
 async function loadLibrary<T>(
-  generation: number,
-  matches: (s: WizardState) => boolean,
-  options: Signal<LibraryOptions<T>>,
+  kind: "brand" | "model",
+  list: Signal<LibraryOptions<T>>,
   load: () => Promise<readonly T[]>,
-  failedKey: string,
-  readyFocus: FocusTarget,
-  failedFocus: FocusTarget,
 ): Promise<void> {
+  const generation = loadGeneration;
   batch(() => {
     listFilter.value = "";
-    options.value = {
-      status: "loading",
-      message: t("settings.wizard.loading"),
-      options: [],
-    };
+    list.value = { status: "loading", options: [] };
   });
+  let loaded: LibraryOptions<T>;
   try {
-    const loaded = await load();
-    if (stillCurrent(generation, matches)) {
-      options.value = { status: "ready", message: null, options: [...loaded] };
-      focus(readyFocus);
-    }
+    loaded = { status: "ready", options: await load() };
   } catch {
-    if (stillCurrent(generation, matches)) {
-      options.value = { status: "error", message: t(failedKey), options: [] };
-      focus(failedFocus);
-    }
+    loaded = { status: "error", options: [] };
+  }
+  if (generation === loadGeneration) {
+    list.value = loaded;
+    focus(loaded.status === "ready" ? `${kind}-option` : `custom-${kind}`);
   }
 }
 
-function loadSpecs(generation: number): void {
-  const state = wizard.value;
-  const tires = resolveTireOptions(state.selectedModel, state.selectedVariant);
-  const gearboxes = resolveGearboxes(
-    state.selectedModel,
-    state.selectedVariant,
+/** The wheels stay the user's pick; an only gearbox is prefilled. */
+function startSpecs(): void {
+  const tires = tireOptions(wizard.value);
+  const gearboxes = gearboxOptions(wizard.value);
+  if (gearboxes.length === 1) {
+    pickGearbox(gearboxes[0]);
+  }
+  focus(
+    tires.length
+      ? "spec-selection"
+      : gearboxes.length
+        ? "gearbox-option"
+        : "tire-size",
   );
-  // The wheels stay the user's pick (Add Car waits for a tire size); the
-  // gearbox is prefilled only when the variant has just one.
-  const selectedTire =
-    state.selectedTire && tires.includes(state.selectedTire)
-      ? state.selectedTire
-      : null;
-  const selectedGearbox =
-    state.selectedGearbox && gearboxes.includes(state.selectedGearbox)
-      ? state.selectedGearbox
-      : gearboxes.length === 1
-        ? gearboxes[0]
-        : null;
-  batch(() => {
-    tireOptions.value = tires;
-    gearboxOptions.value = gearboxes;
-    noGearboxesMessage.value =
-      tires.length && !gearboxes.length
-        ? t("settings.wizard.no_gearboxes")
-        : null;
-    let inputs = manualInputs.value;
-    if (selectedTire) {
-      inputs = tireInputsFromOption(selectedTire, inputs);
-    }
-    if (selectedGearbox) {
-      inputs = ratioInputsFromGearbox(selectedGearbox, inputs);
-    }
-    manualInputs.value = inputs;
-    update({ selectedTire, selectedGearbox });
-  });
-  if (stillCurrent(generation, (s) => s.step === SPECS_STEP)) {
-    focus(
-      tires.length
-        ? "spec-selection"
-        : gearboxes.length
-          ? "gearbox-option"
-          : "tire-size",
-    );
-  }
-}
-
-/** A typed brand with no library data: skip its lists, say so once. */
-function skipLibrary<T>(
-  options: Signal<LibraryOptions<T>>,
-  target: FocusTarget,
-) {
-  options.value = { status: "ready", message: null, options: [] };
-  focus(target);
 }
 
 /** Loads whatever the current step needs from the car library. */
 export async function loadCurrentStep(): Promise<void> {
-  const generation = ++loadGeneration;
-  const { step, brand, selectedModel, libraryMiss } = wizard.value;
-  if (step === 1 && libraryMiss !== null) {
-    skipLibrary(modelOptions, "custom-model");
-  } else if (step === 0) {
+  loadGeneration += 1;
+  const { step, brand, brandNotInLibrary, selectedModel } = wizard.value;
+  if (step === 0) {
     await loadLibrary(
-      generation,
-      (s) => s.step === 0,
+      "brand",
       brandOptions,
       async () => (await getCarLibraryBrands()).brands ?? [],
-      "settings.wizard.load_failed_brands",
-      "brand-option",
-      "custom-brand",
     );
+  } else if (step === 1 && brandNotInLibrary) {
+    modelOptions.value = NOTHING_LISTED;
+    focus("custom-model");
   } else if (step === 1) {
     await loadLibrary(
-      generation,
-      (s) => s.step === 1 && s.brand === brand,
+      "model",
       modelOptions,
       async () => (await getCarLibraryModels(brand)).models ?? [],
-      "settings.wizard.load_failed_models",
-      "model-option",
-      "custom-model",
     );
-  } else if (step === 2) {
-    const variants = selectedModel?.variants ?? [];
-    variantOptions.value = variants;
-    if (variants.length) {
-      focus("variant-option");
-    } else {
-      update({ step: SPECS_STEP });
-      loadSpecs(generation);
-    }
+  } else if (step === 2 && selectedModel?.variants?.length) {
+    focus("variant-option");
   } else {
-    loadSpecs(generation);
+    update({ step: SPECS_STEP });
+    startSpecs();
   }
 }
 
 export async function openWizard(): Promise<void> {
   batch(() => {
     wizard.value = INITIAL_WIZARD_STATE;
-    brandOptions.value = idle();
-    resetOptionsAfter("brand");
+    resetSpecsForm(EMPTY_MANUAL_INPUTS);
     isOpen.value = true;
   });
   focus("close");
@@ -280,14 +202,13 @@ export function openEditor(carId: string): void {
     return;
   }
   loadGeneration += 1;
-  const { target, inputs } = editTarget(car, fmt);
+  const { target, inputs } = editTarget(car);
   batch(() => {
     wizard.value = {
       ...INITIAL_WIZARD_STATE,
       step: SPECS_STEP,
       editing: target,
     };
-    resetOptionsAfter("brand");
     resetSpecsForm(inputs);
     isOpen.value = true;
   });
@@ -309,8 +230,10 @@ export async function goBack(): Promise<void> {
   let previous = state.step - 1;
   if (previous === 2 && !state.selectedModel?.variants?.length) previous = 1;
   if (previous === 1 && !state.brand) previous = 0;
-  const libraryMiss = previous === 0 ? null : state.libraryMiss;
-  update({ step: previous, libraryMiss });
+  update({
+    step: previous,
+    brandNotInLibrary: previous !== 0 && state.brandNotInLibrary,
+  });
   await loadCurrentStep();
 }
 
@@ -318,74 +241,39 @@ export async function selectBrand(
   brand: string,
   inLibrary = true,
 ): Promise<void> {
-  batch(() => {
-    update({
-      ...INITIAL_WIZARD_STATE,
-      brand,
-      libraryMiss: inLibrary ? null : "brand",
-      step: 1,
-    });
-    resetOptionsAfter("brand");
+  await choose({
+    ...INITIAL_WIZARD_STATE,
+    brand,
+    brandNotInLibrary: !inLibrary,
+    step: 1,
   });
-  await loadCurrentStep();
 }
 
-export async function selectModel(index: number): Promise<void> {
-  const model = modelOptions.value.options[index];
-  if (!model) {
-    return;
-  }
+export async function selectModel(model: CarLibraryModel): Promise<void> {
+  await choose({ selectedModel: model, model: model.model, step: 2 });
+}
+
+export async function selectVariant(variant: CarLibraryVariant): Promise<void> {
+  await choose({ selectedVariant: variant, step: SPECS_STEP });
+}
+
+export function selectTire(tire: CarLibraryTireOption): void {
   batch(() => {
-    update({
-      selectedModel: model,
-      model: model.model,
-      carType: model.type,
-      step: 2,
-      selectedVariant: null,
-      selectedGearbox: null,
-      selectedTire: null,
-    });
-    resetOptionsAfter("model");
+    update({ selectedTire: tire });
+    manualInputs.value = tireInputsFromOption(tire, manualInputs.value);
   });
-  await loadCurrentStep();
 }
 
-export async function selectVariant(index: number): Promise<void> {
-  const variant = variantOptions.value[index];
-  if (!variant) {
-    return;
-  }
+function pickGearbox(gearbox: CarLibraryGearbox): void {
   batch(() => {
-    update({
-      selectedVariant: variant,
-      step: SPECS_STEP,
-      selectedGearbox: null,
-      selectedTire: null,
-    });
-    resetOptionsAfter("variant");
+    update({ selectedGearbox: gearbox });
+    manualInputs.value = ratioInputsFromGearbox(gearbox, manualInputs.value);
   });
-  await loadCurrentStep();
 }
 
-export function selectTire(index: number): void {
-  const tire = tireOptions.value[index];
-  if (tire) {
-    batch(() => {
-      update({ selectedTire: tire });
-      manualInputs.value = tireInputsFromOption(tire, manualInputs.value);
-    });
-  }
-}
-
-export function selectGearbox(index: number): void {
-  const gearbox = gearboxOptions.value[index];
-  if (gearbox) {
-    batch(() => {
-      update({ selectedGearbox: gearbox });
-      manualInputs.value = ratioInputsFromGearbox(gearbox, manualInputs.value);
-    });
-    focus("finish");
-  }
+export function selectGearbox(gearbox: CarLibraryGearbox): void {
+  pickGearbox(gearbox);
+  focus("finish");
 }
 
 function libraryMatch(options: readonly string[], text: string): string | null {
@@ -417,19 +305,7 @@ export async function submitCustom(
 export async function continueWithManualSpecs(
   model = wizard.value.model || MANUAL_FALLBACK_MODEL,
 ) {
-  batch(() => {
-    update({
-      model,
-      carType: "",
-      selectedModel: null,
-      selectedVariant: null,
-      selectedGearbox: null,
-      selectedTire: null,
-      step: SPECS_STEP,
-    });
-    resetOptionsAfter("model");
-  });
-  await loadCurrentStep();
+  await choose({ model, selectedModel: null, step: SPECS_STEP });
 }
 
 /** Typed specs; the highlighted library tire follows the tire fields' size. */
@@ -437,7 +313,7 @@ function setTypedInputs(inputs: ManualInputs): void {
   batch(() => {
     manualInputs.value = inputs;
     const picked = wizard.value.selectedTire;
-    const tire = tireOptionForInputs(tireOptions.value, picked, inputs);
+    const tire = tireOptionForInputs(tireOptions(wizard.value), picked, inputs);
     if (tire !== picked) {
       update({ selectedTire: tire });
     }
@@ -497,49 +373,27 @@ export function editTireSize(text: string): void {
 
 export async function finishWizard(): Promise<void> {
   const state = wizard.value;
-  try {
-    if (state.editing) {
-      const request = editRequest(
-        { ...state, editing: state.editing },
-        manualInputs.value,
-      );
-      if (!request.ok) {
-        focus(request.focus);
-        return;
-      }
-      if (
-        Object.keys(request.aspects).length ||
-        request.fuelType ||
-        request.driveLayout ||
-        request.engineProfile
-      ) {
-        await saveCarEdits(state.editing.carId, request.aspects, {
-          fuelType: request.fuelType,
-          driveLayout: request.driveLayout,
-          engineProfile: request.engineProfile,
-        });
-      }
-    } else {
-      const request = carRequest(state, manualInputs.value);
-      if (!request.ok) {
-        focus(request.focus);
-        return;
-      }
-      await createAndActivateCar({
-        name: wizardCarName(state.brand, state.model, state.selectedVariant),
-        type: state.carType || "Custom",
-        variant: state.selectedVariant?.name,
-        aspects: request.aspects,
-        status: request.status,
-        fuelType: request.fuelType,
-        driveLayout: request.driveLayout,
-        finalDriveAxle: request.finalDriveAxle,
-        engineProfile: request.engineProfile,
-      });
-    }
-  } catch {
-    focus("finish");
+  const inputs = manualInputs.value;
+  const invalid = firstInvalidField(inputs);
+  if (invalid) {
+    focus(invalid);
     return;
   }
-  isOpen.value = false;
+  let saved = true;
+  if (!state.editing) {
+    saved = await createAndActivateCar(carRequest(state, inputs));
+  } else {
+    const { aspects, ...facts } = editRequest(state, state.editing, inputs);
+    if (
+      Object.keys(aspects ?? {}).length > 0 ||
+      Object.values(facts).some(Boolean)
+    ) {
+      saved = await saveCarEdits(state.editing.car.id, { aspects, ...facts });
+    }
+  }
+  if (saved) {
+    closeWizard();
+  } else {
+    focus("finish");
+  }
 }

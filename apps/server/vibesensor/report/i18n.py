@@ -9,9 +9,20 @@ from functools import lru_cache
 from vibesensor.common.data_files import resolve_static_data_file
 from vibesensor.common.json_types import JsonValue
 from vibesensor.common.units import MPS_TO_KMH
-from vibesensor.summary.phases import PHASE_I18N_KEYS
+
+# The driving phases by their stored name.
+PHASE_I18N_KEYS = {
+    "idle": "DRIVING_PHASE_IDLE",
+    "acceleration": "DRIVING_PHASE_ACCELERATION",
+    "cruise": "DRIVING_PHASE_CRUISE",
+    "deceleration": "DRIVING_PHASE_DECELERATION",
+    "braking": "DRIVING_PHASE_BRAKING",
+    "coast_down": "DRIVING_PHASE_COAST_DOWN",
+    "speed_unknown": "DRIVING_PHASE_SPEED_UNKNOWN",
+}
 
 __all__ = [
+    "PHASE_I18N_KEYS",
     "format_speed",
     "is_i18n_ref",
     "normalize_lang",

@@ -39,7 +39,6 @@ type ReadinessReason = Literal[
     # reference_ready
     "reference_ready",
     "active_car_missing",
-    "speed_source_missing",
     "speed_source_not_live",
     "speed_source_fallback_active",
     "speed_sample_missing",
@@ -91,10 +90,6 @@ class CaptureReadinessCheck:
     @property
     def warning(self) -> bool:
         return self.state == "warn"
-
-    @property
-    def details_dict(self) -> dict[str, CaptureReadinessDetailValue]:
-        return dict(self.details)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,175 +1,143 @@
-"""Serialize diagnostics results into persisted analysis-summary payloads."""
+"""Serialize a run's analysis into the stored analysis summary."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from vibesensor.analysis._sample_metrics import noise_baseline_db
 from vibesensor.analysis.diagnosis.build import build_diagnosis
+from vibesensor.analysis.likely_origin import most_likely_origin
 from vibesensor.analysis.mount_tilt import loose_mount_warnings
-from vibesensor.analysis.phase_segmentation import PhaseSegment
-from vibesensor.common.json_types import JsonValue
-from vibesensor.common.json_utils import as_float_or_none as _as_float
-from vibesensor.common.json_utils import payload_object_from_json
+from vibesensor.analysis.phase_segmentation import phase_summary
+from vibesensor.analysis.signal_aggregation import (
+    phase_speed_breakdown,
+    sensor_intensity_by_location,
+    speed_breakdown,
+)
+from vibesensor.analysis.speed_profile_helpers import speed_stats_by_phase
+from vibesensor.common.json_utils import i18n_ref
 from vibesensor.common.time_utils import utc_now_iso
-from vibesensor.domain.driving_phase_summary import DrivingPhaseSummary
-from vibesensor.domain.speed_profile_summary import SpeedProfileSummary
+from vibesensor.domain.driving_segment import DrivingSegment
+from vibesensor.domain.finding import Finding
 from vibesensor.recording.run_metadata import run_metadata_to_json_object
 from vibesensor.summary.contracts import (
     AnalysisSummary,
-    PhaseInfoResponse,
+    PayloadObject,
     PhaseSegmentSummaryResponse,
-    SpeedStatsResponse,
+    PhaseTimelineEntryResponse,
 )
 from vibesensor.summary.finding_fields import finding_payload_from_domain
-from vibesensor.summary.location_intensity_payload import serialize_location_intensity_rows
-from vibesensor.summary.origin_fields import origin_payload
 from vibesensor.summary.run_context_warning import build_summary_warnings
-from vibesensor.summary.run_suitability_codec import run_suitability_payload
-from vibesensor.summary.warning_fields import summary_warning_payloads
 
 if TYPE_CHECKING:
     from vibesensor.analysis.run_analysis import AnalysisResult
 
 __all__ = ["analysis_result_to_summary"]
 
-
-def _json_str(value: JsonValue | None) -> str | None:
-    return value if isinstance(value, str) else None
-
-
-def _json_int(value: JsonValue | None) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _speed_stats_payload(speed_stats: SpeedProfileSummary) -> SpeedStatsResponse:
-    return {
-        "min_kmh": speed_stats.min_kmh,
-        "max_kmh": speed_stats.max_kmh,
-        "mean_kmh": speed_stats.mean_kmh,
-        "stddev_kmh": speed_stats.stddev_kmh,
-        "range_kmh": speed_stats.range_kmh,
-        "steady_speed": speed_stats.steady_speed,
-        "sample_count": speed_stats.sample_count,
-    }
-
-
-def _phase_info_payload(phase_info: DrivingPhaseSummary) -> PhaseInfoResponse:
-    return {
-        "phase_counts": dict(phase_info.phase_counts),
-        "phase_pcts": dict(phase_info.phase_pcts),
-        "total_samples": phase_info.total_samples,
-        "segment_count": phase_info.segment_count,
-        "has_cruise": phase_info.has_cruise,
-        "has_acceleration": phase_info.has_acceleration,
-        "cruise_pct": phase_info.cruise_pct,
-        "idle_pct": phase_info.idle_pct,
-        "speed_unknown_pct": phase_info.speed_unknown_pct,
-    }
-
-
-def _phase_segments_payload(
-    phase_segments: Sequence[PhaseSegment],
-) -> list[PhaseSegmentSummaryResponse]:
-    """Serialize phase segments to JSON-safe dicts."""
-    return [
-        {
-            "phase": seg.phase.value,
-            "start_idx": seg.start_idx,
-            "end_idx": seg.end_idx,
-            "start_t_s": (
-                None
-                if isinstance(seg.start_t_s, float) and math.isnan(seg.start_t_s)
-                else seg.start_t_s
-            ),
-            "end_t_s": (
-                None if isinstance(seg.end_t_s, float) and math.isnan(seg.end_t_s) else seg.end_t_s
-            ),
-            "speed_min_kmh": seg.speed_min_kmh,
-            "speed_max_kmh": seg.speed_max_kmh,
-            "sample_count": seg.sample_count,
-        }
-        for seg in phase_segments
-    ]
+# From this confidence a finding marks the driving phases it was heard in.
+_PHASE_EVIDENCE_MIN_CONFIDENCE = 0.25
 
 
 def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
-    """Serialize an app-level diagnostics result at an explicit boundary."""
-    metadata = run_metadata_to_json_object(result.metadata)
+    """The stored summary of *result*: what History and the report read of the run."""
+    metadata = result.metadata
+    samples = result.samples
     prepared = result.prepared
-    end_time_utc = _json_str(metadata.get("end_time_utc"))
-    skipped_reason = prepared.speed_breakdown_skipped_reason
+    findings = result.test_run.findings
     return {
-        "file_name": result.file_name,
-        "run_id": prepared.run_id,
-        "rows": len(result.samples),
+        "file_name": metadata.run_id,
+        "run_id": metadata.run_id,
+        "rows": len(samples),
         "duration_s": prepared.duration_s,
         "lang": result.language,
-        "report_date": utc_now_iso() if end_time_utc is None else end_time_utc,
-        "start_time_utc": _json_str(metadata.get("start_time_utc")),
-        "end_time_utc": end_time_utc,
-        "sensor_model": _json_str(metadata.get("sensor_model")),
-        "firmware_version": _json_str(metadata.get("firmware_version")),
-        "raw_sample_rate_hz": prepared.raw_sample_rate_hz,
-        "feature_interval_s": _as_float(metadata.get("feature_interval_s")),
-        "fft_window_size_samples": _json_int(metadata.get("fft_window_size_samples")),
-        "fft_window_type": _json_str(metadata.get("fft_window_type")),
-        "peak_picker_method": _json_str(metadata.get("peak_picker_method")),
-        "accel_scale_g_per_lsb": _as_float(metadata.get("accel_scale_g_per_lsb")),
-        "incomplete_for_order_analysis": bool(metadata.get("incomplete_for_order_analysis")),
-        "metadata": payload_object_from_json(metadata),
-        "warnings": summary_warning_payloads(
-            [
-                *build_summary_warnings(
-                    metadata,
-                    reference_complete=result.metadata.reference_complete,
-                ),
-                *loose_mount_warnings(result.loose_mounts),
-            ]
+        "report_date": metadata.end_time_utc or utc_now_iso(),
+        "start_time_utc": metadata.start_time_utc,
+        "end_time_utc": metadata.end_time_utc,
+        "sensor_model": metadata.sensor_model,
+        "firmware_version": metadata.firmware_version,
+        "raw_sample_rate_hz": metadata.raw_sample_rate_hz,
+        "feature_interval_s": metadata.feature_interval_s,
+        "fft_window_size_samples": metadata.fft_window_size_samples,
+        "fft_window_type": metadata.fft_window_type,
+        "peak_picker_method": metadata.peak_picker_method,
+        "accel_scale_g_per_lsb": metadata.accel_scale_g_per_lsb,
+        "incomplete_for_order_analysis": metadata.incomplete_for_order_analysis,
+        "metadata": cast(PayloadObject, run_metadata_to_json_object(metadata)),
+        "warnings": [
+            *build_summary_warnings(metadata),
+            *loose_mount_warnings(result.loose_mounts),
+        ],
+        "speed_breakdown": (
+            speed_breakdown(samples, prepared.drive_table) if prepared.speed_sufficient else []
         ),
-        "speed_breakdown": prepared.speed_breakdown,
-        "phase_speed_breakdown": prepared.phase_speed_breakdown,
-        "phase_segments": _phase_segments_payload(prepared.phase_segments),
+        "phase_speed_breakdown": phase_speed_breakdown(samples, prepared.per_sample_phases),
+        "phase_segments": [_phase_segment_payload(segment) for segment in prepared.phase_segments],
         "run_noise_baseline_db": noise_baseline_db(prepared.run_noise_baseline_g),
         "speed_breakdown_skipped_reason": (
-            None if skipped_reason is None else payload_object_from_json(skipped_reason)
+            None
+            if prepared.speed_sufficient
+            else {**i18n_ref("SPEED_DATA_MISSING_OR_INSUFFICIENT_SPEED_BINNED_AND")}
         ),
-        "findings": [finding_payload_from_domain(finding) for finding in result.test_run.findings],
+        "findings": [finding_payload_from_domain(finding) for finding in findings],
         "top_causes": [
-            finding_payload_from_domain(finding)
-            for finding in result.test_run.effective_top_causes()
+            finding_payload_from_domain(finding) for finding in result.test_run.top_causes
         ],
-        "most_likely_origin": origin_payload(result.most_likely_origin),
+        "most_likely_origin": most_likely_origin(
+            [finding for finding in findings if not finding.is_reference]
+        ),
         "diagnosis": build_diagnosis(
             test_run=result.test_run,
-            samples=result.samples,
+            samples=samples,
             drive_table=prepared.drive_table,
-            metadata=result.metadata,
+            metadata=metadata,
             sensor_count=len(result.sensor_locations),
             loose_locations=frozenset(mount.location for mount in result.loose_mounts),
         ),
-        "phase_timeline": [
-            {
-                "phase": entry.phase.value,
-                "start_t_s": entry.start_t_s,
-                "end_t_s": entry.end_t_s,
-                "speed_min_kmh": entry.speed_min_kmh,
-                "speed_max_kmh": entry.speed_max_kmh,
-                "has_fault_evidence": entry.has_fault_evidence,
-            }
-            for entry in result.phase_timeline
-        ],
-        "speed_stats": _speed_stats_payload(prepared.speed_stats),
-        "speed_stats_by_phase": {
-            key: _speed_stats_payload(value) for key, value in prepared.speed_stats_by_phase.items()
-        },
-        "phase_info": _phase_info_payload(prepared.phase_info),
-        "sensor_locations": list(result.sensor_locations),
+        "phase_timeline": _phase_timeline(prepared.phase_segments, findings),
+        "speed_stats": prepared.speed_stats,
+        "speed_stats_by_phase": speed_stats_by_phase(samples, prepared.per_sample_phases),
+        "phase_info": phase_summary(prepared.phase_segments),
+        "sensor_locations": result.sensor_locations,
         "sensor_count_used": len(result.sensor_locations),
-        "sensor_intensity_by_location": serialize_location_intensity_rows(
-            result.sensor_intensity_by_location
+        "sensor_intensity_by_location": sensor_intensity_by_location(
+            samples, metadata, prepared.per_sample_phases
         ),
-        "run_suitability": run_suitability_payload(result.run_suitability),
+        "run_suitability": result.run_suitability,
     }
+
+
+def _phase_segment_payload(segment: DrivingSegment) -> PhaseSegmentSummaryResponse:
+    return {
+        "phase": segment.phase.value,
+        "start_idx": segment.start_idx,
+        "end_idx": segment.end_idx,
+        "start_t_s": segment.start_t_s,
+        "end_t_s": segment.end_t_s,
+        "speed_min_kmh": segment.speed_min_kmh,
+        "speed_max_kmh": segment.speed_max_kmh,
+        "sample_count": segment.sample_count,
+    }
+
+
+def _phase_timeline(
+    segments: Sequence[DrivingSegment], findings: Sequence[Finding]
+) -> list[PhaseTimelineEntryResponse]:
+    """The driving phases in time, each marked when a finding was heard in that phase."""
+    heard_in = {
+        phase
+        for finding in findings
+        if finding.is_diagnostic and finding.effective_confidence >= _PHASE_EVIDENCE_MIN_CONFIDENCE
+        for phase in finding.phases_detected
+    }
+    return [
+        {
+            "phase": segment.phase.value,
+            "start_t_s": segment.start_t_s,
+            "end_t_s": segment.end_t_s,
+            "speed_min_kmh": segment.speed_min_kmh,
+            "speed_max_kmh": segment.speed_max_kmh,
+            "has_fault_evidence": segment.phase in heard_in,
+        }
+        for segment in segments
+    ]

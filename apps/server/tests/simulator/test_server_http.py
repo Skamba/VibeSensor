@@ -12,11 +12,11 @@ from pytest_httpx import HTTPXMock
 from test_support.httpx import add_httpx_exception, add_json_response, add_text_response
 
 from vibesensor.simulator.server_http import (
-    check_server_running,
+    SimServer,
     local_server_command,
-    set_server_speed_override_kmh,
 )
 
+_SERVER = SimServer("127.0.0.1", 8000, 1.5)
 _SENSORS_URL = "http://127.0.0.1:8000/api/sensors"
 _SPEED_SOURCE_URL = "http://127.0.0.1:8000/api/settings/speed-source"
 
@@ -52,19 +52,18 @@ _SPEED_SOURCE_URL = "http://127.0.0.1:8000/api/settings/speed-source"
         ),
     ],
 )
-def test_check_server_running(
+def test_is_running(
     httpx_mock: HTTPXMock, mock_response: Callable[[HTTPXMock], None], expected: bool
 ) -> None:
     mock_response(httpx_mock)
 
-    assert check_server_running("127.0.0.1", 8000, timeout_s=0.5) is expected
+    assert _SERVER.is_running() is expected
 
 
-def test_set_server_speed_override_uses_http_api_snake_case(httpx_mock: HTTPXMock) -> None:
-    url = "http://127.0.0.1:8000/api/settings/speed-source"
+def test_typing_the_speed_in_uses_http_api_snake_case(httpx_mock: HTTPXMock) -> None:
     add_json_response(
         httpx_mock,
-        url=url,
+        url=_SPEED_SOURCE_URL,
         method="PUT",
         payload={
             "speed_source": "manual",
@@ -73,7 +72,7 @@ def test_set_server_speed_override_uses_http_api_snake_case(httpx_mock: HTTPXMoc
         },
     )
 
-    applied = set_server_speed_override_kmh("127.0.0.1", 8000, 55.0, 1.5)
+    applied = _SERVER.type_in_speed(55.0)
 
     requests = httpx_mock.get_requests()
     assert len(requests) == 1
@@ -83,7 +82,7 @@ def test_set_server_speed_override_uses_http_api_snake_case(httpx_mock: HTTPXMoc
         "content_type": requests[0].headers["Content-Type"],
         "body": json.loads(requests[0].content.decode("utf-8")),
     } == {
-        "url": url,
+        "url": _SPEED_SOURCE_URL,
         "method": "PUT",
         "content_type": "application/json",
         "body": {"speed_source": "manual", "manual_speed_kph": 55.0},
@@ -91,18 +90,17 @@ def test_set_server_speed_override_uses_http_api_snake_case(httpx_mock: HTTPXMoc
     assert applied == 55.0
 
 
-def test_set_server_speed_override_returns_none_for_malformed_response_payload(
+def test_typing_the_speed_in_returns_none_for_malformed_response_payload(
     httpx_mock: HTTPXMock,
 ) -> None:
-    url = "http://127.0.0.1:8000/api/settings/speed-source"
     add_json_response(
         httpx_mock,
-        url=url,
+        url=_SPEED_SOURCE_URL,
         method="PUT",
         payload={"speed_source": "manual", "manual_speed_kph": "55.0"},
     )
 
-    assert set_server_speed_override_kmh("127.0.0.1", 8000, 55.0, 1.5) is None
+    assert _SERVER.type_in_speed(55.0) is None
 
 
 @pytest.mark.parametrize(
@@ -127,13 +125,13 @@ def test_set_server_speed_override_returns_none_for_malformed_response_payload(
         ),
     ],
 )
-def test_set_server_speed_override_propagates_failures(
+def test_typing_the_speed_in_propagates_failures(
     httpx_mock: HTTPXMock, mock_failure: Callable[[HTTPXMock], None], message: str
 ) -> None:
     mock_failure(httpx_mock)
 
     with pytest.raises(OSError, match=message):
-        set_server_speed_override_kmh("127.0.0.1", 8000, 55.0, 1.5)
+        _SERVER.type_in_speed(55.0)
 
 
 def test_the_auto_started_server_command_runs_the_server_cli(tmp_path) -> None:

@@ -2,8 +2,8 @@
 """Build and sync the UI static assets into the server package.
 
 This script is intentionally self-contained — it must run without the
-``vibesensor`` package installed (e.g. in the Release-smoke CI job that
-runs *before* ``pip install``).  Do not import from ``vibesensor`` here.
+``vibesensor`` package installed (the release workflow and the Pi image build
+call it with a bare Python).  Do not import from ``vibesensor`` here.
 """
 
 from __future__ import annotations
@@ -36,12 +36,7 @@ def _hash_tree(root: Path, *, ignore_names: set[str]) -> str:
         hasher.update(str(relative.as_posix()).encode("utf-8"))
         hasher.update(b"\0")
         try:
-            with path.open("rb") as handle:
-                while True:
-                    chunk = handle.read(65536)
-                    if not chunk:
-                        break
-                    hasher.update(chunk)
+            hasher.update(path.read_bytes())
         except OSError:
             continue
         hasher.update(b"\0")
@@ -68,8 +63,7 @@ def write_ui_build_record(repo_root: Path, ui_dir: Path, static_dir: Path) -> No
     """Write the UI build record for the assets now in ``static_dir``.
 
     The server compares it with the packaged assets to report
-    ``assets_verified``. The Pi image build calls this through
-    ``--record-only`` after it syncs its own UI build.
+    ``assets_verified``.
     """
     ui_source_hash = _hash_tree(
         ui_dir,
@@ -130,19 +124,9 @@ def main(argv: list[str] | None = None) -> None:
         description="Build and sync the UI static assets into the server package."
     )
     parser.add_argument(
-        "--skip-npm-ci",
-        action="store_true",
-        help="Force-skip npm ci even if the lock file hash changed.",
-    )
-    parser.add_argument(
         "--skip-typecheck",
         action="store_true",
         help="Skip npm run typecheck (useful when CI already validates types).",
-    )
-    parser.add_argument(
-        "--record-only",
-        action="store_true",
-        help="Do not build: write the UI build record for the assets already in the server package.",
     )
     parser.add_argument(
         "--verify",
@@ -164,24 +148,16 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(1)
         print(f"Verified UI build record in {args.verify}")
         return
-    if args.record_only:
-        write_ui_build_record(repo_root, ui_dir, static_dir)
-        print(f"Wrote UI build record for {static_dir}")
-        return
-    bootstrap_cmd = [
-        "node",
-        str(repo_root / "tools" / "ui" / "ensure_ui_bootstrap.mjs"),
-    ]
-    if args.skip_npm_ci:
-        bootstrap_cmd.append("--skip-npm-ci")
-    _run(bootstrap_cmd, cwd=ui_dir)
+    _run(
+        ["node", str(repo_root / "tools" / "ui" / "ensure_ui_bootstrap.mjs")],
+        cwd=ui_dir,
+    )
     if not args.skip_typecheck:
         _run(["npm", "run", "typecheck"], cwd=ui_dir)
     _run(["npm", "run", "build"], cwd=ui_dir)
 
     shutil.rmtree(static_dir, ignore_errors=True)
-    static_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(dist_dir, static_dir, dirs_exist_ok=True)
+    shutil.copytree(dist_dir, static_dir)
     write_ui_build_record(repo_root, ui_dir, static_dir)
     print(f"Synced {dist_dir} -> {static_dir}")
 

@@ -9,16 +9,15 @@ no catalog text in English or Dutch.
 The lists come from running ``vibesensor.health.verdict.evaluate_health`` with
 every condition active, once for each value of the inputs a code names
 (startup state, processing state, failure category, raw-capture pressure,
-sensor timing state, temperature). ``_require_all_set`` fails the generator
+sensor timing state, temperature). ``_all_set`` fails the generator
 when an input gains a field this module does not set, so a new condition
 cannot stay inactive here unnoticed.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import json
-from collections.abc import Mapping
+from functools import partial
 from typing import get_args, get_type_hints
 
 from vibesensor.health.state import RuntimeHealthState
@@ -43,7 +42,7 @@ _HEADER = (
 
 # Fields that only describe a state and that no health condition reads.
 _DESCRIPTIVE_FIELDS = {
-    "RuntimeHealthState": {"startup_phase", "db_corruption_details"},
+    "RuntimeHealthState": {"startup_phase"},
     "ProcessingLoopState": {
         "processing_failure_categories",
         "last_failure_message",
@@ -68,20 +67,18 @@ _DESCRIPTIVE_FIELDS = {
 }
 
 
-def _require_all_set(
-    name: str, values: Mapping[str, object], every_field: set[str]
-) -> None:
-    """Fail when a field the verdict may read is unset (falsy) or unknown here."""
-    descriptive = _DESCRIPTIVE_FIELDS[name]
-    unset = sorted(
-        field for field in every_field - descriptive if not values.get(field)
-    )
+def _all_set[T](kind: type[T], value: T) -> T:
+    """Return *value*; fail when a field of *kind* the verdict may read is unset (falsy)."""
+    read = value.get if isinstance(value, dict) else partial(getattr, value)
+    fields = get_type_hints(kind).keys() - _DESCRIPTIVE_FIELDS[kind.__name__]
+    unset = sorted(field for field in fields if not read(field))
     if unset:
         msg = (
-            f"{name} has fields {unset} that generate_health_codes.py does not set: "
+            f"{kind.__name__} has fields {unset} that generate_health_codes.py does not set: "
             "set them to a value that trips their condition, or list them as descriptive"
         )
         raise ValueError(msg)
+    return value
 
 
 def _health_state(startup_state: str) -> RuntimeHealthState:
@@ -95,12 +92,7 @@ def _health_state(startup_state: str) -> RuntimeHealthState:
     state.startup_warnings = ["warning"]
     state.db_corruption_detected = True
     state.history_db_quarantined = ["entry"]
-    _require_all_set(
-        "RuntimeHealthState",
-        {field.name: getattr(state, field.name) for field in dataclasses.fields(state)},
-        {field.name for field in dataclasses.fields(state)},
-    )
-    return state
+    return _all_set(RuntimeHealthState, state)
 
 
 def _startup_states() -> list[str]:
@@ -124,28 +116,14 @@ def _loop_state(
         sample_rate_mismatch_logged={"sensor"},
         frame_size_mismatch_logged={"sensor"},
     )
-    _require_all_set(
-        "ProcessingLoopState",
-        {field.name: getattr(state, field.name) for field in dataclasses.fields(state)},
-        {field.name for field in dataclasses.fields(state)},
-    )
-    return state
+    return _all_set(ProcessingLoopState, state)
 
 
 def _raw_capture(pressure: RawCapturePressureState) -> RawCaptureRuntimeSnapshot:
     snapshot = RawCaptureRuntimeSnapshot(
         dropped_chunks=1, write_error_chunks=1, pressure_state=pressure
     )
-    values = {
-        field.name: getattr(snapshot, field.name)
-        for field in dataclasses.fields(snapshot)
-    }
-    _require_all_set(
-        "RawCaptureRuntimeSnapshot",
-        values,
-        {field.name for field in dataclasses.fields(snapshot)},
-    )
-    return snapshot
+    return _all_set(RawCaptureRuntimeSnapshot, snapshot)
 
 
 def _persistence() -> RunRecorderHealthSnapshot:
@@ -165,12 +143,7 @@ def _persistence() -> RunRecorderHealthSnapshot:
         "last_completed_run_id": None,
         "last_completed_run_error": "error",
     }
-    _require_all_set(
-        "RunRecorderHealthSnapshot",
-        snapshot,
-        set(get_type_hints(RunRecorderHealthSnapshot)),
-    )
-    return snapshot
+    return _all_set(RunRecorderHealthSnapshot, snapshot)
 
 
 def _power(hottest: TemperatureState) -> PowerSnapshot:
@@ -181,8 +154,7 @@ def _power(hottest: TemperatureState) -> PowerSnapshot:
         "temperature_state": "unknown",
         "hottest_state_seen": hottest,
     }
-    _require_all_set("PowerSnapshot", snapshot, set(get_type_hints(PowerSnapshot)))
-    return snapshot
+    return _all_set(PowerSnapshot, snapshot)
 
 
 def _literal_values(alias: object) -> tuple[str, ...]:

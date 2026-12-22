@@ -13,7 +13,6 @@ from test_support.history_db_lifecycle import (
 )
 from test_support.history_db_lifecycle import make_run_metadata as _metadata
 from test_support.history_db_sql import execute_statements as _execute_statements
-from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history import db_projection
 from vibesensor.history.history_db import HistoryDB
@@ -77,11 +76,8 @@ def test_list_runs_projects_degraded_raw_capture_finalize_state(
 
     run = db.list_runs()[0]
 
-    assert run.lifecycle is not None
     assert run.lifecycle.raw_capture == "degraded"
     assert run.lifecycle.post_analysis == "pending"
-    assert run.artifact_availability is not None
-    assert run.artifact_availability.raw_capture == "degraded"
     assert run.raw_capture_finalize is not None
     assert run.raw_capture_finalize.status == "timeout"
     assert run.raw_capture_finalize.queue_depth == 3
@@ -105,17 +101,13 @@ def test_get_run_projects_raw_capture_finalize_state(db: HistoryDB) -> None:
     run = db.get_run("run-degraded")
 
     assert run is not None
-    assert run.lifecycle is not None
     assert run.lifecycle.raw_capture == "degraded"
     assert run.lifecycle.post_analysis == "pending"
-    assert run.artifact_availability is not None
-    assert run.artifact_availability.raw_capture == "degraded"
-    assert run.raw_capture_finalize is not None
-    assert run.raw_capture_finalize.status == "failed"
-    assert run.raw_capture_finalize.queue_depth == 1
-    assert run.raw_capture_finalize.error_summary == "write worker crashed"
-    assert run.metadata.raw_capture_finalize is not None
-    assert run.metadata.raw_capture_finalize.status == "failed"
+    finalize = run.metadata.raw_capture_finalize
+    assert finalize is not None
+    assert finalize.status == "failed"
+    assert finalize.queue_depth == 1
+    assert finalize.error_summary == "write worker crashed"
 
 
 def test_list_runs_lists_every_run_however_many(db: HistoryDB) -> None:
@@ -180,7 +172,6 @@ def test_after_startup_the_list_judges_an_analysis_as_opening_the_run_does(
 
     assert opened is not None
     assert listed.lifecycle == opened.lifecycle
-    assert listed.lifecycle is not None
     assert listed.lifecycle.post_analysis == post_analysis
 
 
@@ -225,7 +216,6 @@ def test_a_write_disabled_db_lists_an_analysis_as_opening_the_run_does(
 
     assert opened is not None
     assert listed.lifecycle == opened.lifecycle
-    assert listed.lifecycle is not None
     assert listed.lifecycle.post_analysis == post_analysis
 
 
@@ -235,7 +225,7 @@ def test_list_runs_never_loads_a_stored_analysis(
     """History lists every run; decoding each analysis (megabytes for a long drive) made it slow."""
     create_recording_run(db, "run-a")
     db.finalize_run("run-a", "2026-01-01T00:01:00Z")
-    db.store_analysis("run-a", make_persisted_analysis(_CURRENT_ANALYSIS))
+    db.store_analysis("run-a", _CURRENT_ANALYSIS)
     decoded: list[str] = []
     real_loads = db_projection.safe_json_loads
 
@@ -247,5 +237,5 @@ def test_list_runs_never_loads_a_stored_analysis(
 
     (listed,) = db.list_runs()
 
-    assert listed.lifecycle is not None and listed.lifecycle.post_analysis == "ready"
-    assert decoded == ["run run-a metadata", "run run-a raw_capture_manifest"]
+    assert listed.lifecycle.post_analysis == "ready"
+    assert decoded == ["run run-a metadata_json", "run run-a raw_capture_manifest_json"]

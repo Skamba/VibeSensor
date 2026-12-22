@@ -3,7 +3,6 @@
 This document is generated from code.
 
 - Regenerate with: `make sync-contracts`
-- Check without writing: `python tools/config/generate_contract_reference_doc.py --check`
 - Source of truth:
   - `apps/server/vibesensor/ingest/protocol_wire.py` (message ids and the
     field layouts the tables below are rendered from)

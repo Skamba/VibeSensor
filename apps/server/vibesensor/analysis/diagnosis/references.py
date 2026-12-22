@@ -7,14 +7,9 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
-from vibesensor.analysis._reference_resolution import (
-    ENGINE_OFF_RPM_SOURCE,
-    ESTIMATED_RPM_SOURCE,
-    effective_engine_rpm,
-    tire_reference_from_context,
-)
+from vibesensor.analysis._reference_resolution import effective_engine_rpm
 from vibesensor.analysis.constants import SPEED_COVERAGE_MIN_PCT
-from vibesensor.analysis.speed_profile_helpers import run_speed_source, speed_typed_in
+from vibesensor.analysis.speed_profile_helpers import run_speed_source
 from vibesensor.domain.capture_readiness import CaptureCapabilities, capture_capabilities
 from vibesensor.domain.car import ReferenceProvenance, reference_is_estimate, reference_provenance
 from vibesensor.domain.engine_profile import (
@@ -24,6 +19,7 @@ from vibesensor.domain.engine_profile import (
     engine_profile_payload,
 )
 from vibesensor.recording.sample_columns import SampleColumns
+from vibesensor.speed.speed_source_config import speed_typed_in
 from vibesensor.summary.diagnosis_contracts import (
     DriveLayoutValue,
     FinalDriveAxleValue,
@@ -37,9 +33,6 @@ if TYPE_CHECKING:
     from vibesensor.analysis.drive_table import DriveTable
     from vibesensor.domain.tire_spec import AxleTireSetup
     from vibesensor.recording.run_schema import RunMetadata
-
-
-MEASURED_RPM_EXCLUDED = frozenset({"", ESTIMATED_RPM_SOURCE, "missing"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,10 +82,6 @@ class RunReferences:
     @property
     def estimated_final_drive(self) -> bool:
         return reference_is_estimate(self.final_drive_provenance)
-
-    @property
-    def estimated_top_gear(self) -> bool:
-        return reference_is_estimate(self.gear_ratio_provenance)
 
     @property
     def capabilities(self) -> CaptureCapabilities:
@@ -166,19 +155,10 @@ def _rpm_readings(metadata: RunMetadata, table: DriveTable) -> tuple[RpmSourceVa
     plug-in hybrid's measured 0 rpm (engine off) counts as measured RPM; a
     combustion car's 0 rpm reading is a bad one, estimated from speed instead.
     """
-    tire_circumference_m, _ = tire_reference_from_context(metadata)
-    engine = effective_engine_rpm(table, metadata, tire_circumference_m)
-    off = np.array([source == ENGINE_OFF_RPM_SOURCE for source in engine.sources], dtype=np.bool_)[
-        engine.source_of
-    ]
-    excluded = np.array(
-        [source.strip().lower() in MEASURED_RPM_EXCLUDED for source in engine.sources],
-        dtype=np.bool_,
-    )[engine.source_of]
-    turning = ~off & engine.known & ~(engine.rpm <= 0)
-    running = int(np.count_nonzero(turning & ~excluded))
-    estimated = int(np.count_nonzero(turning & excluded))
-    measured = int(np.count_nonzero(off)) + running
+    engine = effective_engine_rpm(table, metadata)
+    estimated = int(np.count_nonzero(engine.estimated))
+    running = int(np.count_nonzero(~np.isnan(engine.rpm))) - estimated
+    measured = int(np.count_nonzero(engine.off)) + running
     engine_ran = bool(measured) and 100.0 * running / measured >= SPEED_COVERAGE_MIN_PCT
     if measured and measured >= estimated:
         return "measured", engine_ran

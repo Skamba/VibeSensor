@@ -1,160 +1,111 @@
+"""What ``GPSSpeedMonitor`` keeps of gpsd's messages."""
+
 from __future__ import annotations
 
-import logging
-import math
+import time
 
 import pytest
-from test_support.gps import set_gps_snapshot_age
 
-from vibesensor.common.units import KMH_TO_MPS
-from vibesensor.speed.gps_speed import MAX_MANUAL_SPEED_KMH, GPSSpeedMonitor
+from vibesensor.speed.gps_speed import GPSSpeedMonitor
+
+
+def _monitor_with(*messages: dict[str, object]) -> GPSSpeedMonitor:
+    monitor = GPSSpeedMonitor(gps_enabled=True)
+    monitor.mark_connected()
+    for message in messages:
+        monitor.handle_message(message)
+    return monitor
+
+
+def _tpv(speed: object, *, mode: int = 3, **fields: object) -> dict[str, object]:
+    return {"class": "TPV", "mode": mode, "speed": speed, **fields}
 
 
 @pytest.mark.parametrize(
-    (
-        "manual_source_selected",
-        "override_mps",
-        "gps_speed_mps",
-        "gps_age_s",
-        "connection_state",
-        "stale_timeout_s",
-        "expected_speed_mps",
-        "expected_source",
-        "expected_fallback_active",
-    ),
+    ("message", "speed_mps"),
     [
-        pytest.param(True, 12.0, 20.0, 0.0, "connected", None, 12.0, "manual", False),
-        pytest.param(True, None, 30.0, 0.0, "connected", None, 30.0, "gps", False),
-        pytest.param(True, 7.0, None, None, "disconnected", None, 7.0, "manual", False),
-        pytest.param(True, None, None, None, "connected", None, None, "none", False),
-        pytest.param(False, 11.0, 22.0, 30.0, "connected", 5.0, 11.0, "fallback_manual", True),
-        pytest.param(
-            False,
-            False,
-            22.0,
-            30.0,
-            "connected",
-            5.0,
-            None,
-            "none",
-            False,
-            id="stale-gps-bool-fallback-override-is-ignored",
-        ),
-        pytest.param(False, None, 22.0, 30.0, "connected", 5.0, None, "none", False),
-        pytest.param(
-            False,
-            11.0,
-            22.0,
-            999.0,
-            "connected",
-            None,
-            11.0,
-            "fallback_manual",
-            True,
-            id="stale-under-the-default-timeout-falls-back",
-        ),
-        pytest.param(
-            True,
-            True,
-            None,
-            None,
-            "connected",
-            None,
-            None,
-            "none",
-            False,
-            id="manual-bool-override-is-ignored",
-        ),
-        pytest.param(True, None, None, None, "disconnected", None, None, "none", False),
+        pytest.param(_tpv(25.5), 25.5, id="3d-fix"),
+        pytest.param(_tpv(11.1, mode=2), 11.1, id="2d-fix"),
+        pytest.param(_tpv(6.2, eph=90.0, eps=-3.2, lat=0.0, lon=0.0), 6.2, id="poor-position"),
+        pytest.param(_tpv(150.0), 150.0, id="fastest-plausible"),
+        pytest.param(_tpv(150.1), None, id="receiver-glitch"),
+        pytest.param(_tpv(8.8, mode=1), None, id="no-fix"),
+        pytest.param(_tpv(None), None, id="no-speed"),
+        pytest.param(_tpv(float("nan")), None, id="nan"),
+        pytest.param(_tpv(-5.0), None, id="negative"),
     ],
 )
-def test_resolve_speed_source_contract(
-    manual_source_selected: bool,
-    override_mps: float | None | bool,
-    gps_speed_mps: float | None,
-    gps_age_s: float | None,
-    connection_state: str,
-    stale_timeout_s: float | None,
-    expected_speed_mps: float | None,
-    expected_source: str,
-    expected_fallback_active: bool,
+def test_only_a_plausible_speed_with_a_fix_counts(
+    message: dict[str, object], speed_mps: float | None
 ) -> None:
-    monitor = GPSSpeedMonitor(gps_enabled=True)
-    assert monitor.manual_source_selected is True
-    monitor.manual_source_selected = manual_source_selected
-    monitor.override_speed_mps = override_mps  # type: ignore[assignment]
-    monitor.speed_mps = gps_speed_mps
-    monitor.connection_state = connection_state
-    if gps_age_s is not None:
-        set_gps_snapshot_age(monitor, age_s=gps_age_s)
-    if stale_timeout_s is not None:
-        monitor.stale_timeout_s = stale_timeout_s
+    monitor = _monitor_with(message)
 
-    resolved = monitor.resolve_speed()
-
-    assert resolved.speed_mps == expected_speed_mps
-    assert resolved.source == expected_source
-    assert resolved.fallback_active is expected_fallback_active
+    assert monitor.speed_mps == speed_mps
+    assert monitor.speed_at(time.monotonic()) == speed_mps
+    assert monitor.state.fix.mode == message["mode"]
 
 
-def _apply_override(monitor: GPSSpeedMonitor, speed_kmh: float | None) -> float | None:
-    return monitor.apply_speed_source_settings(
-        effective_speed_kmh=speed_kmh, manual_source_selected=True
-    )
+def test_an_implausible_speed_keeps_the_last_good_one() -> None:
+    assert _monitor_with(_tpv(10.0), _tpv(500.0)).speed_mps == 10.0
 
 
 @pytest.mark.parametrize(
-    ("speed_kmh", "expected_applied_kmh", "expected_override_mps"),
+    ("speeds", "expected"),
     [
-        pytest.param(72.0, 72.0, 20.0, id="converts-kmh-to-mps"),
-        pytest.param(0.0, 0.0, 0.0, id="zero-is-stationary-override"),
-        pytest.param(None, None, None, id="none-clears-override"),
-        pytest.param(-1.0, None, None, id="negative-rejected"),
-        pytest.param(math.inf, None, None, id="inf-rejected"),
-        pytest.param(math.nan, None, None, id="nan-rejected"),
+        pytest.param([12.0, 0.0], 12.0, id="first-zero-waits"),
+        pytest.param([12.0, 0.0, 0.0], 12.0, id="second-zero-waits"),
+        pytest.param([12.0, 0.0, 0.0, 0.0], 0.0, id="third-zero-counts"),
+        pytest.param([12.0, 0.0, 0.0, 12.0, 0.0], 12.0, id="a-speed-restarts-the-count"),
+        pytest.param([0.3, 0.0], 0.0, id="zero-from-walking-pace"),
+        pytest.param([0.0], 0.0, id="first-reading"),
     ],
 )
-def test_speed_override_kmh_contract(
-    speed_kmh: float | None,
-    expected_applied_kmh: float | None,
-    expected_override_mps: float | None,
-) -> None:
-    monitor = GPSSpeedMonitor(gps_enabled=False)
-    _apply_override(monitor, 90.0)
-
-    assert _apply_override(monitor, speed_kmh) == expected_applied_kmh
-    assert monitor.override_speed_mps == expected_override_mps
+def test_a_sudden_zero_counts_once_repeated(speeds: list[float], expected: float) -> None:
+    assert _monitor_with(*(_tpv(speed) for speed in speeds)).speed_mps == expected
 
 
-def test_speed_override_kmh_clamps_above_manual_limit(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    monitor = GPSSpeedMonitor(gps_enabled=False)
+def test_the_recorded_history_keeps_an_unconfirmed_zero() -> None:
+    monitor = _monitor_with(_tpv(12.0), _tpv(0.0))
 
-    with caplog.at_level(logging.WARNING, logger="vibesensor.speed.speed_resolution"):
-        applied_kmh = _apply_override(monitor, MAX_MANUAL_SPEED_KMH + 100.0)
-
-    assert applied_kmh == MAX_MANUAL_SPEED_KMH
-    assert monitor.override_speed_mps == MAX_MANUAL_SPEED_KMH * KMH_TO_MPS
-    assert "exceeds cap" in caplog.text
-
-    caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="vibesensor.speed.speed_resolution"):
-        applied_kmh = _apply_override(monitor, MAX_MANUAL_SPEED_KMH)
-
-    assert applied_kmh == MAX_MANUAL_SPEED_KMH
-    assert monitor.override_speed_mps == MAX_MANUAL_SPEED_KMH * KMH_TO_MPS
-    assert "exceeds cap" not in caplog.text
+    assert [reading.value for reading in monitor.state.speed_history] == [12.0, 0.0]
 
 
-def test_settings_switch_the_typed_speed_between_primary_and_fallback() -> None:
+def test_only_a_position_report_is_reported_as_data() -> None:
     monitor = GPSSpeedMonitor(gps_enabled=True)
-    assert monitor.manual_source_selected is True
 
-    monitor.apply_speed_source_settings(effective_speed_kmh=36.0, manual_source_selected=False)
-    assert monitor.manual_source_selected is False
-    assert monitor.resolve_speed().source == "fallback_manual"
+    assert monitor.handle_message(_tpv(5.0)) is True
+    assert monitor.handle_message({"class": "SKY", "satellites": []}) is False
+    assert monitor.handle_message({"class": "DEVICES", "devices": []}) is False
 
-    monitor.apply_speed_source_settings(effective_speed_kmh=36.0, manual_source_selected=True)
-    assert monitor.manual_source_selected is True
-    assert monitor.resolve_speed().source == "manual"
+
+def test_receivers_follow_hot_plug_and_unplug_and_time_the_wait_for_a_fix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter((10.0, 11.0, 12.0, 13.0, 14.0, 15.0))
+    monkeypatch.setattr("vibesensor.speed.gps_speed.time.monotonic", lambda: next(clock))
+    monitor = _monitor_with({"class": "DEVICES", "devices": []})
+    assert (monitor.state.device, monitor.state.fix_wait_since_s) == (None, None)
+
+    monitor.handle_message({"class": "DEVICE", "path": "/dev/ttyACM0", "activated": "2026-10-06"})
+    monitor.handle_message({"class": "TPV", "device": "/dev/ttyACM0", "mode": 1})
+    # The wait starts when the receiver appears and lasts while it has no fix.
+    assert (monitor.state.device, monitor.state.fix_wait_since_s) == ("/dev/ttyACM0", 11.0)
+
+    monitor.handle_message(_tpv(5.0))
+    assert (monitor.state.device, monitor.state.fix_wait_since_s) == ("/dev/ttyACM0", None)
+
+    monitor.handle_message({"class": "DEVICE", "path": "/dev/ttyACM0", "activated": 0})
+    state = monitor.state
+    assert (state.device, state.receivers, state.fix.mode) == (None, (), None)
+    assert state.fix_wait_since_s is None
+
+
+def test_a_disconnect_forgets_the_receiver_but_keeps_the_recorded_history() -> None:
+    monitor = _monitor_with(_tpv(10.0, device="/dev/ttyACM0"))
+
+    monitor.mark_disconnected(error="gone", reconnect_delay_s=4.0)
+
+    state = monitor.state
+    assert (state.connection_state, state.last_error) == ("disconnected", "gone")
+    assert (state.speed, state.device, state.fix.mode) == (None, None, None)
+    assert monitor.speed_at(time.monotonic()) == 10.0

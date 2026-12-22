@@ -1,47 +1,29 @@
-# Runtime Support Matrix
+# Runtime support matrix
 
-This file is the canonical human-readable Python and Node support-policy reference
-for VibeSensor. Other setup and workflow docs should point here instead of
-restating version policy inline.
+The Python and Node versions VibeSensor supports, and the files that pin them.
+Other documents link here instead of naming versions.
 
-## Current support matrix
-
-| Environment / path | Supported Python policy | Supported Node policy | Current source-of-truth files and notes |
+| Where | Python | Node | Pinned or checked in |
 |---|---|---|---|
-| Native development, local tooling, and simulator runs | Use the exact version from [`.python-version`](../.python-version) (`3.13.5` today). | Use the major version from [`.nvmrc`](../.nvmrc) (`26.x` today). | `make doctor` and `tools/dev/check_prerequisites.py` enforce these local expectations. This is the recommended path for backend work, local UI work, and local CI reproduction. |
-| GitHub Actions CI and release builders | Use the same value from [`.python-version`](../.python-version). | Use the same value from [`.nvmrc`](../.nvmrc). | [`.github/actions/setup-python/action.yml`](../.github/actions/setup-python/action.yml) is the authoritative GitHub Actions Python setup path, and [`.github/actions/setup-backend/action.yml`](../.github/actions/setup-backend/action.yml) layers backend dependency installation on top of it. Workflows should use those local actions instead of calling `actions/setup-python` directly. Python jobs run on `ubuntu-24.04`, not `ubuntu-latest`: `actions/setup-python` publishes no Ubuntu 26.04 build of the pinned `3.13.5`, so move the runner label only together with a pin that has builds for the new image. |
-| Docker / container build path | The runtime image tag must match [`.python-version`](../.python-version). | The UI build-stage and Docker dev-mode Node tags must match [`.nvmrc`](../.nvmrc). | [`apps/server/Dockerfile`](../apps/server/Dockerfile) and [`docker-compose.dev.yml`](../docker-compose.dev.yml) are the concrete container surfaces. Docker base-image tags are bumped by hand together with these pin files (Dependabot does not track them). |
-| Installable backend package / wheel compatibility | The backend package declares a minimum of `>=3.13` in [`apps/server/pyproject.toml`](../apps/server/pyproject.toml). | Not applicable. | This is the compatibility floor for the packaged server and the current Pi delivery paths, not the exact native-dev or CI pin. Backend Ruff formatting/lint stays on this floor so the formatter preserves package-compatible 3.13 syntax, while backend mypy type checking follows the exact native-dev / CI Python minor from [`.python-version`](../.python-version) (`3.13` today) so type checking matches the active repo toolchain. |
-| Manual Raspberry Pi install and on-device runtime | Support follows the Raspberry Pi OS Lite (Trixie) baseline and requires the installed `python3` to satisfy the packaged-server floor from [`apps/server/pyproject.toml`](../apps/server/pyproject.toml) (`>=3.13` today). | Not required on-device. | [`apps/server/scripts/install_pi.sh`](../apps/server/scripts/install_pi.sh) validates `python3` before creating the venv. Current stock Trixie ships Python `3.13.5`, so the Pi runtime now matches the exact native-dev / CI pin instead of relying on a newer upstream interpreter line. |
-| Prebuilt Pi image build | Builders use [`.python-version`](../.python-version) while producing the app artifacts, and image validation reports the embedded distro-backed server Python runtime while checking it against the packaged-server floor from [`apps/server/pyproject.toml`](../apps/server/pyproject.toml). The resulting image still targets Raspberry Pi OS Lite (Trixie, armhf) with the same Python `3.13.5` line on-device. | Builders use [`.nvmrc`](../.nvmrc) for the UI build; Node is not required on-device after the image is built. | See [`infra/pi-image/pi-gen/README.md`](../infra/pi-image/pi-gen/README.md) plus the weekly Pi-image workflow for the supported image-build path. |
+| Native development, local tools, simulator | exactly [`.python-version`](../.python-version) (`3.13.5`) | major version of [`.nvmrc`](../.nvmrc) (`26`) | `make doctor` (`tools/dev/check_prerequisites.py`) |
+| GitHub Actions, release builds | `.python-version` | `.nvmrc` | [`setup-python`](../.github/actions/setup-python/action.yml) and [`setup-backend`](../.github/actions/setup-backend/action.yml); workflows use these instead of calling `actions/setup-python` |
+| Docker | image tag matches `.python-version` | image tags match `.nvmrc` | [`apps/server/Dockerfile`](../apps/server/Dockerfile), [`docker-compose.dev.yml`](../docker-compose.dev.yml); Dependabot does not track these tags |
+| Server wheel | `>=3.13` | not needed | `requires-python` in [`apps/server/pyproject.toml`](../apps/server/pyproject.toml) |
+| Raspberry Pi, installed by hand or from the image | the system `python3` of Raspberry Pi OS Lite (Trixie), `3.13.5`; must meet the wheel's floor | not needed | [`install_pi.sh`](../apps/server/scripts/install_pi.sh) checks it before creating the venv; image validation checks the image |
 
-## Ownership for future updates
+Python jobs run on `ubuntu-24.04`, not `ubuntu-latest`: `actions/setup-python`
+publishes no Ubuntu 26.04 build of Python `3.13.5`. Move the runner label only
+together with a pin that has builds for the new image.
 
-When the supported Python or Node policy changes, update this matrix in the same
-change set as the machine-readable source files it references.
+## Changing a version
 
-1. If the native-dev / CI / Docker Python pin changes, update
-   [`.python-version`](../.python-version) first, then update dependent
-   Docker tags, [`.github/actions/setup-python/action.yml`](../.github/actions/setup-python/action.yml),
-   [`.github/actions/setup-backend/action.yml`](../.github/actions/setup-backend/action.yml),
-   the backend `tool.mypy.python_version` setting in [`apps/server/pyproject.toml`](../apps/server/pyproject.toml),
-   and docs that point at the native pin.
-2. If the native-dev / CI / Docker Node policy changes, update
-   [`.nvmrc`](../.nvmrc) first, then update dependent Docker tags
-   (including [`apps/server/Dockerfile`](../apps/server/Dockerfile) and
-   [`docker-compose.dev.yml`](../docker-compose.dev.yml)), `setup-node` usage,
-   and docs that point at the Node policy.
-3. If backend package compatibility changes independently from the native pin,
-   update [`apps/server/pyproject.toml`](../apps/server/pyproject.toml), the
-   backend `tool.ruff.target-version` setting, the install/image helpers and
-   docs that describe the packaged-server compatibility floor, and any
-   Pi-runtime wording that depends on that floor.
-4. If the supported Raspberry Pi OS or on-device runtime baseline changes,
-   update this matrix plus the matching deployment/image docs in
-   [`README.md`](../README.md),
-   [`apps/server/README.md`](../apps/server/README.md), and
-   [`infra/pi-image/pi-gen/README.md`](../infra/pi-image/pi-gen/README.md).
+- **Python pin**: `.python-version`, the Dockerfile tag, and mypy's
+  `python_version` in `apps/server/pyproject.toml` (when the minor changes).
+- **Node pin**: `.nvmrc`, the Dockerfile and `docker-compose.dev.yml` tags.
+- **Wheel floor**: `requires-python` and Ruff's `target-version` in
+  `apps/server/pyproject.toml`. Ruff stays on the floor so that formatting never
+  emits newer syntax. The floor cannot go above the Pi's system Python.
+- **Raspberry Pi OS release**: the image build and
+  [its README](../infra/pi-image/pi-gen/README.md).
 
-This matrix defines the policy view. The version files, package metadata, Dockerfile tags,
-and shared GitHub Actions setup actions remain the machine-readable anchors for
-the concrete values.
+Update this table in the same change.

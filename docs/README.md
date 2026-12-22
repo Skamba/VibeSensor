@@ -1,109 +1,75 @@
-# Documentation Index
+# Documentation index
 
-The documentation files in the repository and a short description of what
-each covers.
+Find the one document you need. Setup commands are in the area READMEs, commands
+for checking a change are in [testing.md](testing.md), and what to do with a
+misbehaving device is in [operational-runbooks.md](operational-runbooks.md).
 
 ## Glossary
 
-One thing has several names in the code. A rename of "sensor" to "sensor" is
-planned; until then:
-
 | Term | Meaning |
 |------|---------|
-| sensor, sensor, sensor node | One ESP32 + accelerometer unit. Never a browser or a WebSocket subscriber. |
-| `sensor_id`, MAC, `sensors_by_mac` key | The sensor's 6-byte MAC address, written as 12 hex characters. |
+| sensor | One ESP32 + accelerometer unit. Never a browser or a WebSocket subscriber. |
+| `sensor_id` | The sensor's 6-byte MAC address, written as 12 hex characters. |
 | run, recording | One capture from Start to Stop, with its samples and analysis. |
-| strength bucket, band | The severity band `l0`-`l5` of a vibration strength in dB (`docs/metrics.md`). |
+| order | A vibration tied to a rotation: T1/T2 once/twice per wheel turn, P1/P2 per propshaft turn, E1/E2 per crankshaft turn ([order_tracking.md](order_tracking.md)). |
+| band | The severity band `l0`-`l5` of a vibration strength in dB ([metrics.md](metrics.md)). |
+| root side | The root-owned helpers, scripts and systemd units on the Pi, which an app update does not replace. |
 | `samples_v2` | The only samples table; the suffix is historical. |
 
-## AI Guidance
+## Set up, build and run
 
-Start with `.github/copilot-instructions.md`; it is the AI entry point and
-links onward to the scoped instruction files and repo map below.
+| File | Covers |
+|------|--------|
+| [../README.md](../README.md) | What VibeSensor is, quick start, deploying to a Pi. |
+| [../CONTRIBUTING.md](../CONTRIBUTING.md) | Development workflow and setup troubleshooting. |
+| [../apps/server/README.md](../apps/server/README.md) | Backend architecture, deployment, HTTP/WebSocket surface, updates. |
+| [../apps/ui/README.md](../apps/ui/README.md) | UI architecture, dev server, contract sync, the live payload. |
+| [../firmware/esp/README.md](../firmware/esp/README.md) | ESP32 firmware, flashing, pins, network overrides. |
+| [../hardware/README.md](../hardware/README.md) | Bill of materials, wiring, the hotspot QR card. |
+| [../infra/pi-image/pi-gen/README.md](../infra/pi-image/pi-gen/README.md) | Building and validating the Pi image. |
+| [testing.md](testing.md) | Which command checks which change, test placement, the accuracy benchmark, CI jobs. |
+| [runtime_support_matrix.md](runtime_support_matrix.md) | Supported Python and Node versions and where each is pinned. |
 
-| File | Description |
-|------|-------------|
-| `.github/copilot-instructions.md` | AI entry point: guidance stack, repo invariants, validation router, and PR/CI flow. |
-| `docs/ai/repo-map.md` | Detailed repo layout, entry points, and module ownership. |
-| `.github/instructions/general.instructions.md` | Shared workflow, validation, and execution guardrails for AI work. |
-| `.github/instructions/backend.instructions.md` | Backend-specific coding rules and deltas for AI work. |
-| `.github/instructions/backend-updates.instructions.md` | Updater-specific backend rules for app, firmware, Wi-Fi, release, A/B venv install/boot-check, and status update paths. |
-| `.github/instructions/frontend.instructions.md` | Frontend-specific rules and deltas for AI work. |
-| `.github/instructions/firmware.instructions.md` | Firmware-specific rules and validation deltas for `firmware/esp/**`. |
-| `.github/instructions/pi-image.instructions.md` | Pi-image-specific rules and validation deltas for `infra/pi-image/**`. |
-| `.github/instructions/tests.instructions.md` | Backend test-specific conventions and commands for `apps/server/tests/**`. |
-| `AGENTS.md`, `apps/server/AGENTS.md`, `apps/ui/AGENTS.md`, `firmware/esp/AGENTS.md`, `infra/pi-image/AGENTS.md` | Short per-area pointers for agents that read `AGENTS.md`; they defer to the files above. |
+## Operate a device
 
-## Product & user journeys
+| File | Covers |
+|------|--------|
+| [operational-runbooks.md](operational-runbooks.md) | Health codes, recovery and maintenance procedures. |
+| [configuration_reference.md](configuration_reference.md) | Every YAML config key. |
+| [../SECURITY.md](../SECURITY.md) | Trust boundaries, accepted risks, reporting a vulnerability. |
 
-| File | Description |
-|------|-------------|
-| `docs/user_journeys.md` | Personas, end-to-end user journeys (target state), expectation-setting principles, car-library coverage, and the capability matrix. |
-| `docs/user_journey_gaps.md` | Living tracker of the gaps between the journeys and the code, with the work packages that close them. |
+## Product
 
-## Architecture & Design
+| File | Covers |
+|------|--------|
+| [user_journeys.md](user_journeys.md) | Personas, journeys and the principles behind what the app asks and claims. |
+| [user_journey_gaps.md](user_journey_gaps.md) | Where the code falls short of the journeys. |
+| [design_language.md](design_language.md) | Visual rules for the UI and the PDF. |
 
-| File | Description |
-|------|-------------|
-| `docs/domain-model.md` | Domain object graph, modeling rules, and adapter inventory. |
-| `docs/dataflows.md` | Canonical four-flow map for live, recording, raw capture, and report paths. |
-| `docs/car_library_architecture.md` | Exact vehicle-configuration rows, legacy picker compatibility, and car-library source-of-truth rules. |
-| `docs/analysis_pipeline.md` | Post-stop diagnostics pipeline: steps, modules, and data flow. |
-| `docs/order_tracking.md` | Order-reference math, tolerance bands, and order-finding flow. |
-| `docs/report_pipeline.md` | Report generation flow from analysis to PDF. |
-| `docs/design_language.md` | Visual design decisions for report layout and UI. |
-| `docs/anti_alias_characterization.md` | Anti-alias filter characterization data and interpretation notes. |
-| `docs/metrics.md` | Vibration metric definitions and unit rules. |
-| `docs/metrics_to_report_mapping.md` | How metrics map to report sections. |
-| `docs/protocol.md` | UDP and WebSocket protocol details between ESP32 and server. |
+## How it works
 
-## Infrastructure & Operations
+| File | Covers |
+|------|--------|
+| [domain-model.md](domain-model.md) | Domain objects and modelling rules. |
+| [protocol.md](protocol.md) | UDP and WebSocket protocol (generated). |
+| [intake_buffering.md](intake_buffering.md) | Sample intake, buffers and live processing. |
+| [time_alignment.md](time_alignment.md) | Clock sync between sensors and server. |
+| [run_lifecycle.md](run_lifecycle.md) | Start, stop, persistence and the post-analysis queue. |
+| [history_db_schema.md](history_db_schema.md) | The SQLite history database. |
+| [analysis_pipeline.md](analysis_pipeline.md) | Post-stop analysis, step by step. |
+| [order_tracking.md](order_tracking.md) | Order references, tolerances, line reads and how an order is told from noise. |
+| [metrics.md](metrics.md) | Vibration metrics, units, confidence levels. |
+| [report_pipeline.md](report_pipeline.md) | From stored analysis to PDF and History, and where every report value comes from. |
+| [car_library_architecture.md](car_library_architecture.md) | The bundled car data: format, rules, sources. |
+| [multithreading_performance.md](multithreading_performance.md) | Threads and processes, what the Pi can afford, what was tried. |
+| [simulator_realism.md](simulator_realism.md) | Physics, sources and limits of the simulator. |
 
-| File | Description |
-|------|-------------|
-| `docs/operational-runbooks.md` | Troubleshooting and operational procedures. |
-| `docs/configuration_reference.md` | Runtime config keys, defaults, constraints, and common override examples. |
-| `docs/runtime_support_matrix.md` | Canonical Python and Node support policy by environment plus update ownership. |
-| `docs/history_db_schema.md` | SQLite history database schema. |
-| `docs/run_lifecycle.md` | Recording lifecycle, persistence retries, and post-analysis queue semantics. |
-| `docs/intake_buffering.md` | Sample intake, buffering, and live signal-processing flow. |
-| `docs/time_alignment.md` | Multi-sensor time alignment approach. |
-| `docs/multithreading_performance.md` | Threading model and performance considerations. |
+[../TECHNICAL_DEBT_LOG.md](../TECHNICAL_DEBT_LOG.md) holds the owner decisions
+that stand and the technical debt still open.
 
-## API & contract quick path
+## For AI agents
 
-Start with `apps/server/README.md` § "HTTP and WebSocket surface" for the
-human-facing route-group overview, schema export commands, and common
-HTTP/WebSocket error semantics. Pair it with `apps/ui/README.md` §
-"WebSocket contract boundary" for the live payload field guide and
-`docs/operational-runbooks.md` for `/api/health` interpretation and stale-live-update debugging.
-
-## Testing
-
-| File | Description |
-|------|-------------|
-| `docs/testing.md` | Test layout plus backend, frontend, firmware, and Pi-image validation quick paths. |
-| `docs/simulator_realism.md` | Physics, sources and limits of the simulator the accuracy benchmark drives. |
-
-## READMEs (setup and orientation)
-
-| File | Description |
-|------|-------------|
-| `README.md` | Project overview and quickstart. |
-| `docs/README.md` | This documentation inventory. |
-| `CONTRIBUTING.md` | Development workflow and setup paths. |
-| `SECURITY.md` | How to report a vulnerability. |
-| `TECHNICAL_DEBT_LOG.md` | Dated log of technical-debt reviews, what was paid, and owner decisions. |
-| `apps/server/README.md` | Backend setup, deployment, and CLI usage. |
-| `apps/ui/README.md` | Frontend setup and build workflow. |
-| `firmware/esp/README.md` | ESP32 firmware setup and flashing. |
-| `firmware/esp/HARDENING.md` | Historical log of firmware reliability fixes; not current guidance. |
-| `hardware/README.md` | Hardware components and wiring. |
-| `infra/pi-image/pi-gen/README.md` | Raspberry Pi image build flow. |
-
-## Data & reference
-
-| File | Description |
-|------|-------------|
-| `apps/server/vibesensor/data/vehicle_configurations/**/*.json` | Canonical exact vehicle-configuration shard arrays with inline ratio/tire confidence and evidence metadata. |
-| `tools/car_library/car_library_validation/data/car_sources/*.json` | Test-only source-document metadata that vehicle-configuration `evidence_refs` resolve against. |
+Start with [../.github/copilot-instructions.md](../.github/copilot-instructions.md);
+it links to the per-area rules in `.github/instructions/`.
+[ai/repo-map.md](ai/repo-map.md) says which package owns what, for when searching
+does not answer it. The `AGENTS.md` files only point at these.

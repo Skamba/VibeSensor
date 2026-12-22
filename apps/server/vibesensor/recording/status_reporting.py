@@ -1,4 +1,4 @@
-"""Status and health snapshot helpers extracted from ``RunRecorder``."""
+"""The status and health snapshots ``RunRecorder`` reports."""
 
 from __future__ import annotations
 
@@ -9,8 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypedDict
 
 from vibesensor.domain.capture_readiness import CaptureReadiness
-from vibesensor.recording.lifecycle_state import RecordingStopReason
-from vibesensor.recording.persistence_writer import RunPersistenceWriter
+from vibesensor.recording.active_run import RecordingStopReason, RunWriteState
 from vibesensor.recording.run_schema import GuidedPhaseName
 
 if TYPE_CHECKING:
@@ -22,6 +21,9 @@ __all__ = [
     "RunRecorderStatusSnapshot",
     "build_run_recorder_health_snapshot",
 ]
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class RunRecorderHealthSnapshot(TypedDict):
@@ -68,10 +70,10 @@ class RunRecorderStatusSnapshot:
 
 def build_run_recorder_health_snapshot(
     *,
-    history_db: HistoryDB | None,
-    persistence: RunPersistenceWriter,
+    history_db: HistoryDB,
     post_analysis: PostAnalysisWorker,
-    logger: logging.Logger,
+    write_error: str | None,
+    writes: RunWriteState,
 ) -> RunRecorderHealthSnapshot:
     """Build the richer health snapshot used by diagnostics and monitoring surfaces."""
     snapshot = post_analysis.snapshot()
@@ -85,18 +87,15 @@ def build_run_recorder_health_snapshot(
 
     analyzing_run_count = 0
     analyzing_oldest_age_s = None
-    if history_db is not None:
-        try:
-            analyzing_health = history_db.analyzing_run_health()
-            analyzing_run_count = analyzing_health.analyzing_run_count
-            if analyzing_health.analyzing_oldest_age_s is not None:
-                analyzing_oldest_age_s = max(0.0, analyzing_health.analyzing_oldest_age_s)
-        except sqlite3.Error:
-            logger.warning("Failed to read analyzing-run health snapshot", exc_info=True)
+    try:
+        analyzing_health = history_db.analyzing_run_health()
+        analyzing_run_count = analyzing_health.analyzing_run_count
+        analyzing_oldest_age_s = analyzing_health.analyzing_oldest_age_s
+    except sqlite3.Error:
+        LOGGER.warning("Failed to read analyzing-run health snapshot", exc_info=True)
 
-    persist = persistence.status_snapshot()
     return {
-        "write_error": persist.write_error,
+        "write_error": write_error,
         "analysis_in_progress": post_analysis.is_active,
         "analysis_queue_depth": snapshot.queue_depth,
         "analysis_queue_max_depth": snapshot.max_queue_depth,
@@ -106,8 +105,8 @@ def build_run_recorder_health_snapshot(
         "analysis_queue_oldest_age_s": queue_oldest_age_s,
         "analyzing_run_count": analyzing_run_count,
         "analyzing_oldest_age_s": analyzing_oldest_age_s,
-        "samples_written": persist.written_sample_count,
-        "samples_dropped": persist.dropped_sample_count,
+        "samples_written": writes.samples_written,
+        "samples_dropped": writes.samples_dropped,
         "last_completed_run_id": snapshot.last_completed_run_id,
         "last_completed_run_error": snapshot.last_completed_error,
     }
