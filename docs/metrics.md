@@ -272,7 +272,7 @@ five ramps (`_zone_credit`).
 Otherwise it keeps the corner penalties. That keeps road noise near an engine order
 Weak on a fault-free run. These limits were tuned on the simulator.
 
-**It must be not an alias of a wheel order.** Tires with a flat spot from parking,
+**Condition: not an alias of a wheel order.** Tires with a flat spot from parking,
 or uneven ones, shake at all wheel orders at once. On a car whose E2 turns about 4
 times and propshaft about 3 times per wheel turn, that read as a Strong engine or
 a Moderate driveline fault on a healthy car. So for a driveline order, and for an
