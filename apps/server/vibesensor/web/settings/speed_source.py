@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException
 
-from vibesensor.speed.speed_source_config import SpeedSourcePayload, SpeedSourceUpdatePayload
 from vibesensor.web._helpers import OpenAPIResponses, normalize_mac_or_400
 from vibesensor.web.models.settings import (
     SpeedSourceRequest,
@@ -37,7 +36,9 @@ def create_speed_source_routes(
     async def get_speed_source() -> SpeedSourceResponse:
         """Return the persisted speed-source configuration used for order tracking."""
 
-        return _speed_source_response(speed_source_settings.get_speed_source())
+        return SpeedSourceResponse.model_validate(
+            speed_source_settings.speed_source_config(), from_attributes=True
+        )
 
     @router.put(
         "/api/settings/speed-source",
@@ -51,15 +52,14 @@ def create_speed_source_routes(
             # Rejected here: the settings store reads an invalid MAC as none,
             # which would silently unpair the adapter and leave OBD.
             normalize_mac_or_400(req.obd_device_mac)
-        payload = _speed_source_update(req)
         try:
-            result = await asyncio.to_thread(
+            config = await asyncio.to_thread(
                 speed_source_settings.update_speed_source,
-                payload,
+                **req.model_dump(exclude_none=True),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return _speed_source_response(result)
+        return SpeedSourceResponse.model_validate(config, from_attributes=True)
 
     @router.get("/api/settings/speed-source/status", response_model=SpeedSourceStatusResponse)
     async def get_speed_source_status() -> SpeedSourceStatusResponse:
@@ -70,30 +70,3 @@ def create_speed_source_routes(
         )
 
     return router
-
-
-def _speed_source_update(req: SpeedSourceRequest) -> SpeedSourceUpdatePayload:
-    """The fields *req* gives, under the settings store's keys."""
-
-    update: SpeedSourceUpdatePayload = {}
-    if req.speed_source is not None:
-        update["speedSource"] = req.speed_source
-    if req.manual_speed_kph is not None:
-        update["manualSpeedKph"] = req.manual_speed_kph
-    if req.stale_timeout_s is not None:
-        update["staleTimeoutS"] = req.stale_timeout_s
-    if req.obd_device_mac is not None:
-        update["obdDeviceMac"] = req.obd_device_mac
-    if req.obd_device_name is not None:
-        update["obdDeviceName"] = req.obd_device_name
-    return update
-
-
-def _speed_source_response(payload: SpeedSourcePayload) -> SpeedSourceResponse:
-    return SpeedSourceResponse(
-        speed_source=payload["speedSource"],
-        manual_speed_kph=payload["manualSpeedKph"],
-        stale_timeout_s=payload["staleTimeoutS"],
-        obd_device_mac=payload.get("obdDeviceMac"),
-        obd_device_name=payload.get("obdDeviceName"),
-    )

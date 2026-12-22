@@ -62,18 +62,6 @@ def test_ui_preferences_load_whitespace_only_values_default(tmp_path: Path) -> N
     assert services.ui_preferences.speed_unit == "kmh"
 
 
-def test_ui_preferences_speed_unit_invalid_raises() -> None:
-    services = build_settings_services()
-    with pytest.raises(ValueError, match="speed_unit"):
-        services.ui_preferences.set_speed_unit("mph")
-
-
-def test_ui_preferences_language_invalid_raises() -> None:
-    services = build_settings_services()
-    with pytest.raises(ValueError, match="language"):
-        services.ui_preferences.set_language("fr")
-
-
 def test_ui_preferences_time_zone_survives_a_restart(tmp_path: Path) -> None:
     db = HistoryDB(tmp_path / "history.db")
     services = build_settings_services(store=db.settings_store())

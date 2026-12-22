@@ -12,18 +12,14 @@ import msgspec
 from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.settings.car_config import CarConfigPayload
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.settings.settings_types import LanguageCode, SpeedUnitCode
 
-__all__ = ["CursorScope", "SensorConfigRecord", "SettingsSnapshot", "SettingsSnapshotStore"]
+__all__ = ["CursorScope", "SettingsSnapshot", "SettingsSnapshotStore"]
 
 LOGGER = logging.getLogger(__name__)
 
 type CursorScope = Callable[[], AbstractContextManager[sqlite3.Cursor]]
-
-
-class SensorConfigRecord(msgspec.Struct, kw_only=True, frozen=True):
-    name: str = ""
-    location_code: str = ""
 
 
 class SettingsSnapshot(msgspec.Struct, kw_only=True, frozen=True):
@@ -42,7 +38,7 @@ class SettingsSnapshot(msgspec.Struct, kw_only=True, frozen=True):
     language: LanguageCode = "en"
     speedUnit: SpeedUnitCode = "kmh"
     timeZone: str | None = None
-    sensorsByMac: dict[str, SensorConfigRecord] = msgspec.field(default_factory=dict)
+    sensorsByMac: dict[str, SensorConfig] = msgspec.field(default_factory=dict)
 
 
 class SettingsSnapshotStore:

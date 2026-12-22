@@ -28,6 +28,7 @@ from vibesensor.live.models import AnalysisTimeRange, ComputedMetrics
 from vibesensor.recording.recorder import RunRecorder, RunRecorderConfig
 from vibesensor.recording.run_schema import RunMetadata
 from vibesensor.recording.sensor_frame import SensorFrame
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.speed.obd.polling import ObdPollResult
 from vibesensor.speed.obd.service import ObdService
@@ -104,10 +105,10 @@ class _FakeRegistry:
 class _FakeSensorSettings:
     """Stored locations of ``_FakeRegistry``'s two sensors; the names are placeholders."""
 
-    def get_sensors(self) -> dict[str, dict[str, str]]:
+    def get_sensors(self) -> dict[str, SensorConfig]:
         return {
-            "aabbccddee01": {"name": "aabbccddee01", "location_code": "front_left_wheel"},
-            "aabbccddee02": {"name": "aabbccddee02", "location_code": "rear_right_wheel"},
+            "aabbccddee01": SensorConfig(name="aabbccddee01", location_code="front_left_wheel"),
+            "aabbccddee02": SensorConfig(name="aabbccddee02", location_code="rear_right_wheel"),
         }
 
 

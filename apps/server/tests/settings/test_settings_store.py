@@ -9,7 +9,8 @@ from test_support.settings_services import write_raw_settings_snapshot
 
 from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.history.history_db import HistoryDB
-from vibesensor.settings.settings_store import SensorConfigRecord, SettingsSnapshot
+from vibesensor.settings.sensor_config import SensorConfig
+from vibesensor.settings.settings_store import SettingsSnapshot
 
 
 def test_a_snapshot_reads_back_as_it_was_saved(tmp_path: Path) -> None:
@@ -45,9 +46,7 @@ def test_a_snapshot_reads_back_as_it_was_saved(tmp_path: Path) -> None:
         speedUnit="mps",
         timeZone="Europe/Amsterdam",
         sensorsByMac={
-            "112233445566": SensorConfigRecord(
-                name="Rear Left Wheel", location_code="rear_left_wheel"
-            )
+            "112233445566": SensorConfig(name="Rear Left Wheel", location_code="rear_left_wheel")
         },
     )
     store = HistoryDB(tmp_path / "history.db").settings_store()

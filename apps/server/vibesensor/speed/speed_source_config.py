@@ -2,78 +2,26 @@
 
 from __future__ import annotations
 
-import math
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, TypedDict, Unpack
 
-from vibesensor.common.type_checks import NUMERIC_TYPES
 from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.sensor import normalize_sensor_id
 from vibesensor.domain.speed_source import SpeedSourceKind
 
-__all__ = [
-    "ResolvedSpeedSource",
-    "SpeedSourceConfig",
-    "SpeedSourcePayload",
-    "SpeedSourceUpdatePayload",
-]
+__all__ = ["ResolvedSpeedSource", "SpeedSourceChanges", "SpeedSourceConfig"]
 
 type ResolvedSpeedSource = Literal["gps", "obd2", "manual", "fallback_manual", "none"]
 
 
-class SpeedSourceUpdatePayload(TypedDict, total=False):
-    speedSource: SpeedSourceKind
-    manualSpeedKph: float | None
-    staleTimeoutS: float
-    obdDeviceMac: str | None
-    obdDeviceName: str | None
+class SpeedSourceChanges(TypedDict, total=False):
+    """The settings one update changes; the others stay as they are."""
 
-
-class SpeedSourcePayload(TypedDict):
-    speedSource: SpeedSourceKind
-    # Whether the user picked ``speedSource``; absent in files saved before it existed.
-    speedSourceChosen: NotRequired[bool]
-    manualSpeedKph: float | None
-    staleTimeoutS: float
-    obdDeviceMac: NotRequired[str | None]
-    obdDeviceName: NotRequired[str | None]
-
-
-def _parse_manual_speed(value: object) -> float | None:
-    """Return a positive, finite float speed (≤500 km/h) or None."""
-    if isinstance(value, NUMERIC_TYPES) and not isinstance(value, bool):
-        speed = float(value)
-        if math.isfinite(speed) and 0 < speed <= 500:
-            return speed
-    return None
-
-
-def _parse_stale_timeout(value: object) -> float:
-    """Return a stale-timeout value clamped to [3, 120], default 10."""
-    if isinstance(value, NUMERIC_TYPES):
-        return max(3.0, min(120.0, float(value)))
-    return 10.0
-
-
-def _parse_speed_source(value: object) -> SpeedSourceKind:
-    try:
-        return SpeedSourceKind(str(value))
-    except ValueError:
-        return SpeedSourceKind.GPS
-
-
-def _parse_obd_device_mac(value: object) -> str | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        return normalize_sensor_id(value.strip())
-    except ValueError:
-        return None
-
-
-def _parse_obd_device_name(value: object) -> str | None:
-    return (value.strip()[:128] or None) if isinstance(value, str) else None
+    speed_source: SpeedSourceKind
+    manual_speed_kph: float | None
+    stale_timeout_s: float
+    obd_device_mac: str | None
+    obd_device_name: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,65 +48,35 @@ class SpeedSourceConfig:
     def manual_speed_mps(self) -> float | None:
         return None if self.manual_speed_kph is None else self.manual_speed_kph * KMH_TO_MPS
 
-    @classmethod
-    def from_dict(cls, data: Mapping[str, object]) -> SpeedSourceConfig:
-        """Read stored settings; an unusable value falls back to its default."""
-        speed_source = _parse_speed_source(data.get("speedSource"))
-        chosen = data.get("speedSourceChosen")
-        return cls(
-            speed_source=speed_source,
-            manual_speed_kph=_parse_manual_speed(data.get("manualSpeedKph")),
-            stale_timeout_s=_parse_stale_timeout(data.get("staleTimeoutS")),
-            obd_device_mac=_parse_obd_device_mac(data.get("obdDeviceMac")),
-            obd_device_name=_parse_obd_device_name(data.get("obdDeviceName")),
-            # Older files did not record the choice; only GPS, the default, could be unchosen.
-            speed_source_chosen=(
-                chosen if isinstance(chosen, bool) else speed_source is not SpeedSourceKind.GPS
-            ),
-        )._with_preferred_source()
-
-    def updated(self, data: SpeedSourceUpdatePayload) -> SpeedSourceConfig:
-        """Return the settings after a settings-API update, which sends only what changes."""
-        config = self
-        speed_source = data.get("speedSource")
-        if speed_source is not None:
-            config = replace(
-                config,
-                speed_source=_parse_speed_source(speed_source),
-                speed_source_chosen=True,
-            )
-        if "manualSpeedKph" in data:
-            config = replace(config, manual_speed_kph=_parse_manual_speed(data["manualSpeedKph"]))
-        stale_timeout = data.get("staleTimeoutS")
-        if stale_timeout is not None:
-            config = replace(config, stale_timeout_s=_parse_stale_timeout(stale_timeout))
-        if "obdDeviceMac" in data:
-            config = replace(config, obd_device_mac=_parse_obd_device_mac(data["obdDeviceMac"]))
-        if "obdDeviceName" in data:
-            config = replace(config, obd_device_name=_parse_obd_device_name(data["obdDeviceName"]))
-        if config.obd_device_mac is None:
-            config = replace(config, obd_device_name=None)
-        config = config._with_preferred_source()
+    def updated(self, **changes: Unpack[SpeedSourceChanges]) -> SpeedSourceConfig:
+        """Return the settings with *changes* applied; ``ValueError`` for manual without a speed."""
+        config = replace(self, **changes)
+        if "speed_source" in changes:
+            config = replace(config, speed_source_chosen=True)
+        config = config.normalized()
         if config.manual_source_selected and config.manual_speed_kph is None:
             raise ValueError("SpeedSourceConfig with speed_source=MANUAL requires manual_speed_kph")
         return config
 
-    def to_dict(self) -> SpeedSourcePayload:
-        """Serialize this speed source config to a plain dict for JSON persistence."""
-        payload: SpeedSourcePayload = {
-            "speedSource": self.speed_source,
-            "speedSourceChosen": self.speed_source_chosen,
-            "manualSpeedKph": self.manual_speed_kph,
-            "staleTimeoutS": self.stale_timeout_s,
-        }
-        if self.obd_device_mac is not None:
-            payload["obdDeviceMac"] = self.obd_device_mac
-        if self.obd_device_name is not None:
-            payload["obdDeviceName"] = self.obd_device_name
-        return payload
+    def normalized(self) -> SpeedSourceConfig:
+        """Drop or clamp values out of range and prefer a paired adapter to GPS."""
+        speed = self.manual_speed_kph
+        mac = _usable_mac(self.obd_device_mac)
+        source = self.speed_source
+        if not self.speed_source_chosen:
+            source = SpeedSourceKind.GPS if mac is None else SpeedSourceKind.OBD2
+        return replace(
+            self,
+            speed_source=source,
+            manual_speed_kph=speed if speed is not None and 0 < speed <= 500 else None,
+            stale_timeout_s=max(3.0, min(120.0, self.stale_timeout_s)),
+            obd_device_mac=mac,
+            obd_device_name=((self.obd_device_name or "").strip()[:128] or None) if mac else None,
+        )
 
-    def _with_preferred_source(self) -> SpeedSourceConfig:
-        if self.speed_source_chosen:
-            return self
-        paired = self.obd_device_mac is not None
-        return replace(self, speed_source=SpeedSourceKind.OBD2 if paired else SpeedSourceKind.GPS)
+
+def _usable_mac(value: str | None) -> str | None:
+    try:
+        return normalize_sensor_id(value or "")
+    except ValueError:
+        return None
