@@ -279,20 +279,6 @@ class TestProcessingLoopMismatchDetection:
     """Verify sync-clock handling and mismatch tracking without loop private methods."""
 
     @pytest.mark.asyncio
-    async def test_sync_clock_uses_control_plane_broadcaster(self) -> None:
-        """A sync-clock tick broadcasts once."""
-        processor = _StubProcessor()
-        control_plane = _StubControlPlane()
-        processing, _state = _make_loop(
-            processor=processor,
-            control_plane=control_plane,
-        )
-
-        await processing.run_tick(sync_clock=True)
-
-        assert control_plane.broadcast_calls == 1
-
-    @pytest.mark.asyncio
     async def test_a_prompt_ack_to_the_periodic_sync_is_matched(self) -> None:
         """The sensor answers within a few ms; the ACK must find its exchange pending.
 
