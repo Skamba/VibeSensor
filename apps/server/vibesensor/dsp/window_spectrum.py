@@ -339,7 +339,7 @@ def _stacked_line_reads(
     flanks = _python_sum(lower + upper) / (2 * _FLANK_BINS)
     band = _python_sum([power[:, _FLANK_BINS + offset] for offset in range(2 * half + 1)])
     bins = 2 * half + 1
-    _distance, mean_distance, spread, spread_squares = _flank_distances(half)
+    mean_distance, spread, spread_squares = _flank_distances(half)
     paired = [0.5 * (low + up) for low, up in zip(reversed(lower), upper, strict=True)]
     mean_paired = _python_sum(paired) / _FLANK_BINS
     bend = (
@@ -372,9 +372,9 @@ def _python_sum(columns: Sequence[npt.NDArray[np.float64]]) -> npt.NDArray[np.fl
 
 
 @cache
-def _flank_distances(half: int) -> tuple[list[float], float, list[float], float]:
-    """The flank bins' squared distances from a band's centre: their mean, spread, its squares."""
+def _flank_distances(half: int) -> tuple[float, list[float], float]:
+    """The flank bins' squared distances from a band's centre: mean, deviations, sum of squares."""
     distance = [float(half + 1 + offset) ** 2 for offset in range(_FLANK_BINS)]
     mean_distance = sum(distance) / _FLANK_BINS
     spread = [value - mean_distance for value in distance]
-    return distance, mean_distance, spread, sum(step * step for step in spread)
+    return mean_distance, spread, sum(step * step for step in spread)

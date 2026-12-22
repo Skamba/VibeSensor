@@ -47,7 +47,6 @@ FAILURE_BACKOFF_S = 5
 MAX_FATAL_BACKOFF_CYCLES = 3
 """After this many fatal backoff cycles, escalate to a managed task failure."""
 
-_MAX_FAILURE_MESSAGE_LEN = 240
 _MAX_RETRY_DELAY_S = 5.0
 _MAX_BACKOFF_EXPONENT = 6
 
@@ -272,9 +271,7 @@ class ProcessingLoop:
         state = self.state
         state.processing_failure_count += 1
         state.last_failure_category = category
-        state.last_failure_message = bounded_failure_message(
-            failure.cause, max_length=_MAX_FAILURE_MESSAGE_LEN
-        )
+        state.last_failure_message = bounded_failure_message(failure.cause)
         state.processing_failure_categories[category] = (
             state.processing_failure_categories.get(category, 0) + 1
         )
