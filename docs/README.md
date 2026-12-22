@@ -93,7 +93,7 @@ HTTP/WebSocket error semantics. Pair it with `apps/ui/README.md` §
 | `docs/README.md` | This documentation inventory. |
 | `CONTRIBUTING.md` | Development workflow and setup paths. |
 | `SECURITY.md` | How to report a vulnerability. |
-| `TECHNICAL_DEBT_LOG.md` | Dated log of technical-debt reviews, what was paid, and owner decisions. |
+| `TECHNICAL_DEBT_LOG.md` | Owner decisions that stand, and technical debt still open. |
 | `apps/server/README.md` | Backend setup, deployment, and CLI usage. |
 | `apps/ui/README.md` | Frontend setup and build workflow. |
 | `firmware/esp/README.md` | ESP32 firmware setup and flashing. |
