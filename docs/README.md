@@ -97,7 +97,6 @@ HTTP/WebSocket error semantics. Pair it with `apps/ui/README.md` §
 | `apps/server/README.md` | Backend setup, deployment, and CLI usage. |
 | `apps/ui/README.md` | Frontend setup and build workflow. |
 | `firmware/esp/README.md` | ESP32 firmware setup and flashing. |
-| `firmware/esp/HARDENING.md` | Historical log of firmware reliability fixes; not current guidance. |
 | `hardware/README.md` | Hardware components and wiring. |
 | `infra/pi-image/pi-gen/README.md` | Raspberry Pi image build flow. |
 

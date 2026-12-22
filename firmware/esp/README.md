@@ -20,7 +20,7 @@ board-specific assumptions earlier.
 - FIFO overflows are counted, with the samples they lost, and start a new frame
 - The task watchdog (15 s) covers both the loop task and the sampling task: a
   sensor that stops sampling resets itself instead of staying connected
-  without data (see `HARDENING.md`)
+  without data
 - Bounded sample handoff queue decouples sensor acquisition from Wi-Fi, ACK, LED,
   and status/reporting work in the main loop
 - No synthetic vibration injection in production builds
@@ -33,14 +33,15 @@ Authoritative protocol and port contract: `docs/protocol.md`
 ```
 firmware/esp/
 ├── src/
-│   ├── main.cpp              Setup/loop orchestration only
+│   ├── main.cpp              Startup and the order the loop task services things
 │   ├── runtime_config.h      Runtime constants and their compile-time checks
-│   ├── runtime_status.*      Shared counters and status reporting
-│   ├── runtime_queue.*       Frame queue state and ACK compaction
-│   ├── runtime_sampling.*    Sampling task: FIFO drain, retries, re-init
-│   ├── runtime_transport.*   HELLO/DATA/ACK send/receive handling
-│   ├── runtime_wifi.*        Wi-Fi scan, connect, and retry flow
-│   └── runtime_led.*         Identify LED state machine
+│   ├── runtime_status.*      Counters, error codes, the periodic status line
+│   ├── runtime_queue.*       Frames: built from samples, queued until acknowledged
+│   ├── runtime_sampling.*    Sampling task: FIFO drain, retries, re-init, and the
+│   │                         handoff of its samples to the loop task
+│   ├── runtime_transport.*   HELLO, DATA, commands and ACKs over UDP
+│   ├── runtime_wifi.*        Wi-Fi credentials, scan, connect and retry
+│   └── runtime_led.*         Identify blink on the onboard RGB LED
 ├── lib/
 │   ├── adxl345/              I2C driver for ADXL345 accelerometer
 │   ├── sample_timing/        Sample clock, resampler, poll dither (host-tested)
@@ -51,32 +52,17 @@ firmware/esp/
 └── platformio.ini            PlatformIO build config
 ```
 
-## Runtime module layout
-
-- `main.cpp` owns startup wiring and the non-sampling service order.
-- `runtime_queue.*` owns buffered frame state, enqueue/drop behavior, and ACK
-  compaction.
-- `runtime_sample_handoff.*` owns the bounded raw-sample handoff queue between
-  the sampling task and the main loop.
-- `runtime_sampling.*` owns the dedicated sampling task, ADXL345 runtime, FIFO
-  drain, read retry / bus recovery / re-init policy; the timing maths lives in
-  `lib/sample_timing`.
-- `runtime_transport.*` owns HELLO, DATA, ACK, and control-packet handling.
-- `runtime_wifi.*` owns target AP discovery plus reconnect/backoff behavior.
-- `runtime_led.*` owns identify blinking for the single onboard RGB LED.
-- `runtime_status.*` owns counters, last-error tracking, and periodic status
-  snapshots.
+The sampling task alone uses `Wire` and the ADXL345; the loop task does the rest.
 
 ## Error Handling
 
-- **I2C init**: Every register write during `ADXL345::begin()` is validated;
-  if any write fails the sensor is marked unavailable and the sampling task
-  falls back to bounded reinit attempts instead of injecting held or synthetic
-  samples.
-- **I2C reads**: FIFO status reads and FIFO data reads are classified
-  separately. The sampling task tries one immediate retry, then one fast
-  bus-recovery + retry step, before escalating to the heavier ADXL reinit path.
-  Both restart the I2C driver with `Wire.end()` then `Wire.begin()`: the
+- **I2C init**: every register write in `ADXL345::begin()` is checked. If one
+  fails the sensor stays unused and is re-initialised every
+  `kSensorReinitCooldownMs`; no sample is ever held or made up.
+- **I2C reads**: a failed FIFO drain is retried once at once, then once more after
+  a bus recovery. Only after `kSensorReinitErrorThreshold` failed polls in a row,
+  or when another device id answers, is the sensor re-initialised. Recovery and
+  re-init restart the I2C driver with `Wire.end()` then `Wire.begin()`: the
   core's `begin()` on a started bus does nothing.
 - **Sensor not sampling**: a sensor that answers I2C but makes no sample for
   `kSensorNoDataTimeoutUs` (max(250 ms, 10 sample periods)) is re-initialised
@@ -91,8 +77,41 @@ firmware/esp/
   counted (to within one sample).
 - **Wi-Fi**: Automatic reconnect with exponential backoff: 4 s
   (`kWifiRetryIntervalMs`), 8 s, then the 10 s cap, each +/-12.5 %.
-- **Error codes**: `last_error=code@ms` in the status line; `HARDENING.md`
-  lists every code.
+- **Watchdog**: the loop task and the sampling task are both in the task watchdog
+  (15 s; reset reason `task_wdt` in the boot log). The sampling task feeds it only
+  on polls its timer starts, so both a hung I2C transaction and a dead timer
+  reset the sensor. It waits at most 250 ms for the timer, then polls and re-arms
+  it anyway. If the task or its timer cannot be created, the sensor restarts
+  after 2 s.
+
+## Status line
+
+Every 10 s the serial log gets one line,
+`status wifi=... q=size/capacity drop={...} tx_fail={...} sensor={...} wifi_retry={...} sync={...} parse={...} last_error=code@ms`:
+
+- `drop`: frames dropped because the queue was full, the frame was too old, or its
+  retransmits ran out
+- `tx_fail`: DATA packets that failed to pack, begin or send
+- `sensor.err`: polls that failed after every retry, of which `stat` / `data`
+  failed on the FIFO status / data registers
+- `sensor.ovf`: polls that found the ADXL345 FIFO full (one at boot is normal: the
+  FIFO fills before the first poll)
+- `sensor.lost`: samples lost to FIFO overflows, as measured by the sample clock
+- `sensor.resync`: sample-clock restarts (each starts a new frame)
+- `sensor.bus` / `sensor.reinit`: successful / attempted bus recoveries and
+  re-initialisations
+- `sensor.nodata`: re-initialisations because the sensor made no sample
+- `sensor.handoff`: samples dropped because the handoff queue was full; `sq` is
+  its fill after the last sample, and its capacity
+- `sensor.fifo`: FIFO entries found by the latest poll
+- `sensor.read` / `sensor.samples`: samples read from the sensor / resampled
+  samples produced (800 per second)
+- `sensor.rate_mhz`: the sensor's own sample rate as the clock tracks it (mHz)
+- `sensor.clk_err_us`: latest FIFO-depth timing estimate minus the clock
+- `wifi_retry`: reconnect attempts, and failed connects at boot
+- `parse`: invalid commands / DATA_ACKs
+- `last_error`: the latest error; `ErrorCode` in `src/runtime_status.h` lists the
+  codes, `0` means none yet
 
 ## Build and Flash
 
@@ -290,26 +309,19 @@ by a few tenths of a percent over seconds.
   time of the frame's first sample, as the protocol says; the server needs no
   knowledge of the sensor's oscillator.
 
-Before this (firmware up to cf117a43e) a per-sample one-shot timer was re-armed
-with a relative step, so callback latency stretched every period: the sensor
-delivered ~742-758 samples/s while `t0_us` advanced on the nominal 800 Hz
-schedule, falling ~55 ms per second behind real time, and the FIFO overflowed
-silently. Measured after the change: 799.6 samples/s at the Pi (2.5 min), the
-lag of `t0_us` behind the recording start stays at 40-70 ms over 10 minutes
-(was 14.5 s and growing), and the overflow counter stays at its boot value.
+Measured on hardware: 799.6 samples/s at the Pi (2.5 min), and `t0_us` stays
+40-70 ms behind the recording start over 10 minutes. Do not pace samples with a
+timer instead: earlier firmware re-armed a one-shot timer per sample, and callback
+latency put `t0_us` ~55 ms per second behind real time.
 
 ## Sampling cadence note
 
-The I2C read cadence must not be periodic. #507 found that fixed 8-sample FIFO
-bursts imprinted a line plus harmonics on the spectrum (the bus/supply activity
-of each read couples into the measurement); #508 randomised the refill sizes
-through a prefetch ring and added this note. 062b29fe2 changed the
-randomisation to a deterministic dither, and 322861d41 ("isolate sampling
-from loop work") made refills fully deterministic again and deleted the note;
-raw run 41079ae1 then showed a 47.03 Hz line with harmonics at ~1 LSB on all
-three axes.
+The I2C read cadence must not be periodic: the bus and supply activity of each
+read couples into the measurement, so a fixed cadence imprints a line plus
+harmonics on the spectrum (#507, #508; it came back at 47.03 Hz once when a
+later change made the refills deterministic again).
 
-The poll interval is now drawn uniformly from
+The poll interval is therefore drawn uniformly from
 `kSamplingPollIntervalUs` +/- `kSamplingPollJitterUs`
 (10 +/- 5 ms, xorshift32), so burst sizes vary between ~4 and ~13 samples with
 bounded work per poll. A/B at rest on hardware (45 s raw captures, Hann FFT,
@@ -321,12 +333,6 @@ LSB):
 | dithered 10 +/- 5 ms | none above the ~0.1 LSB floor | 0.11 / 0.13 / 0.15 at 97.65 Hz |
 
 Do not make the poll or burst cadence periodic again.
-
-The ADXL345/I2C path uses bounded staged recovery inside the sampling task:
-- one immediate retry after a transient read failure
-- one fast bus reinitialization + retry step before heavier recovery
-- full ADXL reinit only after the lighter path is exhausted or the failure class
-  points at deeper sensor-state loss
 
 The sampling task is pinned to the core the Arduino loop task does not use (core
 0 on the ATOM Lite, whose loop task runs on core 1; the single core of an
