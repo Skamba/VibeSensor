@@ -170,7 +170,7 @@ inherited from family-level data, encode that through `confidence` and
   `<litres>L` (`Electric` for EVs) when there is none. The validator
   enforces the format, the code and the fuel type (`PHEV` text ⇔ fuel type
   `PHEV`, `Electric` ⇔ `EV`) for the brands listed in `ENGINE_TEXT_BRANDS`
-  (`tools/car_library/car_library_validation/_powertrain.py`); a brand joins
+  (`tools/car_library/car_library_validation/_rules.py`); a brand joins
   that list once its rows follow the format.
 - **Dual-clutch output final drives:** some dual-clutch sheets print two
   final drives (Audi: "final drive ratio 1-2 / 2-3"), one per gearbox output
@@ -330,9 +330,8 @@ only schema-checks rows and resolves shard refs. The cross-field plausibility
 and source-evidence rules gate the bundled data in the test suite instead of
 running at app startup:
 
-- `tools/car_library/car_library_validation/` is the validation
-  facade. Its submodules split allowlists, legacy grouped rows, exact-row
-  checks, powertrain rules, tire rules, and duplicate detection.
+- `tools/car_library/car_library_validation/` loads the
+  allowlist and runs the per-row rules and duplicate detection in `_rules.py`.
 - `tools/car_library/car_library_validation/source_evidence.py`
   resolves `evidence_refs` against `data/car_sources/*.json`.
 - `test_bundled_vehicle_library_passes_validation` in
@@ -397,7 +396,7 @@ and near-duplicate exact rows after the per-row checks:
   punctuation, and whitespace) but have different math identity. The row
   IDs of the colliding peers are listed in the message.
 
-Both rules go through the existing
+Both rules go through
 `tools/car_library/car_library_validation/data/allowlist.json`. To
 keep an intentional duplicate or label collision, add an entry with the
 rule name, the offending row `id`, and a `reason`.

@@ -6,13 +6,9 @@ from dataclasses import replace
 
 import pytest
 from car_library_validation import (
-    ensure_valid_vehicle_configurations,
+    ensure_valid_vehicle_library,
     load_car_library_validation_allowlist,
-    validate_car_library_rows,
     validate_vehicle_configurations,
-)
-from car_library_validation.source_evidence import (
-    ensure_valid_vehicle_configuration_source_evidence,
 )
 
 from vibesensor.domain.tire_spec import AxleTireSetup, TireSpec
@@ -23,53 +19,7 @@ from vibesensor.domain.vehicle_configuration import (
     VehicleFieldConfidence,
     VehicleFieldMetadata,
 )
-from vibesensor.settings.car_library import load_car_library
 from vibesensor.settings.vehicle_configurations import load_vehicle_configurations
-
-
-def _make_valid_car_library_entry() -> dict[str, object]:
-    return {
-        "brand": "BMW",
-        "type": "SUV",
-        "model": "Validation Test Model",
-        "gearboxes": [
-            {
-                "name": "8-speed automatic (ZF 8HP)",
-                "final_drive_ratio": 3.15,
-                "top_gear_ratio": 0.67,
-            }
-        ],
-        "tire_options": [
-            {
-                "name": 'Standard 18"',
-                "tire_width_mm": 225.0,
-                "tire_aspect_pct": 45.0,
-                "rim_in": 18.0,
-                "front": {"width_mm": 225.0, "aspect_pct": 45.0, "rim_in": 18.0},
-                "rear": {"width_mm": 225.0, "aspect_pct": 45.0, "rim_in": 18.0},
-                "default_axle_for_speed": "rear",
-            },
-            {
-                "name": 'Sport 19"',
-                "tire_width_mm": 245.0,
-                "tire_aspect_pct": 40.0,
-                "rim_in": 19.0,
-                "front": {"width_mm": 245.0, "aspect_pct": 40.0, "rim_in": 19.0},
-                "rear": {"width_mm": 245.0, "aspect_pct": 40.0, "rim_in": 19.0},
-                "default_axle_for_speed": "rear",
-            },
-        ],
-        "tire_width_mm": 225.0,
-        "tire_aspect_pct": 45.0,
-        "rim_in": 18.0,
-        "variants": [
-            {
-                "name": "xDrive30i",
-                "engine": "B48 2.0L I4 Turbo",
-                "drivetrain": "AWD",
-            }
-        ],
-    }
 
 
 def _metadata(confidence: VehicleFieldConfidence) -> VehicleFieldMetadata:
@@ -114,45 +64,41 @@ def _make_valid_vehicle_configuration() -> VehicleConfiguration:
     )
 
 
-def test_validate_car_library_rows_flags_major_invariant_breaks() -> None:
-    entry = _make_valid_car_library_entry()
-    entry["gearboxes"][0]["final_drive_ratio"] = 20.0
+@pytest.mark.parametrize(
+    ("changes", "rule"),
+    [
+        ({"final_drive_rear": 20.0}, "final_drive_ratio_range"),
+        ({"top_gear_ratio": 2.0}, "top_gear_ratio_range"),
+        ({"gear_ratios": (3.5, 0.1)}, "gear_ratio_range"),
+        ({"gear_ratios": (3.5, 3.2, 3.4)}, "gear_ratio_order"),
+        ({"default_tire": TireSpec(125.0, 20.0, 18.0)}, "tire_diameter_range"),
+        ({"drivetrain": "RWD"}, "badge_requires_awd"),
+        ({"variant_name": "eDrive40"}, "edrive_requires_rwd"),
+        ({"transmission_name": "Single-speed fixed gear"}, "ice_must_not_use_single_speed"),
+        ({"final_drive_rear_metadata": None}, "missing_field_metadata"),
+    ],
+)
+def test_an_implausible_row_breaks_one_rule(changes: dict[str, object], rule: str) -> None:
+    config = replace(
+        _make_valid_vehicle_configuration(),
+        gear_ratios_metadata=_metadata("official_exact"),
+        **changes,
+    )
 
-    issues = validate_car_library_rows([entry], allowlist={})
-
-    assert [issue.rule for issue in issues] == ["final_drive_ratio_range"]
-    assert "implausible final_drive_ratio" in issues[0].message
-
-
-def test_validate_car_library_rows_flags_gear_ratio_order() -> None:
-    entry = _make_valid_car_library_entry()
-    entry["gearboxes"][0]["gear_ratios"] = [3.5, 3.2, 3.4]
-
-    issues = validate_car_library_rows([entry], allowlist={})
-
-    assert [issue.rule for issue in issues] == ["gear_ratio_order"]
-    assert "descending gear ratios" in issues[0].message
-
-
-def test_validate_car_library_rows_flags_tire_plausibility() -> None:
-    entry = _make_valid_car_library_entry()
-    entry["tire_options"][0]["front"] = {"width_mm": 125.0, "aspect_pct": 20.0, "rim_in": 18.0}
-    entry["tire_options"][0]["rear"] = {"width_mm": 125.0, "aspect_pct": 20.0, "rim_in": 18.0}
-
-    issues = validate_car_library_rows([entry], allowlist={})
-
-    assert [issue.rule for issue in issues] == ["tire_diameter_range", "tire_diameter_range"]
-    assert all("implausible diameter_mm" in issue.message for issue in issues)
+    assert [issue.rule for issue in validate_vehicle_configurations([config], allowlist={})] == [
+        rule
+    ]
 
 
-def test_validate_vehicle_configurations_flags_missing_metadata_for_populated_fields() -> None:
-    config = _make_valid_vehicle_configuration()
-    broken = replace(config, final_drive_rear_metadata=None)
+def test_s_tronic_gears_may_overlap_between_their_two_output_shafts() -> None:
+    config = replace(
+        _make_valid_vehicle_configuration(),
+        transmission_name="7-speed S tronic",
+        gear_ratios=(3.19, 2.75, 1.897, 1.04, 0.793, 0.86, 0.661),
+        gear_ratios_metadata=_metadata("official_exact"),
+    )
 
-    issues = validate_vehicle_configurations([broken], allowlist={})
-
-    assert [issue.rule for issue in issues] == ["missing_field_metadata"]
-    assert "final_drive_rear" in issues[0].message
+    assert not validate_vehicle_configurations([config], allowlist={})
 
 
 def test_validate_vehicle_configurations_flags_layout_mismatch() -> None:
@@ -191,9 +137,7 @@ def test_validate_vehicle_configurations_enforces_engine_text_format() -> None:
             config,
             engine_code="B38",
             engine_name="B38 1.5L I3 Turbo PHEV",
-            fuel_type="EV",
-            top_gear_ratio=None,
-            top_gear_ratio_metadata=None,
+            fuel_type="ICE",
         ),
         "engine_code_mismatch": replace(config, engine_code="2.0L"),
     }
@@ -355,27 +299,14 @@ def test_validate_vehicle_configurations_allowlist_silences_duplicate() -> None:
 
 
 def test_bundled_allowlist_entries_match_live_validation_issues() -> None:
-    allowlist = load_car_library_validation_allowlist()
-    vehicle_issue_keys = {
-        (issue.rule, issue.entity)
-        for issue in validate_vehicle_configurations(load_vehicle_configurations(), allowlist={})
-    }
-    row_issue_keys = {
-        (issue.rule, issue.entity)
-        for issue in validate_car_library_rows(load_car_library(), allowlist={})
-    }
+    issues = validate_vehicle_configurations(load_vehicle_configurations(), allowlist={})
 
-    assert sorted(set(allowlist) - (vehicle_issue_keys | row_issue_keys)) == []
+    assert set(load_car_library_validation_allowlist()) <= {(i.rule, i.entity) for i in issues}
 
 
 def test_bundled_vehicle_library_passes_validation() -> None:
-    """The packaged vehicle configurations must satisfy every plausibility/evidence rule.
-
-    The loader used to enforce these at app startup (failing closed to an empty
-    library); they now gate the bundled data here instead.
-    """
+    """The app does not check these rules at startup, so bad data must fail here."""
     configs = load_vehicle_configurations()
 
     assert configs
-    ensure_valid_vehicle_configurations(configs)
-    ensure_valid_vehicle_configuration_source_evidence(configs)
+    ensure_valid_vehicle_library(configs)

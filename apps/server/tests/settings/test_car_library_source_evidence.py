@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 from car_library_validation.source_evidence import (
-    load_car_source_registry,
-    validate_vehicle_configuration_source_evidence,
+    load_source_ids,
+    validate_source_evidence,
 )
 
 from vibesensor.settings.vehicle_configurations import load_vehicle_configurations
@@ -37,7 +37,7 @@ def test_load_car_source_registry_rejects_bad_source_pack_reference(tmp_path: Pa
     )
 
     with pytest.raises(ValueError, match="must start with"):
-        load_car_source_registry(source_packs_dir=source_dir)
+        load_source_ids(source_dir)
 
 
 def test_validate_vehicle_source_evidence_requires_refs_for_official_metadata() -> None:
@@ -51,16 +51,13 @@ def test_validate_vehicle_source_evidence_requires_refs_for_official_metadata() 
         ),
     )
 
-    issues = validate_vehicle_configuration_source_evidence(
-        [broken],
-        registry=load_car_source_registry(),
-    )
+    issues = validate_source_evidence([broken])
 
     assert [issue.rule for issue in issues] == ["missing_required_evidence_refs"]
     assert "drivetrain" in issues[0].message
 
 
-def test_validate_vehicle_configuration_source_evidence_rejects_unknown_ref() -> None:
+def test_validate_source_evidence_rejects_unknown_ref() -> None:
     config = load_vehicle_configurations()[0]
     broken = replace(
         config,
@@ -70,10 +67,7 @@ def test_validate_vehicle_configuration_source_evidence_rejects_unknown_ref() ->
         ),
     )
 
-    issues = validate_vehicle_configuration_source_evidence(
-        [broken],
-        registry=load_car_source_registry(),
-    )
+    issues = validate_source_evidence([broken])
 
     assert [issue.rule for issue in issues] == ["missing_source_reference"]
     assert "missing_pack:missing-source" in issues[0].message

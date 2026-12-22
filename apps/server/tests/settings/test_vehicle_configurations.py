@@ -10,8 +10,7 @@ from unittest.mock import patch
 import pytest
 from car_library_validation import validate_vehicle_configurations
 from car_library_validation.source_evidence import (
-    load_car_source_registry,
-    validate_vehicle_configuration_source_evidence,
+    validate_source_evidence,
 )
 from test_support.vehicle_configuration_shards import (
     load_sample_vehicle_configuration_shards,
@@ -77,10 +76,7 @@ def test_source_evidence_validation_flags_loaded_rows_missing_required_evidence_
     }
     write_vehicle_configuration_shard(tmp_path, relative_path, bad_payload)
 
-    issues = validate_vehicle_configuration_source_evidence(
-        _load_configs_from_data_dir(tmp_path),
-        registry=load_car_source_registry(),
-    )
+    issues = validate_source_evidence(_load_configs_from_data_dir(tmp_path))
 
     assert [issue.rule for issue in issues] == ["missing_required_evidence_refs"]
 
