@@ -16,7 +16,7 @@ from vibesensor.analysis.constants import (
     ORDER_VARIABLE_MIN_CORRELATION,
     ORDER_VARIABLE_MIN_MATCHED_SPEED_BINS,
 )
-from vibesensor.analysis.math_utils import corr_abs_clamped
+from vibesensor.analysis.math_utils import corr_abs
 from vibesensor.domain.order_match import OrderMatchObservation, SensorOrderLevel
 
 
@@ -246,9 +246,7 @@ class OrderMatchAccumulator:
         matched_speed_bins = sum(1 for count in self.matched_by_speed_bin.values() if count > 0)
         if matched_speed_bins >= ORDER_VARIABLE_MIN_MATCHED_SPEED_BINS:
             return True
-        corr = corr_abs_clamped(
-            self.matches.predicted_hz.tolist(), self.matches.matched_hz.tolist()
-        )
+        corr = corr_abs(self.matches.predicted_hz.tolist(), self.matches.matched_hz.tolist())
         return corr is not None and corr >= ORDER_VARIABLE_MIN_CORRELATION
 
     @property

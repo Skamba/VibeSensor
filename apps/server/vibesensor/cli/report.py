@@ -63,10 +63,10 @@ def main(argv: list[str] | None = None) -> int:
     except AnalysisNotReadyError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-    lang = normalize_lang(args.lang or analysis.language or run.metadata.language)
+    lang = normalize_lang(args.lang or analysis.get("lang") or run.metadata.language)
     pdf = render_report_pdf(
         build_report_view(
-            analysis.payload,
+            analysis,
             run.metadata,
             lang=lang,
             time_zone=settings.timeZone if settings is not None else None,

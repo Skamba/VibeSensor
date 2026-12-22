@@ -71,10 +71,10 @@ from vibesensor.recording.sample_columns import SAMPLE_COLUMN_FIELDS, SampleColu
 from vibesensor.recording.sample_peaks import SamplePeaks
 from vibesensor.recording.sensor_frame import SensorFrame
 from vibesensor.settings.settings_store import SettingsSnapshotStore
+from vibesensor.summary.contracts import AnalysisSummary
 from vibesensor.summary.persisted_analysis import (
     PERSISTED_ANALYSIS_SCHEMA_VERSION,
     STORAGE_SCHEMA_VERSION_KEY,
-    PersistedAnalysis,
     persisted_analysis_to_storage_json_object,
 )
 
@@ -419,7 +419,7 @@ class HistoryDB:
             )
             return int(cur.rowcount) > 0
 
-    def store_analysis(self, run_id: str, analysis: PersistedAnalysis) -> bool:
+    def store_analysis(self, run_id: str, analysis: AnalysisSummary) -> bool:
         now = utc_now_iso()
         with self._write() as cur:
             if not _may_become(cur, run_id, RunStatus.COMPLETE):

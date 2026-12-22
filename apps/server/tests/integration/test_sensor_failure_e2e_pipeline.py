@@ -187,7 +187,7 @@ def _run_pipeline(
     analysis = run.analysis
     assert analysis is not None
 
-    report_view = build_report_view(analysis.payload, run.metadata)
+    report_view = build_report_view(analysis, run.metadata)
     pdf_bytes = render_report_pdf(report_view)
     health = build_system_health_snapshot(
         loop_state,

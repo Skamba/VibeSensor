@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 
 import pytest
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.polling import wait_until
 from test_support.recorder import started_run, started_run_with_sample
 from test_support.synthetic_samples import live_metrics
@@ -16,9 +15,13 @@ def test_start_append_stop_produces_complete_run_in_db(
 ) -> None:
     monkeypatch.setattr(
         "vibesensor.recording.recorder.build_post_analysis_summary",
-        lambda _run: make_persisted_analysis(
-            {"findings": [], "top_causes": [], "warnings": [], "score": 42, "analysis_metadata": {}}
-        ),
+        lambda _run: {
+            "findings": [],
+            "top_causes": [],
+            "warnings": [],
+            "score": 42,
+            "analysis_metadata": {},
+        },
     )
     logger = make_logger(history_db=history_db)
 

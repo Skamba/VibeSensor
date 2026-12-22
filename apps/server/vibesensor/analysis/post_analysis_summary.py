@@ -18,9 +18,12 @@ from vibesensor.summary.analysis_metadata import (
     AnalysisMetadataPayload,
     SensorMountProfilePayload,
 )
-from vibesensor.summary.contracts import RunSuitabilityCheck, SummaryWarningResponse
+from vibesensor.summary.contracts import (
+    AnalysisSummary,
+    RunSuitabilityCheck,
+    SummaryWarningResponse,
+)
 from vibesensor.summary.fallback_reasons import derive_report_fallback_reasons
-from vibesensor.summary.persisted_analysis import PersistedAnalysis
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_RAW_CAPTURE_FINALIZE_DEGRADED,
     WARNING_CODE_RAW_REPLAY_COVERAGE_INCOMPLETE,
@@ -38,7 +41,7 @@ _SPEED_MISSING_WARN_SHARE = 0.05
 _LIVE_SPEED_SOURCE_NAMES = {"gps": "GPS", "obd2": "OBD-II"}
 
 
-def build_post_analysis_summary(run_input: PostAnalysisRunInput) -> PersistedAnalysis:
+def build_post_analysis_summary(run_input: PostAnalysisRunInput) -> AnalysisSummary:
     """Analyse one run and add how its data were read: metadata, warnings and checks."""
     run = run_input.run
     summary = analysis_result_to_summary(
@@ -57,9 +60,7 @@ def build_post_analysis_summary(run_input: PostAnalysisRunInput) -> PersistedAna
         *_vehicle_context_warnings(run.samples, summary["duration_s"]),
     ]
     summary["run_suitability"] = _run_suitability(run_input, summary["run_suitability"])
-    # Built here and held nowhere else: no copy needed (a deep copy of a long
-    # drive's summary takes seconds on the Pi).
-    return PersistedAnalysis(payload=summary)
+    return summary
 
 
 def _analysis_metadata(run_input: PostAnalysisRunInput) -> AnalysisMetadataPayload:

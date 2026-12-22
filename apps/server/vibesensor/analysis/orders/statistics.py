@@ -15,7 +15,7 @@ from vibesensor.analysis.constants import (
     ORDER_MIN_MATCH_POINTS,
     WHEEL_ALIAS_SHARED_PEAK_FRACTION,
 )
-from vibesensor.analysis.math_utils import corr_abs_clamped, mean_or_zero, ramp
+from vibesensor.analysis.math_utils import corr_abs, mean_or_zero, ramp
 from vibesensor.analysis.orders.match_accumulator import MatchedWindows
 from vibesensor.analysis.speed_profile_helpers import strongest_speed_band
 from vibesensor.domain.driving_segment import DrivingPhase
@@ -503,7 +503,7 @@ def compute_amplitude_and_error_stats(
     mean_floor = mean_or_zero(evidence.floor.tolist())
     mean_rel_err = mean_or_zero(evidence.rel_error.tolist()) if len(evidence) else 1.0
     corr = (
-        corr_abs_clamped(evidence.predicted_hz.tolist(), evidence.matched_hz.tolist())
+        corr_abs(evidence.predicted_hz.tolist(), evidence.matched_hz.tolist())
         if len(evidence) >= 3 and not constant_speed
         else None
     )

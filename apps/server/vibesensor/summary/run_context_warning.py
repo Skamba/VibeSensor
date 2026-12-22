@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal
 
-from vibesensor.common.json_types import JsonObject
-from vibesensor.common.json_utils import i18n_ref, payload_value_from_json
+from vibesensor.common.json_types import JsonSchemaNestedValue
+from vibesensor.common.json_utils import i18n_ref
 from vibesensor.domain.order_reference import (
     order_reference_mapping_from_spec,
     order_reference_spec_from_mapping,
@@ -40,8 +41,8 @@ def run_context_warning(
     *,
     applies_to: str,
     severity: Literal["warn", "error"] = "warn",
-    title: JsonObject | None = None,
-    detail: JsonObject | None = None,
+    title: Mapping[str, JsonSchemaNestedValue] | None = None,
+    detail: Mapping[str, JsonSchemaNestedValue] | None = None,
 ) -> SummaryWarningResponse:
     """A warning worded by ``RUN_CONTEXT_WARNING_<text_key>_TITLE`` and ``_DETAIL``.
 
@@ -52,8 +53,8 @@ def run_context_warning(
         "code": code,
         "severity": severity,
         "applies_to": applies_to,
-        "title": payload_value_from_json({**i18n_ref(f"{key}_TITLE"), **(title or {})}),
-        "detail": payload_value_from_json({**i18n_ref(f"{key}_DETAIL"), **(detail or {})}),
+        "title": {**i18n_ref(f"{key}_TITLE"), **(title or {})},
+        "detail": {**i18n_ref(f"{key}_DETAIL"), **(detail or {})},
     }
 
 

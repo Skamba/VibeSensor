@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from math import isfinite, sqrt
+from math import sqrt
 
 
 def mean_or_zero(values: Sequence[float]) -> float:
@@ -18,17 +18,20 @@ def ramp(value: float, low: float, high: float) -> float:
     return max(0.0, min(1.0, (value - low) / (high - low)))
 
 
-def _corr_abs(x_vals: Sequence[float], y_vals: Sequence[float]) -> float | None:
-    """Absolute Pearson correlation for equal-length numeric sequences."""
-    if len(x_vals) != len(y_vals) or len(x_vals) < 3:
-        return None
+def corr_abs(x_vals: Sequence[float], y_vals: Sequence[float]) -> float | None:
+    """Absolute Pearson correlation of equally long sequences, at most 1.
+
+    None under three points, or where one of them hardly varies.
+    """
     n = len(x_vals)
+    if n < 3:
+        return None
     mx = sum(x_vals) / n
     my = sum(y_vals) / n
     cov = 0.0
     sx_sq = 0.0
     sy_sq = 0.0
-    for x, y in zip(x_vals, y_vals, strict=False):
+    for x, y in zip(x_vals, y_vals, strict=True):
         dx = x - mx
         dy = y - my
         cov += dx * dy
@@ -38,34 +41,15 @@ def _corr_abs(x_vals: Sequence[float], y_vals: Sequence[float]) -> float | None:
     sy = sqrt(sy_sq)
     if sx <= 1e-9 or sy <= 1e-9:
         return None
-    result = abs(cov / (sx * sy))
-    return result if isfinite(result) else None
+    return min(1.0, abs(cov / (sx * sy)))
 
 
-def corr_abs_clamped(x: Sequence[float], y: Sequence[float]) -> float | None:
-    """Absolute Pearson correlation, clamped to [0, 1]."""
-    raw = _corr_abs(x, y)
-    if raw is None:
+def weighted_percentile(pairs: Sequence[tuple[float, float]], q: float) -> float | None:
+    """The value at share *q* (0 to 1) of the weight of *(value, weight)* pairs, if any."""
+    ordered = sorted((value, weight) for value, weight in pairs if weight > 0)
+    if not ordered:
         return None
-    return max(0.0, min(1.0, raw))
-
-
-def weighted_percentile(
-    pairs: Sequence[tuple[float, float]],
-    q: float,
-) -> float | None:
-    """Return the *q*-th weighted percentile from *(value, weight)* pairs."""
-    if not pairs:
-        return None
-    q_clamped = max(0.0, min(1.0, q))
-    filtered = [(value, weight) for value, weight in pairs if weight > 0]
-    if not filtered:
-        return None
-    ordered = sorted(filtered)
-    total_weight = sum(weight for _, weight in ordered)
-    if total_weight <= 0:
-        return None
-    threshold = q_clamped * total_weight
+    threshold = q * sum(weight for _, weight in ordered)
     cumulative = 0.0
     for value, weight in ordered:
         cumulative += weight

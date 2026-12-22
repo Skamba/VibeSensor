@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from vibesensor.analysis._sample_metrics import noise_baseline_db
 from vibesensor.analysis.diagnosis.build import build_diagnosis
@@ -16,13 +16,14 @@ from vibesensor.analysis.signal_aggregation import (
     speed_breakdown,
 )
 from vibesensor.analysis.speed_profile_helpers import speed_stats_by_phase
-from vibesensor.common.json_utils import i18n_ref, payload_object_from_json
+from vibesensor.common.json_utils import i18n_ref
 from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.domain.driving_segment import DrivingSegment
 from vibesensor.domain.finding import Finding
 from vibesensor.recording.run_metadata import run_metadata_to_json_object
 from vibesensor.summary.contracts import (
     AnalysisSummary,
+    PayloadObject,
     PhaseSegmentSummaryResponse,
     PhaseTimelineEntryResponse,
 )
@@ -62,7 +63,7 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
         "peak_picker_method": metadata.peak_picker_method,
         "accel_scale_g_per_lsb": metadata.accel_scale_g_per_lsb,
         "incomplete_for_order_analysis": metadata.incomplete_for_order_analysis,
-        "metadata": payload_object_from_json(run_metadata_to_json_object(metadata)),
+        "metadata": cast(PayloadObject, run_metadata_to_json_object(metadata)),
         "warnings": [
             *build_summary_warnings(metadata),
             *loose_mount_warnings(result.loose_mounts),
@@ -76,9 +77,7 @@ def analysis_result_to_summary(result: AnalysisResult) -> AnalysisSummary:
         "speed_breakdown_skipped_reason": (
             None
             if prepared.speed_sufficient
-            else payload_object_from_json(
-                i18n_ref("SPEED_DATA_MISSING_OR_INSUFFICIENT_SPEED_BINNED_AND")
-            )
+            else {**i18n_ref("SPEED_DATA_MISSING_OR_INSUFFICIENT_SPEED_BINNED_AND")}
         ),
         "findings": [finding_payload_from_domain(finding) for finding in findings],
         "top_causes": [

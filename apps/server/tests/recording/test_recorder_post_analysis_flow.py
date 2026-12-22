@@ -6,7 +6,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.polling import wait_until
 from test_support.recorder import record_tick, started_run, started_run_with_sample
 
@@ -32,13 +31,11 @@ def test_stop_recording_does_not_block_on_post_analysis(
     def _slow_analysis_runner(_run):
         summary_started.set()
         assert allow_summary_finish.wait(timeout=5.0)
-        return make_persisted_analysis(
-            {
-                "findings": [],
-                "top_causes": [],
-                "analysis_metadata": {},
-            }
-        )
+        return {
+            "findings": [],
+            "top_causes": [],
+            "analysis_metadata": {},
+        }
 
     monkeypatch.setattr(
         "vibesensor.recording.recorder.build_post_analysis_summary",
@@ -78,7 +75,7 @@ def test_stop_response_of_the_first_run_reports_its_analysis_as_pending(
 
     def _slow_analysis_runner(_run):
         assert allow_summary_finish.wait(timeout=5.0)
-        return make_persisted_analysis({"findings": [], "top_causes": [], "analysis_metadata": {}})
+        return {"findings": [], "top_causes": [], "analysis_metadata": {}}
 
     monkeypatch.setattr(
         "vibesensor.recording.recorder.build_post_analysis_summary",
@@ -213,18 +210,16 @@ def test_post_analysis_uses_run_language_from_metadata(
         assert run.language == "nl"
         assert run.total_summary_row_count == len(run.samples)
         assert run.sampling.method == "full"
-        return make_persisted_analysis(
-            {
-                "lang": run.language,
-                "row_count": len(run.samples),
-                "analysis_metadata": {
-                    "analyzed_sample_count": len(run.samples),
-                    "total_sample_count": run.total_summary_row_count,
-                    "sampling_method": "full",
-                },
-                "run_suitability": [],
-            }
-        )
+        return {
+            "lang": run.language,
+            "row_count": len(run.samples),
+            "analysis_metadata": {
+                "analyzed_sample_count": len(run.samples),
+                "total_sample_count": run.total_summary_row_count,
+                "sampling_method": "full",
+            },
+            "run_suitability": [],
+        }
 
     # Private worker injection keeps this a recorder-flow test while forcing a
     # deterministic post-analysis result; worker mechanics have their own suite.
@@ -264,27 +259,25 @@ def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
         run = run_input.run
         assert run.metadata.run_id == run_id
         assert run.language == "en"
-        return make_persisted_analysis(
-            {
-                "row_count": len(run.samples),
-                "analysis_metadata": {
-                    "analyzed_sample_count": len(run.samples),
-                    "total_sample_count": run.total_summary_row_count,
-                    "sampling_method": run.sampling.method,
-                },
-                "run_suitability": (
-                    [
-                        {
-                            "check_key": "SUITABILITY_CHECK_ANALYSIS_SAMPLING",
-                            "state": "warn",
-                            "explanation": f"stride={run.sampling.stride}",
-                        }
-                    ]
-                    if run.sampling.stride > 1
-                    else []
-                ),
-            }
-        )
+        return {
+            "row_count": len(run.samples),
+            "analysis_metadata": {
+                "analyzed_sample_count": len(run.samples),
+                "total_sample_count": run.total_summary_row_count,
+                "sampling_method": run.sampling.method,
+            },
+            "run_suitability": (
+                [
+                    {
+                        "check_key": "SUITABILITY_CHECK_ANALYSIS_SAMPLING",
+                        "state": "warn",
+                        "explanation": f"stride={run.sampling.stride}",
+                    }
+                ]
+                if run.sampling.stride > 1
+                else []
+            ),
+        }
 
     # The public recorder path intentionally owns scheduling; the injected
     # runner makes the sampled-run contract observable without real analysis.

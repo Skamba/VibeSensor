@@ -22,7 +22,6 @@ from test_support.history_db_lifecycle import (
     create_recording_run,
 )
 from test_support.history_db_sql import execute_statements
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.report_helpers import minimal_summary
 from test_support.sensor_frames import sensor_frame_from_mapping
 
@@ -59,7 +58,7 @@ def _stored_run(status: RunStatus, analysis: dict[str, object] | None) -> Stored
         ),
         created_at=start,
         sample_count=0,
-        analysis=make_persisted_analysis(analysis) if analysis is not None else None,
+        analysis=analysis if analysis is not None else None,
         lifecycle=derive_run_artifact_lifecycle(
             status=status,
             has_raw_capture_manifest=False,
@@ -95,7 +94,7 @@ def test_project_history_run_record_exposes_analysis_fallback_reasons() -> None:
         },
     )
     assert run.analysis is not None
-    stored = copy.deepcopy(run.analysis.payload)
+    stored = copy.deepcopy(run.analysis)
 
     payload = project_history_run_record(run)
 
@@ -103,7 +102,7 @@ def test_project_history_run_record_exposes_analysis_fallback_reasons() -> None:
     assert payload["analysis"]["analysis_metadata"]["fallback_reasons"] == ["legacy_summary_only"]
     assert payload["analysis"]["metadata"] == {"language": "en"}
     # The projection reads the stored analysis without changing it.
-    assert run.analysis.payload == stored
+    assert run.analysis == stored
 
 
 def _store_damaged_analysis(db: HistoryDB, run_id: str, analysis_json: str | None) -> None:

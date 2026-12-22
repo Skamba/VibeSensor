@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from vibesensor.common.json_types import JsonValue
-from vibesensor.common.json_utils import i18n_ref, payload_value_from_json
+from vibesensor.common.json_types import JsonSchemaNestedObject, JsonSchemaNestedValue
+from vibesensor.common.json_utils import i18n_ref
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.summary.contracts import PayloadValue, SuspectedVibrationOriginPayload
@@ -24,7 +24,7 @@ def most_likely_origin(findings: Sequence[Finding]) -> SuspectedVibrationOriginP
             "suspected_source": "unknown",
             "dominance_ratio": None,
             "weak_spatial_separation": True,
-            "explanation": payload_value_from_json(i18n_ref("ORIGIN_NO_RANKED_FINDING_AVAILABLE")),
+            "explanation": i18n_ref("ORIGIN_NO_RANKED_FINDING_AVAILABLE"),
         }
     top = findings[0]
     hotspot = top.location or LocationHotspot(weak_spatial_separation=top.weak_spatial_separation)
@@ -71,7 +71,7 @@ def most_likely_origin(findings: Sequence[Finding]) -> SuspectedVibrationOriginP
 def _explanation(
     top: Finding, source: str, location: str, dominance: float | None, *, weak: bool
 ) -> PayloadValue:
-    parts: list[JsonValue] = [
+    parts: list[JsonSchemaNestedValue | JsonSchemaNestedObject] = [
         i18n_ref(
             "ORIGIN_EXPLANATION_FINDING_1",
             source=source,
@@ -84,4 +84,4 @@ def _explanation(
         parts.append(i18n_ref("WEAK_SPATIAL_SEPARATION_INSPECT_NEARBY"))
     if top.dominant_phase in _PHASE_ONSETS:
         parts.append(i18n_ref("ORIGIN_PHASE_ONSET_NOTE", phase=top.dominant_phase))
-    return payload_value_from_json(parts[0] if len(parts) == 1 else parts)
+    return parts[0] if len(parts) == 1 else parts

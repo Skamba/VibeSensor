@@ -15,7 +15,6 @@ from test_support.history_db_lifecycle import (
     create_error_run,
 )
 from test_support.history_db_sql import execute_statements
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.sensor_frames import sensor_frame_from_mapping
 from test_support.web_state import FakeState
 
@@ -29,7 +28,6 @@ from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.service import HistoryReportService, PdfRendererFn
 from vibesensor.report.view_model import ReportView
 from vibesensor.summary.contracts import AnalysisSummary
-from vibesensor.summary.persisted_analysis import PersistedAnalysis
 from vibesensor.web.router import create_router
 
 _WINDOWS_CSV = "run-1_analysis_windows.csv"
@@ -88,12 +86,10 @@ def _coerce_metadata(metadata: dict[str, Any] | RunMetadata) -> RunMetadata:
 def _coerce_analysis(
     metadata: RunMetadata,
     samples: list[dict[str, Any] | SensorFrame],
-    analysis: dict[str, Any] | AnalysisSummary | PersistedAnalysis,
-) -> PersistedAnalysis:
-    if isinstance(analysis, PersistedAnalysis):
-        return analysis
+    analysis: dict[str, Any] | AnalysisSummary,
+) -> AnalysisSummary:
     if {"findings", "top_causes", "warnings"}.issubset(analysis):
-        return make_persisted_analysis(cast(AnalysisSummary, analysis))
+        return cast(AnalysisSummary, analysis)
     baseline = summarize_sensor_frames(
         metadata,
         [
@@ -103,7 +99,7 @@ def _coerce_analysis(
         lang=metadata.language or "en",
     )
     baseline.update(analysis)
-    return make_persisted_analysis(cast(AnalysisSummary, baseline))
+    return cast(AnalysisSummary, baseline)
 
 
 def store_run(
@@ -111,7 +107,7 @@ def store_run(
     *,
     metadata: dict[str, Any] | RunMetadata,
     samples: list[dict[str, Any] | SensorFrame],
-    analysis: dict[str, Any] | AnalysisSummary | PersistedAnalysis,
+    analysis: dict[str, Any] | AnalysisSummary,
 ) -> None:
     """Store ``run-1`` as a finished recording leaves it: samples, then its analysis."""
     run_metadata = _coerce_metadata(metadata)
@@ -189,7 +185,7 @@ def stored_analysis(history_db: HistoryDB, run_id: str = "run-1") -> dict[str, A
     """The analysis stored for *run_id*, as the database holds it."""
     run = history_db.get_run(run_id)
     assert run is not None and run.analysis is not None, f"no analysis stored for {run_id}"
-    return dict(run.analysis.payload)
+    return dict(run.analysis)
 
 
 def make_status_app(

@@ -15,8 +15,6 @@ from vibesensor.common.json_utils import (
     as_int_or_none,
     deep_merge,
     json_text_dumps,
-    payload_object_from_json,
-    payload_value_from_json,
     safe_json_dumps,
     safe_json_loads,
     sanitize_for_json,
@@ -276,18 +274,6 @@ def test_depth_limited_value_still_round_trips_through_json() -> None:
     cleaned, had = sanitize_for_json(nested, _max_depth=2)
     assert had is False
     assert json.loads(json.dumps(cleaned, allow_nan=False)) == {"a": {"b": {"c": None}}}
-
-
-def test_payload_helpers_project_nested_json_objects() -> None:
-    value = {
-        "_i18n_key": "SUMMARY_LABEL",
-        "params": {"severity": "warn"},
-        "bands": [1, {"name": "cruise"}],
-    }
-    wrapped = {"title": value}
-
-    assert payload_value_from_json(value) == value
-    assert payload_object_from_json(wrapped) == wrapped
 
 
 class TestAsFloatOrNone:

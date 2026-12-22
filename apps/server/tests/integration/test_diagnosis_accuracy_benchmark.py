@@ -226,7 +226,7 @@ def test_a_drive_cut_off_before_stop_is_recovered_and_diagnosed(tmp_path: Path) 
         run = result.history_db.get_run(result.run_id)
         assert run is not None and run.status == "complete"
         assert run.end_time_utc is not None
-        payload = result.analysis.payload
+        payload = result.analysis
         assert payload["duration_s"] == pytest.approx(35.0, abs=1.5)
         assert payload["analysis_metadata"]["raw_capture_mode"] == "raw_backed"
         diagnosis = result.diagnosis
@@ -256,7 +256,7 @@ def test_recording_stops_at_the_configured_cap_and_is_still_analysed(tmp_path: P
     )
     try:
         assert result.stop_reason == "max_duration"
-        payload = result.analysis.payload
+        payload = result.analysis
         assert payload["duration_s"] == pytest.approx(20.0, abs=1.0)
         # The report is dated by the stop, not by when post-analysis ran.
         run = result.history_db.get_run(result.run_id)
@@ -313,8 +313,8 @@ def test_a_live_speed_dropout_is_recorded_as_unknown_not_as_the_fallback_speed(
             "front_left_wheel",
         )
         source_name = "GPS" if speed_source == "gps" else "OBD-II"
-        gap = [w for w in result.analysis.payload["warnings"] if w["code"] == "speed_missing"]
-        assert len(gap) == 1, result.analysis.payload["warnings"]
+        gap = [w for w in result.analysis["warnings"] if w["code"] == "speed_missing"]
+        assert len(gap) == 1, result.analysis["warnings"]
         stated = " ".join(result.report.quality.warnings)
         # 7 s without a report; a window within a second of one still has its speed.
         assert re.search(f"{source_name} speed was missing for [56] s of the recording", stated), (

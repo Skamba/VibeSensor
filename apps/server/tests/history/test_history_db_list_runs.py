@@ -13,7 +13,6 @@ from test_support.history_db_lifecycle import (
 )
 from test_support.history_db_lifecycle import make_run_metadata as _metadata
 from test_support.history_db_sql import execute_statements as _execute_statements
-from test_support.persisted_analysis import make_persisted_analysis
 
 from vibesensor.history import db_projection
 from vibesensor.history.history_db import HistoryDB
@@ -226,7 +225,7 @@ def test_list_runs_never_loads_a_stored_analysis(
     """History lists every run; decoding each analysis (megabytes for a long drive) made it slow."""
     create_recording_run(db, "run-a")
     db.finalize_run("run-a", "2026-01-01T00:01:00Z")
-    db.store_analysis("run-a", make_persisted_analysis(_CURRENT_ANALYSIS))
+    db.store_analysis("run-a", _CURRENT_ANALYSIS)
     decoded: list[str] = []
     real_loads = db_projection.safe_json_loads
 

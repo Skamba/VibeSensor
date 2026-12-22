@@ -3,8 +3,8 @@
 A finished recording is analysed once, and the result is stored. The PDF and the History
 page only word and draw that stored result: neither recomputes or re-judges anything.
 
-- **Analysis** ([analysis_pipeline.md](analysis_pipeline.md)) stores a
-  `PersistedAnalysis`. Its `diagnosis` block (contract:
+- **Analysis** ([analysis_pipeline.md](analysis_pipeline.md)) stores an
+  `AnalysisSummary`. Its `diagnosis` block (contract:
   `summary/diagnosis_contracts.py`) is the single verdict: confidence level, order, zone,
   amplitudes per location, spectrum, source checks and test conditions.
 - **Rendering** (`vibesensor.report`) runs on request. It never imports the analysis

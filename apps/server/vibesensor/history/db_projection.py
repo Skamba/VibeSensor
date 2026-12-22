@@ -19,8 +19,8 @@ from vibesensor.history.run_lifecycle import derive_run_artifact_lifecycle
 from vibesensor.recording.raw_capture import RawCaptureManifest
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.recording.run_schema import RunMetadata
+from vibesensor.summary.contracts import AnalysisSummary
 from vibesensor.summary.persisted_analysis import (
-    PersistedAnalysis,
     persisted_analysis_from_storage_json_object,
 )
 
@@ -80,7 +80,7 @@ def decode_raw_capture_manifest(
         return None
 
 
-def _decode_analysis(run_id: str, analysis_json: str) -> PersistedAnalysis | None:
+def _decode_analysis(run_id: str, analysis_json: str) -> AnalysisSummary | None:
     analysis = _json_object(run_id, "analysis_json", analysis_json)
     if analysis is None:
         return None

@@ -8,7 +8,6 @@ from contextlib import closing
 import pytest
 from test_support.history_db_lifecycle import create_recording_run
 from test_support.history_db_lifecycle import make_analysis_summary as _analysis
-from test_support.persisted_analysis import make_persisted_analysis
 from test_support.sensor_frames import sensor_frame_from_mapping
 
 from vibesensor.history.history_db import HistoryDB
@@ -37,13 +36,13 @@ def test_a_finished_run_keeps_its_result_when_a_late_one_arrives(
     create_recording_run(db, "run-t", sensor_model="a", sample_rate_hz=100)
     db.finalize_run("run-t", "2026-01-01T00:10:00Z")
     if terminal == "complete":
-        assert db.store_analysis("run-t", make_persisted_analysis(_analysis("run-t")))
+        assert db.store_analysis("run-t", _analysis("run-t"))
     else:
         assert db.store_analysis_error("run-t", "first failure")
     before = db.get_run("run-t")
     assert before is not None and before.status.value == terminal
 
-    late_analysis = make_persisted_analysis(_analysis("run-t", top_causes=["unexpected"]))
+    late_analysis = _analysis("run-t", top_causes=["unexpected"])
     assert db.store_analysis("run-t", late_analysis) is False
     assert db.store_analysis_error("run-t", "late failure") is False
 
