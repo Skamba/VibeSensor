@@ -1,165 +1,90 @@
-# Intake Buffering & Live Signal Processing
+# Live path: UDP intake, buffers, spectra, WebSocket
 
-## Architecture
+How a sensor frame becomes a live spectrum in the browser, and what happens
+when a step falls behind. Clocks and window times are in
+[time_alignment.md](time_alignment.md), the strength formula and the numbers on
+the Live page in [metrics.md](metrics.md), compute measurements in
+[multithreading_performance.md](multithreading_performance.md).
 
-Sensor data flows through three decoupled stages:
-
-```
-UDP datagram → async queue → per-sensor ring buffer → processing loop → processing thread
-```
-
-### 1. Packet reception (`udp_data_rx.py`)
-
-`DataDatagramProtocol.datagram_received()` fires on every UDP packet and
-immediately enqueues it via `put_nowait()` (non-blocking). If the queue is
-full, the packet is dropped and logged.
-
-### 2. Queue consumer
-
-`process_queue()` is an asyncio task that pulls items from the queue, parses
-them, updates the sensor registry, writes samples into the ring buffer
-(`SignalProcessor.ingest()`), and sends a UDP ACK. This runs on the main
-event loop but each call is lightweight (microseconds per packet).
-
-### 3. Live compute
-
-Owner files:
-
-- `apps/server/vibesensor/live/processing_loop.py`
-- `apps/server/vibesensor/live/processor.py`
-
-The async processing loop runs on a timer, filters to active sensors with fresh
-data, and calls `SignalProcessor.compute_all()` via `asyncio.to_thread()` so the
-event loop never performs FFT work directly.
-
-Live processing modules:
-
-- `apps/server/vibesensor/live/processor.py`: `SignalProcessor` owns all sensor buffers behind one lock, ingest (chunk normalization, overflow trimming), snapshot → compute → commit, stats, and read views
-- `apps/server/vibesensor/live/buffers.py`: `SensorBuffer` ring buffer with its in-place mutations (append, resize, reset, sample-rate clamp, commit of computed metrics)
-- `apps/server/vibesensor/live/compute.py`: `SignalMetricsComputer`, the FFT work on a snapshot
-- `apps/server/vibesensor/live/payload.py`: the live `spectra` payload builder
-
-Inside `SignalProcessor.compute_all()`, sensors are computed serially in the
-processing thread (see `docs/multithreading_performance.md` for measurements).
-`compute_metrics()` reads top-to-bottom as “snapshot → compute → commit”, and still uses snapshot-based
-locking:
-
-- **Phase 1 (lock):** copy the ring buffer data (~20–100 μs).
-- **Phase 2 (no lock):** heavy FFT / peak-finding / strength-db
-  computation.
-- **Phase 3 (lock):** store computed metrics back into the buffer struct
-  (~10 μs).
-
-Because the lock is held only during the brief snapshot and store phases,
-`ingest()` (which also needs the lock) is blocked only briefly even while
-background compute work is running.
-
-## Signal-processing flow after ingest
-
-`SignalProcessor.compute_metrics()` keeps the live path in a strict
-snapshot -> compute -> store shape:
-
-1. Under the processor lock, `compute_metrics()` returns the cached metrics
-   when no new samples arrived (and the sample rate is unchanged), otherwise it
-   copies an immutable `MetricsSnapshot` from the sensor ring buffer.
-2. `SignalMetricsComputer.compute()` runs the heavy CPU work without holding the
-   buffer lock.
-3. `SensorBuffer.commit()` stores the computed metrics under the
-   lock unless the buffer was flushed, evicted/recreated, or already holds newer
-   metrics.
-
-The snapshot holds `fft_block`, a copy of the most recent `fft_n` samples.
-VibeSensor does not run a dense overlap-add FFT bank; each compute tick
-snapshots the current rolling tail once, then analyzes that one block.
-
-### FFT pipeline
-
-`SignalMetricsComputer` (`apps/server/vibesensor/live/compute.py`) extends the
-shared `SpectralAnalysisComputer` (`apps/server/vibesensor/dsp/fft_analysis.py`),
-which owns the FFT setup:
-
-- It precomputes a symmetric Hann window
-  (`fft_window_values`, computed in numpy like
-  `scipy.signal.windows.hann(fft_n, sym=True)`).
-- `fft_scale = 2.0 / max(1.0, sum(window))` keeps amplitudes normalized after
-  windowing.
-- It caches the frequency slice, valid FFT indices and
-  strength-range mask per sample rate so repeated ticks do not rebuild them.
-
-`apps/server/vibesensor/live/compute.py` coordinates live snapshot
-handling and metric commits, while the pure DSP steps stay in shared helpers:
-
-1. `fill_lost_samples()` fills the samples of frames lost on the way (NaN in
-   the ring buffer, which keeps every synced sample at its time; see
-   `docs/time_alignment.md`) with the axis mean of the samples present, which
-   the FFT removes, and scales the rest by the window energy lost: a tone keeps
-   its frequency and phase across the gap and the spectrum its power. A block
-   whose samples present carry under 30 % of the window energy
-   (`FFT_MIN_WINDOW_COVERAGE`) has no spectrum.
-2. The FFT step detrends the block by removing the per-axis mean. The block is
-   not filtered, as the post-stop raw replay does not filter it, so a stored
-   live row's strength and noise floor match the replay's (`docs/metrics.md`).
-3. `apps/server/vibesensor/dsp/fft_analysis.py` applies the Hann window,
-   runs a thread-local pyFFTW RFFT plan (pyFFTW is imported on the first FFT,
-   without its scipy interfaces), slices the configured frequency range from
-   numpy's `rfftfreq` bins, and produces both per-axis spectra and a combined
-   amplitude curve.
-4. `apps/server/vibesensor/dsp/vibration_strength.py` finds peaks in numpy
-   (`scipy.signal.find_peaks` rules) to select dominant candidate bins,
-   estimates a P20/median noise floor, and converts the dominant peak band
-   into the shared dB metric used by both live telemetry and post-stop analysis:
-
-   ```text
-   strength_db = 20 * log10((peak_rms + eps) / (floor + eps))
-   eps = max(1e-9, floor * 0.05)
-   ```
-5. A tick computes the strength of the combined spectrum only. Each axis's
-   peaks are found when the recorder builds a summary row, to pick its
-   `dominant_axis` (`recording/dominant_axis.py`): the live view
-   without a recording does a quarter of the strength work per sensor.
-
-### Key invariants
-
-- Each sensor buffer has its own lock, so ingestion and FFT work scale across
-  sensors without a global bottleneck.
-- Generation counters decide freshness. If the ingest generation has not moved,
-  the compute side can reuse the cached metrics/spectrum instead of rebuilding
-  them.
-- The combined vibration-strength formula lives in
-  `apps/server/vibesensor/dsp/vibration_strength.py`; the live path does not carry a
-  second dB implementation.
-- Payload serialization stays downstream of computation. The processing layer
-  stores structured metrics and spectrum arrays first, and only later surfaces
-  them to HTTP/WebSocket payload builders.
-
-## Overflow / backpressure policy
-
-| Layer | Buffer | Max size | Overflow behaviour |
-|-------|--------|----------|--------------------|
-| UDP queue | `asyncio.Queue` | 1024 packets (`queue_maxsize` default in `ingest/udp_data_rx.py`) | Oldest arriving packet is dropped; warning logged (rate-limited to 1/10 s); `note_server_queue_drop` counter incremented on sensor record. |
-| Ring buffer | numpy array per sensor | `SAMPLE_RATE_HZ × WAVEFORM_BUFFER_SECONDS` (800 × 8 = 6400 samples, `dsp/constants.py`) | Circular overwrite — oldest samples are silently replaced. |
-| Processing loop | One async tick loop | 1 | The runtime loop computes on the current set of fresh sensors, then sleeps until the next tick. |
-
-## Observability
-
-The `/api/health` endpoint returns an `intake_stats` object:
-
-```json
-{
-  "total_ingested_samples": 128000,
-  "total_compute_calls": 42,
-  "last_compute_duration_s": 0.0034
-}
+```text
+UDP datagram -> queue (1024) -> one consumer task -> 8 s ring buffer per sensor
+                                      |                   -> spectra (up to 10 Hz) -> WebSocket (10 Hz)
+                                      +-> raw capture and sample rows while a run records
 ```
 
-Use these to monitor:
+The live path shows what is happening now. It cannot be replayed, never reads
+the history DB and never works out whether a run's analysis or report is ready.
+The import contracts in `apps/server/pyproject.toml` enforce this: `ingest`,
+`live` and `dsp` import nothing from `recording`, `history`, `analysis`,
+`report` or `summary`.
 
-- **Intake throughput:** `total_ingested_samples` should grow at
-  `sample_rate_hz × num_sensors`.
-- **Processing cadence:** `total_compute_calls` should grow at
-  `fft_update_hz` (default 4/s).
-- **Processing headroom:** `last_compute_duration_s` should be well below
-  `1 / fft_update_hz` (250 ms at default settings).
+## Limits and overflow
 
-Queue drops are logged as WARNING and counted in the sensor registry
-(`server_queue_drops` field).
+| Step | Limit | When it is exceeded |
+|------|-------|---------------------|
+| UDP queue | 1024 datagrams | The arriving datagram is dropped, counted for its sensor (`server_queue_drops`) and logged at most every 2 s |
+| Ring buffer | 8 s per sensor (6400 samples at 800 Hz), never less than one FFT block | The oldest samples are overwritten; this is normal. Only a single chunk larger than the buffer counts as `buffer_overflow_drops` |
+| Sensor's sample rate | 4096 Hz | Clamped, so a bad HELLO cannot grow the buffer |
+| WebSocket send | 0.5 s per browser | That socket is closed; the browser reconnects |
+
+The server acknowledges a DATA frame after taking it in. The sensor sends the
+next one only then, so a slow server shows up as sensor queue
+overflow, not as an endless backlog.
+
+## Computing spectra
+
+- One lock guards all buffers. It is held only to copy a block in or store a
+  result; the FFT runs outside it, in a worker thread, so intake never waits
+  for an FFT. Sensors are computed one after the other.
+- Each tick takes the newest 2048 samples (2.56 s at 800 Hz) of every sensor
+  with data in the last 2 s. There is no overlap-add bank: one block per tick.
+- With up to 8 sensors the loop ticks at 10 Hz, or slower so that computing takes
+  at most half the time. With more it pauses 0.25 s after every tick.
+- A sensor without new samples keeps its last result. A result computed from a
+  buffer that was flushed or replaced meanwhile is thrown away.
+- The block is not filtered, only its mean is removed: the raw replay after Stop
+  does the same, so a stored live row has the strength and noise floor the
+  replay would compute.
+- Samples of lost frames are missing values at their own time. They are filled
+  with the mean of the others, which the FFT removes, and the rest is scaled by
+  the window energy lost. A tone keeps its frequency and phase across the gap.
+  Below 30 % of the window energy there is no spectrum: under that the peak
+  scatters (`FFT_MIN_WINDOW_COVERAGE`).
+- A tick computes the strength of the combined spectrum only. The dominant axis
+  is worked out only for a stored row, which saves three quarters of the
+  strength work when nothing records.
+
+After a failed tick the loop retries with growing pauses, up to 5 s. 25 failures
+in a row are one long back-off, and after three of those the loop gives up and
+the task supervisor takes over
+([run_lifecycle.md](run_lifecycle.md#services-and-shutdown)).
+
+## Sending to the browsers
+
+- One task builds the payload 10 times a second; 4 of those include the spectra.
+  It is serialized once per distinct selected sensor, not per browser.
+- A tick uses the connections and selections present when it starts.
+- A failed tick costs one frame. Ten in a row restart the broadcaster and show
+  up in `/api/health`.
+- If the payload cannot be built, browsers get
+  `{"error": "payload_build_failed"}`. The UI shows it as a server error, apart
+  from a malformed payload, until the next valid one.
+- The browser replaces its socket after a close (1.2 s, growing to 15 s), after
+  10 s without a message (the server sends several a second, so silence is a
+  dead link), and at once when the page becomes visible again and the socket is
+  gone or was quiet for 3 s (a phone that slept keeps dead sockets).
+
+## Diagnosing
+
+`/api/health` has the counters. With default settings:
+
+- `intake_stats.total_ingested_samples` grows by the sample rate times the
+  number of sensors, per second.
+- `intake_stats.last_compute_all_duration_s` (all sensors, one tick) stays well
+  below 0.25 s.
+- `ingest` shows queue depth, packet age and acknowledgement delay, overall and
+  per sensor. A growing packet age means the server cannot keep up.
+- Loss warnings look at the last 60 s only and the totals never reset, so an old
+  loss does not keep health at `warn`. A sensor warns from 1 % of its frames
+  lost. Loss that is expected (a sensor's first 5 s at this server, a Bluetooth
+  scan or pairing) is counted apart and warns nowhere.
