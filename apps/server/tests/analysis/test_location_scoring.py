@@ -19,7 +19,7 @@ from test_support.core import (
 from test_support.synthetic_samples import make_sample
 
 from vibesensor.analysis.location_analysis import OrderLocation, locate_order
-from vibesensor.analysis.orders.matching import OrderMatchAccumulator
+from vibesensor.analysis.orders.match_accumulator import OrderMatchAccumulator
 from vibesensor.analysis.orders.physics import order_hypotheses
 from vibesensor.analysis.orders.scoring import OrderScoringContext, score_order_finding
 from vibesensor.domain.finding import Finding

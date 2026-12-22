@@ -10,7 +10,7 @@ import numpy as np
 
 from vibesensor.analysis.constants import ORDER_MIN_CONFIDENCE, ORDER_MIN_MATCH_POINTS
 from vibesensor.analysis.math_utils import mean_or_zero, ramp
-from vibesensor.analysis.orders.matching import MatchedWindows
+from vibesensor.analysis.orders.match_accumulator import MatchedWindows
 from vibesensor.analysis.orders.settings import ORDER_HEURISTIC_SETTINGS
 from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import VibrationSource

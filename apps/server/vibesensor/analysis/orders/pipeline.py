@@ -25,19 +25,16 @@ from vibesensor.analysis.orders.fixed_tones import (
     without_fixed_tones,
 )
 from vibesensor.analysis.orders.heuristics import suppress_engine_aliases
+from vibesensor.analysis.orders.match_accumulator import OrderMatchAccumulator
 from vibesensor.analysis.orders.match_rate import (
     compute_effective_match_rate,
     order_min_match_rate,
 )
 from vibesensor.analysis.orders.matching import (
-    OrderMatchAccumulator,
-    drive_facts,
-    fft_bin_hz,
-    is_harmonic_of,
     match_samples_for_hypothesis,
     matched_peaks_for_hypothesis,
-    peak_table,
 )
+from vibesensor.analysis.orders.order_line import fft_bin_hz, is_harmonic_of
 from vibesensor.analysis.orders.physics import (
     WHEEL_HARMONIC_HYPOTHESES,
     OrderHypothesis,
@@ -51,6 +48,7 @@ from vibesensor.analysis.orders.scoring import (
 )
 from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.orders.tracking import frequency_tracking_slope, window_duration_s
+from vibesensor.analysis.orders.windows import drive_facts, peak_table
 from vibesensor.analysis.run_data_preparation import PreparedRunData
 from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.finding import Finding

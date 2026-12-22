@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 
 from test_support.core import standard_metadata
-from vibesensor.analysis.orders.matching import MatchedWindows
+from vibesensor.analysis.orders.match_accumulator import MatchedWindows
 from vibesensor.analysis.post_analysis_loader import StoredPeaksReader
 from vibesensor.analysis.run_analysis import analyze_run
 from vibesensor.analysis.summary_payload import analysis_result_to_summary

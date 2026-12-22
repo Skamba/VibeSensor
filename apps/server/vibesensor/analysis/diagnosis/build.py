@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import TYPE_CHECKING, cast
 
 from vibesensor.analysis._reference_findings import SPEED_REFERENCE_FINDING_ID
@@ -36,7 +37,11 @@ from vibesensor.analysis.diagnosis.order_evidence import (
     reference_speed_kmh,
 )
 from vibesensor.analysis.diagnosis.order_rows import order_finding_rows
-from vibesensor.analysis.diagnosis.references import conditions_payload, run_references
+from vibesensor.analysis.diagnosis.references import (
+    RunReferences,
+    conditions_payload,
+    run_references,
+)
 from vibesensor.analysis.diagnosis.source_checks import build_source_checks
 from vibesensor.analysis.diagnosis.speed_dependence import (
     coast_down_speed_dependence,
@@ -57,9 +62,14 @@ from vibesensor.analysis.diagnosis.verdict import (
 )
 from vibesensor.analysis.diagnosis.zones import driveline_parts, fault_zone, wheel_sensors
 from vibesensor.analysis.orders.tracking import window_duration_s
+from vibesensor.domain.finding import Finding
 from vibesensor.domain.finding_types import ConfidenceLevel, DiagnosisVerdict, VibrationSource
 from vibesensor.recording.sample_columns import SampleColumns
-from vibesensor.summary.diagnosis_contracts import DiagnosisPayload, OrderCodeValue
+from vibesensor.summary.diagnosis_contracts import (
+    DiagnosisPayload,
+    OrderCodeValue,
+    SpeedDependenceValue,
+)
 
 if TYPE_CHECKING:
     from vibesensor.analysis.drive_table import DriveTable
@@ -128,24 +138,9 @@ def build_diagnosis(
         or (speed_dependence is None and road_alike(finding, refs) is not None)
     )
     alias_gear = engine_alias_gear(candidate, refs)
-    if candidate is not None and alias_gear is not None and speed_dependence == "engine_speed":
-        # The neutral coast-down says engine: the road-speed order is the engine's
-        # in the gear that puts it there.
-        source = candidate.suspected_source
-        findings = tuple(
-            in_gear(finding, refs, alias_gear) if finding.suspected_source is source else finding
-            for finding in findings
-        )
-        candidate = in_gear(candidate, refs, alias_gear)
-    if (
-        candidate is not None
-        and speed_dependence == "vehicle_speed"
-        and road_alike(candidate, refs) is not None
-    ):
-        # The neutral coast-down says road speed: the engine order is the
-        # road-speed order it turns with in top gear.
-        findings = tuple(on_road(finding, refs) for finding in findings)
-        candidate = on_road(candidate, refs)
+    candidate, findings = _settled_by_coast_down(
+        candidate, findings, refs, speed_dependence, alias_gear
+    )
     alternative = None if speed_dependence is not None else alternative_for(candidate, refs)
     rows, basis = location_amplitudes(candidate, located, floors, braking, bin_hz)
     road = road_felt_away_from_engine(candidate, alternative, rows, findings)
@@ -180,11 +175,7 @@ def build_diagnosis(
     elif level is not None and (
         candidate.finding_id in engine_alike
         or alternative is not None
-        or not HEDGES.isdisjoint(weak_reasons)
-        or (
-            candidate.suspected_source in CORNER_SOURCES
-            and not SENSOR_REASONS.isdisjoint(weak_reasons)
-        )
+        or _hedged(candidate, weak_reasons)
     ):
         level = at_most_moderate(level)
     weak_reasons = kept_weak_reasons(weak_reasons)
@@ -275,3 +266,36 @@ def build_diagnosis(
     if alternative is not None and verdict is not DiagnosisVerdict.NO_FAULT:
         payload["alternative"] = alternative
     return payload
+
+
+def _settled_by_coast_down(
+    candidate: Finding | None,
+    findings: tuple[Finding, ...],
+    refs: RunReferences,
+    speed_dependence: SpeedDependenceValue | None,
+    alias_gear: float | None,
+) -> tuple[Finding | None, tuple[Finding, ...]]:
+    """The candidate and findings, of the source the neutral coast-down showed.
+
+    It says engine: a road-speed order is the engine's in the gear that puts it
+    there (*alias_gear*). It says road speed: an engine order is the road-speed
+    order it turns with in top gear.
+    """
+    if candidate is None:
+        return candidate, findings
+    if speed_dependence == "engine_speed" and alias_gear is not None:
+        source = candidate.suspected_source
+        return in_gear(candidate, refs, alias_gear), tuple(
+            in_gear(finding, refs, alias_gear) if finding.suspected_source is source else finding
+            for finding in findings
+        )
+    if speed_dependence == "vehicle_speed" and road_alike(candidate, refs) is not None:
+        return on_road(candidate, refs), tuple(on_road(finding, refs) for finding in findings)
+    return candidate, findings
+
+
+def _hedged(candidate: Finding, weak_reasons: Collection[str]) -> bool:
+    """Whether a reason keeps the diagnosis from being Strong."""
+    return not HEDGES.isdisjoint(weak_reasons) or (
+        candidate.suspected_source in CORNER_SOURCES and not SENSOR_REASONS.isdisjoint(weak_reasons)
+    )

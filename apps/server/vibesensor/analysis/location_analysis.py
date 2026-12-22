@@ -17,7 +17,7 @@ from vibesensor.domain.location_hotspot import LocationHotspot
 from vibesensor.domain.locations import has_any_wheel_location, is_wheel_location
 
 if TYPE_CHECKING:
-    from vibesensor.analysis.orders.matching import MatchedWindows
+    from vibesensor.analysis.orders.match_accumulator import MatchedWindows
 
 __all__ = ["NEAR_TIE_DOMINANCE_THRESHOLD", "OrderLocation", "locate_order"]
 

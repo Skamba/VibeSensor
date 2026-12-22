@@ -26,13 +26,9 @@ from test_support.synthetic_samples import make_sample
 from vibesensor.analysis._reference_resolution import ESTIMATED_RPM_SOURCE
 from vibesensor.analysis.drive_table import DriveTable, build_drive_table
 from vibesensor.analysis.orders.fixed_tones import ringing_tones
-from vibesensor.analysis.orders.matching import (
-    OrderMatchAccumulator,
-    _clear_shares,
-    _corroboration,
-    _off_the_line,
-    _sensors_that_hear,
-)
+from vibesensor.analysis.orders.match_accumulator import OrderMatchAccumulator
+from vibesensor.analysis.orders.matching import _clear_shares, _corroboration, _sensors_that_hear
+from vibesensor.analysis.orders.order_line import _off_the_line
 from vibesensor.analysis.orders.physics import order_hypotheses
 from vibesensor.analysis.orders.scoring import (
     OrderScoringContext,

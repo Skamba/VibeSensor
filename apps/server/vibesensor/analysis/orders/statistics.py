@@ -13,7 +13,7 @@ from vibesensor.analysis.constants import (
     ORDER_MIN_MATCH_POINTS,
 )
 from vibesensor.analysis.math_utils import corr_abs_clamped, mean_or_zero, ramp
-from vibesensor.analysis.orders.matching import MatchedWindows
+from vibesensor.analysis.orders.match_accumulator import MatchedWindows
 from vibesensor.analysis.orders.settings import ORDER_CONFIDENCE_SETTINGS
 from vibesensor.analysis.speed_profile_helpers import strongest_speed_band
 from vibesensor.domain.driving_segment import DrivingPhase

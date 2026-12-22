@@ -13,7 +13,6 @@ import io
 import json
 import threading
 from collections.abc import Callable
-from typing import Any, cast
 
 import pytest
 from test_support.history_db_lifecycle import (

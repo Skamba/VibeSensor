@@ -256,7 +256,10 @@ def test_a_worker_bug_is_reported_even_when_storing_it_fails() -> None:
     snapshot = worker.snapshot()
     assert snapshot.last_completed_run_id == "run-bug"
     assert snapshot.last_completed_error == "Unexpected post-analysis worker bug: worker boom"
-    assert callbacks[-1] == "post-analysis worker bug for run run-bug: worker boom"
+    assert callbacks == [
+        "post-analysis worker bug for run run-bug: worker boom",
+        "history store_analysis_error failed for run run-bug: db locked",
+    ]
 
 
 def test_a_worker_bug_fails_only_its_run_and_the_queue_goes_on() -> None:

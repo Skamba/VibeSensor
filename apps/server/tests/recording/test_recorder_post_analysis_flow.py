@@ -212,12 +212,13 @@ def test_post_analysis_uses_run_language_from_metadata(
     snapshot = _started_snapshot_with_sample(logger)
     run_id = snapshot.run_id
 
-    def _analysis_runner(run):
-        assert run.run_id == snapshot.run_id
-        assert run.context.language == "nl"
+    def _analysis_runner(run_input):
+        run = run_input.run
+        assert run.metadata.run_id == snapshot.run_id
+        assert run.metadata.language == "nl"
         assert run.language == "nl"
         assert run.total_summary_row_count == len(run.samples)
-        assert run.stride == 1
+        assert run.sampling.method == "full"
         return make_persisted_analysis(
             {
                 "lang": run.language,
@@ -268,8 +269,9 @@ def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
     for _ in range(cap + 50):
         logger._sample_flush.append_records(run_id, start_time_utc, start_mono)
 
-    def _analysis_runner(run):
-        assert run.run_id == snapshot.run_id
+    def _analysis_runner(run_input):
+        run = run_input.run
+        assert run.metadata.run_id == snapshot.run_id
         assert run.language == "en"
         return make_persisted_analysis(
             {
@@ -277,17 +279,17 @@ def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
                 "analysis_metadata": {
                     "analyzed_sample_count": len(run.samples),
                     "total_sample_count": run.total_summary_row_count,
-                    "sampling_method": ("full" if run.stride == 1 else f"stride_{run.stride}"),
+                    "sampling_method": run.sampling.method,
                 },
                 "run_suitability": (
                     [
                         {
                             "check_key": "SUITABILITY_CHECK_ANALYSIS_SAMPLING",
                             "state": "warn",
-                            "explanation": f"stride={run.stride}",
+                            "explanation": f"stride={run.sampling.stride}",
                         }
                     ]
-                    if run.stride > 1
+                    if run.sampling.stride > 1
                     else []
                 ),
             }
@@ -307,6 +309,6 @@ def test_post_analysis_caps_sample_count_and_stores_sampling_metadata(
     assert stored is not None
     assert stored["row_count"] <= cap
     assert stored["analysis_metadata"]["total_sample_count"] >= stored["row_count"]
-    assert stored["analysis_metadata"]["sampling_method"].startswith("stride_")
+    assert stored["analysis_metadata"]["sampling_method"] != "full"
     suitability_checks = {str(item.get("check_key")) for item in stored.get("run_suitability", [])}
     assert "SUITABILITY_CHECK_ANALYSIS_SAMPLING" in suitability_checks

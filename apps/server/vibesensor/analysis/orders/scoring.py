@@ -13,7 +13,7 @@ from vibesensor.analysis.orders.heuristics import (
     apply_localization_override,
     detect_diffuse_excitation,
 )
-from vibesensor.analysis.orders.matching import MatchedWindows, OrderMatchAccumulator
+from vibesensor.analysis.orders.match_accumulator import MatchedWindows, OrderMatchAccumulator
 from vibesensor.analysis.orders.physics import OrderHypothesis, order_label
 from vibesensor.analysis.orders.statistics import (
     compute_amplitude_and_error_stats,

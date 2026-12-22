@@ -22,13 +22,13 @@ from vibesensor.analysis._reference_resolution import ESTIMATED_RPM_SOURCE
 from vibesensor.analysis.drive_table import build_drive_table
 from vibesensor.analysis.orders.brake_attribution import only_while_braking
 from vibesensor.analysis.orders.heuristics import suppress_engine_aliases
+from vibesensor.analysis.orders.match_accumulator import OrderMatchAccumulator
 from vibesensor.analysis.orders.match_rate import (
     compute_effective_match_rate,
     order_min_match_rate,
 )
-from vibesensor.analysis.orders.matching import OrderMatchAccumulator
-from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.analysis.orders.physics import ReferenceColumns, reference_columns
+from vibesensor.domain.driving_segment import DrivingPhase
 from vibesensor.domain.order_match import OrderMatchObservation
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 
