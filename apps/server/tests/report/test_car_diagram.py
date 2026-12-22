@@ -13,7 +13,7 @@ from vibesensor.report.car_diagram import (
     CarDiagramLayout,
     car_diagram_layout,
 )
-from vibesensor.report.view_model import CarDiagram, DiagramMarker
+from vibesensor.report.owner_page import CarDiagram, DiagramMarker
 
 _BODY_X = (62 - 62 * 0.52) / 2
 _BODY_W = 62 * 0.52

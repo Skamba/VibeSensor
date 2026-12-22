@@ -24,7 +24,7 @@ from vibesensor.report import pdf as report_pdf
 from vibesensor.report.car_diagram import DIAGRAM_POSITIONS
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.pdf_text import text_lines, text_width
-from vibesensor.report.view_model import CarDiagram, DiagramMarker
+from vibesensor.report.owner_page import CarDiagram, DiagramMarker
 
 _FORBIDDEN = ("None", "nan", "{", "}", "_i18n_key")
 

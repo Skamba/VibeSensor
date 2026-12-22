@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from vibesensor.report.view_model import CarDiagram
+    from vibesensor.report.owner_page import CarDiagram
 
 __all__ = [
     "APP_LABEL_FONT_MM",

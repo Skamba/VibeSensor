@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from vibesensor.report.view_model import Fact, HistoryChecks, build_history_checks
+from vibesensor.report.source_checks import HistoryChecks, build_history_checks
+from vibesensor.report.wording import Fact
 from vibesensor.summary.contracts import AnalysisSummary
 
 _BASE_CONDITIONS: dict[str, Any] = {

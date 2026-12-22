@@ -1,7 +1,7 @@
 """Render the UI tests' History fixtures from the server code that builds them.
 
 History draws the car diagram and the workshop checks the History API sends,
-built by ``vibesensor.report.car_diagram`` and ``vibesensor.report.view_model``.
+built by ``vibesensor.report``.
 The UI tests mock that API, so they take those parts from here
 (``apps/ui/tests/generated/history_fixtures.ts``, written by
 ``make sync-contracts``) instead of hand-writing shapes and wording.
@@ -18,7 +18,8 @@ from vibesensor.report.car_diagram import (
     DIAGRAM_POSITIONS,
     car_diagram_layout,
 )
-from vibesensor.report.view_model import CarDiagram, DiagramMarker, build_history_checks
+from vibesensor.report.owner_page import CarDiagram, DiagramMarker
+from vibesensor.report.source_checks import build_history_checks
 from vibesensor.summary.contracts import AnalysisSummary
 
 _HEADER = (

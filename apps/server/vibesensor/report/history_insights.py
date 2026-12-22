@@ -1,7 +1,7 @@
 """Assemble History's insights payload from one stored analysis.
 
-History shows what the PDF shows: the owner page and checks come from
-``report.view_model``, and the run-suitability warnings are worded as on the
+History shows what the PDF shows: the owner page and checks are the
+report's own, and the run-suitability warnings are worded as on the
 PDF's quality page. The HTTP edge (``web.history_services``) only validates the
 result against its response model.
 """
@@ -20,7 +20,8 @@ from vibesensor.report.run_quality import (
     localize_warning_list,
     warning_codes_stated_by_checks,
 )
-from vibesensor.report.view_model import build_history_checks, build_owner_page
+from vibesensor.report.owner_page import build_owner_page
+from vibesensor.report.source_checks import build_history_checks
 from vibesensor.summary.contracts import AnalysisSummary, SummaryWarningResponse
 from vibesensor.summary.run_context_warning import car_settings_changed_warning
 
