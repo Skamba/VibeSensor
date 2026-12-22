@@ -36,12 +36,7 @@ def _hash_tree(root: Path, *, ignore_names: set[str]) -> str:
         hasher.update(str(relative.as_posix()).encode("utf-8"))
         hasher.update(b"\0")
         try:
-            with path.open("rb") as handle:
-                while True:
-                    chunk = handle.read(65536)
-                    if not chunk:
-                        break
-                    hasher.update(chunk)
+            hasher.update(path.read_bytes())
         except OSError:
             continue
         hasher.update(b"\0")

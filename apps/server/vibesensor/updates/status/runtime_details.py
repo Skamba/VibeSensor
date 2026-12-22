@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import subprocess
 from pathlib import Path
-
-import msgspec
 
 from vibesensor.updates.models import UpdateRuntimeDetails
 
@@ -15,27 +14,6 @@ LOGGER = logging.getLogger(__name__)
 
 UI_BUILD_METADATA_FILE = ".vibesensor-ui-build.json"
 _PACKAGED_STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
-
-
-class _UiBuildMetadataRecord(msgspec.Struct, kw_only=True, frozen=True):
-    """Typed runtime-details sidecar record stored beside built static assets."""
-
-    ui_source_hash: object = ""
-    static_assets_hash: object = ""
-    git_commit: object = ""
-
-
-def _ui_build_metadata_from_json(raw: bytes | str) -> _UiBuildMetadataRecord:
-    """Decode one UI build sidecar payload with current fallback semantics."""
-
-    try:
-        return msgspec.json.decode(raw, type=_UiBuildMetadataRecord)
-    except (msgspec.DecodeError, msgspec.ValidationError, TypeError):
-        return _UiBuildMetadataRecord()
-
-
-def _ui_build_metadata_text(value: object) -> str:
-    return str(value or "")
 
 
 def hash_tree(root: Path, *, ignore_names: set[str]) -> str:
@@ -50,12 +28,7 @@ def hash_tree(root: Path, *, ignore_names: set[str]) -> str:
         hasher.update(str(relative.as_posix()).encode("utf-8"))
         hasher.update(b"\0")
         try:
-            with path.open("rb") as handle:
-                while True:
-                    chunk = handle.read(65536)
-                    if not chunk:
-                        break
-                    hasher.update(chunk)
+            hasher.update(path.read_bytes())
         except OSError:
             continue
         hasher.update(b"\0")
@@ -79,14 +52,13 @@ def _git_head(repo: Path) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
-def _read_ui_build_metadata(static_root: Path) -> _UiBuildMetadataRecord:
-    metadata_path = static_root / UI_BUILD_METADATA_FILE
-    if not metadata_path.is_file():
-        return _UiBuildMetadataRecord()
+def _read_ui_build_record(static_root: Path) -> dict[str, object]:
+    """The build record beside the static assets; empty when missing or unreadable."""
     try:
-        return _ui_build_metadata_from_json(metadata_path.read_bytes())
-    except OSError:
-        return _UiBuildMetadataRecord()
+        record = json.loads((static_root / UI_BUILD_METADATA_FILE).read_bytes())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
 
 
 def collect_runtime_details(
@@ -106,10 +78,10 @@ def collect_runtime_details(
     from vibesensor import __version__
     from vibesensor._version import __commit__
 
-    metadata = _read_ui_build_metadata(static_root)
-    static_build_source_hash = _ui_build_metadata_text(metadata.ui_source_hash)
-    static_build_assets_hash = _ui_build_metadata_text(metadata.static_assets_hash)
-    static_build_commit = _ui_build_metadata_text(metadata.git_commit)
+    record = _read_ui_build_record(static_root)
+    static_build_source_hash = str(record.get("ui_source_hash") or "")
+    static_build_assets_hash = str(record.get("static_assets_hash") or "")
+    static_build_commit = str(record.get("git_commit") or "")
     static_assets_hash = hash_tree(static_root, ignore_names={UI_BUILD_METADATA_FILE})
     # Without UI sources the build record is the best statement of what the assets came from.
     ui_source_hash = (
