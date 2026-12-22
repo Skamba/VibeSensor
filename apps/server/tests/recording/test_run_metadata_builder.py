@@ -21,8 +21,8 @@ from vibesensor.recording.run_metadata_builder import (
     firmware_version_for_run,
 )
 from vibesensor.recording.run_schema import RunCarMetadata
+from vibesensor.settings.analysis_settings import analysis_settings_snapshot_from_mapping
 from vibesensor.settings.car_config import car_from_persistence_dict
-from vibesensor.settings.car_settings import analysis_settings_snapshot_from_aspects
 
 
 def _default_run_metadata_kwargs(**overrides: object) -> dict[str, object]:
@@ -241,7 +241,7 @@ def test_a_tire_only_car_records_no_ratios_instead_of_defaults() -> None:
     car = car_from_persistence_dict(
         {"aspects": {"tire_width_mm": 245.0, "tire_aspect_pct": 40.0, "rim_in": 18.0}}
     )
-    snapshot = analysis_settings_snapshot_from_aspects(car.aspects)
+    snapshot = analysis_settings_snapshot_from_mapping(car.aspects)
 
     stored = run_metadata_to_json_object(
         build_run_metadata(**_default_run_metadata_kwargs(analysis_settings_snapshot=snapshot))

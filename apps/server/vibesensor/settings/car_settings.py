@@ -11,8 +11,12 @@ from vibesensor.domain.analysis_settings import (
     AnalysisSettingsSnapshot,
 )
 from vibesensor.domain.car import Car, CarOrderReferenceStatus, CarSnapshot
-from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_from_mapping
-from vibesensor.settings.analysis_settings_schema import sanitize_analysis_settings
+from vibesensor.settings.analysis_settings import (
+    AnalysisSettingsPayload,
+    analysis_settings_payload_from_mapping,
+    analysis_settings_snapshot_from_mapping,
+    sanitize_analysis_settings,
+)
 from vibesensor.settings.car_config import (
     CarConfigUpdatePayload,
     CarsSnapshot,
@@ -26,10 +30,6 @@ from vibesensor.settings.car_config import (
     new_car_id,
     optional_text,
     replace_car,
-)
-from vibesensor.settings.settings_types import (
-    AnalysisSettingsPayload,
-    analysis_settings_payload_from_mapping,
 )
 
 if TYPE_CHECKING:
@@ -49,14 +49,8 @@ _AXLE_TIRE_DIMENSION_KEYS = frozenset(
 _AXLE_TIRE_ASPECT_KEYS = _AXLE_TIRE_DIMENSION_KEYS | {"default_axle_for_speed"}
 
 
-def analysis_settings_snapshot_from_aspects(
-    aspects: Mapping[str, object] | None,
-) -> AnalysisSettingsSnapshot:
-    """A car's analysis settings over the defaults (all defaults without aspects)."""
-    values: dict[str, object] = dict(ANALYSIS_SETTINGS_DEFAULTS)
-    if aspects:
-        values.update(sanitize_analysis_settings(aspects))
-    return analysis_settings_snapshot_from_mapping(values)
+class UnknownCarError(ValueError):
+    """No saved car has the requested id."""
 
 
 class CarSettingsService:
@@ -78,14 +72,12 @@ class CarSettingsService:
         state = self._settings.state
         return next((car for car in state.cars if car.id == state.active_car_id), None)
 
-    def active_car_aspects(self) -> AnalysisSettingsPayload | None:
-        """Return the active car's aspects as a typed analysis-settings payload."""
-        car = self._active_car()
-        return None if car is None else analysis_settings_payload_from_mapping(car.aspects)
-
     def analysis_settings_snapshot(self) -> AnalysisSettingsSnapshot:
-        """The active car's analysis settings over the defaults (all defaults without one)."""
-        return analysis_settings_snapshot_from_aspects(self.active_car_aspects())
+        """The active car's analysis settings; the defaults without an active car."""
+        car = self._active_car()
+        return analysis_settings_snapshot_from_mapping(
+            ANALYSIS_SETTINGS_DEFAULTS if car is None else car.aspects
+        )
 
     def active_car_snapshot(self) -> CarSnapshot | None:
         """Return the active car profile as a typed domain snapshot."""
@@ -109,7 +101,7 @@ class CarSettingsService:
         for car in self._settings.state.cars:
             if car.id == car_id:
                 return car
-        raise ValueError(f"Unknown car id: {car_id}")
+        raise UnknownCarError(f"Unknown car id: {car_id}")
 
     def set_active_car(self, car_id: str) -> CarsSnapshot:
         with self._settings.lock:
@@ -143,9 +135,7 @@ class CarSettingsService:
             self._replace_car(car, _updated_car(car, car_data), action="update_car")
             return self.get_cars()
 
-    def update_active_car_aspects(
-        self, aspects: AnalysisSettingsPayload
-    ) -> AnalysisSettingsPayload:
+    def update_active_car_aspects(self, aspects: AnalysisSettingsPayload) -> None:
         with self._settings.lock:
             car = self._active_car()
             if car is None:
@@ -153,7 +143,6 @@ class CarSettingsService:
             new_aspects, status = _changed_aspects(car, aspects)
             updated = replace_car(car, aspects=new_aspects, order_reference_status=status)
             self._replace_car(car, updated, action="update_active_car_aspects")
-            return analysis_settings_payload_from_mapping(updated.aspects)
 
     def _replace_car(self, car: Car, updated: Car, *, action: str) -> None:
         state = self._settings.state

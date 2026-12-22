@@ -13,7 +13,7 @@ from test_support.httpx import add_json_response
 from vibesensor.common.units import KMH_TO_MPS
 from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
 from vibesensor.dsp.order_bands import vehicle_orders_hz
-from vibesensor.settings.analysis_settings_codec import (
+from vibesensor.settings.analysis_settings import (
     analysis_settings_snapshot_from_mapping,
 )
 from vibesensor.simulator import sim_runtime

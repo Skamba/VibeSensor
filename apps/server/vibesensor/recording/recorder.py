@@ -55,7 +55,7 @@ from vibesensor.recording.status_reporting import (
     RunRecorderStatusSnapshot,
     build_run_recorder_health_snapshot,
 )
-from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_from_mapping
+from vibesensor.settings.analysis_settings import analysis_settings_snapshot_from_mapping
 
 if TYPE_CHECKING:
     from vibesensor.history.history_db import HistoryDB

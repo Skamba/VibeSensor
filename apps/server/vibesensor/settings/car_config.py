@@ -24,13 +24,11 @@ from vibesensor.domain.vehicle_configuration import (
     VehicleFieldConfidence,
     VehicleFuelType,
 )
-from vibesensor.settings.analysis_settings_schema import (
-    analysis_setting_range,
-    sanitize_analysis_settings,
-)
-from vibesensor.settings.settings_types import (
+from vibesensor.settings.analysis_settings import (
     AnalysisSettingsPayload,
+    analysis_setting_range,
     analysis_settings_payload_from_mapping,
+    sanitize_analysis_settings,
 )
 
 __all__ = [
