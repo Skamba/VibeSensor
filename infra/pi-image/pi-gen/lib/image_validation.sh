@@ -1,3 +1,21 @@
+# Checks a built image; the first check that fails ends the script with a message.
+
+fail() {
+  echo "Validation failed: $*"
+  exit 1
+}
+
+# require -f|-d|-x <path>
+require() {
+  test "$1" "$2" || fail "missing $2"
+}
+
+# The installed vibesensor package in the image's venv (its lib/python* directory).
+installed_app_dir() {
+  local lib_dirs=("$1"/opt/VibeSensor/apps/server/.venv/lib/python*)
+  printf '%s\n' "${lib_dirs[0]}/site-packages/vibesensor"
+}
+
 read_supported_python_floor_from_pyproject() {
   local pyproject_path="$1"
   local floor
@@ -50,43 +68,23 @@ python_version_meets_floor() {
 
 assert_wheel_static_data_contract() {
   local root_mnt="$1"
-  local venv_site_packages_glob="${root_mnt}/opt/VibeSensor/apps/server/.venv/lib/python*/site-packages/vibesensor/data"
-  local venv_data_dir=""
   local first_vehicle_shard=""
-  local candidate=""
+  local venv_data_dir
+  venv_data_dir="$(installed_app_dir "${root_mnt}")/data"
+  require -d "${venv_data_dir}"
 
-  for candidate in ${venv_site_packages_glob}; do
-    if [ -d "${candidate}" ]; then
-      venv_data_dir="${candidate}"
-      break
-    fi
-  done
-  if [ -z "${venv_data_dir}" ]; then
-    echo "Validation failed: missing site-packages/vibesensor/data directory under ${root_mnt}/opt/VibeSensor/apps/server/.venv"
-    exit 1
-  fi
-
-  if [ ! -f "${venv_data_dir}/report_i18n.json" ]; then
-    echo "Validation failed: missing ${venv_data_dir}/report_i18n.json"
-    exit 1
-  fi
-
-  if [ ! -d "${venv_data_dir}/vehicle_configurations" ]; then
-    echo "Validation failed: missing ${venv_data_dir}/vehicle_configurations"
-    exit 1
-  fi
+  require -f "${venv_data_dir}/report_i18n.json"
+  require -d "${venv_data_dir}/vehicle_configurations"
 
   first_vehicle_shard="$(
     find "${venv_data_dir}/vehicle_configurations" -type f -name "*.json" -print -quit
   )"
   if [ -z "${first_vehicle_shard}" ]; then
-    echo "Validation failed: no vehicle configuration shards found under ${venv_data_dir}/vehicle_configurations"
-    exit 1
+    fail "no vehicle configuration shards found under ${venv_data_dir}/vehicle_configurations"
   fi
 
   if [ -d "${root_mnt}/opt/VibeSensor/apps/server/vibesensor" ]; then
-    echo "Validation failed: source tree still present at ${root_mnt}/opt/VibeSensor/apps/server/vibesensor"
-    exit 1
+    fail "source tree still present at ${root_mnt}/opt/VibeSensor/apps/server/vibesensor"
   fi
 }
 
@@ -112,43 +110,31 @@ assert_privileged_helper_contract() {
   local script="" unit=""
 
   for script in vibesensor_privileged_helper.py vibesensor_update_allowlist.sh vibesensor_obd_admin.py; do
-    if [ ! -x "${scripts_dir}/${script}" ]; then
-      echo "Validation failed: missing executable ${scripts_dir}/${script}"
-      exit 1
-    fi
+    require -x "${scripts_dir}/${script}"
   done
   for unit in "${socket_unit}" "${helper_unit}" "${server_unit}"; do
-    if [ ! -f "${unit}" ]; then
-      echo "Validation failed: missing ${unit}"
-      exit 1
-    fi
+    require -f "${unit}"
   done
   if [ ! -L "${unit_dir}/sockets.target.wants/vibesensor-privileged.socket" ]; then
-    echo "Validation failed: vibesensor-privileged.socket is not enabled in sockets.target"
-    exit 1
+    fail "vibesensor-privileged.socket is not enabled in sockets.target"
   fi
   if [ "$(unit_value "${server_unit}" NoNewPrivileges)" != "true" ]; then
-    echo "Validation failed: vibesensor.service must keep NoNewPrivileges=true"
-    exit 1
+    fail "vibesensor.service must keep NoNewPrivileges=true"
   fi
   if [ "$(unit_value "${socket_unit}" ListenStream)" != "/run/vibesensor-privileged.sock" ] || \
     [ "$(unit_value "${socket_unit}" Accept)" != "yes" ] || \
     [ "$(unit_value "${socket_unit}" SocketMode)" != "0600" ]; then
-    echo "Validation failed: vibesensor-privileged.socket must listen on /run/vibesensor-privileged.sock with Accept=yes and SocketMode=0600"
-    exit 1
+    fail "vibesensor-privileged.socket must listen on /run/vibesensor-privileged.sock with Accept=yes and SocketMode=0600"
   fi
   if [ "$(unit_value "${socket_unit}" SocketUser)" != "$(unit_value "${server_unit}" User)" ]; then
-    echo "Validation failed: vibesensor-privileged.socket SocketUser does not match the vibesensor.service User"
-    exit 1
+    fail "vibesensor-privileged.socket SocketUser does not match the vibesensor.service User"
   fi
   if [ "$(unit_value "${helper_unit}" ExecStart)" != "/usr/bin/python3 -I ${ROOT_HELPER_DIR}/vibesensor_privileged_helper.py" ] || \
     [ "$(unit_value "${helper_unit}" StandardInput)" != "socket" ]; then
-    echo "Validation failed: vibesensor-privileged@.service must run the installed helper script on the socket"
-    exit 1
+    fail "vibesensor-privileged@.service must run the installed helper script on the socket"
   fi
   if [ -e "${root_mnt}/etc/sudoers.d/vibesensor-update" ]; then
-    echo "Validation failed: stale ${root_mnt}/etc/sudoers.d/vibesensor-update (sudo cannot work under NoNewPrivileges)"
-    exit 1
+    fail "stale ${root_mnt}/etc/sudoers.d/vibesensor-update (sudo cannot work under NoNewPrivileges)"
   fi
 }
 
@@ -161,28 +147,24 @@ assert_root_owned_path() {
   owner="$(stat -c '%u' "${root_mnt}/etc")"
   case "${path}" in
     /opt/VibeSensor/apps/server/.venv | /opt/VibeSensor/apps/server/.venv/*)
-      echo "Validation failed: ${what} runs ${path} from the service user's venv"
-      exit 1
+      fail "${what} runs ${path} from the service user's venv"
       ;;
     /*) ;;
     *)
-      echo "Validation failed: ${what} runs relative path ${path}"
-      exit 1
+      fail "${what} runs relative path ${path}"
       ;;
   esac
   current="${path}"
   while true; do
     if [ ! -e "${root_mnt}${current}" ] && [ ! -L "${root_mnt}${current}" ]; then
-      echo "Validation failed: ${what} runs missing ${current}"
-      exit 1
+      fail "${what} runs missing ${current}"
     fi
     local component="${current}"
     while [ -n "${component}" ]; do
       mode="$(stat -c '%u %a' "${root_mnt}${component}")"
       if [ "${mode%% *}" != "${owner}" ] || \
         { [ ! -L "${root_mnt}${component}" ] && [ $((8#${mode##* } & 8#022)) -ne 0 ]; }; then
-        echo "Validation failed: ${what} runs ${path}, but ${component} is writable by a non-root user (owner uid ${mode%% *}, mode ${mode##* })"
-        exit 1
+        fail "${what} runs ${path}, but ${component} is writable by a non-root user (owner uid ${mode%% *}, mode ${mode##* })"
       fi
       component="${component%/*}"
     done
@@ -191,8 +173,7 @@ assert_root_owned_path() {
     fi
     hops=$((hops + 1))
     if [ "${hops}" -gt 8 ]; then
-      echo "Validation failed: ${what} runs ${path} through too many symlinks"
-      exit 1
+      fail "${what} runs ${path} through too many symlinks"
     fi
     target="$(readlink "${root_mnt}${current}")"
     case "${target}" in
@@ -233,8 +214,7 @@ assert_root_executes_only_root_owned_code() {
       case "${interpreter}" in
         python3*)
           if [ "${words[1]:-}" != "-I" ]; then
-            echo "Validation failed: ${name} runs Python as root without -I (isolated mode)"
-            exit 1
+            fail "${name} runs Python as root without -I (isolated mode)"
           fi
           assert_root_owned_path "${root_mnt}" "${words[2]:-}" "${name}"
           ;;
@@ -242,22 +222,17 @@ assert_root_executes_only_root_owned_code() {
           if [ "${words[1]:-}" != "-c" ]; then
             assert_root_owned_path "${root_mnt}" "${words[1]:-}" "${name}"
           elif [[ "${line}" == *"/opt/VibeSensor/"* ]]; then
-            echo "Validation failed: ${name} runs an inline root shell command that uses the install tree"
-            exit 1
+            fail "${name} runs an inline root shell command that uses the install tree"
           fi
           ;;
       esac
     done < <(grep -E '^Exec[A-Za-z]*=' "${unit}")
   done
 
-  if [ ! -d "${release_helpers}" ]; then
-    echo "Validation failed: missing ${release_helpers}"
-    exit 1
-  fi
+  require -d "${release_helpers}"
   for helper in "${release_helpers}"/*; do
     if ! cmp -s "${helper}" "${root_mnt}${ROOT_HELPER_DIR}/${helper##*/}"; then
-      echo "Validation failed: ${ROOT_HELPER_DIR}/${helper##*/} is not an installed copy of root-helpers/${helper##*/}"
-      exit 1
+      fail "${ROOT_HELPER_DIR}/${helper##*/} is not an installed copy of root-helpers/${helper##*/}"
     fi
   done
   for helper in "${root_mnt}${ROOT_HELPER_DIR}"/*; do
@@ -272,27 +247,17 @@ assert_root_executes_only_root_owned_code() {
 assert_root_side_stamp_matches_app() {
   local root_mnt="$1"
   local stamp="${root_mnt}${ROOT_HELPER_DIR}/root-side.sha256"
-  local candidate="" module="" expected="" actual=""
+  local module="" expected="" actual=""
 
-  for candidate in "${root_mnt}"/opt/VibeSensor/apps/server/.venv/lib/python*/site-packages/vibesensor/common/root_side.py; do
-    if [ -f "${candidate}" ]; then
-      module="${candidate}"
-      break
-    fi
-  done
-  if [ -z "${module}" ]; then
-    echo "Validation failed: missing site-packages/vibesensor/common/root_side.py under ${root_mnt}/opt/VibeSensor/apps/server/.venv"
-    exit 1
-  fi
+  module="$(installed_app_dir "${root_mnt}")/common/root_side.py"
+  require -f "${module}"
   expected="$(sed -n 's/^ROOT_SIDE_DIGEST: Final = "\([0-9a-f]\{64\}\)"$/\1/p' "${module}")"
   if [ ! -f "${stamp}" ]; then
-    echo "Validation failed: missing ${ROOT_HELPER_DIR}/root-side.sha256 (install_systemd_units.sh did not finish)"
-    exit 1
+    fail "missing ${ROOT_HELPER_DIR}/root-side.sha256 (install_systemd_units.sh did not finish)"
   fi
   actual="$(sha256sum <"${stamp}" | cut -c1-64)"
   if [ -z "${expected}" ] || [ "${actual}" != "${expected}" ]; then
-    echo "Validation failed: installed root side digest ${actual} does not match the app's ROOT_SIDE_DIGEST ${expected:-(not found)}"
-    exit 1
+    fail "installed root side digest ${actual} does not match the app's ROOT_SIDE_DIGEST ${expected:-(not found)}"
   fi
 }
 
@@ -307,20 +272,16 @@ assert_fast_boot_contract() {
   local off_unit="vibesensor-cloud-init-off.service"
 
   if grep -Eq '^(After|Wants|Requires)=.*network-online\.target' "${unit_dir}/vibesensor.service"; then
-    echo "Validation failed: vibesensor.service must not wait for network-online.target"
-    exit 1
+    fail "vibesensor.service must not wait for network-online.target"
   fi
   if [ -e "${root_mnt}/etc/cloud/cloud-init.disabled" ]; then
-    echo "Validation failed: /etc/cloud/cloud-init.disabled is baked in; cloud-init must provision the first boot"
-    exit 1
+    fail "/etc/cloud/cloud-init.disabled is baked in; cloud-init must provision the first boot"
   fi
   if [ "$(unit_value "${unit_dir}/${off_unit}" ExecStart 2>/dev/null)" != "/usr/bin/touch /etc/cloud/cloud-init.disabled" ]; then
-    echo "Validation failed: ${off_unit} must touch /etc/cloud/cloud-init.disabled"
-    exit 1
+    fail "${off_unit} must touch /etc/cloud/cloud-init.disabled"
   fi
   if [ ! -L "${unit_dir}/cloud-init.target.wants/${off_unit}" ]; then
-    echo "Validation failed: ${off_unit} is not enabled in cloud-init.target"
-    exit 1
+    fail "${off_unit} is not enabled in cloud-init.target"
   fi
 }
 
@@ -329,22 +290,26 @@ assert_fast_boot_contract() {
 # it with tools/build_ui_static.py, as the release build does).
 assert_packaged_ui_build_record() {
   local root_mnt="$1"
-  local candidate="" static_dir=""
+  local static_dir=""
 
-  for candidate in "${root_mnt}"/opt/VibeSensor/apps/server/.venv/lib/python*/site-packages/vibesensor/static; do
-    if [ -d "${candidate}" ]; then
-      static_dir="${candidate}"
-      break
-    fi
-  done
-  if [ -z "${static_dir}" ]; then
-    echo "Validation failed: missing site-packages/vibesensor/static under ${root_mnt}/opt/VibeSensor/apps/server/.venv"
-    exit 1
-  fi
+  static_dir="$(installed_app_dir "${root_mnt}")/static"
+  require -d "${static_dir}"
   if ! "${VS_PYTHON_BIN:-python3}" "${REPO_ROOT}/tools/build_ui_static.py" --verify "${static_dir}"; then
-    echo "Validation failed: packaged UI assets in ${static_dir} do not match their build record"
-    exit 1
+    fail "packaged UI assets in ${static_dir} do not match their build record"
   fi
+}
+
+# The value of the last "<prefix>value" line in config.txt that applies to every
+# board ([all] or no filter).
+config_txt_value() {
+  awk -v prefix="$2" '
+    /^\[/ {section = $0; next}
+    index($0, prefix) == 1 && (section == "" || section == "[all]") {
+      value = substr($0, length(prefix) + 1)
+      sub(/[[:space:]].*/, "", value)
+    }
+    END {print value}
+  ' "$1"
 }
 
 # VibeSensor is headless (no HDMI, no camera): the minimum GPU split and no KMS
@@ -356,32 +321,20 @@ assert_headless_boot_config() {
   local gpu_mem=""
   local firmware=""
 
-  if [ ! -f "${config_txt}" ]; then
-    echo "Validation failed: missing ${config_txt}"
-    exit 1
-  fi
-  # The last gpu_mem that applies to every board ([all] or no filter) wins.
-  gpu_mem="$(awk '
-    /^\[/ {section = $0; next}
-    /^gpu_mem=/ && (section == "" || section == "[all]") {value = substr($0, 9)}
-    END {print value}
-  ' "${config_txt}")"
-  if [ "${gpu_mem%%[[:space:]]*}" != "16" ]; then
-    echo "Validation failed: config.txt must set gpu_mem=16 for all boards (headless), got '${gpu_mem}'"
-    exit 1
+  require -f "${config_txt}"
+  gpu_mem="$(config_txt_value "${config_txt}" gpu_mem=)"
+  if [ "${gpu_mem}" != "16" ]; then
+    fail "config.txt must set gpu_mem=16 for all boards (headless), got '${gpu_mem}'"
   fi
   if grep -Eq '^(dtoverlay=vc4-(f)?kms-v3d|max_framebuffers=)' "${config_txt}"; then
-    echo "Validation failed: config.txt still enables the KMS display driver (dtoverlay=vc4-kms-v3d / max_framebuffers)"
-    exit 1
+    fail "config.txt still enables the KMS display driver (dtoverlay=vc4-kms-v3d / max_framebuffers)"
   fi
   if grep -Eq '^camera_auto_detect=1' "${config_txt}"; then
-    echo "Validation failed: config.txt still auto-detects cameras (camera_auto_detect=1)"
-    exit 1
+    fail "config.txt still auto-detects cameras (camera_auto_detect=1)"
   fi
   for firmware in start_cd.elf fixup_cd.dat; do
     if [ ! -f "${boot_mnt}/${firmware}" ]; then
-      echo "Validation failed: gpu_mem=16 needs ${firmware} on the boot partition"
-      exit 1
+      fail "gpu_mem=16 needs ${firmware} on the boot partition"
     fi
   done
 }
@@ -407,8 +360,7 @@ assert_baseline_firmware() {
     echo "WARNING: ${problem}; first-boot flashing requires the online updater (ALLOW_MISSING_BASELINE_FIRMWARE=1)"
     return 0
   fi
-  echo "Validation failed: ${problem}; first-boot flashing would require the online updater. Rebuild online, or set ALLOW_MISSING_BASELINE_FIRMWARE=1 for an offline build."
-  exit 1
+  fail "${problem}; first-boot flashing would require the online updater. Rebuild online, or set ALLOW_MISSING_BASELINE_FIRMWARE=1 for an offline build."
 }
 
 # A hung kernel or PID 1 must reset the Pi instead of leaving it powered and
@@ -429,345 +381,187 @@ assert_hardware_watchdog() {
     ''|*[!0-9]*) seconds=0 ;;
   esac
   if [ "${seconds}" -lt 1 ] || [ "${seconds}" -gt 15 ]; then
-    echo "Validation failed: ${dropin} must set [Manager] RuntimeWatchdogSec to 1..15 s, got '${runtime}'"
-    exit 1
+    fail "${dropin} must set [Manager] RuntimeWatchdogSec to 1..15 s, got '${runtime}'"
   fi
-  # The last dtparam=watchdog that applies to every board ([all] or no filter) wins.
   if [ -f "${config_txt}" ]; then
-    watchdog="$(awk '
-      /^\[/ {section = $0; next}
-      /^dtparam=watchdog=/ && (section == "" || section == "[all]") {value = substr($0, 18)}
-      END {print value}
-    ' "${config_txt}")"
+    watchdog="$(config_txt_value "${config_txt}" dtparam=watchdog=)"
   fi
-  if [ "${watchdog%%[[:space:]]*}" != "on" ]; then
-    echo "Validation failed: config.txt must set dtparam=watchdog=on for all boards, got '${watchdog}'"
-    exit 1
+  if [ "${watchdog}" != "on" ]; then
+    fail "config.txt must set dtparam=watchdog=on for all boards, got '${watchdog}'"
   fi
 }
 
-validate_image_artifact() {
-  local FINAL_ARTIFACT="$1"
-  local INSPECT_DIR="${OUT_DIR}/inspect"
-  local INSPECT_IMG="${FINAL_ARTIFACT}"
-  local MOUNT_DIR="${OUT_DIR}/mount"
-  local BOOT_MNT="${MOUNT_DIR}/boot"
-  local ROOT_MNT="${MOUNT_DIR}/root"
-  local LOOP_DEV=""
-  local RFKILL_PATH=""
-  local BLUETOOTHCTL_PATH=""
-  local SDPTOOL_PATH=""
-  local IW_PATH=""
-  local DNSMASQ_PATH=""
-  local GPSD_PATH=""
-  local OPENBLAS_LIB=""
-  local ROOTFS_PYPROJECT=""
-  local PYTHON_RUNTIME_INFO_PATH=""
-  local RECORDED_SYSTEM_PYTHON=""
-  local RECORDED_SYSTEM_PYTHON_VERSION=""
-  local RECORDED_VENV_PYTHON=""
-  local RECORDED_VENV_PYTHON_VERSION=""
-  local RECORDED_SUPPORTED_PYTHON_FLOOR=""
-  local ACTUAL_SUPPORTED_PYTHON_FLOOR=""
-  local ACTUAL_VENV_PYTHON_VERSION=""
-  local SHADOW_LINE=""
-  local SHADOW_HASH=""
-  local VENV_ROOT=""
-  local ACTIVE_SLOT=""
+# The checks below read the image mounted by validate_image_artifact: ROOT_MNT
+# is its root filesystem.
 
-  VALIDATED_IMAGE_PYTHON_VERSION=""
-  VALIDATED_IMAGE_PYTHON_FLOOR=""
+assert_rootfs_binary() {
+  local name="$1"
+  local candidate=""
+  for candidate in "/usr/bin/${name}" "/usr/sbin/${name}" "/bin/${name}" "/sbin/${name}"; do
+    if [ -x "${ROOT_MNT}${candidate}" ]; then
+      return 0
+    fi
+  done
+  fail "missing executable '${name}' in rootfs PATH locations"
+}
 
-  mkdir -p "${INSPECT_DIR}"
+assert_rootfs_package() {
+  local pkg="$1"
+  if ! awk -v pkg="${pkg}" '
+    BEGIN {in_pkg=0; ok=0}
+    $0 == "Package: " pkg {in_pkg=1; next}
+    /^Package: / && in_pkg {exit}
+    in_pkg && $0 == "Status: install ok installed" {ok=1}
+    END {exit(ok ? 0 : 1)}
+  ' "${ROOT_MNT}/var/lib/dpkg/status"; then
+    fail "package '${pkg}' is not installed in image rootfs"
+  fi
+}
 
-  case "${FINAL_ARTIFACT}" in
-    *.img)
-      ;;
-    *.img.xz)
-      require_cmd xz
-      INSPECT_IMG="${FINAL_ARTIFACT%.xz}"
-      xz -dkf "${FINAL_ARTIFACT}"
-      ;;
-    *.zip)
-      require_cmd unzip
-      unzip -o "${FINAL_ARTIFACT}" -d "${INSPECT_DIR}" >/dev/null
-      INSPECT_IMG="$(find "${INSPECT_DIR}" -maxdepth 1 -type f -name "*.img" | sort -r | head -n 1 || true)"
-      if [ -z "${INSPECT_IMG}" ]; then
-        echo "ZIP artifact did not contain an .img file: ${FINAL_ARTIFACT}"
-        exit 1
-      fi
-      ;;
-    *)
-      echo "Unsupported artifact format: ${FINAL_ARTIFACT}"
-      exit 1
-      ;;
-  esac
+# What the hotspot, Bluetooth OBD, GPS and USB tethering need from the OS.
+assert_system_packages() {
+  local name=""
 
-  if [ ! -f "${INSPECT_IMG}" ]; then
-    echo "Inspection image does not exist: ${INSPECT_IMG}"
-    exit 1
+  require -x "${ROOT_MNT}/usr/bin/nmcli"
+  for name in rfkill bluetoothctl sdptool iw dnsmasq gpsd usbmuxd; do
+    assert_rootfs_binary "${name}"
+  done
+  for name in gpsd bluez pi-bluetooth openssh-server libopenblas0-pthread libgfortran5 \
+    usbmuxd python3-yaml libimobiledevice-1.0-6; do
+    assert_rootfs_package "${name}"
+  done
+
+  if ! grep -R -n "ipheth" "${ROOT_MNT}/lib/modules"/*/modules.alias* "${ROOT_MNT}/lib/modules"/*/modules.builtin* >/dev/null 2>&1; then
+    fail "kernel metadata does not advertise ipheth support"
   fi
 
-  mkdir -p "${BOOT_MNT}" "${ROOT_MNT}"
-
-  cleanup_mounts() {
-    set +e
-    if mountpoint -q "${ROOT_MNT}"; then
-      sudo umount "${ROOT_MNT}"
-    fi
-    if mountpoint -q "${BOOT_MNT}"; then
-      sudo umount "${BOOT_MNT}"
-    fi
-    if [ -n "${LOOP_DEV}" ]; then
-      sudo losetup -d "${LOOP_DEV}"
-    fi
-  }
-  trap cleanup_mounts EXIT
-
-  LOOP_DEV="$(sudo losetup -Pf --show "${INSPECT_IMG}")"
-  sudo mount "${LOOP_DEV}p1" "${BOOT_MNT}"
-  sudo mount "${LOOP_DEV}p2" "${ROOT_MNT}"
-
-  if [ ! -d "${ROOT_MNT}/opt/VibeSensor" ]; then
-    echo "Validation failed: missing ${ROOT_MNT}/opt/VibeSensor"
-    exit 1
+  if [ -z "$(find "${ROOT_MNT}/usr/lib" -type f -name 'libopenblas*.so*' -print -quit)" ]; then
+    fail "OpenBLAS runtime library not found in rootfs"
   fi
+}
 
-  if [ ! -x "${ROOT_MNT}/usr/bin/nmcli" ]; then
-    echo "Validation failed: missing executable ${ROOT_MNT}/usr/bin/nmcli"
-    exit 1
-  fi
-
-  assert_rootfs_binary() {
-    local name="$1"
-    local path=""
-    for candidate in "/usr/bin/${name}" "/usr/sbin/${name}" "/bin/${name}" "/sbin/${name}"; do
-      if [ -x "${ROOT_MNT}${candidate}" ]; then
-        path="${candidate}"
-        break
-      fi
-    done
-    if [ -z "${path}" ]; then
-      echo "Validation failed: missing executable '${name}' in rootfs PATH locations"
-      exit 1
-    fi
-    printf '%s\n' "${path}"
-  }
-
-  assert_rootfs_package() {
-    local pkg="$1"
-    if ! awk -v pkg="${pkg}" '
-      BEGIN {in_pkg=0; ok=0}
-      $0 == "Package: " pkg {in_pkg=1; next}
-      /^Package: / && in_pkg {exit}
-      in_pkg && $0 == "Status: install ok installed" {ok=1}
-      END {exit(ok ? 0 : 1)}
-    ' "${ROOT_MNT}/var/lib/dpkg/status"; then
-      echo "Validation failed: package '${pkg}' is not installed in image rootfs"
-      exit 1
-    fi
-  }
-
-  RFKILL_PATH="$(assert_rootfs_binary rfkill)"
-  BLUETOOTHCTL_PATH="$(assert_rootfs_binary bluetoothctl)"
-  SDPTOOL_PATH="$(assert_rootfs_binary sdptool)"
-  IW_PATH="$(assert_rootfs_binary iw)"
-  DNSMASQ_PATH="$(assert_rootfs_binary dnsmasq)"
-  GPSD_PATH="$(assert_rootfs_binary gpsd)"
-  USBMUXD_PATH="$(assert_rootfs_binary usbmuxd)"
-
-  if [ ! -f "${ROOT_MNT}/etc/systemd/system/vibesensor-hotspot.service" ]; then
-    echo "Validation failed: missing ${ROOT_MNT}/etc/systemd/system/vibesensor-hotspot.service"
-    exit 1
-  fi
+assert_system_files() {
+  require -f "${ROOT_MNT}/etc/systemd/system/vibesensor-hotspot.service"
 
   if [ ! -f "${ROOT_MNT}/usr/lib/systemd/system/bluetooth.service" ] && \
     [ ! -f "${ROOT_MNT}/lib/systemd/system/bluetooth.service" ]; then
-    echo "Validation failed: missing bluetooth.service systemd unit in the image rootfs"
-    exit 1
+    fail "missing bluetooth.service systemd unit in the image rootfs"
   fi
-
-  assert_privileged_helper_contract "${ROOT_MNT}"
-  assert_root_executes_only_root_owned_code "${ROOT_MNT}"
-  assert_root_side_stamp_matches_app "${ROOT_MNT}"
-  assert_fast_boot_contract "${ROOT_MNT}"
-  assert_headless_boot_config "${BOOT_MNT}"
-  assert_hardware_watchdog "${ROOT_MNT}" "${BOOT_MNT}"
 
   if ! grep -Fq 'rfkill unblock wifi || rfkill unblock all || true' \
     "${ROOT_MNT}/etc/systemd/system/vibesensor-hotspot.service"; then
-    echo "Validation failed: hotspot service is missing the rfkill Wi-Fi preflight"
-    exit 1
+    fail "hotspot service is missing the rfkill Wi-Fi preflight"
   fi
 
-  if [ ! -f "${ROOT_MNT}/etc/systemd/system/vibesensor-hotspot-self-heal.service" ]; then
-    echo "Validation failed: missing ${ROOT_MNT}/etc/systemd/system/vibesensor-hotspot-self-heal.service"
-    exit 1
-  fi
+  require -f "${ROOT_MNT}/etc/systemd/system/vibesensor-hotspot-self-heal.service"
 
   # The journal must survive power cuts (apps/server/systemd/vibesensor-journald.conf).
   if [ "$(unit_value "${ROOT_MNT}/etc/systemd/journald.conf.d/90-vibesensor.conf" Storage 2>/dev/null)" != "persistent" ]; then
-    echo "Validation failed: ${ROOT_MNT}/etc/systemd/journald.conf.d/90-vibesensor.conf must set Storage=persistent"
-    exit 1
+    fail "${ROOT_MNT}/etc/systemd/journald.conf.d/90-vibesensor.conf must set Storage=persistent"
   fi
 
-  if [ ! -f "${ROOT_MNT}/usr/lib/systemd/system/usbmuxd.service" ]; then
-    echo "Validation failed: missing ${ROOT_MNT}/usr/lib/systemd/system/usbmuxd.service"
-    exit 1
-  fi
-
-  if [ ! -f "${ROOT_MNT}/usr/lib/udev/rules.d/39-usbmuxd.rules" ]; then
-    echo "Validation failed: missing ${ROOT_MNT}/usr/lib/udev/rules.d/39-usbmuxd.rules"
-    exit 1
-  fi
+  require -f "${ROOT_MNT}/usr/lib/systemd/system/usbmuxd.service"
+  require -f "${ROOT_MNT}/usr/lib/udev/rules.d/39-usbmuxd.rules"
 
   if ! grep -q 'gpsdctl@%k.service' "${ROOT_MNT}/etc/udev/rules.d/61-vibesensor-gps.rules" 2>/dev/null; then
-    echo "Validation failed: missing USB GPS hot-add rule ${ROOT_MNT}/etc/udev/rules.d/61-vibesensor-gps.rules"
-    exit 1
+    fail "missing USB GPS hot-add rule ${ROOT_MNT}/etc/udev/rules.d/61-vibesensor-gps.rules"
   fi
 
   if [ "$(unit_value "${ROOT_MNT}/etc/systemd/system/vibesensor-hotspot-self-heal.service" ExecStart)" != \
     "/usr/bin/python3 -I ${ROOT_HELPER_DIR}/vibesensor_hotspot.py watchdog" ]; then
-    echo "Validation failed: hotspot watchdog service must run ${ROOT_HELPER_DIR}/vibesensor_hotspot.py watchdog"
-    exit 1
+    fail "hotspot watchdog service must run ${ROOT_HELPER_DIR}/vibesensor_hotspot.py watchdog"
   fi
 
-  if [ ! -d "${ROOT_MNT}/etc/vibesensor" ]; then
-    echo "Validation failed: missing ${ROOT_MNT}/etc/vibesensor"
-    exit 1
-  fi
-
-  assert_wheel_static_data_contract "${ROOT_MNT}"
-  assert_packaged_ui_build_record "${ROOT_MNT}"
-
-  ROOTFS_PYPROJECT="${ROOT_MNT}/opt/VibeSensor/apps/server/pyproject.toml"
-  if [ ! -f "${ROOTFS_PYPROJECT}" ]; then
-    echo "Validation failed: missing ${ROOTFS_PYPROJECT}"
-    exit 1
-  fi
+  require -d "${ROOT_MNT}/etc/vibesensor"
 
   if [ ! -d "${ROOT_MNT}/var/log/wifi" ] && [ ! -f "${ROOT_MNT}/etc/tmpfiles.d/vibesensor-wifi.conf" ]; then
-    echo "Validation failed: missing /var/log/wifi and /etc/tmpfiles.d/vibesensor-wifi.conf"
-    exit 1
+    fail "missing /var/log/wifi and /etc/tmpfiles.d/vibesensor-wifi.conf"
+  fi
+}
+
+# A/B venv slots: systemd paths route through .venv/bin -> current/bin -> slots/<version>/bin.
+assert_venv_slot_layout() {
+  local venv="${ROOT_MNT}/opt/VibeSensor/apps/server/.venv" slot=""
+
+  if [ ! -f "${venv}/bin/python3" ] && \
+    [ ! -f "${venv}/bin/python" ]; then
+    fail "Python venv not built at ${venv}/bin"
   fi
 
-  if [ ! -f "${ROOT_MNT}/opt/VibeSensor/apps/server/.venv/bin/python3" ] && \
-    [ ! -f "${ROOT_MNT}/opt/VibeSensor/apps/server/.venv/bin/python" ]; then
-    echo "Validation failed: Python venv not built at ${ROOT_MNT}/opt/VibeSensor/apps/server/.venv/bin"
-    exit 1
+  slot="$(readlink "${venv}/current" || true)"
+  if [ "$(readlink "${venv}/bin" || true)" != "current/bin" ] || [ "${slot#slots/}" = "${slot}" ]; then
+    fail "${venv} is not in the A/B slot layout (current -> slots/<version>, bin -> current/bin)"
+  fi
+  if [ ! -x "${venv}/${slot}/bin/vibesensor-server.app" ] || \
+    ! head -n 1 "${venv}/${slot}/bin/vibesensor-server" | grep -q -- ' -IS$'; then
+    fail "${venv}/${slot} is missing the boot-check launcher"
+  fi
+}
+
+run_qemu_chroot() {
+  sudo cp /usr/bin/qemu-arm-static "${ROOT_MNT}/usr/bin/"
+  sudo chroot "${ROOT_MNT}" /usr/bin/qemu-arm-static "$@"
+}
+
+# The Python that the build recorded is the one the venv runs, and it meets the supported floor.
+assert_python_runtime() {
+  local python_runtime_info_path="${ROOT_MNT}/opt/VibeSensor/apps/server/.venv/.vibesensor-python-runtime.env"
+  local rootfs_pyproject="${ROOT_MNT}/opt/VibeSensor/apps/server/pyproject.toml"
+  local recorded_system_python="" recorded_system_python_version=""
+  local recorded_venv_python="" recorded_venv_python_version="" actual_venv_python_version=""
+  local recorded_supported_python_floor="" actual_supported_python_floor=""
+
+  require -f "${python_runtime_info_path}"
+  require -f "${rootfs_pyproject}"
+
+  recorded_system_python="$(read_env_file_value "${python_runtime_info_path}" "system_python" || true)"
+  recorded_system_python_version="$(read_env_file_value "${python_runtime_info_path}" "system_python_version" || true)"
+  recorded_venv_python="$(read_env_file_value "${python_runtime_info_path}" "venv_python" || true)"
+  recorded_venv_python_version="$(read_env_file_value "${python_runtime_info_path}" "venv_python_version" || true)"
+  recorded_supported_python_floor="$(read_env_file_value "${python_runtime_info_path}" "supported_python_floor" || true)"
+
+  if [ -z "${recorded_system_python}" ] || [ -z "${recorded_system_python_version}" ] || \
+    [ -z "${recorded_venv_python}" ] || [ -z "${recorded_venv_python_version}" ] || \
+    [ -z "${recorded_supported_python_floor}" ]; then
+    fail "Python runtime metadata file is incomplete at ${python_runtime_info_path}"
   fi
 
-  # A/B venv slots: systemd paths route through .venv/bin -> current/bin -> slots/<version>/bin.
-  VENV_ROOT="${ROOT_MNT}/opt/VibeSensor/apps/server/.venv"
-  ACTIVE_SLOT="$(readlink "${VENV_ROOT}/current" || true)"
-  if [ "$(readlink "${VENV_ROOT}/bin" || true)" != "current/bin" ] || [ "${ACTIVE_SLOT#slots/}" = "${ACTIVE_SLOT}" ]; then
-    echo "Validation failed: ${VENV_ROOT} is not in the A/B slot layout (current -> slots/<version>, bin -> current/bin)"
-    exit 1
-  fi
-  if [ ! -x "${VENV_ROOT}/${ACTIVE_SLOT}/bin/vibesensor-server.app" ] || \
-    ! head -n 1 "${VENV_ROOT}/${ACTIVE_SLOT}/bin/vibesensor-server" | grep -q -- ' -IS$'; then
-    echo "Validation failed: ${VENV_ROOT}/${ACTIVE_SLOT} is missing the boot-check launcher"
-    exit 1
+  actual_supported_python_floor="$(read_supported_python_floor_from_pyproject "${rootfs_pyproject}" || true)"
+  if [ -z "${actual_supported_python_floor}" ]; then
+    fail "Could not determine supported Python floor from ${rootfs_pyproject}"
   fi
 
-  assert_baseline_firmware "${ROOT_MNT}"
-
-  assert_rootfs_package gpsd
-  assert_rootfs_package bluez
-  assert_rootfs_package pi-bluetooth
-  assert_rootfs_package openssh-server
-  assert_rootfs_package libopenblas0-pthread
-  assert_rootfs_package libgfortran5
-  assert_rootfs_package usbmuxd
-  assert_rootfs_package python3-yaml
-  assert_rootfs_package libimobiledevice-1.0-6
-
-  if ! grep -R -n "ipheth" "${ROOT_MNT}/lib/modules"/*/modules.alias* "${ROOT_MNT}/lib/modules"/*/modules.builtin* >/dev/null 2>&1; then
-    echo "Validation failed: kernel metadata does not advertise ipheth support"
-    exit 1
-  fi
-
-  OPENBLAS_LIB="$(find "${ROOT_MNT}/usr/lib" -type f -name 'libopenblas*.so*' | head -n 1 || true)"
-  if [ -z "${OPENBLAS_LIB}" ]; then
-    echo "Validation failed: OpenBLAS runtime library not found in rootfs"
-    exit 1
-  fi
-
-  run_qemu_chroot() {
-    sudo cp /usr/bin/qemu-arm-static "${ROOT_MNT}/usr/bin/"
-    sudo chroot "${ROOT_MNT}" /usr/bin/qemu-arm-static "$@"
-  }
-
-  PYTHON_RUNTIME_INFO_PATH="${ROOT_MNT}/opt/VibeSensor/apps/server/.venv/.vibesensor-python-runtime.env"
-  if [ ! -f "${PYTHON_RUNTIME_INFO_PATH}" ]; then
-    echo "Validation failed: missing ${PYTHON_RUNTIME_INFO_PATH}"
-    exit 1
-  fi
-
-  RECORDED_SYSTEM_PYTHON="$(read_env_file_value "${PYTHON_RUNTIME_INFO_PATH}" "system_python" || true)"
-  RECORDED_SYSTEM_PYTHON_VERSION="$(read_env_file_value "${PYTHON_RUNTIME_INFO_PATH}" "system_python_version" || true)"
-  RECORDED_VENV_PYTHON="$(read_env_file_value "${PYTHON_RUNTIME_INFO_PATH}" "venv_python" || true)"
-  RECORDED_VENV_PYTHON_VERSION="$(read_env_file_value "${PYTHON_RUNTIME_INFO_PATH}" "venv_python_version" || true)"
-  RECORDED_SUPPORTED_PYTHON_FLOOR="$(read_env_file_value "${PYTHON_RUNTIME_INFO_PATH}" "supported_python_floor" || true)"
-
-  if [ -z "${RECORDED_SYSTEM_PYTHON}" ] || [ -z "${RECORDED_SYSTEM_PYTHON_VERSION}" ] || \
-    [ -z "${RECORDED_VENV_PYTHON}" ] || [ -z "${RECORDED_VENV_PYTHON_VERSION}" ] || \
-    [ -z "${RECORDED_SUPPORTED_PYTHON_FLOOR}" ]; then
-    echo "Validation failed: Python runtime metadata file is incomplete at ${PYTHON_RUNTIME_INFO_PATH}"
-    exit 1
-  fi
-
-  ACTUAL_SUPPORTED_PYTHON_FLOOR="$(read_supported_python_floor_from_pyproject "${ROOTFS_PYPROJECT}" || true)"
-  if [ -z "${ACTUAL_SUPPORTED_PYTHON_FLOOR}" ]; then
-    echo "Validation failed: Could not determine supported Python floor from ${ROOTFS_PYPROJECT}"
-    exit 1
-  fi
-
-  ACTUAL_VENV_PYTHON_VERSION="$(
+  actual_venv_python_version="$(
     run_qemu_chroot /opt/VibeSensor/apps/server/.venv/bin/python -c '
 import sys
 print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")
 '
   )"
 
-  if [ "${RECORDED_VENV_PYTHON}" != "/opt/VibeSensor/apps/server/.venv/bin/python" ]; then
-    echo "Validation failed: recorded venv Python path ${RECORDED_VENV_PYTHON} does not match /opt/VibeSensor/apps/server/.venv/bin/python"
-    exit 1
+  if [ "${recorded_venv_python}" != "/opt/VibeSensor/apps/server/.venv/bin/python" ]; then
+    fail "recorded venv Python path ${recorded_venv_python} does not match /opt/VibeSensor/apps/server/.venv/bin/python"
   fi
 
-  if [ "${RECORDED_VENV_PYTHON_VERSION}" != "${ACTUAL_VENV_PYTHON_VERSION}" ]; then
-    echo "Validation failed: recorded image Python version ${RECORDED_VENV_PYTHON_VERSION} does not match actual venv version ${ACTUAL_VENV_PYTHON_VERSION}"
-    exit 1
+  if [ "${recorded_venv_python_version}" != "${actual_venv_python_version}" ]; then
+    fail "recorded image Python version ${recorded_venv_python_version} does not match actual venv version ${actual_venv_python_version}"
   fi
 
-  if [ "${RECORDED_SUPPORTED_PYTHON_FLOOR}" != "${ACTUAL_SUPPORTED_PYTHON_FLOOR}" ]; then
-    echo "Validation failed: recorded Python floor ${RECORDED_SUPPORTED_PYTHON_FLOOR} does not match pyproject floor ${ACTUAL_SUPPORTED_PYTHON_FLOOR}"
-    exit 1
+  if [ "${recorded_supported_python_floor}" != "${actual_supported_python_floor}" ]; then
+    fail "recorded Python floor ${recorded_supported_python_floor} does not match pyproject floor ${actual_supported_python_floor}"
   fi
 
-  if ! python_version_meets_floor "${ACTUAL_VENV_PYTHON_VERSION}" "${ACTUAL_SUPPORTED_PYTHON_FLOOR}"; then
-    echo "Validation failed: image runtime Python ${ACTUAL_VENV_PYTHON_VERSION} does not satisfy supported floor >=${ACTUAL_SUPPORTED_PYTHON_FLOOR}"
-    exit 1
+  if ! python_version_meets_floor "${actual_venv_python_version}" "${actual_supported_python_floor}"; then
+    fail "image runtime Python ${actual_venv_python_version} does not satisfy supported floor >=${actual_supported_python_floor}"
   fi
+}
 
-  VALIDATED_IMAGE_PYTHON_VERSION="${ACTUAL_VENV_PYTHON_VERSION}"
-  VALIDATED_IMAGE_PYTHON_FLOOR="${ACTUAL_SUPPORTED_PYTHON_FLOOR}"
-
-  if ! run_qemu_chroot /opt/VibeSensor/apps/server/.venv/bin/python -c '
-import vibesensor.updates.firmware.firmware_cache
-print("FIRMWARE_CACHE_MODULE_OK")
-'; then
-    echo "Validation failed: firmware_cache module not importable in target rootfs"
-    exit 1
-  fi
-
+assert_app_imports_from_its_wheel() {
   # The installed app must find its UI and build record where the release smoke expects them.
   if ! run_qemu_chroot /opt/VibeSensor/apps/server/.venv/bin/python -c '
 from vibesensor.updates.releases.release_validation import validate_packaged_static_assets
 print(validate_packaged_static_assets())
 '; then
-    echo "Validation failed: the installed app does not find its packaged UI assets and build record"
-    exit 1
+    fail "the installed app does not find its packaged UI assets and build record"
   fi
 
   if ! run_qemu_chroot /opt/VibeSensor/apps/server/.venv/bin/python - <<'PY'
@@ -781,14 +575,14 @@ mods = [
     "granian",
     "vibesensor",
     "vibesensor.dsp.vibration_strength",
+    "vibesensor.updates.firmware.firmware_cache",
 ]
 for mod in mods:
     importlib.import_module(mod)
 print("IMPORT_VALIDATION_OK")
 PY
   then
-    echo "Validation failed: Python import smoke test failed in ARM chroot"
-    exit 1
+    fail "Python import smoke test failed in ARM chroot"
   fi
 
   if ! run_qemu_chroot /opt/VibeSensor/apps/server/.venv/bin/python - <<'PY'
@@ -800,17 +594,17 @@ if "/site-packages/" not in str(module_path):
 print("WHEEL_INSTALL_PATH_OK")
 PY
   then
-    echo "Validation failed: vibesensor is not imported from site-packages wheel install"
-    exit 1
+    fail "vibesensor is not imported from site-packages wheel install"
   fi
 
   if run_qemu_chroot /bin/bash -lc '
 ls /opt/VibeSensor/apps/server/.venv/lib/python*/site-packages/__editable__.vibesensor-*.pth >/dev/null 2>&1
 '; then
-    echo "Validation failed: editable install marker found; expected wheel-first runtime"
-    exit 1
+    fail "editable install marker found; expected wheel-first runtime"
   fi
+}
 
+assert_server_starts() {
   if ! run_qemu_chroot /bin/bash -lc '
 set -e
 pkill -f "vibesensor-server" >/dev/null 2>&1 || true
@@ -885,10 +679,62 @@ case "$outcome" in
 esac
 echo "SERVER_STARTUP_SMOKE_OK"
 '; then
-    echo "Validation failed: vibesensor-server startup smoke failed in ARM chroot"
-    exit 1
+    fail "vibesensor-server startup smoke failed in ARM chroot"
+  fi
+}
+
+assert_hotspot_script() {
+  if grep -n "apt-get" "${ROOT_MNT}${ROOT_HELPER_DIR}/hotspot_nmcli.sh" >/dev/null 2>&1; then
+    fail "hotspot script still contains apt-get"
   fi
 
+  if ! grep -n "/var/log/wifi" "${ROOT_MNT}${ROOT_HELPER_DIR}/hotspot_nmcli.sh" >/dev/null 2>&1; then
+    fail "hotspot script does not reference /var/log/wifi"
+  fi
+
+  require -f "${ROOT_MNT}/etc/NetworkManager/conf.d/99-vibesensor-dnsmasq.conf"
+
+  # Captive portal: the hotspot script writes the AP-only dnsmasq entry that
+  # the root-side hotspot helper exports for the OS connectivity-probe hosts.
+  if ! grep -n "dnsmasq-shared.d/vibesensor-captive-portal.conf" \
+    "${ROOT_MNT}${ROOT_HELPER_DIR}/hotspot_nmcli.sh" >/dev/null 2>&1; then
+    fail "hotspot script does not write the captive-portal dnsmasq entry"
+  fi
+  if ! run_qemu_chroot /usr/bin/python3 -I "${ROOT_HELPER_DIR}/vibesensor_hotspot.py" config /etc/vibesensor/config.yaml \
+    | grep -E "^CAPTIVE_DNS_ADDRESS=/connectivitycheck\.gstatic\.com/.*/captive\.apple\.com/.*/10\.4\.0\.1$" \
+    >/dev/null; then
+    fail "the root-side hotspot helper does not export the captive-portal probe hosts"
+  fi
+}
+
+assert_first_user() {
+  local shadow_line="" shadow_hash=""
+
+  if [ -f "${ROOT_MNT}/etc/xdg/autostart/piwiz.desktop" ]; then
+    fail "first-boot user wizard still present (${ROOT_MNT}/etc/xdg/autostart/piwiz.desktop)"
+  fi
+
+  if ! grep -E "^${VS_FIRST_USER_NAME}:" "${ROOT_MNT}/etc/passwd" >/dev/null 2>&1; then
+    fail "expected user '${VS_FIRST_USER_NAME}' missing from /etc/passwd"
+  fi
+
+  shadow_line="$(sudo grep -E "^${VS_FIRST_USER_NAME}:" "${ROOT_MNT}/etc/shadow" || true)"
+  shadow_hash="$(printf '%s\n' "${shadow_line}" | cut -d: -f2)"
+  if [ -z "${shadow_hash}" ] || [ "${shadow_hash}" = "*" ] || [ "${shadow_hash}" = "!" ]; then
+    fail "first user '${VS_FIRST_USER_NAME}' has no usable password hash"
+  fi
+
+  require_cmd perl
+  if ! perl -e '
+my ($plain, $shadow_hash) = @ARGV;
+exit(crypt($plain, $shadow_hash) eq $shadow_hash ? 0 : 1);
+' "${VS_FIRST_USER_PASS}" "${shadow_hash}"
+  then
+    fail "first user password hash does not match VS_FIRST_USER_PASS"
+  fi
+}
+
+assert_ssh_ready() {
   if ! run_qemu_chroot /bin/bash -lc '
 set -e
 rm -f /etc/ssh/ssh_host_*_key*
@@ -900,166 +746,123 @@ fi
 /usr/sbin/sshd -t
 echo "SSHD_FIRST_BOOT_READINESS_OK"
 '; then
-    echo "Validation failed: sshd first-boot readiness test failed"
-    exit 1
-  fi
-
-  if grep -n "apt-get" "${ROOT_MNT}${ROOT_HELPER_DIR}/hotspot_nmcli.sh" >/dev/null 2>&1; then
-    echo "Validation failed: hotspot script still contains apt-get"
-    exit 1
-  fi
-
-  if ! grep -n "/var/log/wifi" "${ROOT_MNT}${ROOT_HELPER_DIR}/hotspot_nmcli.sh" >/dev/null 2>&1; then
-    echo "Validation failed: hotspot script does not reference /var/log/wifi"
-    exit 1
-  fi
-
-  if [ ! -f "${ROOT_MNT}/etc/NetworkManager/conf.d/99-vibesensor-dnsmasq.conf" ]; then
-    echo "Validation failed: missing ${ROOT_MNT}/etc/NetworkManager/conf.d/99-vibesensor-dnsmasq.conf"
-    exit 1
-  fi
-
-  # Captive portal: the hotspot script writes the AP-only dnsmasq entry that
-  # the root-side hotspot helper exports for the OS connectivity-probe hosts.
-  if ! grep -n "dnsmasq-shared.d/vibesensor-captive-portal.conf" \
-    "${ROOT_MNT}${ROOT_HELPER_DIR}/hotspot_nmcli.sh" >/dev/null 2>&1; then
-    echo "Validation failed: hotspot script does not write the captive-portal dnsmasq entry"
-    exit 1
-  fi
-  if ! run_qemu_chroot /usr/bin/python3 -I "${ROOT_HELPER_DIR}/vibesensor_hotspot.py" config /etc/vibesensor/config.yaml \
-    | grep -E "^CAPTIVE_DNS_ADDRESS=/connectivitycheck\.gstatic\.com/.*/captive\.apple\.com/.*/10\.4\.0\.1$" \
-    >/dev/null; then
-    echo "Validation failed: the root-side hotspot helper does not export the captive-portal probe hosts"
-    exit 1
-  fi
-
-  if [ -f "${ROOT_MNT}/etc/xdg/autostart/piwiz.desktop" ]; then
-    echo "Validation failed: first-boot user wizard still present (${ROOT_MNT}/etc/xdg/autostart/piwiz.desktop)"
-    exit 1
-  fi
-
-  if ! grep -E "^${VS_FIRST_USER_NAME}:" "${ROOT_MNT}/etc/passwd" >/dev/null 2>&1; then
-    echo "Validation failed: expected user '${VS_FIRST_USER_NAME}' missing from /etc/passwd"
-    exit 1
+    fail "sshd first-boot readiness test failed"
   fi
 
   if [ ! -f "${ROOT_MNT}/etc/ssh/sshd_config.d/99-vibesensor-password-auth.conf" ]; then
-    echo "Validation failed: missing SSH password-auth drop-in"
-    exit 1
+    fail "missing SSH password-auth drop-in"
   fi
 
   if ! grep -Eq '^PasswordAuthentication[[:space:]]+yes$' "${ROOT_MNT}/etc/ssh/sshd_config.d/99-vibesensor-password-auth.conf"; then
-    echo "Validation failed: SSH password auth drop-in does not enable PasswordAuthentication"
-    exit 1
+    fail "SSH password auth drop-in does not enable PasswordAuthentication"
   fi
 
   if [ ! -L "${ROOT_MNT}/etc/systemd/system/multi-user.target.wants/ssh.service" ]; then
-    echo "Validation failed: ssh.service is not enabled in multi-user.target"
-    exit 1
+    fail "ssh.service is not enabled in multi-user.target"
   fi
 
   if [ -L "${ROOT_MNT}/etc/systemd/system/ssh.service" ] && \
     [ "$(readlink "${ROOT_MNT}/etc/systemd/system/ssh.service")" = "/dev/null" ]; then
-    echo "Validation failed: ssh.service is masked"
-    exit 1
+    fail "ssh.service is masked"
   fi
 
   # The supported contract is ssh.service enablement plus the drop-in below.
   # Trixie no longer guarantees a standalone regenerate_ssh_host_keys symlink.
   if [ ! -f "${ROOT_MNT}/etc/systemd/system/ssh.service.d/10-vibesensor-hostkeys.conf" ]; then
-    echo "Validation failed: missing ssh host-key bootstrap drop-in"
-    exit 1
+    fail "missing ssh host-key bootstrap drop-in"
   fi
 
   if ! grep -Fq 'ssh-keygen -A' "${ROOT_MNT}/etc/systemd/system/ssh.service.d/10-vibesensor-hostkeys.conf"; then
-    echo "Validation failed: ssh host-key bootstrap drop-in does not generate host keys"
+    fail "ssh host-key bootstrap drop-in does not generate host keys"
+  fi
+}
+
+# Sets INSPECT_IMG to the .img of an artifact (.img, .img.xz or .zip).
+unpack_image() {
+  local artifact="$1" inspect_dir="${OUT_DIR}/inspect"
+
+  mkdir -p "${inspect_dir}"
+
+  case "${artifact}" in
+    *.img)
+      INSPECT_IMG="${artifact}"
+      ;;
+    *.img.xz)
+      require_cmd xz
+      INSPECT_IMG="${artifact%.xz}"
+      xz -dkf "${artifact}"
+      ;;
+    *.zip)
+      require_cmd unzip
+      unzip -o "${artifact}" -d "${inspect_dir}" >/dev/null
+      INSPECT_IMG="$(find "${inspect_dir}" -maxdepth 1 -type f -name "*.img" | sort -r | head -n 1 || true)"
+      if [ -z "${INSPECT_IMG}" ]; then
+        echo "ZIP artifact did not contain an .img file: ${artifact}"
+        exit 1
+      fi
+      ;;
+    *)
+      echo "Unsupported artifact format: ${artifact}"
+      exit 1
+      ;;
+  esac
+
+  if [ ! -f "${INSPECT_IMG}" ]; then
+    echo "Inspection image does not exist: ${INSPECT_IMG}"
     exit 1
   fi
+}
 
-  SHADOW_LINE="$(sudo grep -E "^${VS_FIRST_USER_NAME}:" "${ROOT_MNT}/etc/shadow" || true)"
-  SHADOW_HASH="$(printf '%s\n' "${SHADOW_LINE}" | cut -d: -f2)"
-  if [ -z "${SHADOW_HASH}" ] || [ "${SHADOW_HASH}" = "*" ] || [ "${SHADOW_HASH}" = "!" ]; then
-    echo "Validation failed: first user '${VS_FIRST_USER_NAME}' has no usable password hash"
-    exit 1
+cleanup_mounts() {
+  set +e
+  if mountpoint -q "${ROOT_MNT}"; then
+    sudo umount "${ROOT_MNT}"
   fi
-
-  require_cmd perl
-  if ! perl -e '
-my ($plain, $shadow_hash) = @ARGV;
-exit(crypt($plain, $shadow_hash) eq $shadow_hash ? 0 : 1);
-' "${VS_FIRST_USER_PASS}" "${SHADOW_HASH}"
-  then
-    echo "Validation failed: first user password hash does not match VS_FIRST_USER_PASS"
-    exit 1
+  if mountpoint -q "${BOOT_MNT}"; then
+    sudo umount "${BOOT_MNT}"
   fi
-
-  echo "=== Validation: /opt/VibeSensor exists ==="
-  ls -la "${ROOT_MNT}/opt/VibeSensor" | head -n 20
-
-  echo "=== Validation: nmcli + rfkill + bluetoothctl + sdptool + iw + dnsmasq + gpsd + usbmuxd binaries ==="
-  ls -l "${ROOT_MNT}/usr/bin/nmcli" "${ROOT_MNT}${RFKILL_PATH}" "${ROOT_MNT}${BLUETOOTHCTL_PATH}" "${ROOT_MNT}${SDPTOOL_PATH}" "${ROOT_MNT}${IW_PATH}" "${ROOT_MNT}${DNSMASQ_PATH}" "${ROOT_MNT}${GPSD_PATH}" "${ROOT_MNT}${USBMUXD_PATH}"
-
-  echo "=== Validation: usbmuxd service + udev rule ==="
-  ls -l "${ROOT_MNT}/usr/lib/systemd/system/usbmuxd.service" "${ROOT_MNT}/usr/lib/udev/rules.d/39-usbmuxd.rules"
-
-  echo "=== Validation: privileged helper (updater + Bluetooth OBD) ==="
-  ls -l "${ROOT_MNT}${ROOT_HELPER_DIR}" \
-    "${ROOT_MNT}/etc/systemd/system/vibesensor-privileged.socket"
-  grep -n '^ListenStream=\|^SocketUser=\|^SocketMode=' "${ROOT_MNT}/etc/systemd/system/vibesensor-privileged.socket"
-
-  echo "=== Validation: vibesensor systemd units ==="
-  find "${ROOT_MNT}/etc/systemd/system" -maxdepth 1 -iname '*vibesensor*' -print || true
-
-  echo "=== Validation: first user preconfigured, wizard disabled ==="
-  grep -n "^${VS_FIRST_USER_NAME}:" "${ROOT_MNT}/etc/passwd"
-  if [ -f "${ROOT_MNT}/etc/xdg/autostart/piwiz.desktop" ]; then
-    echo "ERROR: piwiz.desktop present"
-    exit 1
-  else
-    echo "OK: piwiz.desktop absent"
+  if [ -n "${LOOP_DEV}" ]; then
+    sudo losetup -d "${LOOP_DEV}"
   fi
+}
+validate_image_artifact() {
+  # Globals, because the EXIT trap reads them after this function has gone.
+  BOOT_MNT="${OUT_DIR}/mount/boot"
+  ROOT_MNT="${OUT_DIR}/mount/root"
+  INSPECT_IMG=""
+  LOOP_DEV=""
 
-  echo "=== Validation: /etc/vibesensor ==="
-  ls -la "${ROOT_MNT}/etc/vibesensor"
+  unpack_image "$1"
+  mkdir -p "${BOOT_MNT}" "${ROOT_MNT}"
+  trap cleanup_mounts EXIT
+  LOOP_DEV="$(sudo losetup -Pf --show "${INSPECT_IMG}")"
+  sudo mount "${LOOP_DEV}p1" "${BOOT_MNT}"
+  sudo mount "${LOOP_DEV}p2" "${ROOT_MNT}"
 
-  echo "=== Validation: SSH auth configuration ==="
-  cat "${ROOT_MNT}/etc/ssh/sshd_config.d/99-vibesensor-password-auth.conf"
+  require -d "${ROOT_MNT}/opt/VibeSensor"
+  assert_system_packages
+  assert_system_files
+  assert_privileged_helper_contract "${ROOT_MNT}"
+  assert_root_executes_only_root_owned_code "${ROOT_MNT}"
+  assert_root_side_stamp_matches_app "${ROOT_MNT}"
+  assert_fast_boot_contract "${ROOT_MNT}"
+  assert_headless_boot_config "${BOOT_MNT}"
+  assert_hardware_watchdog "${ROOT_MNT}" "${BOOT_MNT}"
+  assert_wheel_static_data_contract "${ROOT_MNT}"
+  assert_packaged_ui_build_record "${ROOT_MNT}"
+  assert_venv_slot_layout
+  assert_baseline_firmware "${ROOT_MNT}"
+  assert_hotspot_script
+  assert_first_user
+  assert_python_runtime
+  assert_app_imports_from_its_wheel
+  assert_server_starts
+  assert_ssh_ready
 
-  echo "=== Validation: /var/log/wifi or tmpfiles ==="
-  if [ -d "${ROOT_MNT}/var/log/wifi" ]; then
-    ls -ld "${ROOT_MNT}/var/log/wifi"
-  fi
-  if [ -f "${ROOT_MNT}/etc/tmpfiles.d/vibesensor-wifi.conf" ]; then
-    cat "${ROOT_MNT}/etc/tmpfiles.d/vibesensor-wifi.conf"
-  fi
-
-  echo "=== Validation: NetworkManager conf.d drop-in ==="
-  cat "${ROOT_MNT}/etc/NetworkManager/conf.d/99-vibesensor-dnsmasq.conf"
-
-  echo "=== Validation: Python venv ==="
-  ls -la "${ROOT_MNT}/opt/VibeSensor/apps/server/.venv/bin/python"* || true
-
-  echo "=== Validation: embedded Python runtime ==="
-  cat "${PYTHON_RUNTIME_INFO_PATH}"
-  echo "validated_venv_python_version=${VALIDATED_IMAGE_PYTHON_VERSION}"
-  echo "validated_supported_python_floor=>=${VALIDATED_IMAGE_PYTHON_FLOOR}"
-
-  echo "=== Validation: OpenBLAS runtime ==="
-  echo "${OPENBLAS_LIB}"
-
-  echo "=== Validation: hotspot script has no apt-get ==="
-  if grep -n "apt-get" "${ROOT_MNT}${ROOT_HELPER_DIR}/hotspot_nmcli.sh"; then
-    echo "ERROR: found apt-get in hotspot script"
-    exit 1
-  else
-    echo "OK: no apt-get found"
-  fi
-
-  echo "=== Validation: headless boot config ==="
-  grep -En '^#?(gpu_mem|camera_auto_detect|dtoverlay=vc4|max_framebuffers)' "${BOOT_MNT}/config.txt" || true
-
-  echo "=== Validation: hotspot script references /var/log/wifi ==="
-  grep -n "/var/log/wifi" "${ROOT_MNT}${ROOT_HELPER_DIR}/hotspot_nmcli.sh"
+  echo "=== Validated image: Python runtime, systemd units, root helpers ==="
+  cat "${ROOT_MNT}/opt/VibeSensor/apps/server/.venv/.vibesensor-python-runtime.env"
+  find "${ROOT_MNT}/etc/systemd/system" -maxdepth 1 -iname '*vibesensor*' -print
+  ls -l "${ROOT_MNT}${ROOT_HELPER_DIR}"
 
   cleanup_mounts
   trap - EXIT

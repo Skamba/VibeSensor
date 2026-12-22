@@ -266,33 +266,6 @@ def _disable_socket(rootfs: Path) -> None:
     (rootfs / "etc/systemd/system/sockets.target.wants/vibesensor-privileged.socket").unlink()
 
 
-@pytest.mark.smoke
-@pytest.mark.parametrize(
-    ("breakage", "message"),
-    [
-        (None, ""),
-        (_break_with_sudoers, "stale"),
-        (_drop_no_new_privileges, "NoNewPrivileges=true"),
-        (_mismatch_socket_user, "SocketUser does not match"),
-        (_disable_socket, "not enabled in sockets.target"),
-    ],
-)
-def test_image_validation_checks_the_privileged_helper_contract(
-    tmp_path: Path, breakage: Callable[[Path], None] | None, message: str
-) -> None:
-    rootfs = tmp_path / "rootfs"
-    _render_image_rootfs(rootfs)
-    if breakage is not None:
-        breakage(rootfs)
-
-    result = _run_image_validation_script(
-        f'assert_privileged_helper_contract "{rootfs}"', check=False
-    )
-
-    assert result.returncode == (0 if breakage is None else 1), result.stdout
-    assert message in result.stdout
-
-
 def _server_waits_for_network_online(rootfs: Path) -> None:
     unit = rootfs / "etc/systemd/system/vibesensor.service"
     unit.write_text(unit.read_text().replace("[Unit]\n", "[Unit]\nAfter=network-online.target\n"))
@@ -305,32 +278,6 @@ def _cloud_init_disabled_in_image(rootfs: Path) -> None:
 
 def _cloud_init_off_not_enabled(rootfs: Path) -> None:
     (rootfs / "etc/systemd/system/cloud-init.target.wants" / _CLOUD_INIT_OFF).unlink()
-
-
-@pytest.mark.smoke
-@pytest.mark.parametrize(
-    ("breakage", "message"),
-    [
-        (None, ""),
-        (_server_waits_for_network_online, "must not wait for network-online.target"),
-        (_cloud_init_disabled_in_image, "cloud-init must provision the first boot"),
-        (_cloud_init_off_not_enabled, "not enabled in cloud-init.target"),
-    ],
-)
-def test_image_validation_checks_the_fast_boot_contract(
-    tmp_path: Path, breakage: Callable[[Path], None] | None, message: str
-) -> None:
-    """Cold boot: the server starts beside the hotspot, cloud-init runs on first boot only."""
-
-    rootfs = tmp_path / "rootfs"
-    _render_image_rootfs(rootfs)
-    if breakage is not None:
-        breakage(rootfs)
-
-    result = _run_image_validation_script(f'assert_fast_boot_contract "{rootfs}"', check=False)
-
-    assert result.returncode == (0 if breakage is None else 1), result.stdout
-    assert message in result.stdout
 
 
 def _root_run_commands(unit_path: Path) -> list[list[str]]:
@@ -479,29 +426,55 @@ def _stale_helper_copy(rootfs: Path) -> None:
     (rootfs / _ROOT_HELPER_DIR.lstrip("/") / "hotspot_nmcli.sh").write_text("#!/bin/sh\n")
 
 
+_PRIVILEGED_HELPER = "assert_privileged_helper_contract"
+_FAST_BOOT = "assert_fast_boot_contract"
+_ROOT_OWNED_CODE = "assert_root_executes_only_root_owned_code"
+
+
 @pytest.mark.smoke
 @pytest.mark.parametrize(
-    ("breakage", "message"),
+    ("check", "breakage", "message"),
     [
-        (None, ""),
-        (_venv_self_heal, "from the service user's venv"),
-        (_hotspot_from_install_tree, "/opt is writable by a non-root user"),
-        (_writable_helper, "vibesensor_obd_admin.py is writable by a non-root user"),
-        (_python_without_isolation, "without -I"),
-        (_stale_helper_copy, "is not an installed copy of root-helpers/hotspot_nmcli.sh"),
+        (_PRIVILEGED_HELPER, None, ""),
+        (_PRIVILEGED_HELPER, _break_with_sudoers, "stale"),
+        (_PRIVILEGED_HELPER, _drop_no_new_privileges, "NoNewPrivileges=true"),
+        (_PRIVILEGED_HELPER, _mismatch_socket_user, "SocketUser does not match"),
+        (_PRIVILEGED_HELPER, _disable_socket, "not enabled in sockets.target"),
+        # Cold boot: the server starts beside the hotspot, cloud-init runs on first boot only.
+        (_FAST_BOOT, None, ""),
+        (
+            _FAST_BOOT,
+            _server_waits_for_network_online,
+            "must not wait for network-online.target",
+        ),
+        (_FAST_BOOT, _cloud_init_disabled_in_image, "cloud-init must provision the first boot"),
+        (_FAST_BOOT, _cloud_init_off_not_enabled, "not enabled in cloud-init.target"),
+        # Root never runs code the service user can change.
+        (_ROOT_OWNED_CODE, None, ""),
+        (_ROOT_OWNED_CODE, _venv_self_heal, "from the service user's venv"),
+        (_ROOT_OWNED_CODE, _hotspot_from_install_tree, "/opt is writable by a non-root user"),
+        (
+            _ROOT_OWNED_CODE,
+            _writable_helper,
+            "vibesensor_obd_admin.py is writable by a non-root user",
+        ),
+        (_ROOT_OWNED_CODE, _python_without_isolation, "without -I"),
+        (
+            _ROOT_OWNED_CODE,
+            _stale_helper_copy,
+            "is not an installed copy of root-helpers/hotspot_nmcli.sh",
+        ),
     ],
 )
-def test_image_validation_rejects_root_running_code_the_service_user_can_change(
-    tmp_path: Path, breakage: Callable[[Path], None] | None, message: str
+def test_image_validation_rejects_a_broken_root_side(
+    tmp_path: Path, check: str, breakage: Callable[[Path], None] | None, message: str
 ) -> None:
     rootfs = tmp_path / "rootfs"
     _render_image_rootfs(rootfs)
     if breakage is not None:
         breakage(rootfs)
 
-    result = _run_image_validation_script(
-        f'assert_root_executes_only_root_owned_code "{rootfs}"', check=False
-    )
+    result = _run_image_validation_script(f'{check} "{rootfs}"', check=False)
 
     assert result.returncode == (0 if breakage is None else 1), result.stdout + result.stderr
     assert message in result.stdout

@@ -102,7 +102,7 @@ def test_image_validation_reads_embedded_python_runtime_metadata(
     assert missing_key.stdout == ""
 
 
-def test_write_version_info_includes_validated_image_python_metadata(tmp_path: Path) -> None:
+def test_write_version_info_names_the_commit_and_the_artifact(tmp_path: Path) -> None:
     version_info = tmp_path / "image.version.txt"
 
     _run_artifacts_script(
@@ -113,14 +113,10 @@ def test_write_version_info_includes_validated_image_python_metadata(tmp_path: P
                 '"20260406T010520Z"',
                 '"abcdef123456"',
                 '"main"',
-                '"3.13.4"',
-                '"3.13"',
             ]
         )
     )
 
     text = version_info.read_text(encoding="utf-8")
-    assert "image_runtime_python_version=3.13.4" in text
-    assert "image_runtime_python_floor=3.13" in text
     assert "git_sha=abcdef123456" in text
     assert "source_artifact=vibesensor-lite.img.zip" in text
