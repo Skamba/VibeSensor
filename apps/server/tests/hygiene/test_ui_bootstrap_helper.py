@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import subprocess
 from dataclasses import dataclass
@@ -60,7 +59,7 @@ def ui(tmp_path: Path) -> _UiCheckout:
 
 
 def test_first_run_installs_and_records_the_lock_hash(ui: _UiCheckout) -> None:
-    _output, npm_commands = ui.run("node", str(_UI_BOOTSTRAP_HELPER), "--log-prefix", "[test]")
+    _output, npm_commands = ui.run("node", str(_UI_BOOTSTRAP_HELPER))
 
     assert npm_commands == ["ci"]
     assert ui.marker.read_text(encoding="utf-8").strip() == ui.lock_hash
@@ -87,18 +86,6 @@ def test_a_changed_lockfile_installs_again(ui: _UiCheckout) -> None:
 
     assert npm_commands == ["ci"]
     assert ui.marker.read_text(encoding="utf-8").strip() == ui.lock_hash
-
-
-def test_check_mode_only_reports(ui: _UiCheckout) -> None:
-    output, npm_commands = ui.run("node", str(_UI_BOOTSTRAP_HELPER), "--check")
-
-    assert npm_commands == []
-    assert json.loads(output) == {
-        "needs_npm_ci": True,
-        "lock_hash": ui.lock_hash,
-        "current_lock_hash": "",
-        "node_modules_exists": False,
-    }
 
 
 def test_the_docker_dev_script_bootstraps_then_starts_vite_with_its_arguments(

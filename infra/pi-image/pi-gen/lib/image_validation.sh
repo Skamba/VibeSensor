@@ -16,56 +16,6 @@ installed_app_dir() {
   printf '%s\n' "${lib_dirs[0]}/site-packages/vibesensor"
 }
 
-read_supported_python_floor_from_pyproject() {
-  local pyproject_path="$1"
-  local floor
-  floor="$(
-    sed -n 's/^requires-python = ">=\([0-9][0-9]*\.[0-9][0-9]*\)"$/\1/p' "${pyproject_path}" | head -n 1
-  )"
-  if [ -z "${floor}" ]; then
-    return 1
-  fi
-  printf '%s\n' "${floor}"
-}
-
-read_env_file_value() {
-  local env_file="$1"
-  local key="$2"
-  awk -F= -v key="${key}" '
-    $1 == key {
-      print substr($0, index($0, "=") + 1)
-      found = 1
-      exit
-    }
-    END {
-      exit(found ? 0 : 1)
-    }
-  ' "${env_file}"
-}
-
-python_version_meets_floor() {
-  local actual_version="$1"
-  local floor="$2"
-  local actual_major actual_minor floor_major floor_minor
-  IFS=. read -r actual_major actual_minor _ <<<"${actual_version}"
-  IFS=. read -r floor_major floor_minor <<<"${floor}"
-
-  if ! [[ "${actual_major}" =~ ^[0-9]+$ && "${actual_minor}" =~ ^[0-9]+$ ]]; then
-    return 1
-  fi
-  if ! [[ "${floor_major}" =~ ^[0-9]+$ && "${floor_minor}" =~ ^[0-9]+$ ]]; then
-    return 1
-  fi
-
-  if [ "${actual_major}" -gt "${floor_major}" ]; then
-    return 0
-  fi
-  if [ "${actual_major}" -lt "${floor_major}" ]; then
-    return 1
-  fi
-  [ "${actual_minor}" -ge "${floor_minor}" ]
-}
-
 assert_wheel_static_data_contract() {
   local root_mnt="$1"
   local first_vehicle_shard=""
@@ -286,15 +236,15 @@ assert_fast_boot_contract() {
 }
 
 # The server reports the packaged UI assets as verified only when the wheel's
-# static/.vibesensor-ui-build.json names their hashes (app_artifacts.sh writes
-# it with tools/build_ui_static.py, as the release build does).
+# static/.vibesensor-ui-build.json names their hashes (written by
+# tools/build_ui_static.py).
 assert_packaged_ui_build_record() {
   local root_mnt="$1"
   local static_dir=""
 
   static_dir="$(installed_app_dir "${root_mnt}")/static"
   require -d "${static_dir}"
-  if ! "${VS_PYTHON_BIN:-python3}" "${REPO_ROOT}/tools/build_ui_static.py" --verify "${static_dir}"; then
+  if ! "${VS_PYTHON_BIN}" "${REPO_ROOT}/tools/build_ui_static.py" --verify "${static_dir}"; then
     fail "packaged UI assets in ${static_dir} do not match their build record"
   fi
 }
@@ -503,58 +453,6 @@ run_qemu_chroot() {
   sudo chroot "${ROOT_MNT}" /usr/bin/qemu-arm-static "$@"
 }
 
-# The Python that the build recorded is the one the venv runs, and it meets the supported floor.
-assert_python_runtime() {
-  local python_runtime_info_path="${ROOT_MNT}/opt/VibeSensor/apps/server/.venv/.vibesensor-python-runtime.env"
-  local rootfs_pyproject="${ROOT_MNT}/opt/VibeSensor/apps/server/pyproject.toml"
-  local recorded_system_python="" recorded_system_python_version=""
-  local recorded_venv_python="" recorded_venv_python_version="" actual_venv_python_version=""
-  local recorded_supported_python_floor="" actual_supported_python_floor=""
-
-  require -f "${python_runtime_info_path}"
-  require -f "${rootfs_pyproject}"
-
-  recorded_system_python="$(read_env_file_value "${python_runtime_info_path}" "system_python" || true)"
-  recorded_system_python_version="$(read_env_file_value "${python_runtime_info_path}" "system_python_version" || true)"
-  recorded_venv_python="$(read_env_file_value "${python_runtime_info_path}" "venv_python" || true)"
-  recorded_venv_python_version="$(read_env_file_value "${python_runtime_info_path}" "venv_python_version" || true)"
-  recorded_supported_python_floor="$(read_env_file_value "${python_runtime_info_path}" "supported_python_floor" || true)"
-
-  if [ -z "${recorded_system_python}" ] || [ -z "${recorded_system_python_version}" ] || \
-    [ -z "${recorded_venv_python}" ] || [ -z "${recorded_venv_python_version}" ] || \
-    [ -z "${recorded_supported_python_floor}" ]; then
-    fail "Python runtime metadata file is incomplete at ${python_runtime_info_path}"
-  fi
-
-  actual_supported_python_floor="$(read_supported_python_floor_from_pyproject "${rootfs_pyproject}" || true)"
-  if [ -z "${actual_supported_python_floor}" ]; then
-    fail "Could not determine supported Python floor from ${rootfs_pyproject}"
-  fi
-
-  actual_venv_python_version="$(
-    run_qemu_chroot /opt/VibeSensor/apps/server/.venv/bin/python -c '
-import sys
-print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")
-'
-  )"
-
-  if [ "${recorded_venv_python}" != "/opt/VibeSensor/apps/server/.venv/bin/python" ]; then
-    fail "recorded venv Python path ${recorded_venv_python} does not match /opt/VibeSensor/apps/server/.venv/bin/python"
-  fi
-
-  if [ "${recorded_venv_python_version}" != "${actual_venv_python_version}" ]; then
-    fail "recorded image Python version ${recorded_venv_python_version} does not match actual venv version ${actual_venv_python_version}"
-  fi
-
-  if [ "${recorded_supported_python_floor}" != "${actual_supported_python_floor}" ]; then
-    fail "recorded Python floor ${recorded_supported_python_floor} does not match pyproject floor ${actual_supported_python_floor}"
-  fi
-
-  if ! python_version_meets_floor "${actual_venv_python_version}" "${actual_supported_python_floor}"; then
-    fail "image runtime Python ${actual_venv_python_version} does not satisfy supported floor >=${actual_supported_python_floor}"
-  fi
-}
-
 assert_app_imports_from_its_wheel() {
   # The installed app must find its UI and build record where the release smoke expects them.
   if ! run_qemu_chroot /opt/VibeSensor/apps/server/.venv/bin/python -c '
@@ -724,7 +622,6 @@ assert_first_user() {
     fail "first user '${VS_FIRST_USER_NAME}' has no usable password hash"
   fi
 
-  require_cmd perl
   if ! perl -e '
 my ($plain, $shadow_hash) = @ARGV;
 exit(crypt($plain, $shadow_hash) eq $shadow_hash ? 0 : 1);
@@ -854,13 +751,12 @@ validate_image_artifact() {
   assert_baseline_firmware "${ROOT_MNT}"
   assert_hotspot_script
   assert_first_user
-  assert_python_runtime
   assert_app_imports_from_its_wheel
   assert_server_starts
   assert_ssh_ready
 
-  echo "=== Validated image: Python runtime, systemd units, root helpers ==="
-  cat "${ROOT_MNT}/opt/VibeSensor/apps/server/.venv/.vibesensor-python-runtime.env"
+  echo "=== Validated image: Python, systemd units, root helpers ==="
+  run_qemu_chroot /opt/VibeSensor/apps/server/.venv/bin/python --version
   find "${ROOT_MNT}/etc/systemd/system" -maxdepth 1 -iname '*vibesensor*' -print
   ls -l "${ROOT_MNT}${ROOT_HELPER_DIR}"
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import venv
 from pathlib import Path
 
 import pytest
@@ -10,97 +11,58 @@ from test_support.scripts import load_script
 _SCRIPT = REPO_ROOT / "tools" / "tests" / "run_release_smoke.py"
 
 
-def _set_repo_root(module: object, repo_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_script = repo_root / "tools" / "tests" / "run_release_smoke.py"
-    fake_script.parent.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(module, "__file__", str(fake_script))
+@pytest.fixture
+def commands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
+    """The commands the script runs in the fake checkout ``tmp_path``; a build makes its wheel."""
+    lines: list[str] = []
 
-
-def test_run_release_smoke_main_builds_artifacts_and_runs_smoke(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    module = load_script(_SCRIPT)
-    repo_root = tmp_path / "repo"
-    dist_dir = repo_root / "apps" / "server" / "dist"
-    dist_dir.mkdir(parents=True, exist_ok=True)
-    built_wheel = dist_dir / "vibesensor-2025.6.15-py3-none-any.whl"
-    commands: list[tuple[list[str], Path, dict[str, str] | None]] = []
-
-    def fake_run(
-        cmd: list[str],
-        *,
-        cwd: str,
-        check: bool,
-        env: dict[str, str] | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        assert check is True
-        commands.append((list(cmd), Path(cwd), env))
-        if "-m build --wheel apps/server/" in " ".join(cmd):
-            built_wheel.parent.mkdir(parents=True, exist_ok=True)
-            built_wheel.write_text("wheel", encoding="utf-8")
+    def fake_run(cmd: list[str], *, cwd: str, check: bool) -> subprocess.CompletedProcess[str]:
+        assert (cwd, check) == (str(tmp_path), True)
+        lines.append(" ".join(cmd))
+        if "build --wheel" in lines[-1]:
+            dist_dir = tmp_path / "apps" / "server" / "dist"
+            dist_dir.mkdir(parents=True)
+            (dist_dir / "vibesensor-2025.6.15-py3-none-any.whl").touch()
         return subprocess.CompletedProcess(cmd, 0)
 
-    _set_repo_root(module, repo_root, monkeypatch)
-    monkeypatch.setattr(module.subprocess, "run", fake_run)
-    monkeypatch.setattr(module.venv.EnvBuilder, "create", lambda self, path: None)
-
-    exit_code = module.main(["--skip-npm-ci", "--port", "18081"])
-
-    command_lines = [" ".join(cmd) for cmd, _cwd, _env in commands]
-    assert exit_code == 0
-    assert built_wheel.is_file()
-    assert any("tools/build_ui_static.py" in line for line in command_lines)
-    assert any("-m build --wheel apps/server/" in line for line in command_lines)
-    assert any("-m pip install" in line and str(built_wheel) in line for line in command_lines)
-    assert any("smoke-server" in line and "--port 18081" in line for line in command_lines)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(venv.EnvBuilder, "create", lambda self, path: None)
+    return lines
 
 
-def test_run_release_smoke_main_reuses_existing_wheel_and_skips_ui_build(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
+def _main(tmp_path: Path, *args: str) -> None:
     module = load_script(_SCRIPT)
-    repo_root = tmp_path / "repo"
-    dist_dir = repo_root / "apps" / "server" / "dist"
-    dist_dir.mkdir(parents=True, exist_ok=True)
-    commands: list[tuple[list[str], Path, dict[str, str] | None]] = []
-    existing_wheel = dist_dir / "prebuilt.whl"
-    existing_wheel.write_text("wheel", encoding="utf-8")
-
-    def fake_run(
-        cmd: list[str],
-        *,
-        cwd: str,
-        check: bool,
-        env: dict[str, str] | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        assert check is True
-        commands.append((list(cmd), Path(cwd), env))
-        return subprocess.CompletedProcess(cmd, 0)
-
-    _set_repo_root(module, repo_root, monkeypatch)
-    monkeypatch.setattr(module.subprocess, "run", fake_run)
-    monkeypatch.setattr(module.venv.EnvBuilder, "create", lambda self, path: None)
-
-    exit_code = module.main(["--skip-ui-build", "--wheel-path", "apps/server/dist/prebuilt.whl"])
-
-    command_lines = [" ".join(cmd) for cmd, _cwd, _env in commands]
-    assert exit_code == 0
-    assert not any("tools/build_ui_static.py" in line for line in command_lines)
-    assert not any("-m build --wheel apps/server/" in line for line in command_lines)
-    assert any(
-        "-m pip install" in line and str(existing_wheel.resolve()) in line for line in command_lines
-    )
+    module.__file__ = str(tmp_path / "tools" / "tests" / "run_release_smoke.py")
+    module.main(list(args))
 
 
-def test_run_release_smoke_main_rejects_missing_wheel_path(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+def test_builds_the_ui_and_the_wheel_then_smokes_that_wheel(
+    commands: list[str], tmp_path: Path
 ) -> None:
-    module = load_script(_SCRIPT)
-    repo_root = tmp_path / "repo"
-    _set_repo_root(module, repo_root, monkeypatch)
+    stale_wheel = tmp_path / "apps" / "server" / "dist" / "vibesensor-9999.1.1-py3-none-any.whl"
+    stale_wheel.parent.mkdir(parents=True)
+    stale_wheel.touch()
 
-    with pytest.raises(RuntimeError, match="Wheel path does not exist or is not a .whl file"):
-        module.main(["--skip-ui-build", "--wheel-path", "apps/server/dist/missing.whl"])
+    _main(tmp_path)
+
+    assert "tools/build_ui_static.py --skip-typecheck" in commands[0]
+    assert any(line.endswith("-m build --wheel apps/server/") for line in commands)
+    assert commands[-2].endswith("vibesensor-2025.6.15-py3-none-any.whl")
+    assert " smoke-server " in commands[-1]
+
+
+def test_smokes_the_given_wheel_without_building(commands: list[str], tmp_path: Path) -> None:
+    wheel = tmp_path / "prebuilt.whl"
+    wheel.touch()
+
+    _main(tmp_path, "--skip-ui-build", "--wheel-path", "prebuilt.whl")
+
+    assert len(commands) == 3  # pip upgrade, install, smoke
+    assert commands[-2].endswith(str(wheel))
+    assert " smoke-server " in commands[-1]
+
+
+def test_rejects_a_missing_wheel(commands: list[str], tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="does not exist or is not a .whl file"):
+        _main(tmp_path, "--skip-ui-build", "--wheel-path", "missing.whl")
+    assert commands == []

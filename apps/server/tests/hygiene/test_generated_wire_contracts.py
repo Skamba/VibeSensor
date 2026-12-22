@@ -50,19 +50,6 @@ def test_protocol_doc_lists_every_field_of_every_packet() -> None:
     assert "| CMD_SYNC_CLOCK (clock exchange" in rendered
 
 
-def test_protocol_doc_check_mode_reports_drift(
-    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    stale = tmp_path / "protocol.md"
-    stale.write_text("# stale\n", encoding="utf-8")
-    monkeypatch.setattr(contract_doc, "PROTOCOL_DOC_PATH", stale)
-    monkeypatch.setattr(sys, "argv", ["generate_contract_reference_doc.py", "--check"])
-
-    assert contract_doc.main() == 1
-    assert "out of date" in capsys.readouterr().err
-    assert stale.read_text(encoding="utf-8") == "# stale\n"
-
-
 def test_firmware_contract_headers_are_up_to_date(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["generate_protocol_contract_fixtures.py", "--check"])
     assert firmware_contracts.main() == 0

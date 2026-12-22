@@ -4,43 +4,21 @@ from __future__ import annotations
 
 import subprocess
 
-import pytest
-
 from tests._paths import REPO_ROOT
 
+_SUFFIXES = "sh service timer yml yaml py ts tsx mjs json jsonc css html md cpp h ini toml".split()
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "x.sh",
-        "x.service",
-        "x.timer",
-        "x.yml",
-        "x.yaml",
-        "x.py",
-        "x.ts",
-        "x.tsx",
-        "x.mjs",
-        "x.json",
-        "x.jsonc",
-        "x.css",
-        "x.html",
-        "x.md",
-        "x.cpp",
-        "x.h",
-        "x.ini",
-        "x.toml",
-        "apps/ui/Dockerfile.dev",
-        "Makefile",
-    ],
-)
-def test_text_files_check_out_with_lf(path: str) -> None:
+
+def test_text_files_check_out_with_lf() -> None:
+    paths = [*(f"x.{suffix}" for suffix in _SUFFIXES), "apps/ui/Dockerfile.dev", "Makefile"]
+
     attributes = subprocess.run(
-        ["git", "check-attr", "text", "eol", "--", path],
+        ["git", "check-attr", "text", "eol", "--", *paths],
         cwd=REPO_ROOT,
         check=True,
         capture_output=True,
         text=True,
     ).stdout
 
-    assert attributes == f"{path}: text: set\n{path}: eol: lf\n"
+    expected = [line for path in paths for line in (f"{path}: text: set", f"{path}: eol: lf")]
+    assert attributes.splitlines() == expected

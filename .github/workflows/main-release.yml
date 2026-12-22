@@ -27,14 +27,13 @@ jobs:
       || (github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.event == 'push') }}
     runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      tag: ${{ steps.version.outputs.tag }}
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Validate manual release source
         if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
-        shell: bash
         run: |
           echo "Manual release workflow runs must use the main branch; got ${GITHUB_REF}." >&2
           exit 1
@@ -47,7 +46,6 @@ jobs:
 
       - name: Compute release source SHA
         id: release_source
-        shell: bash
         run: |
           set -euo pipefail
           echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
@@ -66,7 +64,6 @@ jobs:
 
       - name: Compute version
         id: version
-        shell: bash
         run: |
           set -euo pipefail
           python_bin="${{ steps.setup-python.outputs.python-path }}"
@@ -80,14 +77,12 @@ jobs:
           cache-dependency-path: apps/ui/package-lock.json
 
       - name: Build UI
-        shell: bash
         run: |
           set -euo pipefail
           python_bin="${{ steps.setup-python.outputs.python-path }}"
           "${python_bin}" tools/build_ui_static.py
 
       - name: Stamp version and build server wheel
-        shell: bash
         run: |
           set -euo pipefail
           python_bin="${{ steps.setup-python.outputs.python-path }}"
@@ -95,7 +90,6 @@ jobs:
             --version "${{ steps.version.outputs.version }}"
 
       - name: Validate built server wheel metadata
-        shell: bash
         run: |
           set -euo pipefail
           python_bin="${{ steps.setup-python.outputs.python-path }}"
@@ -105,20 +99,15 @@ jobs:
             --expected-version "${{ steps.version.outputs.version }}"
 
       - name: Smoke-validate built server wheel
-        shell: bash
         run: |
           set -euo pipefail
           wheel_path="$(echo apps/server/dist/*.whl)"
           python_bin="${{ steps.setup-python.outputs.python-path }}"
           "${python_bin}" tools/tests/run_release_smoke.py \
             --skip-ui-build \
-            --wheel-path "${wheel_path}" \
-            --config apps/server/config.dev.yaml \
-            --host 127.0.0.1 \
-            --port 18080
+            --wheel-path "${wheel_path}"
 
       - name: Build Pi dependency wheelhouse
-        shell: bash
         run: |
           set -euo pipefail
           python_bin="${{ steps.setup-python.outputs.python-path }}"
@@ -133,7 +122,6 @@ jobs:
       - name: Create PlatformIO virtualenv
         # Its own venv keeps PlatformIO's dependencies out of the release tooling's.
         id: platformio-venv
-        shell: bash
         run: |
           set -euo pipefail
           venv="${RUNNER_TEMP}/platformio-venv"
@@ -148,45 +136,22 @@ jobs:
           python-path: ${{ steps.platformio-venv.outputs.python-path }}
 
       - name: Build firmware
-        shell: bash
         run: |
           set -euo pipefail
           cd "firmware/esp"
           pio run
 
       - name: Package firmware artifacts
-        shell: bash
         run: |
           set -euo pipefail
           cd "firmware/esp"
-          mkdir -p dist
-
-          mapfile -t firmware_bins < <(find .pio/build -mindepth 2 -maxdepth 2 -type f -name firmware.bin | sort)
-          if [ "${#firmware_bins[@]}" -eq 0 ]; then
-            echo "No firmware.bin found under .pio/build." >&2
-            exit 1
-          fi
-
-          for firmware_bin in "${firmware_bins[@]}"; do
-            env_dir="$(dirname "${firmware_bin}")"
-            env_name="$(basename "${env_dir}")"
-            target_dir="dist/${env_name}"
+          for env_dir in .pio/build/*/; do
+            target_dir="dist/$(basename "${env_dir}")"
             mkdir -p "${target_dir}"
-
-            cp "${env_dir}/firmware.bin" "${target_dir}/firmware.bin"
-            if [ -f "${env_dir}/bootloader.bin" ]; then
-              cp "${env_dir}/bootloader.bin" "${target_dir}/bootloader.bin"
-            fi
-            if [ -f "${env_dir}/partitions.bin" ]; then
-              cp "${env_dir}/partitions.bin" "${target_dir}/partitions.bin"
-            fi
-            if [ -f "${env_dir}/boot_app0.bin" ]; then
-              cp "${env_dir}/boot_app0.bin" "${target_dir}/boot_app0.bin"
-            fi
+            cp "${env_dir}"{bootloader,partitions,firmware}.bin "${target_dir}/"
           done
 
       - name: Generate flash manifest
-        shell: bash
         run: |
           set -euo pipefail
           python_bin="${{ steps.setup-python.outputs.python-path }}"
@@ -195,7 +160,6 @@ jobs:
             --generated-from "${{ steps.release_source.outputs.sha }}"
 
       - name: Validate firmware manifest
-        shell: bash
         run: |
           set -euo pipefail
           python_bin="${{ steps.setup-python.outputs.python-path }}"
@@ -204,7 +168,6 @@ jobs:
 
       - name: Create firmware bundle
         id: bundle
-        shell: bash
         run: |
           set -euo pipefail
           cd "firmware/esp"
@@ -215,7 +178,6 @@ jobs:
 
       - name: Generate changelog
         id: changelog
-        shell: bash
         # Commit subjects are untrusted text (a squash merge takes the PR title):
         # they go to a file the release step reads, never into a script.
         run: |
@@ -238,7 +200,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES_FILE: ${{ steps.changelog.outputs.path }}
-        shell: bash
         run: |
           set -euo pipefail
           # compute-version always picks an unused server-v* tag, so this creates a new release.
@@ -253,13 +214,9 @@ jobs:
       - name: Remove superseded Wheel / ESP releases
         env:
           GH_TOKEN: ${{ github.token }}
-          CURRENT_TAG: ${{ steps.version.outputs.tag }}
-          WHEEL_ESP_RELEASE_TITLE_PREFIX: Wheel / ESP release
-        shell: bash
         run: |
           set -euo pipefail
           python_bin="${{ steps.setup-python.outputs.python-path }}"
           "${python_bin}" tools/release/main_release.py cleanup-releases \
             --repo "${GITHUB_REPOSITORY}" \
-            --current-tag "${CURRENT_TAG}" \
-            --release-title-prefix "${WHEEL_ESP_RELEASE_TITLE_PREFIX}"
+            --current-tag "${{ steps.version.outputs.tag }}"
