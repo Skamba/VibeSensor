@@ -63,15 +63,6 @@ class TestSanitizeForJson:
     """Comprehensive tests for :func:`sanitize_for_json`."""
 
     @pytest.mark.parametrize(
-        ("value", "label"),
-        [(float("nan"), "nan"), (float("inf"), "inf"), (float("-inf"), "-inf")],
-    )
-    def test_non_finite_replaced_with_none(self, value: float, label: str) -> None:
-        cleaned, had = sanitize_for_json({"val": value})
-        assert cleaned["val"] is None, f"{label} should become None"
-        assert had is True
-
-    @pytest.mark.parametrize(
         ("value", "expected", "had_non_finite"),
         [
             pytest.param(
@@ -120,20 +111,6 @@ class TestSanitizeForJson:
     def test_sanitizes_values(self, value: object, expected: object, had_non_finite: bool) -> None:
         assert sanitize_for_json(value) == (expected, had_non_finite)
 
-    def test_output_is_valid_json(self) -> None:
-        data = {
-            "wheel": {"rpm": float("nan")},
-            "spectrum": [float("inf"), 1.0, float("-inf")],
-            "speed_mps": 25.5,
-        }
-        cleaned, had = sanitize_for_json(data)
-        assert had is True
-        text = json.dumps(cleaned, allow_nan=False)
-        parsed = json.loads(text)
-        assert parsed["wheel"]["rpm"] is None
-        assert parsed["spectrum"] == [None, 1.0, None]
-        assert parsed["speed_mps"] == 25.5
-
     # ── numpy handling ───────────────────────────────────────────────────
 
     def test_numpy_scalars_converted(self) -> None:
@@ -145,10 +122,6 @@ class TestSanitizeForJson:
         assert isinstance(cleaned["b"], int)
         assert cleaned["c"] is None
         assert had is True
-
-    def test_numpy_inf_scalar(self) -> None:
-        cleaned, _ = sanitize_for_json(np.float32(float("inf")))
-        assert cleaned is None
 
     def test_depth_limit_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
         """Exceeding _max_depth emits a warning log."""

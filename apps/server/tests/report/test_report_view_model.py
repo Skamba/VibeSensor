@@ -8,9 +8,9 @@ from functools import cache
 from typing import Any
 
 import pytest
-from test_support.analysis import run_analysis
+from test_support.analysis import run_analysis, source_check_results
 from test_support.core import ALL_WHEEL_SENSORS, standard_metadata
-from test_support.report_rendering import report_view_for, report_view_texts
+from test_support.report_rendering import report_conditions, report_view_for, report_view_texts
 from test_support.synthetic_samples import (
     make_engine_order_samples,
     make_fault_samples,
@@ -21,7 +21,7 @@ from vibesensor.analysis.mount_tilt import LooseMount, loose_mount_warnings
 from vibesensor.recording.run_metadata import run_metadata_from_mapping
 from vibesensor.report.owner_page import build_owner_page
 from vibesensor.report.run_quality import localize_warning_list
-from vibesensor.report.view_model import ReportView, build_report_view
+from vibesensor.report.view_model import build_report_view
 
 _UNRESOLVED_KEY = re.compile(r"\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b")
 _PERCENT_CONFIDENCE = re.compile(r"\d+\s?%\s*(confidence|zekerheid)", re.IGNORECASE)
@@ -46,28 +46,30 @@ def _variant(**diagnosis: Any) -> dict[str, Any]:
     return summary
 
 
-def _driveline_summary() -> dict[str, Any]:
-    return _variant(
-        source="driveline",
-        order_code="P1",
-        zone="rear_axle",
-        confidence_level="moderate",
-        frequency_hz=44.1,
-        reference_speed_kmh=90.0,
-        speed_min_kmh=61.0,
-        speed_max_kmh=113.0,
-    )
+def _driveline_summary(**changes: Any) -> dict[str, Any]:
+    diagnosis = {
+        "source": "driveline",
+        "order_code": "P1",
+        "zone": "rear_axle",
+        "confidence_level": "moderate",
+        "frequency_hz": 44.1,
+        "reference_speed_kmh": 90.0,
+        "speed_min_kmh": 61.0,
+        "speed_max_kmh": 113.0,
+    }
+    return _variant(**{**diagnosis, **changes})
 
 
-def _engine_summary() -> dict[str, Any]:
-    return _variant(
-        source="engine",
-        order_code="E2",
-        zone="engine_bay",
-        confidence_level="strong",
-        frequency_hz=70.3,
-        reference_speed_kmh=90.0,
-    )
+def _engine_summary(**changes: Any) -> dict[str, Any]:
+    diagnosis = {
+        "source": "engine",
+        "order_code": "E2",
+        "zone": "engine_bay",
+        "confidence_level": "strong",
+        "frequency_hz": 70.3,
+        "reference_speed_kmh": 90.0,
+    }
+    return _variant(**{**diagnosis, **changes})
 
 
 def _weak_summary() -> dict[str, Any]:
@@ -143,43 +145,6 @@ def _guided_contradiction_summary() -> dict[str, Any]:
     )
 
 
-def _all_text(view: ReportView) -> str:
-    owner, mechanic, quality = view.owner, view.mechanic, view.quality
-    parts: list[str] = [view.title, *(f"{f.label} {f.value}" for f in view.header)]
-    parts += [
-        str(value)
-        for value in (
-            owner.headline,
-            owner.level_word,
-            owner.level_meaning,
-            owner.description,
-            owner.candidate,
-            owner.covered,
-            owner.confirm,
-            owner.next_step,
-            owner.fallback_step,
-            owner.verify,
-            owner.felt,
-            mechanic.felt_title,
-            mechanic.felt_note,
-        )
-        if value
-    ]
-    parts += [*owner.reasons, *owner.recapture, *owner.not_covered]
-    parts += [f"{f.label} {f.value}" for f in mechanic.conditions]
-    parts += [
-        " ".join((r.order, r.frequency, r.speeds, r.phases, r.location, r.level))
-        for r in mechanic.worksheet
-    ]
-    parts += [f"{r.location} {r.amplitude} {r.ratio}" for r in mechanic.amplitudes]
-    parts += [*mechanic.felt_header]
-    parts += [" ".join((r.cause, r.level, r.share, r.judged, r.workshop)) for r in mechanic.felt]
-    parts += [*mechanic.ruled_out, *mechanic.shop, mechanic.worksheet_empty or ""]
-    parts += [f"{c.label} {c.detail}" for c in quality.checks]
-    parts += [*quality.warnings, quality.footer_line]
-    return "\n".join(parts)
-
-
 _SCENARIOS = {
     "healthy": _healthy_summary,
     "wheel": _wheel_summary,
@@ -197,7 +162,7 @@ _SCENARIOS = {
 @pytest.mark.parametrize("scenario", sorted(_SCENARIOS))
 def test_every_string_is_resolved_and_no_confidence_percentage(scenario: str, lang: str) -> None:
     view = report_view_for(_SCENARIOS[scenario](), lang=lang)
-    text = _all_text(view)
+    text = "\n".join(report_view_texts(view))
 
     assert not _UNRESOLVED_KEY.findall(text), _UNRESOLVED_KEY.findall(text)
     assert not _PERCENT_CONFIDENCE.search(text)
@@ -260,7 +225,7 @@ def test_a_run_without_live_speed_says_so_instead_of_unknown(
     assert summary["phase_info"]["phase_pcts"] == {"speed_unknown": 100.0}
     view = report_view_for(summary, lang=lang)
     header = {fact.label: fact.value for fact in view.header}
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
     speeds_label = view.header[3].label
 
     assert view.owner.covered is not None and view.owner.covered.startswith(covered)
@@ -291,7 +256,7 @@ def test_speed_source_names_the_chosen_source_even_when_it_gave_no_speed(
     view = report_view_for(run_analysis(samples), lang=lang)
     speed_source_label = {"en": "Speed source", "nl": "Snelheidsbron"}[lang]
 
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
     assert conditions[speed_source_label] == shown
 
 
@@ -445,9 +410,7 @@ def test_missing_final_drive_leaves_only_what_it_needs_untested(measured_rpm: bo
             sample.update(engine_rpm=2400.0, engine_rpm_source="obd2")
     summary = run_analysis(samples, standard_metadata(final_drive_ratio=None))
     diagnosis = summary["diagnosis"]
-    checks = {
-        check["source"]: (check["status"], check["reason"]) for check in diagnosis["source_checks"]
-    }
+    checks = source_check_results(diagnosis)
     ruled_out = report_view_for(summary).mechanic.ruled_out
 
     # Speed and tire size alone still place the wheel orders.
@@ -489,11 +452,9 @@ def test_library_car_without_top_gear_leaves_only_the_speed_based_engine_check_u
     )
     summary = run_analysis(samples, metadata)
     diagnosis = summary["diagnosis"]
-    checks = {
-        check["source"]: (check["status"], check["reason"]) for check in diagnosis["source_checks"]
-    }
+    checks = source_check_results(diagnosis)
     view = report_view_for(summary)
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
 
     # Speed, tire size and final drive still place the wheel and driveline orders.
     assert (diagnosis["verdict"], diagnosis["source"], diagnosis["zone"]) == (
@@ -525,10 +486,7 @@ def test_missing_tire_size_leaves_the_engine_testable_from_measured_rpm(
         for sample in samples:
             sample.update(engine_rpm=2400.0, engine_rpm_source="obd2")
     summary = run_analysis(samples, standard_metadata(tire_circumference_m=None))
-    checks = {
-        check["source"]: (check["status"], check["reason"])
-        for check in summary["diagnosis"]["source_checks"]
-    }
+    checks = source_check_results(summary["diagnosis"])
     ruled_out = report_view_for(summary).mechanic.ruled_out
 
     assert summary["diagnosis"]["verdict"] == "no_fault"
@@ -849,7 +807,7 @@ def test_no_fault_without_any_reference_does_not_imply_the_car_is_fine() -> None
         "Engine: no tire size — connect an OBD-II adapter to measure RPM,"
         " or add the tire size to the car.",
     )
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
     assert conditions["Tire size"] == "not provided"
 
 
@@ -889,9 +847,7 @@ def test_conditions_print_each_car_reference_with_its_provenance(
         gear_ratio=None,
         gear_ratio_provenance="missing",
     )
-    conditions = {
-        fact.label: fact.value for fact in report_view_for(summary, lang=lang).mechanic.conditions
-    }
+    conditions = report_conditions(report_view_for(summary, lang=lang))
 
     assert {label: conditions[label] for label in expected} == expected
 
@@ -909,7 +865,7 @@ def test_manual_fallback_speed_source_is_named_in_plain_words(lang: str, text: s
         sample["speed_source"] = "fallback_manual"
     view = report_view_for(run_analysis(samples), lang=lang)
 
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
     assert conditions["Speed source" if lang == "en" else "Snelheidsbron"] == text
 
 
@@ -956,8 +912,7 @@ def test_guided_steps_on_a_hand_typed_speed_are_named_not_checkable() -> None:
             " snelheidsopbouw, constante snelheid, stevig afremmen",
         ),
     ):
-        conditions = report_view_for(summary, lang=lang).mechanic.conditions
-        assert {fact.label: fact.value for fact in conditions}[label] == text
+        assert report_conditions(report_view_for(summary, lang=lang))[label] == text
 
 
 def test_guided_steps_tapped_while_holding_one_speed_are_not_listed_as_done() -> None:
@@ -988,12 +943,11 @@ def test_guided_steps_tapped_while_holding_one_speed_are_not_listed_as_done() ->
             " snelheidsopbouw, uitrollen in neutraal",
         ),
     ):
-        conditions = report_view_for(summary, lang=lang).mechanic.conditions
-        assert {fact.label: fact.value for fact in conditions}[label] == text
+        assert report_conditions(report_view_for(summary, lang=lang))[label] == text
 
 
 def test_measured_rpm_places_the_engine_markers_without_gear_ratios() -> None:
-    samples = make_engine_order_samples(sensors=ALL_WHEEL_SENSORS, _engine_hz_override=50.0)
+    samples = make_engine_order_samples(sensors=ALL_WHEEL_SENSORS, engine_order_hz=50.0)
     for sample in samples:
         sample["engine_rpm_source"] = "obd2"
     summary = run_analysis(
@@ -1089,9 +1043,7 @@ def test_a_known_engine_takes_its_firing_rhythm_out_of_never_analysed() -> None:
 
 
 def test_an_engine_fault_names_the_engines_firing_order_and_its_checks() -> None:
-    summary = _with_engine(
-        _variant(**{**_engine_summary()["diagnosis"], "order_code": "E3"}), _INLINE_SIX
-    )
+    summary = _with_engine(_engine_summary(order_code="E3"), _INLINE_SIX)
 
     view = report_view_for(summary)
     nl = report_view_for(summary, lang="nl")
@@ -1109,12 +1061,8 @@ def test_an_engine_fault_names_the_engines_firing_order_and_its_checks() -> None
 
 
 def test_an_inline_threes_half_order_and_built_in_imbalance_read_in_plain_words() -> None:
-    firing = _with_engine(
-        _variant(**{**_engine_summary()["diagnosis"], "order_code": "E1.5"}), _INLINE_THREE
-    )
-    imbalance = _with_engine(
-        _variant(**{**_engine_summary()["diagnosis"], "order_code": "E1"}), _INLINE_THREE
-    )
+    firing = _with_engine(_engine_summary(order_code="E1.5"), _INLINE_THREE)
+    imbalance = _with_engine(_engine_summary(order_code="E1"), _INLINE_THREE)
 
     assert "1.5 times per engine revolution (the inline-3's firing rhythm)" in (
         report_view_for(firing).owner.description
@@ -1128,13 +1076,10 @@ def test_an_inline_threes_half_order_and_built_in_imbalance_read_in_plain_words(
 
 def test_an_engine_order_on_the_propshafts_rhythm_names_both_and_how_to_tell_them_apart() -> None:
     summary = _with_engine(
-        _variant(
-            **{
-                **_engine_summary()["diagnosis"],
-                "order_code": "E3",
-                "confidence_level": "moderate",
-                "alternative": {"source": "driveline", "order_code": "P2"},
-            }
+        _engine_summary(
+            order_code="E3",
+            confidence_level="moderate",
+            alternative={"source": "driveline", "order_code": "P2"},
         ),
         _INLINE_SIX,
     )
@@ -1163,13 +1108,7 @@ def test_an_engine_order_on_the_propshafts_rhythm_names_both_and_how_to_tell_the
 
 def test_a_propshaft_order_on_the_engines_firing_rhythm_names_the_firing_rhythm() -> None:
     summary = _with_engine(
-        _variant(
-            **{
-                **_driveline_summary()["diagnosis"],
-                "order_code": "P2",
-                "alternative": {"source": "engine", "order_code": "E3"},
-            }
-        ),
+        _driveline_summary(order_code="P2", alternative={"source": "engine", "order_code": "E3"}),
         _INLINE_SIX,
     )
 
@@ -1344,10 +1283,8 @@ def test_an_unexplained_vibration_is_named_where_it_stood_out(
             id="brake-axle",
         ),
         pytest.param(
-            lambda: _variant(
-                source="engine",
+            lambda: _engine_summary(
                 order_code="E3",
-                zone="engine_bay",
                 confidence_level="moderate",
                 alternative={"source": "driveline", "order_code": "P2"},
             ),
@@ -1499,7 +1436,7 @@ def test_a_steady_speed_reads_as_one_speed_not_a_range() -> None:
     summary["diagnosis"].update(speed_min_kmh=50.0, speed_max_kmh=50.0, speed_span="narrow")
     summary["diagnosis"]["spectrum"].update(speed_min_kmh=50.0, speed_max_kmh=50.0)
     view = report_view_for(summary)
-    text = _all_text(view)
+    text = "\n".join(report_view_texts(view))
 
     assert "50–50" not in text
     assert "present at 50\u00a0km/h" in view.owner.description
@@ -1622,7 +1559,7 @@ def test_guided_coast_down_classifies_the_vibration(
 
     assert view.owner.description.endswith(follows)
     assert any(ruled_out in line for line in view.mechanic.ruled_out)
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
     assert guided in conditions.values()
 
 
@@ -1641,7 +1578,7 @@ def test_contradicting_coast_down_is_a_plain_weak_reason() -> None:
 def test_unguided_run_says_the_guided_test_was_not_used() -> None:
     view = report_view_for(_wheel_summary(), lang="en")
 
-    conditions = {fact.label: fact.value for fact in view.mechanic.conditions}
+    conditions = report_conditions(view)
     assert conditions["Guided test"] == "not used"
     assert "neutral" not in view.owner.description
 

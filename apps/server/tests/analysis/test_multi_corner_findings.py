@@ -26,9 +26,7 @@ def _two_corner_summary(front_right_amp: float) -> dict[str, Any]:
             n_samples=12,
             start_t_s=index * 12.0,
             fault_amp=0.06,
-            additional_faults=[
-                {"sensor": "front-right", "amp": front_right_amp, "vibration_strength_db": 24.0}
-            ],
+            second_fault=("front-right", front_right_amp),
         )
     return run_analysis(rows)
 

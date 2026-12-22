@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import math
 from collections.abc import Mapping
-from functools import cache
 from typing import Any
 
 from vibesensor.common.units import KMH_TO_MPS
@@ -37,73 +35,6 @@ SENSOR_FR = "front-right"
 SENSOR_RL = "rear-left"
 SENSOR_RR = "rear-right"
 ALL_WHEEL_SENSORS = [SENSOR_FL, SENSOR_FR, SENSOR_RL, SENSOR_RR]
-
-# ---------------------------------------------------------------------------
-# Car profiles – five realistic vehicle configurations for cross-profile
-# parameterised testing.  Each profile overrides tire geometry and drivetrain
-# ratios that affect wheel/engine frequency calculations.
-# ---------------------------------------------------------------------------
-
-
-def _normalize_wheel_slot(name: str) -> str | None:
-    normalized = name.strip().lower().replace("_", "-").replace(" ", "-")
-    aliases = {
-        "fl": SENSOR_FL,
-        "fr": SENSOR_FR,
-        "rl": SENSOR_RL,
-        "rr": SENSOR_RR,
-    }
-    if normalized in aliases:
-        return aliases[normalized]
-    axle = "front" if "front" in normalized else "rear" if "rear" in normalized else None
-    side = "left" if "left" in normalized else "right" if "right" in normalized else None
-    if axle and side:
-        return f"{axle}-{side}"
-    return None
-
-
-def _corner_transfer_fraction(fault_sensor: str, sink_sensor: str) -> float:
-    """Deterministic transfer fraction for structure-borne coupling."""
-    fault = _normalize_wheel_slot(fault_sensor)
-    sink = _normalize_wheel_slot(sink_sensor)
-    # Non-corner sensors still pick up cabin/chassis energy.
-    if fault is None or sink is None:
-        return 0.32
-    if fault == sink:
-        return 1.0
-    fault_axle, fault_side = fault.split("-", maxsplit=1)
-    sink_axle, sink_side = sink.split("-", maxsplit=1)
-    if fault_side == sink_side and fault_axle != sink_axle:
-        return 0.52
-    if fault_axle == sink_axle and fault_side != sink_side:
-        return 0.48
-    return 0.40
-
-
-def _fault_transfer_fraction(
-    fault_sensor: str,
-    sink_sensor: str,
-    *,
-    override: float | None,
-) -> float:
-    if sink_sensor == fault_sensor:
-        return 1.0
-    if override is not None:
-        return max(0.0, min(1.0, override))
-    # Keep realistic coupling while preserving clear localization headroom.
-    return _corner_transfer_fraction(fault_sensor, sink_sensor) * 0.58
-
-
-# ---------------------------------------------------------------------------
-# Stable deterministic hash (replaces Python hash() which varies per process)
-# ---------------------------------------------------------------------------
-
-
-@cache
-def _stable_hash(s: str) -> int:
-    """Return a stable positive integer derived from *s* (deterministic across runs)."""
-    return int(hashlib.md5(s.encode()).hexdigest(), 16)
-
 
 # ---------------------------------------------------------------------------
 # Metadata builder

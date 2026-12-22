@@ -138,6 +138,13 @@ def run_analysis(
     return summarize_mappings(meta, samples, lang=meta.get("language", "en"))
 
 
+def source_check_results(diagnosis: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
+    """How each source was checked off: its ``(status, reason)``."""
+    return {
+        check["source"]: (check["status"], check["reason"]) for check in diagnosis["source_checks"]
+    }
+
+
 def matched_windows(
     points: Sequence[OrderMatchObservation],
     floors: Sequence[float],

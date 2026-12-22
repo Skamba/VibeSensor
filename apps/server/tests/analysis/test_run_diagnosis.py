@@ -6,7 +6,12 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from test_support.analysis import run_analysis, sample_columns_of, sample_peaks_of
+from test_support.analysis import (
+    run_analysis,
+    sample_columns_of,
+    sample_peaks_of,
+    source_check_results,
+)
 from test_support.core import engine_hz, standard_metadata, wheel_hz
 from test_support.findings import make_finding
 from test_support.sensor_frames import sensor_frame_from_mapping
@@ -322,9 +327,7 @@ def test_a_no_fault_run_lists_no_order_it_found_only_faintly() -> None:
 
     assert diagnosis["verdict"] == "no_fault"
     assert diagnosis["order_findings"] == []
-    checks = {
-        check["source"]: (check["status"], check["reason"]) for check in diagnosis["source_checks"]
-    }
+    checks = source_check_results(diagnosis)
     assert checks["wheel/tire"] == ("ruled_out", "faint_only")
 
 

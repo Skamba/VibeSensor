@@ -44,6 +44,11 @@ PROPSHAFT_WORDS = (
 )
 
 
+def report_conditions(view: ReportView) -> dict[str, str]:
+    """The test conditions on the workshop page, by label."""
+    return {fact.label: fact.value for fact in view.mechanic.conditions}
+
+
 def report_view_texts(view: object) -> list[str]:
     """Every string a report view (or any part of it) shows."""
     if isinstance(view, str):
