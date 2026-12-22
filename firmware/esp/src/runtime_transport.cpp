@@ -13,6 +13,8 @@
 namespace vibesensor::runtime {
 namespace {
 
+constexpr uint8_t kAckStatusOk = 0;
+constexpr uint8_t kAckStatusUnknownCommand = 2;
 constexpr uint8_t kTransportErrorStaleFrameDrop = 11;
 constexpr uint8_t kTransportErrorRetransmitLimitDrop = 12;
 
@@ -66,39 +68,6 @@ bool send_control_packet(TransportState& state,
   return true;
 }
 
-void send_ack(TransportState& state,
-              RuntimeStatus& status,
-              uint32_t cmd_seq,
-              uint8_t ack_status) {
-  uint8_t packet[vibesensor::kAckBytes];
-  size_t len = vibesensor::pack_ack(
-      packet, sizeof(packet), state.sensor_id, cmd_seq, ack_status);
-  if (len == 0) {
-    return;
-  }
-  send_control_packet(state, status, packet, len, 8);
-}
-
-void send_sync_clock_ack(TransportState& state,
-                         RuntimeStatus& status,
-                         uint32_t cmd_seq,
-                         uint64_t device_receive_us,
-                         uint64_t device_send_us,
-                         uint8_t ack_status) {
-  uint8_t packet[vibesensor::kAckSyncClockBytes];
-  size_t len = vibesensor::pack_ack_sync_clock(packet,
-                                               sizeof(packet),
-                                               state.sensor_id,
-                                               cmd_seq,
-                                               device_receive_us,
-                                               device_send_us,
-                                               ack_status);
-  if (len == 0) {
-    return;
-  }
-  send_control_packet(state, status, packet, len, 8);
-}
-
 }  // namespace
 
 void initialize_transport(TransportState& state) {
@@ -128,8 +97,7 @@ bool send_hello(TransportState& state, RuntimeStatus& status) {
                                       kFrameSamples,
                                       kSensorName,
                                       kFirmwareVersion,
-                                      status.queue_overflow_drops,
-                                      vibesensor::kHelloCapExplicitAck);
+                                      status.queue_overflow_drops);
   if (len == 0) {
     return false;
   }
@@ -235,44 +203,40 @@ void service_control_rx(TransportState& state,
     return;
   }
 
-  uint8_t cmd_id = 0;
-  uint32_t cmd_seq = 0;
-  uint16_t identify_ms = 0;
-  uint64_t server_time_us = 0;
-  int64_t applied_offset_us = 0;
-  uint32_t round_trip_us = 0;
-  bool ok = vibesensor::parse_cmd(packet,
-                                  read,
-                                  state.sensor_id,
-                                  &cmd_id,
-                                  &cmd_seq,
-                                  &identify_ms,
-                                  &server_time_us,
-                                  &applied_offset_us,
-                                  &round_trip_us);
-  if (!ok) {
+  vibesensor::Command cmd;
+  if (!vibesensor::parse_cmd(packet, read, state.sensor_id, &cmd)) {
     status.control_parse_errors++;
     set_last_error(status, 9);
     return;
   }
 
-  if (cmd_id == vibesensor::kCmdIdentify) {
-    identify_ms = identify_ms > kMaxIdentifyDurationMs ? kMaxIdentifyDurationMs : identify_ms;
-    start_identify(led_state, identify_ms, millis());
-    send_ack(state, status, cmd_seq, 0);
-  } else if (cmd_id == vibesensor::kCmdSyncClock) {
+  if (cmd.id == vibesensor::kCmdSyncClock) {
     const uint64_t device_receive_us = static_cast<uint64_t>(esp_timer_get_time());
-    if (round_trip_us > 0) {
-      state.clock_offset_us = applied_offset_us;
-      status.sync_offset_us = applied_offset_us;
-      status.sync_round_trip_us = round_trip_us;
+    // A round trip of 0 only measures: the server has no offset to apply yet.
+    if (cmd.round_trip_us > 0) {
+      state.clock_offset_us = cmd.applied_offset_us;
+      status.sync_offset_us = cmd.applied_offset_us;
+      status.sync_round_trip_us = cmd.round_trip_us;
     }
     const uint64_t device_send_us = static_cast<uint64_t>(esp_timer_get_time());
-    send_sync_clock_ack(
-        state, status, cmd_seq, device_receive_us, device_send_us, 0);
-  } else {
-    send_ack(state, status, cmd_seq, 2);
+    uint8_t ack[vibesensor::kAckSyncClockBytes];
+    const size_t len = vibesensor::pack_ack_sync_clock(
+        ack, state.sensor_id, cmd.seq, device_receive_us, device_send_us);
+    send_control_packet(state, status, ack, len, 8);
+    return;
   }
+
+  uint8_t ack_status = kAckStatusUnknownCommand;
+  if (cmd.id == vibesensor::kCmdIdentify) {
+    const uint16_t duration_ms = cmd.identify_duration_ms > kMaxIdentifyDurationMs
+                                     ? kMaxIdentifyDurationMs
+                                     : cmd.identify_duration_ms;
+    start_identify(led_state, duration_ms, millis());
+    ack_status = kAckStatusOk;
+  }
+  uint8_t ack[vibesensor::kAckBytes];
+  const size_t len = vibesensor::pack_ack(ack, state.sensor_id, cmd.seq, ack_status);
+  send_control_packet(state, status, ack, len, 8);
 }
 
 void service_data_rx(TransportState& state,

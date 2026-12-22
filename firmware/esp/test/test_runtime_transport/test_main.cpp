@@ -121,7 +121,7 @@ void test_service_control_rx_handles_handshake_identify_and_sync_clock() {
   TEST_ASSERT_EQUAL_UINT32(1, transport.control_udp.sent_packets.size());
   uint8_t expected_ack[vibesensor::kAckBytes] = {};
   const size_t expected_ack_len = vibesensor::pack_ack(
-      expected_ack, sizeof(expected_ack), transport.sensor_id, fixture::kIdentifyCmdSeq, 0);
+      expected_ack, transport.sensor_id, fixture::kIdentifyCmdSeq, 0);
   TEST_ASSERT_EQUAL_UINT32(expected_ack_len, transport.control_udp.sent_packets[0].payload.size());
   TEST_ASSERT_EQUAL_UINT8_ARRAY(
       expected_ack, transport.control_udp.sent_packets[0].payload.data(), expected_ack_len);
@@ -511,7 +511,7 @@ void test_identify_is_capped_and_an_unknown_command_is_refused() {
   vibesensor::runtime::service_control_rx(transport, led_state, status);
   TEST_ASSERT_EQUAL_UINT32(2, transport.control_udp.sent_packets.size());
   uint8_t expected_ack[vibesensor::kAckBytes] = {};
-  vibesensor::pack_ack(expected_ack, sizeof(expected_ack), transport.sensor_id, fixture::kIdentifyCmdSeq, 2);
+  vibesensor::pack_ack(expected_ack, transport.sensor_id, fixture::kIdentifyCmdSeq, 2);
   TEST_ASSERT_EQUAL_UINT32(sizeof(expected_ack), transport.control_udp.sent_packets[1].payload.size());
   TEST_ASSERT_EQUAL_UINT8_ARRAY(
       expected_ack, transport.control_udp.sent_packets[1].payload.data(), sizeof(expected_ack));
