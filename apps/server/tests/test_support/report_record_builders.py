@@ -12,7 +12,6 @@ from vibesensor.recording.run_metadata import (
     run_metadata_from_mapping,
     run_metadata_to_json_object,
 )
-from vibesensor.recording.run_metadata_builder import create_run_metadata
 from vibesensor.summary.contracts import AnalysisSummary
 
 RUN_END = {"record_type": "run_end", "schema_version": "v2-jsonl", "run_id": "run-01"}
@@ -136,16 +135,11 @@ def analysis_metadata(**overrides: Any) -> dict[str, Any]:
         "current_gear_ratio": 0.64,
     }
     defaults.update(overrides)
-    valid_keys = create_run_metadata.__code__.co_varnames
-    metadata = run_metadata_to_json_object(
-        create_run_metadata(**{k: v for k, v in defaults.items() if k in valid_keys}),
-    )
-    metadata.update(
-        canonicalize_run_context_metadata(
-            {k: v for k, v in defaults.items() if k not in valid_keys}
-        )
-    )
-    return metadata
+    run_context = canonicalize_run_context_metadata(defaults)
+    return {
+        **run_metadata_to_json_object(run_metadata_from_mapping(run_context)),
+        **run_context,
+    }
 
 
 def analysis_sample(
@@ -212,15 +206,17 @@ def analysis_sample_with_peaks(
 def sample_log_records(n_samples: int = 20, speed: float = 85.0) -> list[dict[str, Any]]:
     """A small run's records (metadata, samples with precomputed strength metrics, run end)."""
     metadata = run_metadata_to_json_object(
-        create_run_metadata(
-            run_id="test-run",
-            start_time_utc="2025-01-01T00:00:00+00:00",
-            sensor_model="ADXL345",
-            raw_sample_rate_hz=200,
-            feature_interval_s=0.5,
-            fft_window_size_samples=256,
-            accel_scale_g_per_lsb=1.0 / 256.0,
-        ),
+        run_metadata_from_mapping(
+            {
+                "run_id": "test-run",
+                "start_time_utc": "2025-01-01T00:00:00+00:00",
+                "sensor_model": "ADXL345",
+                "raw_sample_rate_hz": 200,
+                "feature_interval_s": 0.5,
+                "fft_window_size_samples": 256,
+                "accel_scale_g_per_lsb": 1.0 / 256.0,
+            }
+        )
     )
     samples = [analysis_sample(float(i) * 0.5, speed, 0.01 + i * 0.001) for i in range(n_samples)]
     end = {

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from vibesensor.common.time_utils import coerce_utc_offset_seconds, utc_offset_seconds_in
+from vibesensor.common.time_utils import utc_offset_seconds_in
 from vibesensor.domain.analysis_settings import AnalysisSettingsSnapshot
 from vibesensor.domain.car import CarSnapshot
 from vibesensor.dsp.vibration_strength import (
@@ -57,49 +57,6 @@ def firmware_version_for_run(
     return ", ".join(sorted(versions))
 
 
-def create_run_metadata(
-    *,
-    run_id: str,
-    start_time_utc: str,
-    sensor_model: str,
-    raw_sample_rate_hz: int | None,
-    feature_interval_s: float | None,
-    fft_window_size_samples: int | None,
-    accel_scale_g_per_lsb: float | None,
-    firmware_version: str | None = None,
-    vehicle_baseline_profile_id: str | None = None,
-    end_time_utc: str | None = None,
-    incomplete_for_order_analysis: bool = False,
-    configured_raw_sample_rate_hz: int | None = None,
-    recorded_utc_offset_seconds: int | None = None,
-    sensor_snapshots: tuple[RunSensorMetadata, ...] = (),
-    raw_capture_finalize: RunRawCaptureFinalize | None = None,
-) -> RunMetadata:
-    """The metadata of a newly recorded run, with the current analysis versions."""
-    return RunMetadata(
-        run_id=run_id,
-        start_time_utc=start_time_utc,
-        end_time_utc=end_time_utc,
-        sensor_model=sensor_model,
-        firmware_version=firmware_version,
-        strength_algorithm_version=STRENGTH_ALGORITHM_VERSION,
-        peak_detector_version=PEAK_DETECTOR_VERSION,
-        calibration_profile_id=CALIBRATION_PROFILE_ID,
-        vehicle_baseline_profile_id=vehicle_baseline_profile_id,
-        raw_sample_rate_hz=raw_sample_rate_hz,
-        configured_raw_sample_rate_hz=configured_raw_sample_rate_hz,
-        feature_interval_s=feature_interval_s,
-        fft_window_size_samples=fft_window_size_samples,
-        fft_window_type=FFT_WINDOW_TYPE,
-        peak_picker_method=PEAK_PICKER_METHOD,
-        accel_scale_g_per_lsb=accel_scale_g_per_lsb,
-        incomplete_for_order_analysis=bool(incomplete_for_order_analysis),
-        recorded_utc_offset_seconds=coerce_utc_offset_seconds(recorded_utc_offset_seconds),
-        sensor_snapshots=tuple(sensor_snapshots),
-        raw_capture_finalize=raw_capture_finalize,
-    )
-
-
 def build_run_metadata(
     *,
     run_id: str,
@@ -111,74 +68,59 @@ def build_run_metadata(
     metrics_log_hz: int,
     fft_window_size_samples: int,
     accel_scale_g_per_lsb: float | None,
+    ui_preferences: UiPreferencesService,
     active_car_snapshot: CarSnapshot | None = None,
     raw_capture_manifest: RawCaptureManifest | None = None,
     raw_capture_finalize: RunRawCaptureFinalize | None = None,
-    ui_preferences: UiPreferencesService | None = None,
     sensor_snapshots: tuple[RunSensorMetadata, ...] = (),
     guided_phases: tuple[RunGuidedPhase, ...] = (),
     start_time_unverified: bool = False,
     start_clock: RunStartClock | None = None,
     power_issues: tuple[PowerIssue, ...] = (),
 ) -> RunMetadata:
-    """Assemble comprehensive typed run metadata."""
-    feature_interval_s = 1.0 / max(1.0, float(metrics_log_hz))
-    configured_raw_sample_rate_hz = default_sample_rate_hz if default_sample_rate_hz > 0 else None
-    raw_sample_rate_hz = _canonical_raw_sample_rate_hz(
-        raw_capture_manifest,
-        fallback_sample_rate_hz=configured_raw_sample_rate_hz,
-    )
-    run_car_metadata = _run_car_metadata_for_run(
-        active_car_snapshot=active_car_snapshot,
-        firmware_version=firmware_version,
-    )
-    metadata = create_run_metadata(
+    """The metadata of a run recorded now, with the current analysis versions."""
+    metadata = RunMetadata(
         run_id=run_id,
         start_time_utc=start_time_utc,
+        end_time_utc=None,
         sensor_model=sensor_model,
         firmware_version=firmware_version,
+        strength_algorithm_version=STRENGTH_ALGORITHM_VERSION,
+        peak_detector_version=PEAK_DETECTOR_VERSION,
+        calibration_profile_id=CALIBRATION_PROFILE_ID,
         vehicle_baseline_profile_id=active_car_snapshot.car_id if active_car_snapshot else None,
-        raw_sample_rate_hz=raw_sample_rate_hz,
-        configured_raw_sample_rate_hz=configured_raw_sample_rate_hz,
-        feature_interval_s=feature_interval_s,
-        fft_window_size_samples=(fft_window_size_samples if fft_window_size_samples > 0 else None),
+        raw_sample_rate_hz=_observed_sample_rate_hz(
+            raw_capture_manifest, default_hz=default_sample_rate_hz
+        ),
+        configured_raw_sample_rate_hz=default_sample_rate_hz,
+        feature_interval_s=1.0 / metrics_log_hz,
+        fft_window_size_samples=fft_window_size_samples,
+        fft_window_type=FFT_WINDOW_TYPE,
+        peak_picker_method=PEAK_PICKER_METHOD,
         accel_scale_g_per_lsb=accel_scale_g_per_lsb,
-        recorded_utc_offset_seconds=utc_offset_seconds_in(
-            ui_preferences.time_zone if ui_preferences is not None else None,
-            start_time_utc,
+        analysis_settings=analysis_settings_snapshot,
+        car=_run_car_metadata_for_run(
+            active_car_snapshot=active_car_snapshot, firmware_version=firmware_version
         ),
         sensor_snapshots=sensor_snapshots,
         raw_capture_finalize=raw_capture_finalize,
+        language=ui_preferences.language,
+        recorded_utc_offset_seconds=utc_offset_seconds_in(ui_preferences.time_zone, start_time_utc),
+        guided_phases=guided_phases,
+        start_time_unverified=start_time_unverified,
+        start_clock=start_clock,
+        power_issues=power_issues,
     )
-    metadata.analysis_settings = analysis_settings_snapshot
-    metadata.car = run_car_metadata
-    metadata.guided_phases = guided_phases
-    metadata.start_time_unverified = start_time_unverified
-    metadata.start_clock = start_clock
-    metadata.power_issues = power_issues
     metadata.incomplete_for_order_analysis = not metadata.reference_complete
-    if ui_preferences is not None:
-        metadata.language = str(ui_preferences.language).strip().lower() or "en"
     return metadata
 
 
-def _canonical_raw_sample_rate_hz(
-    raw_capture_manifest: RawCaptureManifest | None,
-    *,
-    fallback_sample_rate_hz: int | None,
-) -> int | None:
-    if raw_capture_manifest is None:
-        return fallback_sample_rate_hz
-    observed_rates_hz = {
-        sensor.sample_rate_hz
-        for sensor in raw_capture_manifest.sensors
-        if sensor.sample_rate_hz > 0
-    }
-    if len(observed_rates_hz) == 1:
-        return next(iter(observed_rates_hz))
-    if len(observed_rates_hz) > 1:
-        return None
-    return fallback_sample_rate_hz
+def _observed_sample_rate_hz(manifest: RawCaptureManifest | None, *, default_hz: int) -> int | None:
+    """The one rate the run's sensors sent at, or ``None`` when they differ."""
+    rates_hz = {sensor.sample_rate_hz for sensor in manifest.sensors} if manifest else set()
+    if not rates_hz:
+        return default_hz
+    return rates_hz.pop() if len(rates_hz) == 1 else None
 
 
 _SIMULATOR_DEFAULT_CAR = RunCarMetadata(

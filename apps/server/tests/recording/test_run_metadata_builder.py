@@ -17,7 +17,6 @@ from vibesensor.recording.run_metadata import (
 )
 from vibesensor.recording.run_metadata_builder import (
     build_run_metadata,
-    create_run_metadata,
     firmware_version_for_run,
 )
 from vibesensor.recording.run_schema import RunCarMetadata
@@ -36,6 +35,7 @@ def _default_run_metadata_kwargs(**overrides: object) -> dict[str, object]:
         "metrics_log_hz": 4,
         "fft_window_size_samples": 512,
         "accel_scale_g_per_lsb": None,
+        "ui_preferences": SimpleNamespace(language="en", time_zone=None),
     }
     defaults.update(overrides)
     return defaults
@@ -58,6 +58,7 @@ def test_build_run_metadata_carries_active_car_override_provenance() -> None:
         metrics_log_hz=10,
         fft_window_size_samples=1024,
         accel_scale_g_per_lsb=0.001,
+        ui_preferences=SimpleNamespace(language="en", time_zone=None),
         active_car_snapshot=CarSnapshot(
             car_id="car-1",
             name="Track Car",
@@ -167,15 +168,6 @@ class TestBuildRunMetadata:
         )
         assert meta.language == "fi"
 
-    def test_ui_preferences_defaults_to_en_when_blank(self) -> None:
-        meta = build_run_metadata(
-            **_default_run_metadata_kwargs(
-                run_id="run-lang-default",
-                ui_preferences=SimpleNamespace(language="   ", time_zone=None),
-            ),
-        )
-        assert meta.language == "en"
-
     @pytest.mark.parametrize(
         ("fuel_type", "ratios", "incomplete"),
         [
@@ -215,29 +207,6 @@ class TestBuildRunMetadata:
         assert meta.car.name == "VibeSensor Simulator"
         assert meta.car.car_type == "sedan"
         assert meta.car.variant is None
-
-
-def _created_run_metadata(**overrides: object) -> dict:
-    defaults: dict[str, object] = {
-        "run_id": "r1",
-        "start_time_utc": "2025-01-01T00:00:00Z",
-        "sensor_model": "ADXL345",
-        "raw_sample_rate_hz": 200,
-        "feature_interval_s": 0.5,
-        "fft_window_size_samples": 256,
-        "accel_scale_g_per_lsb": 1.0 / 256.0,
-    }
-    defaults.update(overrides)
-    return run_metadata_to_json_object(create_run_metadata(**defaults))
-
-
-def test_create_run_metadata_serializes_identity_firmware_and_utc_offset() -> None:
-    meta = _created_run_metadata(firmware_version="esp-fw-1.2.3", recorded_utc_offset_seconds=7200)
-    assert not {"record_type", "schema_version"} & meta.keys()
-    assert meta["run_id"] == "r1"
-    assert meta["sensor_model"] == "ADXL345"
-    assert meta["firmware_version"] == "esp-fw-1.2.3"
-    assert meta["recorded_utc_offset_seconds"] == 7200
 
 
 def test_a_tire_only_car_records_no_ratios_instead_of_defaults() -> None:

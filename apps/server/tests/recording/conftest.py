@@ -12,6 +12,7 @@ import sqlite3
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -302,6 +303,7 @@ def _make_logger(
     )
     reg = registry or _FakeRegistry()
     extra.setdefault("sensor_metadata_reader", _FakeSensorSettings())
+    extra.setdefault("ui_preferences", SimpleNamespace(language="en", time_zone=None))
     return RunRecorder(
         config,
         registry=reg,
