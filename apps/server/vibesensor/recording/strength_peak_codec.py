@@ -7,8 +7,8 @@ from collections.abc import Mapping, Sequence
 import msgspec
 
 from vibesensor.common.json_types import JsonObject, is_json_array
-from vibesensor.common.json_utils import safe_json_loads
-from vibesensor.common.scalars import float_or, optional_float, text_or_none
+from vibesensor.common.json_utils import as_float_or_none, safe_json_loads
+from vibesensor.common.scalars import float_or, text_or_none
 from vibesensor.domain.strength_metrics import StrengthPeak
 from vibesensor.recording.sensor_frame import SensorFrameDecodeError
 
@@ -56,9 +56,9 @@ def _loosely_typed_peaks(text: str) -> list[StoredPeak]:
         StoredPeak(
             hz=float_or(item.get("hz")),
             amp=float_or(item.get("amp")),
-            vibration_strength_db=optional_float(item.get("vibration_strength_db")),
+            vibration_strength_db=as_float_or_none(item.get("vibration_strength_db")),
             strength_bucket=text_or_none(item.get("strength_bucket")),
-            local_floor_amp_g=optional_float(item.get("local_floor_amp_g")),
+            local_floor_amp_g=as_float_or_none(item.get("local_floor_amp_g")),
         )
         if isinstance(item, Mapping)
         else StoredPeak()

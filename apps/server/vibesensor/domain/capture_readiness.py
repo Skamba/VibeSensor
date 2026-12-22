@@ -39,7 +39,6 @@ type ReadinessReason = Literal[
     # reference_ready
     "reference_ready",
     "active_car_missing",
-    "speed_source_missing",
     "speed_source_not_live",
     "speed_source_fallback_active",
     "speed_sample_missing",

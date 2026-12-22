@@ -234,7 +234,6 @@ export function classifyFreshness(
 }
 
 const SPEED_REFERENCE_PROBLEMS: ReadonlySet<ReadinessReason> = new Set([
-  "speed_source_missing",
   "speed_source_not_live",
   "speed_source_fallback_active",
   "speed_sample_missing",

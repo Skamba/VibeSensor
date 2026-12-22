@@ -94,7 +94,7 @@ function readiness(
 
 const NOT_READY = readiness(false, [
   ["sensors_ready", "pass", "sensors_ready", { live_sensor_count: 4 }],
-  ["reference_ready", "fail", "speed_source_missing"],
+  ["reference_ready", "fail", "speed_source_not_live"],
   ["speed_stable", "warn", "speed_sample_missing"],
   ["capture_ready", "fail", "capture_blocked"],
 ]);
@@ -145,7 +145,7 @@ describe("recording card", () => {
     expect(model.phaseText).toBe("dashboard.recording_phase.preparing");
     expect(model.summaryPanel).toEqual({
       title: "dashboard.logging.blocked.setup.title",
-      body: "dashboard.capture_readiness.reference_ready.speed_source_missing",
+      body: "dashboard.capture_readiness.reference_ready.speed_source_not_live",
       detail: null,
       action: {
         action: "open-speed-source",
@@ -190,7 +190,7 @@ describe("recording card", () => {
     expect(saved.blockedReason).toBe(
       `dashboard.logging.start_blocked:${JSON.stringify({
         reason:
-          "dashboard.capture_readiness.reference_ready.speed_source_missing " +
+          "dashboard.capture_readiness.reference_ready.speed_source_not_live " +
           "No fix yet.",
       })}`,
     );
@@ -612,7 +612,7 @@ describe("action bar", () => {
     expect(bar({ status: { capture_readiness: NOT_READY } })).toMatchObject({
       state: "blocked",
       detail:
-        "dashboard.capture_readiness.reference_ready.speed_source_missing",
+        "dashboard.capture_readiness.reference_ready.speed_source_not_live",
       error: false,
       primary: { kind: "start", disabled: true },
     });
@@ -713,7 +713,7 @@ describe("run health", () => {
       text: "dashboard.health.ready",
     });
     expect(health([sensor()], { capture_readiness: NOT_READY }).summary).toBe(
-      "dashboard.capture_readiness.reference_ready.speed_source_missing",
+      "dashboard.capture_readiness.reference_ready.speed_source_not_live",
     );
   });
 });
@@ -973,7 +973,6 @@ describe("readiness text", () => {
       limited_sensor_coverage: true,
       reference_ready: true,
       active_car_missing: true,
-      speed_source_missing: true,
       speed_source_not_live: true,
       speed_source_fallback_active: true,
       speed_sample_missing: true,

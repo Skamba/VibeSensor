@@ -48,7 +48,6 @@ const KNOWN_REASONS: Record<ReadinessCheckKey, readonly ReadinessReason[]> = {
   ],
   reference_ready: [
     "active_car_missing",
-    "speed_source_missing",
     "speed_source_not_live",
     "speed_source_fallback_active",
     "speed_sample_stale",

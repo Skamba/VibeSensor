@@ -164,7 +164,6 @@
   "dashboard.capture_readiness.sensors_ready.ready_one": "{count} live sensor is assigned and streaming cleanly.",
   "dashboard.capture_readiness.reference_ready.label": "Reference data",
   "dashboard.capture_readiness.reference_ready.active_car_missing": "Choose an active car before recording.",
-  "dashboard.capture_readiness.reference_ready.speed_source_missing": "No live speed source is available yet.",
   "dashboard.capture_readiness.reference_ready.speed_source_not_live": "Choose GPS, OBD-II, or a manual speed before starting steady-state capture.",
   "dashboard.capture_readiness.reference_ready.speed_source_fallback_active": "Waiting for live speed updates instead of fallback speed.",
   "dashboard.capture_readiness.reference_ready.speed_sample_stale": "Waiting for a fresh live speed update.",
