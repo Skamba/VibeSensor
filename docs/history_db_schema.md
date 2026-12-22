@@ -42,7 +42,7 @@ JSON.
 | `speed_source` | `gps`, `obd2`, `manual`, `fallback_manual`, `none`; `gps_unaligned` or `obd2_unaligned` when the live source had no reading for this row |
 | `dominant_axis` | `x`, `y` or `z` when one axis clearly owns the strongest peak, `combined` when none does, empty when unknown |
 | `frames_dropped_total`, `queue_overflow_drops` | Running totals of the sensor; the second leaves out expected losses (server restart, Bluetooth scan) |
-| `top_peaks` | JSON: the 10 strongest peaks of the combined spectrum |
+| `top_peaks` | JSON: up to 8 ranked peaks of the combined spectrum ([metrics.md](metrics.md#stored-metric-fields)) |
 
 A cell of another type than its column's is converted. A row with a value that
 cannot be is skipped and logged.
