@@ -90,7 +90,7 @@
 }
 .speed-source-device__mac {
   color: var(--md-sys-color-on-surface-variant);
-  font-family: var(--font-mono);
+  font-family: ui-monospace, monospace;
   font-size: 0.84rem;
 }
 .speed-source-device__badges {
