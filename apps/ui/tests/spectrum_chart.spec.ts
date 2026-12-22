@@ -15,6 +15,7 @@ let frames: FrameRequestCallback[] = [];
 let now = 1000;
 let chart: SpectrumChart;
 const theme: Record<string, string> = {};
+let themeChange = new EventTarget();
 
 function fakeContext(): CanvasRenderingContext2D {
   const state: Record<string, unknown> = {
@@ -67,6 +68,8 @@ beforeEach(() => {
   vi.stubGlobal("getComputedStyle", () => ({
     getPropertyValue: (token: string) => theme[token] ?? "",
   }));
+  themeChange = new EventTarget();
+  vi.stubGlobal("matchMedia", () => themeChange);
   const host = document.createElement("div");
   document.body.append(host);
   chart = createSpectrumChart(host, host, {
@@ -111,4 +114,16 @@ test("a live frame animates on still axes, which fit it once it has arrived", ()
   chart.show(frame(0.0001));
   expect(texts).not.toContain("100");
   expect(frames).toEqual([]);
+});
+
+test("a dark or light switch redraws the axes in the new colors", () => {
+  chart.show(frame(0.01));
+  expect(textColors).toEqual(new Set(["#111111"]));
+  theme["--md-sys-color-on-surface-variant"] = "#eeeeee";
+  themeChange.dispatchEvent(new Event("change"));
+  expect(textColors).toEqual(new Set(["#eeeeee"]));
+  const drawn = draws;
+  chart.dispose();
+  themeChange.dispatchEvent(new Event("change"));
+  expect(draws).toBe(drawn);
 });

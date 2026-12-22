@@ -78,7 +78,7 @@ export function createSpectrumChart(
     height: HEIGHT - MARGIN.top - MARGIN.bottom,
   };
 
-  const colors = readColors();
+  let colors = readColors();
   let width = measureWidth();
   let shown: SpectrumFrame = EMPTY_FRAME;
   let ranges: Ranges | null = null;
@@ -322,12 +322,21 @@ export function createSpectrumChart(
   });
   resizes.observe(wrap);
 
+  // The colors live in the canvas, so a theme switch needs a new drawing.
+  const darkTheme = matchMedia("(prefers-color-scheme: dark)");
+  const onThemeChange = () => {
+    colors = readColors();
+    draw(false);
+  };
+  darkTheme.addEventListener("change", onThemeChange);
+
   return {
     show,
     redraw: () => draw(false),
     dispose() {
       cancelAnimationFrame(animation);
       resizes.disconnect();
+      darkTheme.removeEventListener("change", onThemeChange);
       host.replaceChildren();
     },
   };
