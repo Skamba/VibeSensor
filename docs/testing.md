@@ -171,7 +171,6 @@ frequency, Q, RMS mg per axis at 100 km/h) and a `road_roughness` scale.
 Opt-in evidence, not default validation:
 
 ```bash
-make benchmark-backend BENCHMARK_OPTS="--benchmark-save=baseline"
 make benchmark-post-analysis-30min BENCHMARK_OPTS="--benchmark-save=post-analysis-30min"
 make benchmark-compare-backend
 ```

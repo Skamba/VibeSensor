@@ -8,6 +8,7 @@ from test_support.history_db_lifecycle import run_samples
 from test_support.recorder import record_tick
 
 from vibesensor.history.history_db import HistoryDB
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.settings.sensor_settings import SensorSettingsService
 
 
@@ -26,11 +27,7 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
     )
     fake_registry.active_sensor_ids = lambda: list(active_ids)
     sensors_by_mac = {
-        "aabbccddee01": {
-            "name": "Configured front left",
-            "location_code": "front_left_wheel",
-            "mount_orientation": "radial",
-        }
+        "aabbccddee01": SensorConfig(name="Configured front left", location_code="front_left_wheel")
     }
     sensor_metadata_reader = create_autospec(SensorSettingsService, instance=True)
     sensor_metadata_reader.get_sensors.side_effect = lambda: sensors_by_mac
@@ -48,10 +45,9 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
     record_tick(logger)
 
     active_record.name = "Renamed live sensor"
-    sensors_by_mac["aabbccddee01"] = {
-        "name": "Configured rear right",
-        "location_code": "rear_right_wheel",
-    }
+    sensors_by_mac["aabbccddee01"] = SensorConfig(
+        name="Configured rear right", location_code="rear_right_wheel"
+    )
     record_tick(logger)
 
     logger.stop_recording()
@@ -63,7 +59,6 @@ def test_run_sensor_rows_stay_stable_when_live_metadata_changes(
     assert sensor_snapshot is not None
     assert sensor_snapshot.display_name == "Configured front left"
     assert sensor_snapshot.location_code == "front_left_wheel"
-    assert sensor_snapshot.mount_orientation == "radial"
 
     stored_samples = run_samples(history_db, run_id)
     assert len(stored_samples) == 2
@@ -86,11 +81,7 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
         name="Front-left live name",
     )
     sensors_by_mac = {
-        "aabbccddee01": {
-            "name": "Configured front left",
-            "location_code": "front_left_wheel",
-            "mount_orientation": "radial",
-        }
+        "aabbccddee01": SensorConfig(name="Configured front left", location_code="front_left_wheel")
     }
     sensor_metadata_reader = create_autospec(SensorSettingsService, instance=True)
     sensor_metadata_reader.get_sensors.side_effect = lambda: sensors_by_mac
@@ -117,18 +108,14 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
     )
     fake_registry._records[late_sensor_id] = late_record
     active_ids.append(late_sensor_id)
-    sensors_by_mac["aabbccddee02"] = {
-        "name": "Configured rear left",
-        "location_code": "rear_left_wheel",
-        "mount_orientation": "axial",
-    }
+    sensors_by_mac["aabbccddee02"] = SensorConfig(
+        name="Configured rear left", location_code="rear_left_wheel"
+    )
     record_tick(logger)
 
-    sensors_by_mac["aabbccddee02"] = {
-        "name": "Configured moved later",
-        "location_code": "front_right_wheel",
-        "mount_orientation": "rearward",
-    }
+    sensors_by_mac["aabbccddee02"] = SensorConfig(
+        name="Configured moved later", location_code="front_right_wheel"
+    )
     late_record.name = "Late joiner renamed live"
     record_tick(logger)
 
@@ -142,7 +129,6 @@ def test_first_seen_sensor_gets_stable_snapshot_entry_during_run(
     assert late_snapshot is not None
     assert late_snapshot.display_name == "Configured rear left"
     assert late_snapshot.location_code == "rear_left_wheel"
-    assert late_snapshot.mount_orientation == "axial"
 
     stored_samples = run_samples(history_db, run_id)
     late_rows = [sample for sample in stored_samples if sample.sensor_id == late_sensor_id]

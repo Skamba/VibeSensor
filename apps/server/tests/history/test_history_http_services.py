@@ -11,7 +11,6 @@ from typing import cast
 
 import pytest
 from test_support.analysis import run_analysis
-from test_support.findings import make_finding_payload
 from test_support.history_db_lifecycle import create_completed_run, create_recording_run
 from test_support.report_helpers import minimal_summary
 from test_support.report_record_builders import report_sample
@@ -22,16 +21,13 @@ from vibesensor.domain.car import CarSnapshot
 from vibesensor.history.exports import EXPORT_CSV_COLUMNS, HistoryExportService
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.history.runs import HistoryRunService
+from vibesensor.report.history_insights import build_history_insights
 from vibesensor.report.service import HistoryReportService
 from vibesensor.report.view_model import ReportView
 from vibesensor.summary.contracts import AnalysisSummary
 from vibesensor.summary.run_context_warning import (
     WARNING_CODE_CAR_SETTINGS_CHANGED,
     WARNING_CODE_REFERENCE_CONTEXT_INCOMPLETE,
-)
-from vibesensor.web.history_services import (
-    ProjectedHistoryExportService,
-    ProjectedHistoryRunService,
 )
 
 _WINDOWS_CSV = "run-1_analysis_windows.csv"
@@ -43,44 +39,6 @@ class _SettingsStoreStub:
 
     def active_car_snapshot(self) -> CarSnapshot | None:
         return self.active_car
-
-
-def _projectable_analysis(**overrides: object) -> dict[str, object]:
-    summary = run_analysis(
-        [
-            report_sample(
-                0,
-                speed_kmh=55.0,
-                dominant_freq_hz=15.0,
-                peak_amp_g=0.12,
-            ),
-            report_sample(
-                1,
-                speed_kmh=65.0,
-                dominant_freq_hz=15.0,
-                peak_amp_g=0.14,
-            ),
-        ],
-    )
-    summary.update(overrides)
-    return cast(dict[str, object], summary)
-
-
-def _projected_run_service(
-    db: HistoryDB,
-    analysis: dict[str, object],
-    *,
-    active_car: CarSnapshot | None = None,
-) -> ProjectedHistoryRunService:
-    """The service over *db* holding ``run-1``, complete with *analysis*."""
-    create_completed_run(db, "run-1", analysis=cast(AnalysisSummary, analysis))
-    service = HistoryRunService(db)
-    if active_car is None:
-        return ProjectedHistoryRunService(service)
-    return ProjectedHistoryRunService(
-        service,
-        current_car_reader=_SettingsStoreStub(active_car=active_car),
-    )
 
 
 @pytest.mark.asyncio
@@ -131,7 +89,7 @@ async def test_report_service_keeps_persisted_summary_immutable(db: HistoryDB) -
 
 
 @pytest.mark.asyncio
-async def test_projected_run_service_adds_current_context_overlay_explicitly(db: HistoryDB) -> None:
+async def test_insights_warn_that_the_active_car_changed_since_the_run(db: HistoryDB) -> None:
     metadata = {
         "analysis_settings_snapshot": {
             "tire_width_mm": 245.0,
@@ -166,20 +124,24 @@ async def test_projected_run_service_adds_current_context_overlay_explicitly(db:
             lang="en",
         ),
     )
-    service = _projected_run_service(
-        db,
-        cast(dict[str, object], persisted_analysis),
-        active_car=CarSnapshot(
-            car_id="car-b",
-            name="Daily Car",
-            car_type="wagon",
-            aspects={"tire_width_mm": 225.0},
+    create_completed_run(db, "run-1", analysis=persisted_analysis)
+    analysis = await HistoryRunService(db).get_insights("run-1")
+    assert analysis is not None
+
+    payload = build_history_insights(
+        analysis,
+        lang="en",
+        speed_unit="kmh",
+        current_car_reader=_SettingsStoreStub(
+            active_car=CarSnapshot(
+                car_id="car-b",
+                name="Daily Car",
+                car_type="wagon",
+                aspects={"tire_width_mm": 225.0},
+            ),
         ),
     )
 
-    payload = await service.get_insights("run-1", requested_lang="en")
-
-    assert payload is not None
     assert [
         warning["code"]
         for warning in payload["warnings"]
@@ -188,19 +150,6 @@ async def test_projected_run_service_adds_current_context_overlay_explicitly(db:
         WARNING_CODE_REFERENCE_CONTEXT_INCOMPLETE,
         WARNING_CODE_CAR_SETTINGS_CHANGED,
     ]
-
-
-@pytest.mark.asyncio
-async def test_a_run_is_served_with_its_stored_causes_and_origin(db: HistoryDB) -> None:
-    finding = make_finding_payload("F001", strongest_location="front-left")
-    stored = _projectable_analysis(findings=[finding], top_causes=[finding])
-    service = _projected_run_service(db, stored)
-
-    analysis = (await service.get_run("run-1")).analysis
-
-    assert analysis is not None
-    assert analysis["top_causes"][0]["finding_id"] == "F001"
-    assert analysis["most_likely_origin"] == stored["most_likely_origin"]
 
 
 @pytest.mark.asyncio
@@ -215,7 +164,7 @@ async def test_export_archive_builder_creates_csv_and_json_entries(db: HistoryDB
             )
         ],
     )
-    service = ProjectedHistoryExportService(HistoryExportService(db))
+    service = HistoryExportService(db)
 
     export = await service.build_export("run-1")
     body = b"".join(export.iter_bytes())

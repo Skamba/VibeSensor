@@ -20,8 +20,8 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
-from dataclasses import dataclass
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.operational_errors import ExternalCommandError
 from vibesensor.common.process_settings import privileged_socket_path
 
@@ -29,7 +29,6 @@ __all__ = [
     "OBD_HELPER",
     "UPDATE_HELPER",
     "PrivilegedHelperUnavailableError",
-    "PrivilegedResult",
     "run_privileged",
     "run_privileged_async",
 ]
@@ -49,21 +48,12 @@ class PrivilegedHelperUnavailableError(ExternalCommandError):
     """The privileged helper socket could not be reached or answered badly."""
 
 
-@dataclass(frozen=True, slots=True)
-class PrivilegedResult:
-    """Exit code and captured output of one privileged command."""
-
-    returncode: int
-    stdout: str
-    stderr: str
-
-
 def _request_line(helper: str, args: list[str], timeout_s: float) -> bytes:
     payload = {"helper": helper, "args": list(args), "timeout_s": timeout_s}
     return (json.dumps(payload) + "\n").encode()
 
 
-def _result_from_line(line: bytes) -> PrivilegedResult:
+def _result_from_line(line: bytes) -> CommandResult:
     try:
         payload = json.loads(line)
     except ValueError:
@@ -75,7 +65,7 @@ def _result_from_line(line: bytes) -> PrivilegedResult:
         or not isinstance(payload.get("stderr"), str)
     ):
         raise PrivilegedHelperUnavailableError("Privileged helper returned an invalid response")
-    return PrivilegedResult(
+    return CommandResult(
         returncode=payload["returncode"],
         stdout=payload["stdout"],
         stderr=payload["stderr"],
@@ -89,7 +79,7 @@ def _unavailable(exc: BaseException) -> PrivilegedHelperUnavailableError:
     )
 
 
-def run_privileged(helper: str, args: list[str], *, timeout_s: float) -> PrivilegedResult:
+def run_privileged(helper: str, args: list[str], *, timeout_s: float) -> CommandResult:
     """Run *args* as root through *helper*'s allowlist wrapper (blocking)."""
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -111,9 +101,7 @@ def run_privileged(helper: str, args: list[str], *, timeout_s: float) -> Privile
     return _result_from_line(line)
 
 
-async def run_privileged_async(
-    helper: str, args: list[str], *, timeout_s: float
-) -> PrivilegedResult:
+async def run_privileged_async(helper: str, args: list[str], *, timeout_s: float) -> CommandResult:
     """Run *args* as root through *helper*'s allowlist wrapper."""
 
     try:

@@ -16,7 +16,7 @@
 - ``artifact_validation.py`` owns wheel artifact and metadata validation.
 - ``validation.py`` owns pre-flight prerequisite checks.
 - ``runner.py`` owns command execution primitives (``CommandRunner``,
-  ``UpdateCommandExecutor``), command reporting, and log-line sanitisation.
+  ``UpdateCommandExecutor``, which logs each command to the status tracker).
   ``privileged=True`` commands go to the root-side privileged helper
   (``vibesensor.common.privileged_helper``), never through sudo.
 - ``wifi/`` is the Wi-Fi transport: ``wifi_session.py`` hands the radio from the
@@ -24,6 +24,6 @@
   an uplink that is already there, found by ``usb_status.py``. Both wait for DNS
   through ``uplink_readiness.py``.
 - ``firmware/`` owns ESP firmware cache refresh and flashing.
-- ``status/`` owns the status tracker (phase rules, log/issues, secrets,
+- ``status/`` owns the status tracker (phase rules, log/issues, secret redaction,
   terminal outcomes) plus the persisted/HTTP payload codec and state store.
 """

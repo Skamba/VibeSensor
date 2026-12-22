@@ -17,13 +17,13 @@ from test_support.venv_slots import (
     simulate_slot_command,
 )
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.exceptions import UpdateReleaseError
 from vibesensor.updates.artifact_validation import wheel_artifact_problem
 from vibesensor.updates.boot_check import HEALTH_DEADLINE_S, SERVER_APP
 from vibesensor.updates.firmware.firmware_refresh import (
     FirmwareRefresher,
 )
-from vibesensor.updates.runner import CommandExecutionResult
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.venv_install import (
     QUICK_CHECK_BYTES_PER_S,
@@ -47,10 +47,10 @@ class RecordingCommands:
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
-        self.responses: list[tuple[str, CommandExecutionResult]] = []
+        self.responses: list[tuple[str, CommandResult]] = []
 
     def set_response(self, match: str, rc: int, stdout: str = "", stderr: str = "") -> None:
-        self.responses.append((match, CommandExecutionResult(rc, stdout, stderr)))
+        self.responses.append((match, CommandResult(rc, stdout, stderr)))
 
     async def run(
         self,
@@ -59,7 +59,7 @@ class RecordingCommands:
         timeout: float,
         phase: str,
         privileged: bool = False,
-    ) -> CommandExecutionResult:
+    ) -> CommandResult:
         del timeout, phase, privileged
         self.calls.append(list(args))
         joined = " ".join(args)
@@ -67,9 +67,9 @@ class RecordingCommands:
             if match in joined:
                 return response
         if "from vibesensor import __version__" in joined:
-            return CommandExecutionResult(0, f"{NEW}\n", "")
+            return CommandResult(0, f"{NEW}\n", "")
         simulate_slot_command(args)
-        return CommandExecutionResult(0, "", "")
+        return CommandResult(0, "", "")
 
     def joined(self) -> list[str]:
         return [" ".join(call) for call in self.calls]
@@ -107,8 +107,8 @@ def _installer(
         slots=slots,
         smoke_config=tmp_path / "config.yaml",
         health_url="http://127.0.0.1:80/api/health",
-        history_db_path=history_db_path,
-        db_corruption_detected=lambda: db_corrupt,
+        history_db_path=history_db_path or tmp_path / "history.db",
+        history_db_corrupt=db_corrupt,
     )
     return installer, slots, commands, tracker
 
@@ -179,9 +179,9 @@ async def test_activate_switches_to_the_installed_slot_with_a_pending_boot_check
     assert pending.deadline_s == HEALTH_DEADLINE_S
 
 
-def test_boot_deadline_outlasts_the_smoke_test() -> None:
+def test_boot_deadline_outlasts_the_smoke_test(tmp_path: Path) -> None:
     """A version the smoke test accepted must not be reverted for starting as slowly."""
-    assert boot_deadline_s(None) >= SMOKE_TIMEOUT_S + 30.0
+    assert boot_deadline_s(tmp_path / "missing.db") >= SMOKE_TIMEOUT_S + 30.0
 
 
 @pytest.mark.asyncio
@@ -271,6 +271,8 @@ async def test_install_reports_a_missing_server_venv_as_an_update_failure(
         slots=VenvSlots(tmp_path / "missing" / ".venv"),
         smoke_config=tmp_path / "config.yaml",
         health_url="http://127.0.0.1:80/api/health",
+        history_db_path=tmp_path / "history.db",
+        history_db_corrupt=False,
     )
 
     with pytest.raises(UpdateReleaseError, match="Could not move") as excinfo:

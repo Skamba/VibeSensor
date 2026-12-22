@@ -28,9 +28,7 @@ reboot, which loses the time again, drops it.
 from __future__ import annotations
 
 import ctypes
-import json
 import logging
-import os
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -39,7 +37,7 @@ from enum import StrEnum
 from pathlib import Path
 from threading import Lock
 
-from vibesensor.clock.boot import current_boot_id
+from vibesensor.clock.boot import BootStateFile, current_boot_id
 
 __all__ = [
     "CLOCK_STEP_THRESHOLD_S",
@@ -116,12 +114,11 @@ class BrowserClockCorrector:
 
     __slots__ = (
         "_after_report",
-        "_boot_id",
         "_lock",
         "_now",
         "_permission_denied",
         "_recording",
-        "_state_path",
+        "_state_file",
         "_step",
         "_stepped",
         "_synchronized",
@@ -145,16 +142,14 @@ class BrowserClockCorrector:
         self._step = step
         self._now = now
         self._lock = Lock()
-        self._stepped = False
         self._permission_denied = False
+        self._state_file = BootStateFile(state_path, boot_id=boot_id)
+        state = self._state_file.load()
+        self._stepped = state.get("stepped") is True
         # Whether the clock matched the last browser report (after any step);
         # ``None`` before the first report.
-        self._browser_agrees: bool | None = None
-        current_boot = boot_id()
-        self._boot_id = current_boot
-        # No boot id (non-Linux) means no way to tell a restart from a reboot.
-        self._state_path = state_path if current_boot is not None else None
-        self._load_state()
+        browser_agrees = state.get("browser_agrees")
+        self._browser_agrees = browser_agrees if isinstance(browser_agrees, bool) else None
 
     def report(self, browser_epoch_ms: int) -> ClockReportResult:
         """Handle the browser's clock reading taken just before it sent the report."""
@@ -171,7 +166,9 @@ class BrowserClockCorrector:
             elif action in _CLOCK_LEFT_WRONG:
                 self._browser_agrees = False
             if (self._browser_agrees, self._stepped) != before:
-                self._save_state()
+                self._state_file.save(
+                    {"browser_agrees": self._browser_agrees, "stepped": self._stepped}
+                )
         corrected = self._after_report()
         return ClockReportResult(
             action=action, offset_s=round(offset_s, 3), runs_corrected=len(corrected)
@@ -191,38 +188,6 @@ class BrowserClockCorrector:
         if browser_agrees is not None:
             return browser_agrees
         return synchronized is None
-
-    def _load_state(self) -> None:
-        if self._state_path is None:
-            return
-        try:
-            state = json.loads(self._state_path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return
-        except (OSError, ValueError) as exc:
-            LOGGER.warning("Ignoring unreadable clock state %s: %s", self._state_path, exc)
-            return
-        if not isinstance(state, dict) or state.get("boot_id") != self._boot_id:
-            return
-        browser_agrees = state.get("browser_agrees")
-        if isinstance(browser_agrees, bool):
-            self._browser_agrees = browser_agrees
-        self._stepped = state.get("stepped") is True
-
-    def _save_state(self) -> None:
-        if self._state_path is None:
-            return
-        state = {
-            "boot_id": self._boot_id,
-            "browser_agrees": self._browser_agrees,
-            "stepped": self._stepped,
-        }
-        tmp_path = self._state_path.with_name(f".{self._state_path.name}.tmp")
-        try:
-            tmp_path.write_text(json.dumps(state), encoding="utf-8")
-            os.replace(tmp_path, self._state_path)
-        except OSError as exc:
-            LOGGER.warning("Could not save clock state to %s: %s", self._state_path, exc)
 
     def _decide(self, offset_s: float) -> ClockAction:
         if abs(offset_s) <= CLOCK_STEP_THRESHOLD_S:

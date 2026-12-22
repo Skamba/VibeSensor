@@ -62,6 +62,68 @@ def test_app_log_path_null_disables_file_logging(cfg_path: Path) -> None:
     assert cfg.storage.app_log_path is None
 
 
+def test_load_config_preserves_parent_traversal_relative_to_config(tmp_path: Path) -> None:
+    config_path = tmp_path / "configs" / "dev" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    _write_config(config_path, {"storage": {"history_db_path": "../shared/history.db"}})
+
+    result = load_config(config_path)
+
+    assert (
+        result.storage.history_db_path.resolve()
+        == (tmp_path / "configs" / "shared" / "history.db").resolve()
+    )
+
+
+def test_load_config_uses_real_config_parent_for_symlinks(tmp_path: Path) -> None:
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    real_config = real_dir / "config.yaml"
+    _write_config(real_config, {"storage": {"history_db_path": "data/history.db"}})
+    link_dir = tmp_path / "linked"
+    link_dir.mkdir()
+    symlink_path = link_dir / "config.yaml"
+    symlink_path.symlink_to(real_config)
+
+    result = load_config(symlink_path)
+
+    assert result.storage.history_db_path.resolve() == (real_dir / "data/history.db").resolve()
+
+
+def test_load_config_missing_explicit_file_raises_file_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="Explicitly specified config file does not exist"):
+        load_config(tmp_path / "missing.yaml")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("server: [\n", "contains invalid YAML"),
+        ("- item1\n- item2\n", "must contain a YAML object"),
+    ],
+)
+def test_a_file_that_is_not_a_yaml_object_is_rejected(
+    cfg_path: Path, text: str, message: str
+) -> None:
+    cfg_path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=message):
+        load_config(cfg_path)
+
+
+def test_load_config_null_section_keeps_defaults_and_logs_warning(
+    cfg_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _write_config(cfg_path, {"ap": None})
+
+    with caplog.at_level("WARNING", logger="vibesensor.common.json_utils"):
+        result = load_config(cfg_path)
+
+    assert result.ap.ssid == "VibeSensor"
+    assert "keeping default section" in caplog.text
+
+
 def test_legacy_device_config_with_removed_keys_still_loads(
     cfg_path: Path,
     caplog: pytest.LogCaptureFixture,
@@ -190,34 +252,25 @@ def test_recording_cap_override_must_be_positive(cfg_path: Path) -> None:
             load_config(cfg_path)
 
 
-# --- server.port validation ---
+_PORT_KEYS = [("server", "port"), ("udp", "data_port"), ("udp", "control_port")]
 
 
-@pytest.mark.parametrize("port", [1, 8000, 65535])
-def test_server_port_valid_values_accepted(cfg_path: Path, port: int) -> None:
-    cfg = _write_and_load(cfg_path, {"server": {"port": port}})
-    assert cfg.server.port == port
-
-
-@pytest.mark.parametrize("port", [0, -1, 65536, 100000])
-def test_server_port_invalid_values_rejected(cfg_path: Path, port: int) -> None:
-    _write_config(cfg_path, {"server": {"port": port}})
-    with pytest.raises(ValueError, match="server.port must be 1-65535"):
-        load_config(cfg_path)
-
-
-@pytest.mark.parametrize("key", ["data_port", "control_port"])
+@pytest.mark.parametrize(("section", "key"), _PORT_KEYS)
 @pytest.mark.parametrize("port", [1, 65535])
-def test_udp_port_valid_values_accepted(cfg_path: Path, key: str, port: int) -> None:
-    cfg = _write_and_load(cfg_path, {"udp": {key: port}})
-    assert getattr(cfg.udp, key) == port
+def test_the_whole_port_range_is_accepted(
+    cfg_path: Path, section: str, key: str, port: int
+) -> None:
+    cfg = _write_and_load(cfg_path, {section: {key: port}})
+    assert getattr(getattr(cfg, section), key) == port
 
 
-@pytest.mark.parametrize("key", ["data_port", "control_port"])
+@pytest.mark.parametrize(("section", "key"), _PORT_KEYS)
 @pytest.mark.parametrize("port", [0, -1, 65536])
-def test_udp_port_invalid_values_rejected(cfg_path: Path, key: str, port: int) -> None:
-    _write_config(cfg_path, {"udp": {key: port}})
-    with pytest.raises(ValueError, match=f"udp.{key} must be 1-65535"):
+def test_a_port_outside_the_range_is_rejected(
+    cfg_path: Path, section: str, key: str, port: int
+) -> None:
+    _write_config(cfg_path, {section: {key: port}})
+    with pytest.raises(ValueError, match=f"{section}.{key} must be 1-65535"):
         load_config(cfg_path)
 
 

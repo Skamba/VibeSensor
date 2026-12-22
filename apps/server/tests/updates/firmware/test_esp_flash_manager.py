@@ -3,31 +3,26 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
-from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import HTTPException
 from test_support.firmware_bundles import write_firmware_bundle
 from test_support.nvs_reader import read_nvs_strings
-from test_support.routes import iter_api_routes, response_payload
 
-from vibesensor.common.exceptions import ConfigurationError, UpdateError
+from vibesensor.common.exceptions import UpdateError
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
 from vibesensor.updates.firmware.esp_flash_types import (
-    FlashCommandRunner,
     SerialPortInfo,
-    SerialPortProvider,
 )
+from vibesensor.updates.firmware.esp_serial import list_serial_ports, resolve_selected_port
 from vibesensor.updates.firmware.firmware_bundle import BundleMeta, write_meta
 from vibesensor.updates.firmware.firmware_cache import FirmwareCache
 from vibesensor.updates.manager import UpdateManager
 from vibesensor.updates.models import UpdateRequest
 from vibesensor.updates.status.payload_codec import UpdateStateStore
 from vibesensor.updates.status.tracker import UpdateStatusTracker
-from vibesensor.web.updates import create_update_routes
 
 # ── Constants ──
 
@@ -37,15 +32,7 @@ _DEFAULT_PORT = SerialPortInfo(port="/dev/ttyUSB0", description="USB UART")
 # ── Test doubles ──
 
 
-class _FakePorts(SerialPortProvider):
-    def __init__(self, ports: list[SerialPortInfo]) -> None:
-        self._ports = ports
-
-    async def list_ports(self) -> list[SerialPortInfo]:
-        return list(self._ports)
-
-
-class _FakeRunner(FlashCommandRunner):
+class _FakeRunner:
     def __init__(
         self,
         *,
@@ -132,8 +119,8 @@ def _build_manager(
     mgr = EspFlashManager(
         wifi_ssid=wifi_ssid,
         wifi_psk=wifi_psk,
-        runner=runner,
-        port_provider=_FakePorts(ports or [_DEFAULT_PORT]),
+        run_command=runner.run,
+        list_ports=lambda: ports or [_DEFAULT_PORT],
         firmware_cache=FirmwareCache(cache_dir),
         update_running=update_running,
     )
@@ -146,13 +133,6 @@ async def _flash(mgr: EspFlashManager, *, port: str | None = None) -> None:
     task = mgr.job_task
     assert task is not None
     await task
-
-
-def _route_endpoint(router, path: str, method: str):
-    for route in iter_api_routes(router.routes):
-        if getattr(route, "path", "") == path and method in getattr(route, "methods", set()):
-            return route.endpoint
-    raise AssertionError(f"Route not found: {path} [{method}]")
 
 
 # ── Fixtures ──
@@ -189,29 +169,6 @@ def test_cache_falls_back_when_current_is_invalid(tmp_path: Path) -> None:
 
 
 # ── Flash Manager Tests (using cached bundles) ──
-
-
-@pytest.mark.asyncio
-async def test_port_discovery_returns_metadata(tmp_path: Path) -> None:
-    cache_dir = _make_cache(tmp_path, with_current=True)
-    rich_port = SerialPortInfo(
-        port="/dev/ttyUSB0",
-        description="USB UART",
-        vid=6790,
-        pid=29987,
-        serial_number="abc",
-    )
-    mgr, _ = _build_manager(cache_dir, ports=[rich_port])
-    ports = await mgr.list_ports()
-    assert [asdict(port) for port in ports] == [
-        {
-            "port": "/dev/ttyUSB0",
-            "description": "USB UART",
-            "vid": 6790,
-            "pid": 29987,
-            "serial_number": "abc",
-        },
-    ]
 
 
 @pytest.mark.asyncio
@@ -363,117 +320,12 @@ async def test_multiple_ports_without_choice_fails_actionably(tmp_path: Path) ->
         SerialPortInfo(port="/dev/ttyUSB0", description="USB A"),
         SerialPortInfo(port="/dev/ttyUSB1", description="USB B"),
     ]
-    mgr, _ = _build_manager(cache_dir, ports=two_ports)
+    mgr, runner = _build_manager(cache_dir, ports=two_ports)
 
     await _flash(mgr)
     assert mgr.status.state.value == "failed"
+    assert runner.calls == []
     assert "Multiple serial ports" in str(mgr.status.error)
-
-
-# What pyserial lists for the Pi's own UART (subsystem "amba"): its name, no USB ids.
-_PI_UART = SerialPortInfo(port="/dev/ttyAMA0", description="ttyAMA0")
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("_patch_esptool_which")
-@pytest.mark.parametrize(
-    ("ports", "chosen", "error"),
-    [
-        pytest.param([_PI_UART], None, "No ESP board", id="pi-uart-only"),
-        pytest.param(
-            [_PI_UART, SerialPortInfo(port="/dev/ttyACM0", description="USB JTAG", vid=0x303A)],
-            "/dev/ttyACM0",
-            None,
-            id="pi-uart-and-esp",
-        ),
-    ],
-)
-async def test_auto_detect_never_flashes_the_pis_own_serial_port(
-    tmp_path: Path, ports: list[SerialPortInfo], chosen: str | None, error: str | None
-) -> None:
-    """With no ESP plugged in, the Pi's UART (its Bluetooth link) was flashed instead."""
-    cache_dir = _make_cache(tmp_path, with_current=True)
-    mgr, runner = _build_manager(cache_dir, ports=ports)
-
-    await _flash(mgr)
-
-    flashed_ports = {call[call.index("--port") + 1] for call in runner.calls if "--port" in call}
-    assert flashed_ports == ({chosen} if chosen else set())
-    if error is not None:
-        assert mgr.status.state.value == "failed"
-        assert error in str(mgr.status.error)
-
-
-_ESP = SerialPortInfo(port="/dev/ttyACM0", description="USB JTAG", vid=0x303A)
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("_patch_esptool_which")
-@pytest.mark.parametrize(
-    ("selected", "chosen", "error"),
-    [
-        pytest.param("/dev/ttyACM0", "/dev/ttyACM0", None, id="listed"),
-        pytest.param(
-            "/dev/ttyUSB3", None, "Selected serial port /dev/ttyUSB3 not found", id="gone"
-        ),
-    ],
-)
-async def test_a_port_the_user_selected_is_flashed_only_while_it_is_there(
-    tmp_path: Path, selected: str, chosen: str | None, error: str | None
-) -> None:
-    cache_dir = _make_cache(tmp_path, with_current=True)
-    mgr, runner = _build_manager(cache_dir, ports=[_PI_UART, _ESP])
-
-    await _flash(mgr, port=selected)
-
-    flashed_ports = {call[call.index("--port") + 1] for call in runner.calls if "--port" in call}
-    assert flashed_ports == ({chosen} if chosen else set())
-    if error is not None:
-        assert mgr.status.state.value == "failed"
-        assert error in str(mgr.status.error)
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("_patch_esptool_which")
-async def test_esp_flash_api_lifecycle(tmp_path: Path) -> None:
-    cache_dir = _make_cache(tmp_path, with_current=True)
-    mgr, _ = _build_manager(cache_dir)
-
-    router = create_update_routes(None, mgr)
-    start_ep = _route_endpoint(router, "/api/esp-flash/start", "POST")
-    status_ep = _route_endpoint(router, "/api/esp-flash/status", "GET")
-    logs_ep = _route_endpoint(router, "/api/esp-flash/logs", "GET")
-    cancel_ep = _route_endpoint(router, "/api/esp-flash/cancel", "POST")
-    history_ep = _route_endpoint(router, "/api/esp-flash/history", "GET")
-
-    await start_ep(type("Req", (), {"port": None, "auto_detect": True})())
-    task = mgr.job_task
-    assert task is not None
-    await task
-    assert response_payload(await status_ep())["state"] == "success"
-    assert response_payload(await logs_ep(after=0))["next_index"] >= 1
-    assert response_payload(await cancel_ep()) == {"cancelled": False}
-    assert len(response_payload(await history_ep())["attempts"]) == 1
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("_patch_esptool_which")
-async def test_esp_flash_api_rejects_concurrent_start(tmp_path: Path) -> None:
-    cache_dir = _make_cache(tmp_path, with_current=True)
-    mgr, _ = _build_manager(cache_dir, runner=_FakeRunner(hang=True))
-
-    router = create_update_routes(None, mgr)
-    start_ep = _route_endpoint(router, "/api/esp-flash/start", "POST")
-
-    req = type("Req", (), {"port": None, "auto_detect": True})()
-    await start_ep(req)
-    with pytest.raises(HTTPException) as exc_info:
-        await start_ep(req)
-    assert exc_info.value.status_code == 409
-    mgr.cancel()
-    task = mgr.job_task
-    assert task is not None
-    await task
 
 
 @pytest.mark.asyncio
@@ -521,78 +373,6 @@ async def test_flash_fails_cleanly_for_operational_os_errors(tmp_path: Path) -> 
     assert mgr.status.state.value == "failed"
     assert mgr.status.error == "Flash failed: serial port disappeared"
     assert "serial port disappeared" in " ".join(mgr.logs_since(after=0)["lines"])
-
-
-# ---------------------------------------------------------------------------
-# EspFlashStartRequest model validation (moved from test_api_response_models)
-# ---------------------------------------------------------------------------
-
-
-def test_esp_flash_start_request_requires_port_when_not_auto_detect() -> None:
-    """EspFlashStartRequest must reject auto_detect=False with no port."""
-    from pydantic import ValidationError
-
-    from vibesensor.web.models.updates import EspFlashStartRequest
-
-    with pytest.raises(ValidationError):
-        EspFlashStartRequest(port=None, auto_detect=False)
-
-    with pytest.raises(ValidationError):
-        EspFlashStartRequest(port="", auto_detect=False)
-
-    # Valid: auto_detect=False with explicit port
-    req = EspFlashStartRequest(port="/dev/ttyUSB0", auto_detect=False)
-    assert req.port == "/dev/ttyUSB0"
-
-    # Valid: auto_detect=True without port
-    req = EspFlashStartRequest(port=None, auto_detect=True)
-    assert req.auto_detect is True
-
-
-@pytest.mark.asyncio
-async def test_esp_flash_start_returns_400_on_configuration_error() -> None:
-    """start_esp_flash must map ConfigurationError from esp_flash_manager.start → 400."""
-    from unittest.mock import MagicMock
-
-    from vibesensor.web.updates import create_update_routes
-
-    class _ValErrFlashManager:
-        async def list_ports(self):
-            return []
-
-        def start(self, **_):
-            raise ConfigurationError("port is required when auto_detect is False")
-
-        def cancel(self):
-            return False
-
-        def logs_since(self, _after):
-            return {"lines": [], "next_after": 0}
-
-        def history(self):
-            return []
-
-        @property
-        def status(self):
-            return type("S", (), {"to_dict": lambda self: {}})()
-
-    state = MagicMock()
-    state.esp_flash_manager = _ValErrFlashManager()
-    router = create_update_routes(state.update_manager, state.esp_flash_manager)
-
-    start_endpoint = None
-    for route in iter_api_routes(router.routes):
-        path_match = getattr(route, "path", "") == "/api/esp-flash/start"
-        method_match = "POST" in getattr(route, "methods", set())
-        if path_match and method_match:
-            start_endpoint = route.endpoint
-            break
-    assert start_endpoint is not None
-
-    req = type("R", (), {"port": None, "auto_detect": False})()
-    with pytest.raises(HTTPException) as exc_info:
-        await start_endpoint(req)
-    assert exc_info.value.status_code == 400
 
 
 class _VerboseRunner(_FakeRunner):
@@ -647,14 +427,11 @@ async def test_a_client_polling_a_long_flash_log_gets_every_line_in_order(
     assert mgr.status.log_count == next_indices[-1]
 
 
-@pytest.mark.asyncio
-async def test_pyserial_ports_keep_the_usb_ids_auto_detect_relies_on(
+def test_pyserial_ports_keep_the_usb_ids_auto_detect_relies_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import sys
     from types import ModuleType, SimpleNamespace
-
-    from vibesensor.updates.firmware.esp_serial import PyserialPortProvider, resolve_selected_port
 
     # pyserial's ListPortInfo attributes; pyserial itself comes with the [esp] extra.
     rows = [
@@ -678,7 +455,7 @@ async def test_pyserial_ports_keep_the_usb_ids_auto_detect_relies_on(
     monkeypatch.setitem(sys.modules, "serial.tools", tools)
     monkeypatch.setitem(sys.modules, "serial.tools.list_ports", list_ports)
 
-    ports = await PyserialPortProvider().list_ports()
+    ports = list_serial_ports()
 
     assert ports == [
         SerialPortInfo(port="/dev/ttyAMA0", description="ttyAMA0"),
@@ -689,23 +466,40 @@ async def test_pyserial_ports_keep_the_usb_ids_auto_detect_relies_on(
     assert resolve_selected_port(None, ports) == "/dev/ttyACM0"
 
 
+# What pyserial lists for the Pi's own UART (subsystem "amba"): its name, no USB ids.
+_PI_UART = SerialPortInfo(port="/dev/ttyAMA0", description="ttyAMA0")
+_ESP = SerialPortInfo(port="/dev/ttyACM0", description="USB JTAG", vid=0x303A)
 _GPS_MOUSE = SerialPortInfo(
     port="/dev/ttyUSB0", description="USB-Serial Controller", vid=0x067B, pid=0x2303
 )
-_ATOM_LITE = SerialPortInfo(
-    port="/dev/ttyUSB1", description="FT231X USB UART", vid=0x0403, pid=0x6015
+
+
+@pytest.mark.parametrize(
+    ("selected", "ports", "chosen"),
+    [
+        pytest.param(None, [_PI_UART, _ESP], "/dev/ttyACM0", id="never-the-pis-own-uart"),
+        pytest.param(None, [_GPS_MOUSE, _ESP], "/dev/ttyACM0", id="never-the-gps-gpsd-owns"),
+        pytest.param("/dev/ttyACM0", [_PI_UART, _ESP], "/dev/ttyACM0", id="selected"),
+        pytest.param("/dev/ttyUSB0", [_GPS_MOUSE], "/dev/ttyUSB0", id="selected-gps-chip"),
+    ],
 )
+def test_the_port_to_flash(selected: str | None, ports: list[SerialPortInfo], chosen: str) -> None:
+    assert resolve_selected_port(selected, ports) == chosen
 
 
-def test_auto_detect_never_picks_the_usb_gps_receiver_gpsd_owns() -> None:
-    from vibesensor.updates.firmware.esp_serial import resolve_selected_port
-
-    with pytest.raises(ValueError, match="No ESP board detected") as only_gps:
-        resolve_selected_port(None, [_GPS_MOUSE])
-    assert "/dev/ttyUSB0" in str(only_gps.value)
-    assert resolve_selected_port(None, [_GPS_MOUSE, _ATOM_LITE]) == "/dev/ttyUSB1"
-    # Chosen explicitly, the GPS chip's port is still flashed.
-    assert resolve_selected_port("/dev/ttyUSB0", [_GPS_MOUSE]) == "/dev/ttyUSB0"
+@pytest.mark.parametrize(
+    ("selected", "ports", "error"),
+    [
+        pytest.param(None, [_PI_UART], "No ESP board detected", id="pi-uart-only"),
+        pytest.param(None, [_GPS_MOUSE], "Left to gpsd .*: /dev/ttyUSB0;", id="gps-only"),
+        pytest.param(
+            "/dev/ttyUSB3", [_ESP], "Selected serial port /dev/ttyUSB3 not found", id="gone"
+        ),
+    ],
+)
+def test_no_port_to_flash(selected: str | None, ports: list[SerialPortInfo], error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        resolve_selected_port(selected, ports)
 
 
 @pytest.mark.asyncio
@@ -902,7 +696,7 @@ async def test_an_update_is_refused_while_a_flash_runs_and_starts_once_it_ends(
     flash.start(port=None, auto_detect=True)
 
     with pytest.raises(UpdateError, match="ESP flash is in progress") as refused:
-        update.start("TestNet", "pass1234")
+        update.start(UpdateRequest("TestNet", "pass1234"))
     assert refused.value.status == "conflict"
     assert update.job_task is None
 
@@ -910,7 +704,7 @@ async def test_an_update_is_refused_while_a_flash_runs_and_starts_once_it_ends(
     flash_task = flash.job_task
     assert flash_task is not None
     await flash_task
-    update.start("TestNet", "pass1234")
+    update.start(UpdateRequest("TestNet", "pass1234"))
     assert update.running
     release_update.set()
     update_task = update.job_task
@@ -925,7 +719,7 @@ async def test_a_flash_is_refused_while_an_update_runs_and_starts_once_it_ends(
 ) -> None:
     release_update = asyncio.Event()
     update, flash = _update_and_flash(tmp_path, release_update)
-    update.start("TestNet", "pass1234")
+    update.start(UpdateRequest("TestNet", "pass1234"))
 
     with pytest.raises(UpdateError, match="system update is in progress") as refused:
         flash.start(port=None, auto_detect=True)

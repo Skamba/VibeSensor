@@ -32,6 +32,7 @@ from vibesensor.ingest.udp_data_rx import DataDatagramProtocol
 from vibesensor.live.processing_loop import ProcessingLoop, ProcessingLoopState
 from vibesensor.report.pdf import render_report_pdf
 from vibesensor.report.view_model import QualityCheck, ReportView, build_report_view
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.speed.gps_speed import GPSSpeedMonitor
 from vibesensor.web.health_snapshot import build_system_health_snapshot
 
@@ -128,9 +129,9 @@ def _run_pipeline(
         # Recording needs placed sensors: each sensor's location code.
         sensor_metadata_reader=SimpleNamespace(
             get_sensors=lambda: {
-                sensor.sensor_id.hex(): {
-                    "location_code": f"{sensor.location}_wheel".replace("-", "_")
-                }
+                sensor.sensor_id.hex(): SensorConfig(
+                    location_code=f"{sensor.location}_wheel".replace("-", "_")
+                )
                 for sensor in sensors
             }
         ),

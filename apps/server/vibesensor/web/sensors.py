@@ -115,7 +115,7 @@ def create_sensor_routes(
         if record is None:
             raise HTTPException(status_code=404, detail="Sensor not found")
         try:
-            stored = await asyncio.to_thread(
+            await asyncio.to_thread(
                 sensor_settings.assign_sensor_location,
                 normalized_sensor_id,
                 req.location_code,
@@ -126,7 +126,7 @@ def create_sensor_routes(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         name, location_code = resolve_sensor_presentation(
             sensor_id=normalized_sensor_id,
-            sensors_by_mac=stored,
+            sensors_by_mac=sensor_settings.get_sensors(),
             fallback_name=record.name,
         )
         return SetSensorLocationResponse(

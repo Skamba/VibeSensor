@@ -5,10 +5,16 @@ from __future__ import annotations
 import pytest
 
 from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
+from vibesensor.settings.analysis_settings import AnalysisSettingsPayload
 from vibesensor.settings.car_config import car_from_persistence_dict, car_to_persistence_dict
-from vibesensor.settings.services import build_settings_services
+from vibesensor.settings.services import SettingsServices, build_settings_services
 
 DEFAULT_CAR_ASPECTS = ANALYSIS_SETTINGS_DEFAULTS
+
+
+def _active_aspects(services: SettingsServices) -> AnalysisSettingsPayload:
+    snapshot = services.car_settings.get_cars()
+    return next(car["aspects"] for car in snapshot.cars if car["id"] == snapshot.active_car_id)
 
 
 def test_validate_car_fills_only_tuning_defaults() -> None:
@@ -70,7 +76,7 @@ def test_car_settings_update_car_aspects() -> None:
     car_id = created.cars[0]["id"]
     services.car_settings.set_active_car(car_id)
     services.car_settings.update_car(car_id, {"aspects": {"tire_width_mm": 245.0}})
-    aspects = services.car_settings.active_car_aspects() or {}
+    aspects = _active_aspects(services)
     assert aspects["tire_width_mm"] == 245.0
     assert "rim_in" not in aspects
 
@@ -187,10 +193,11 @@ def test_analysis_settings_tire_override_clears_staggered_axle_setup() -> None:
     car_id = created.cars[0]["id"]
     services.car_settings.set_active_car(car_id)
 
-    updated = services.car_settings.update_active_car_aspects(
+    services.car_settings.update_active_car_aspects(
         {"tire_width_mm": 285.0, "tire_aspect_pct": 35.0, "rim_in": 21.0}
     )
 
+    updated = _active_aspects(services)
     assert updated["tire_width_mm"] == 285.0
     assert updated["tire_aspect_pct"] == 35.0
     assert updated["rim_in"] == 21.0
@@ -219,7 +226,7 @@ def test_flat_tire_update_with_a_speed_axle_still_replaces_staggered_tires() -> 
     )
     services.car_settings.set_active_car(created.cars[0]["id"])
 
-    updated = services.car_settings.update_active_car_aspects(
+    services.car_settings.update_active_car_aspects(
         {
             "tire_width_mm": 225.0,
             "tire_aspect_pct": 45.0,
@@ -228,6 +235,7 @@ def test_flat_tire_update_with_a_speed_axle_still_replaces_staggered_tires() -> 
         }
     )
 
+    updated = _active_aspects(services)
     assert (updated["tire_width_mm"], updated["tire_aspect_pct"], updated["rim_in"]) == (
         225.0,
         45.0,
@@ -265,12 +273,9 @@ def test_analysis_settings_update_active_car_aspects() -> None:
     services = build_settings_services()
     created = services.car_settings.add_car({"name": "Editable"})
     services.car_settings.set_active_car(created.cars[0]["id"])
-    updated = services.car_settings.update_active_car_aspects(
-        {"tire_width_mm": 255.0, "rim_in": 19.0}
-    )
-    assert updated["tire_width_mm"] == 255.0
-    assert updated["rim_in"] == 19.0
-    assert (services.car_settings.active_car_aspects() or {})["tire_width_mm"] == 255.0
+    services.car_settings.update_active_car_aspects({"tire_width_mm": 255.0, "rim_in": 19.0})
+    updated = _active_aspects(services)
+    assert (updated["tire_width_mm"], updated["rim_in"]) == (255.0, 19.0)
 
 
 def test_analysis_settings_update_without_selection_raises() -> None:
@@ -332,19 +337,3 @@ def test_car_settings_delete_car_unknown_raises() -> None:
     services.car_settings.add_car({"name": "Extra"})
     with pytest.raises(ValueError, match="Unknown car id"):
         services.car_settings.delete_car("nonexistent")
-
-
-def test_car_settings_active_car_aspects_no_active_car() -> None:
-    services = build_settings_services()
-    assert services.car_settings.active_car_aspects() is None
-
-
-def test_car_settings_active_car_aspects_with_active_car() -> None:
-    services = build_settings_services()
-    result = services.car_settings.add_car({"name": "Test", "type": "sedan"})
-    car_id = result.cars[0]["id"]
-    services.car_settings.set_active_car(car_id)
-    aspects = services.car_settings.active_car_aspects()
-    assert aspects is not None
-    assert isinstance(aspects, dict)
-    assert aspects == DEFAULT_CAR_ASPECTS

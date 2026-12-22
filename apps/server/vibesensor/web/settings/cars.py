@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 from fastapi import APIRouter, HTTPException
 
 from vibesensor.settings.car_config import CarConfigUpdatePayload, CarsSnapshot
+from vibesensor.settings.car_settings import UnknownCarError
 from vibesensor.web._helpers import (
     OpenAPIResponses,
     normalize_car_id_or_400,
@@ -91,17 +92,13 @@ def create_car_settings_routes(car_settings: CarSettingsService) -> APIRouter:
         """Delete a saved car profile when that removal keeps settings state valid."""
 
         normalized_car_id = normalize_car_id_or_400(car_id)
-        cars_snapshot = await asyncio.to_thread(car_settings.get_cars)
-        if not any(car["id"] == normalized_car_id for car in cars_snapshot.cars):
-            raise HTTPException(
-                status_code=404,
-                detail=f"Car {normalized_car_id!r} not found",
-            )
         try:
             return await asyncio.to_thread(
                 car_settings.delete_car,
                 normalized_car_id,
             )
+        except UnknownCarError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

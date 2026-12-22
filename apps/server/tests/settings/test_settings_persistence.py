@@ -11,6 +11,7 @@ from test_support.settings_services import write_raw_settings_snapshot
 
 from vibesensor.common.exceptions import PersistenceError
 from vibesensor.domain.engine_profile import EngineProfile
+from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.settings.services import build_settings_services
 from vibesensor.settings.settings_persistence import settings_snapshot
@@ -39,12 +40,10 @@ def test_settings_snapshot_persists_and_loads(tmp_path: Path) -> None:
     added = services.car_settings.add_car({"name": "Persisted Car", "type": "suv"})
     services.car_settings.set_active_car(added.cars[0]["id"])
     services.speed_source_settings.update_speed_source(
-        {
-            "speedSource": "obd2",
-            "manualSpeedKph": 60,
-            "obdDeviceMac": "02:00:00:00:00:4D",
-            "obdDeviceName": "OBDLink MX+ 80163",
-        }
+        speed_source=SpeedSourceKind.OBD2,
+        manual_speed_kph=60,
+        obd_device_mac="02:00:00:00:00:4D",
+        obd_device_name="OBDLink MX+ 80163",
     )
     services.sensor_settings.assign_sensor_location("11:22:33:44:55:66", "rear_left_wheel")
     services.ui_preferences.set_language("nl")
@@ -68,8 +67,8 @@ def test_an_explicit_speed_source_choice_survives_a_restart_and_pairing(tmp_path
     """The choice was dropped on save, so after a restart a paired adapter took over."""
     db = HistoryDB(tmp_path / "history.db")
     services = build_settings_services(store=db.settings_store())
-    services.speed_source_settings.update_speed_source({"speedSource": "gps"})
-    services.speed_source_settings.update_speed_source({"obdDeviceMac": "02:00:00:00:00:4D"})
+    services.speed_source_settings.update_speed_source(speed_source=SpeedSourceKind.GPS)
+    services.speed_source_settings.update_speed_source(obd_device_mac="02:00:00:00:00:4D")
 
     reloaded = build_settings_services(
         store=db.settings_store()
@@ -77,6 +76,33 @@ def test_an_explicit_speed_source_choice_survives_a_restart_and_pairing(tmp_path
 
     assert (reloaded.speed_source, reloaded.speed_source_chosen) == ("gps", True)
     assert reloaded.obd_device_mac == "02000000004d"
+
+
+@pytest.mark.parametrize(
+    ("raw_snapshot", "expected"),
+    [
+        # GPS was the default, so a stored GPS with a paired adapter was never a choice.
+        pytest.param(
+            '{"speedSource": "gps", "obdDeviceMac": "02000000004d"}', ("obd2", False), id="gps"
+        ),
+        pytest.param(
+            '{"speedSource": "manual", "manualSpeedKph": 80.0, "obdDeviceMac": "02000000004d"}',
+            ("manual", True),
+            id="manual",
+        ),
+    ],
+)
+def test_settings_saved_before_the_speed_source_choice_was_recorded(
+    tmp_path: Path, raw_snapshot: str, expected: tuple[str, bool]
+) -> None:
+    db = HistoryDB(tmp_path / "history.db")
+    write_raw_settings_snapshot(db, raw_snapshot)
+
+    config = build_settings_services(
+        store=db.settings_store()
+    ).speed_source_settings.speed_source_config()
+
+    assert (config.speed_source, config.speed_source_chosen) == expected
 
 
 def test_settings_snapshot_reload_keeps_order_reference_status_and_axle_tires(
@@ -239,7 +265,7 @@ def _sabotaged_services(tmp_path: Path):
 def _settings_state(services) -> tuple[object, ...]:
     return (
         services.car_settings.get_cars(),
-        services.speed_source_settings.get_speed_source(),
+        services.speed_source_settings.speed_source_config(),
         services.ui_preferences.language,
         services.ui_preferences.speed_unit,
         services.sensor_settings.get_sensors(),
@@ -256,7 +282,7 @@ def _settings_state(services) -> tuple[object, ...]:
         ),
         pytest.param(
             lambda s: s.speed_source_settings.update_speed_source(
-                {"speedSource": "manual", "manualSpeedKph": 80}
+                speed_source=SpeedSourceKind.MANUAL, manual_speed_kph=80
             ),
             id="speed-source",
         ),

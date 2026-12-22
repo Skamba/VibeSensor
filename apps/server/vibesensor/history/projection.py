@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from vibesensor.common.json_types import JsonObject
+from vibesensor.common.json_utils import json_text_dumps
 from vibesensor.domain.locations import location_code_for_label
 from vibesensor.domain.run_status import RunStatus
-from vibesensor.history.exports import serialize_run_details_json
 from vibesensor.history.helpers import strip_internal_fields
 from vibesensor.history.records import StoredHistoryRun, artifact_states_json
 from vibesensor.recording.raw_capture_quality import assess_raw_capture_loss_policy
@@ -19,9 +19,9 @@ from vibesensor.summary.fallback_reasons import (
 )
 
 __all__ = [
-    "build_projected_run_details_json",
     "project_history_insights",
     "project_history_run_record",
+    "run_details_json",
 ]
 
 
@@ -112,11 +112,7 @@ def _run_fallback_reasons(run: StoredHistoryRun) -> tuple[str, ...]:
     return tuple(dict.fromkeys(reasons))
 
 
-def build_projected_run_details_json(
-    run: StoredHistoryRun,
-    sample_count: int,
-    run_id: str,
-) -> str:
+def run_details_json(run: StoredHistoryRun, *, sample_count: int) -> str:
     """The export's run document: the stored run's row with its analysis as History serves it."""
     payload: JsonObject = {
         "run_id": run.run_id,
@@ -124,6 +120,7 @@ def build_projected_run_details_json(
         "start_time_utc": run.start_time_utc,
         "end_time_utc": run.end_time_utc,
         "created_at": run.created_at,
+        "sample_count": sample_count,
         **artifact_states_json(run.lifecycle, run.metadata.raw_capture_finalize),
         **_metadata_and_analysis(run),
     }
@@ -138,8 +135,4 @@ def build_projected_run_details_json(
     ):
         if value is not None:
             payload[name] = value
-    return serialize_run_details_json(
-        payload,
-        sample_count=sample_count,
-        run_id=run_id,
-    )
+    return json_text_dumps(payload, indent=2, sort_keys=True)

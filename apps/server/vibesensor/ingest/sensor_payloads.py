@@ -9,7 +9,7 @@ from vibesensor.domain.sensor import normalize_sensor_id
 from vibesensor.domain.sensor_firmware import FirmwareStatus, firmware_status
 from vibesensor.ingest.registry import SensorSnapshot
 from vibesensor.ingest.sensor_metadata import default_sensor_name
-from vibesensor.settings.sensor_config import SensorConfigPayload
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
@@ -46,7 +46,7 @@ def build_sensor_api_row(
     snapshot: SensorSnapshot,
     *,
     bundled_firmware_version: str = "",
-    sensors_by_mac: Mapping[str, SensorConfigPayload] | None = None,
+    sensors_by_mac: Mapping[str, SensorConfig] | None = None,
 ) -> SensorApiRow:
     """Build a single sensor row for HTTP and WebSocket payloads.
 
@@ -105,7 +105,7 @@ def snapshot_for_api(
             connected=False,
         )
         for sensor_id, sensor in sensors_by_mac.items()
-        if sensor["location_code"] and sensor_id not in held
+        if sensor.location_code and sensor_id not in held
     )
     snapshots.sort(key=lambda snapshot: snapshot.sensor_id)
     return [

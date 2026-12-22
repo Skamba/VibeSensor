@@ -77,7 +77,7 @@ class _UsbLink:
 
 
 class UsbInternetStatusService:
-    """Report the best USB uplink, optionally bringing it up first."""
+    """Report the best USB uplink, bringing it up first when it is down."""
 
     __slots__ = ("_runner", "_sys_class_net")
 
@@ -85,11 +85,11 @@ class UsbInternetStatusService:
         self._runner = runner
         self._sys_class_net = sys_class_net
 
-    async def snapshot(self, *, activate: bool = False) -> UsbInternetStatus:
+    async def snapshot(self) -> UsbInternetStatus:
         best = await self._best_link()
         missing = "No USB network interface is currently detected."
         activation_note = ""
-        if best is not None and activate and best.may_be_activated:
+        if best is not None and best.may_be_activated:
             _, error = await self._output(
                 ["nmcli", "--wait", str(_ACTIVATION_WAIT_S), "device", "up", best.name],
                 timeout=_ACTIVATION_WAIT_S + 5,
@@ -147,10 +147,8 @@ class UsbInternetStatusService:
         self, args: list[str], *, timeout: float = 10, privileged: bool = False
     ) -> tuple[str, str]:
         """Run *args*; return its output and "", or "" and why it failed."""
-        rc, stdout, stderr = await self._runner.run(args, timeout=timeout, privileged=privileged)
-        if rc == 0:
-            return stdout, ""
-        return "", (stderr or stdout or f"exit {rc}").strip()
+        result = await self._runner.run(args, timeout=timeout, privileged=privileged)
+        return (result.stdout, "") if result.returncode == 0 else ("", result.failure_reason)
 
     # -- sysfs -------------------------------------------------------------
 

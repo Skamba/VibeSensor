@@ -24,7 +24,6 @@ from vibesensor.recording.raw_capture import (
     RawCaptureLossStats,
     RawCaptureSensorClockSync,
 )
-from vibesensor.web.history_services import ProjectedHistoryExportService
 
 
 def _append_chunk(
@@ -283,9 +282,7 @@ async def test_history_list_counts_raw_samples_and_export_carries_the_raw_captur
     counts = {entry.run_id: entry.raw_sample_count for entry in db.list_runs()}
     assert counts == {"run-export": 5, "run-no-raw": None}
 
-    export = await ProjectedHistoryExportService(HistoryExportService(db)).build_export(
-        "run-export"
-    )
+    export = await HistoryExportService(db).build_export("run-export")
     with zipfile.ZipFile(io.BytesIO(b"".join(export.iter_bytes()))) as archive:
         names = set(archive.namelist())
         manifest = json.loads(archive.read("raw-capture/manifest.json"))

@@ -93,7 +93,7 @@ class LifecycleRuntime:
     """The runtime services ``LifecycleManager`` starts and stops (built by ``app.composition``)."""
 
     health_state: RuntimeHealthState
-    history_db_path: str | Path | None
+    history_db_path: Path
     udp_data_host: str
     udp_data_port: int
     registry: SensorRegistry
@@ -193,10 +193,7 @@ class LifecycleManager:
 
     def _validate_startup(self) -> None:
         """Run lightweight startup precondition checks (warnings only)."""
-        db_path = self._runtime.history_db_path
-        data_dir = Path(db_path).parent if isinstance(db_path, str | Path) else None
-        if data_dir is None or str(db_path) == ":memory:":
-            return
+        data_dir = self._runtime.history_db_path.parent
         try:
             free_mb = shutil.disk_usage(data_dir).free // (1024 * 1024)
             if free_mb < self._LOW_DISK_THRESHOLD_MB:

@@ -138,21 +138,14 @@ class HistoryDB:
         "db_path",
         "_conn",
         "_corruption_details",
-        "_corruption_reporter",
         "_raw_capture_store",
         "_read_conn",
         "_read_lock",
         "_write_lock",
     )
 
-    def __init__(
-        self,
-        db_path: Path,
-        *,
-        corruption_reporter: Callable[[str], None] | None = None,
-    ) -> None:
+    def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
-        self._corruption_reporter = corruption_reporter
         self._corruption_details: str | None = None
         self._write_lock = threading.Lock()
         self._read_lock = threading.Lock()
@@ -185,19 +178,14 @@ class HistoryDB:
     def _open(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = self._connect(read_only=False)
-        read_conn: sqlite3.Connection | None = None
         try:
             ensure_schema(conn, self.db_path)
             self._run_startup_quick_check(conn)
-            if str(self.db_path) != ":memory:":
-                read_conn = self._connect(read_only=True)
+            self._read_conn = self._connect(read_only=True)
         except BaseException:
-            if read_conn is not None:
-                read_conn.close()
             conn.close()
             raise
         self._conn = conn
-        self._read_conn = read_conn
 
     def _run_startup_quick_check(self, conn: sqlite3.Connection) -> None:
         try:
@@ -212,8 +200,6 @@ class HistoryDB:
         if problems:
             details = "; ".join(problems)
             self._corruption_details = details
-            if self._corruption_reporter is not None:
-                self._corruption_reporter(details)
             LOGGER.critical(
                 "History DB quick_check reported corruption for %s: %s",
                 self.db_path,
@@ -246,11 +232,9 @@ class HistoryDB:
 
     @contextmanager
     def _read(self) -> Iterator[sqlite3.Cursor]:
-        """Cursor on the reader connection (the writer when the DB is in-memory)."""
-        use_reader = self._read_conn is not None
-        lock = self._read_lock if use_reader else self._write_lock
-        with lock:
-            conn = self._read_conn if use_reader else self._conn
+        """Cursor on the reader connection."""
+        with self._read_lock:
+            conn = self._read_conn
             if conn is None:
                 raise RuntimeError("HistoryDB is closed")
             cur = conn.cursor()

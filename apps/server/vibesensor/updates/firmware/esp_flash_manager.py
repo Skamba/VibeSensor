@@ -9,23 +9,20 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from vibesensor.common.exceptions import UpdateError
-from vibesensor.updates.firmware.esp_flash_runner import SubprocessFlashCommandRunner
+from vibesensor.updates.firmware.esp_flash_runner import run_flash_command
 from vibesensor.updates.firmware.esp_flash_types import (
     SENSOR_FIRMWARE_ENV,
-    EspFlashHistoryEntry,
     EspFlashState,
     EspFlashStatus,
-    FlashCommandRunner,
     FlashLogResponse,
     SerialPortInfo,
-    SerialPortProvider,
 )
 from vibesensor.updates.firmware.esp_serial import (
-    PyserialPortProvider,
+    list_serial_ports,
     resolve_selected_port,
 )
 from vibesensor.updates.firmware.firmware_bundle import (
@@ -80,16 +77,16 @@ class EspFlashManager:
         *,
         wifi_ssid: str,
         wifi_psk: str,
-        runner: FlashCommandRunner | None = None,
-        port_provider: SerialPortProvider | None = None,
         firmware_cache: FirmwareCache,
         update_running: Callable[[], bool] = lambda: False,
+        run_command: Callable[..., Awaitable[int]] = run_flash_command,
+        list_ports: Callable[[], list[SerialPortInfo]] = list_serial_ports,
     ) -> None:
-        self._runner = runner or SubprocessFlashCommandRunner()
+        self._run_command = run_command
         # An update swaps the firmware bundle a flash reads and restarts the
         # server, which cancels a flash mid-write: the two never overlap.
         self._update_running = update_running
-        self._ports = port_provider or PyserialPortProvider()
+        self._list_ports = list_ports
         self._firmware_cache = firmware_cache
         self._wifi_ssid = wifi_ssid
         self._wifi_psk = wifi_psk
@@ -100,7 +97,7 @@ class EspFlashManager:
         self._logs: list[str] = []
         # Lines of the job trimmed from the front: indices stay the job's line numbers.
         self._logs_dropped = 0
-        self._history: list[EspFlashHistoryEntry] = []
+        self._history: list[EspFlashStatus] = []
 
     @property
     def status(self) -> EspFlashStatus:
@@ -121,9 +118,9 @@ class EspFlashManager:
 
         return self._firmware_cache.bundled_firmware_version(SENSOR_FIRMWARE_ENV)
 
-    async def list_ports(self) -> list[SerialPortInfo]:
+    def list_ports(self) -> list[SerialPortInfo]:
         """List currently detected serial ports."""
-        return await self._ports.list_ports()
+        return self._list_ports()
 
     def start(self, *, port: str | None, auto_detect: bool) -> int:
         """Start a new flash job and return its monotonically increasing job id."""
@@ -171,7 +168,7 @@ class EspFlashManager:
             lines=self._logs[start - self._logs_dropped :],
         )
 
-    def history(self) -> list[EspFlashHistoryEntry]:
+    def history(self) -> list[EspFlashStatus]:
         """Return completed flash attempts newest-first for the HTTP API."""
 
         return list(self._history)
@@ -193,7 +190,7 @@ class EspFlashManager:
 
         self._status.phase = phase
         self._append_log(f"$ {' '.join(args)}")
-        exit_code = await self._runner.run(
+        exit_code = await self._run_command(
             args,
             cwd=str(cwd),
             line_cb=self._append_log,
@@ -220,19 +217,7 @@ class EspFlashManager:
         status.phase = "done" if state == EspFlashState.success else state.value
         if state == EspFlashState.success:
             status.last_success_at = status.finished_at
-        self._history.insert(
-            0,
-            EspFlashHistoryEntry(
-                job_id=int(status.job_id or 0),
-                state=state,
-                selected_port=status.selected_port,
-                auto_detect=status.auto_detect,
-                started_at=float(status.started_at or time.time()),
-                finished_at=status.finished_at,
-                exit_code=exit_code,
-                error=error,
-            ),
-        )
+        self._history.insert(0, status)
         del self._history[_FLASH_HISTORY_LIMIT:]
 
     async def _run_flash_job(self) -> None:
@@ -276,7 +261,7 @@ class EspFlashManager:
         self._status.phase = "preparing"
         env, images, partition_table = self._read_bundle(bundle_dir)
         try:
-            port = resolve_selected_port(self._status.selected_port, await self._ports.list_ports())
+            port = resolve_selected_port(self._status.selected_port, self._list_ports())
         except ValueError as exc:
             raise _FlashFailedError(str(exc), exit_code=2, log_line=str(exc)) from exc
         self._status.selected_port = port

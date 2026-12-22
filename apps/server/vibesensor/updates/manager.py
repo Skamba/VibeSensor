@@ -13,9 +13,7 @@ from vibesensor.updates.models import (
     UpdateJobStatus,
     UpdateRequest,
     UpdateTerminalState,
-    UpdateTransport,
     UsbInternetStatus,
-    validate_update_request,
 )
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.usb_status import UsbInternetStatusService
@@ -33,7 +31,6 @@ class UpdateManager:
         job: UpdateJob,
         usb_status_service: UsbInternetStatusService,
         timeout_s: float,
-        task_name: str = "system-update",
         flash_running: Callable[[], bool] = lambda: False,
     ) -> None:
         self._status = status
@@ -43,7 +40,6 @@ class UpdateManager:
         self._job = job
         self._usb_status_service = usb_status_service
         self._timeout_s = timeout_s
-        self._task_name = task_name
         self._task: asyncio.Task[None] | None = None
 
     @property
@@ -69,16 +65,9 @@ class UpdateManager:
         return self.running or self._job.restart_scheduled
 
     async def get_usb_internet_status(self) -> UsbInternetStatus:
-        return await self._usb_status_service.snapshot(activate=True)
+        return await self._usb_status_service.snapshot()
 
-    def start(
-        self,
-        ssid: str | None = None,
-        password: str = "",
-        *,
-        transport: UpdateTransport = UpdateTransport.wifi,
-    ) -> None:
-        request = validate_update_request(ssid, password, transport=transport)
+    def start(self, request: UpdateRequest) -> None:
         if self.running:
             raise UpdateError("Update already in progress", status="conflict")
         if self._flash_running():
@@ -90,7 +79,7 @@ class UpdateManager:
         self._status.track_secret(request.password)
         self._task = asyncio.get_running_loop().create_task(
             self._run_managed_workflow(request),
-            name=self._task_name,
+            name="system-update",
         )
 
     def cancel(self) -> bool:
@@ -105,7 +94,7 @@ class UpdateManager:
     async def _run_managed_workflow(self, request: UpdateRequest) -> None:
         workflow_task = asyncio.create_task(
             self._job.run(request=request),
-            name=f"{self._task_name}-workflow",
+            name="system-update-workflow",
         )
         try:
             await asyncio.wait_for(

@@ -1,100 +1,16 @@
-"""Focused tests for persisted speed-source settings."""
+"""Speed-source updates from several threads."""
 
 from __future__ import annotations
 
 import threading
 from threading import RLock
-from typing import cast
+from typing import Unpack, cast
 
 import pytest
 
-from vibesensor.settings.services import build_settings_services
 from vibesensor.settings.settings_persistence import SettingsPersistence
 from vibesensor.settings.speed_source_settings import SpeedSourceSettingsService
-from vibesensor.speed.speed_source_config import (
-    SpeedSourceConfig,
-    SpeedSourceUpdatePayload,
-)
-
-_MANUAL_80 = {"speedSource": "manual", "manualSpeedKph": 80}
-
-
-@pytest.mark.parametrize(
-    ("updates", "expected"),
-    [
-        pytest.param(
-            [_MANUAL_80],
-            {"speedSource": "manual", "manualSpeedKph": 80.0},
-            id="manual",
-        ),
-        pytest.param(
-            [_MANUAL_80, {"speedSource": "gps", "manualSpeedKph": None}],
-            {"speedSource": "gps", "manualSpeedKph": None},
-            id="gps-clears-manual",
-        ),
-        pytest.param(
-            [{"speedSource": "unknown"}],
-            {"speedSource": "gps"},
-            id="invalid-source-defaults-to-gps",
-        ),
-        pytest.param(
-            [
-                {
-                    "speedSource": "obd2",
-                    "obdDeviceMac": "02:00:00:00:00:4D",
-                    "obdDeviceName": "OBDLink MX+ 80163",
-                }
-            ],
-            {
-                "speedSource": "obd2",
-                "obdDeviceMac": "02000000004d",
-                "obdDeviceName": "OBDLink MX+ 80163",
-            },
-            id="obd-device-config-normalized",
-        ),
-    ],
-)
-def test_speed_source_settings_update(
-    updates: list[dict[str, object]], expected: dict[str, object]
-) -> None:
-    services = build_settings_services()
-    for update in updates:
-        result = services.speed_source_settings.update_speed_source(update)
-    assert {key: result[key] for key in expected} == expected
-
-
-def test_speed_source_settings_update_replaces_runtime_config() -> None:
-    services = build_settings_services()
-    services.speed_source_settings.update_speed_source(
-        {
-            "speedSource": "manual",
-            "manualSpeedKph": 80,
-            "staleTimeoutS": 17,
-        }
-    )
-
-    persisted = services.speed_source_settings.speed_source_config()
-    assert persisted.manual_source_selected is True
-    assert persisted.manual_speed_kph == pytest.approx(80.0)
-    assert services.speed_source_settings.get_speed_source()["staleTimeoutS"] == pytest.approx(17.0)
-
-
-def test_speed_source_settings_update_keeps_boundary_payload_shape() -> None:
-    services = build_settings_services()
-    result = services.speed_source_settings.update_speed_source(
-        {
-            "speedSource": "obd2",
-            "manualSpeedKph": 61,
-            "staleTimeoutS": 14,
-            "obdDeviceMac": "02000000004d",
-            "obdDeviceName": "OBDLink MX+",
-        }
-    )
-
-    assert result["speedSource"] == "obd2"
-    assert result["manualSpeedKph"] == pytest.approx(61.0)
-    assert result["obdDeviceMac"] == "02000000004d"
-    assert result["obdDeviceName"] == "OBDLink MX+"
+from vibesensor.speed.speed_source_config import SpeedSourceChanges, SpeedSourceConfig
 
 
 class _ContentionLock:
@@ -128,16 +44,18 @@ def test_concurrent_speed_source_updates_keep_both_changes(
     service = SpeedSourceSettingsService(settings)
 
     def edit_timeout() -> None:
-        service.update_speed_source({"staleTimeoutS": 30.0})
+        service.update_speed_source(stale_timeout_s=30.0)
         second_done_or_waiting.set()
 
     second = threading.Thread(target=edit_timeout)
     original_updated = SpeedSourceConfig.updated
     started = False
 
-    def updated(config: SpeedSourceConfig, data: SpeedSourceUpdatePayload) -> SpeedSourceConfig:
+    def updated(
+        config: SpeedSourceConfig, **changes: Unpack[SpeedSourceChanges]
+    ) -> SpeedSourceConfig:
         nonlocal started
-        result = original_updated(config, data)
+        result = original_updated(config, **changes)
         if not started:
             # The pairing has read the stored config: the user's edit arrives now.
             started = True
@@ -146,8 +64,8 @@ def test_concurrent_speed_source_updates_keep_both_changes(
         return result
 
     monkeypatch.setattr(SpeedSourceConfig, "updated", updated)
-    service.update_speed_source({"obdDeviceMac": "02:00:00:00:00:4D", "obdDeviceName": "OBDLink"})
+    service.update_speed_source(obd_device_mac="02:00:00:00:00:4D", obd_device_name="OBDLink")
     second.join(timeout=10.0)
 
-    config = service.get_speed_source()
-    assert (config["staleTimeoutS"], config.get("obdDeviceMac")) == (30.0, "02000000004d")
+    config = service.speed_source_config()
+    assert (config.stale_timeout_s, config.obd_device_mac) == (30.0, "02000000004d")

@@ -7,7 +7,7 @@ from test_support.core import TEST_CAR_ASPECTS
 
 from vibesensor.domain.engine_profile import EngineProfile, engine_orders
 from vibesensor.dsp.order_bands import build_order_bands, vehicle_orders_hz
-from vibesensor.settings.analysis_settings_codec import analysis_settings_snapshot_from_mapping
+from vibesensor.settings.analysis_settings import analysis_settings_snapshot_from_mapping
 
 _TIRE_ONLY = {
     key: value

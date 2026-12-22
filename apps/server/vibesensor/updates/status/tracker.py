@@ -8,8 +8,8 @@ update manager (timeouts, cancellation, cleanup failures).
 
 from __future__ import annotations
 
+import re
 import time
-from collections.abc import Iterable
 
 from vibesensor.common.exceptions import UpdateError
 from vibesensor.updates.models import (
@@ -21,13 +21,19 @@ from vibesensor.updates.models import (
     UpdateState,
     UpdateTerminalState,
 )
-from vibesensor.updates.runner import sanitize_log_line
 from vibesensor.updates.status.payload_codec import UpdateStateStore
 
 __all__ = ["UpdatePhaseTransitionError", "UpdateStatusTracker"]
 
 _LOG_TAIL_MAX = 200
 _LOG_TAIL_TRIM_TO = 100
+_LINE_MAX_CHARS = 500
+
+_CREDENTIAL_RE = re.compile(r"(?i)(psk|password|secret|key)\s*[=:]\s*\S+")
+# Command arguments whose next argument is a credential.
+_CREDENTIAL_ARGS = frozenset(
+    {"password", "psk", "secret", "key", "wifi-sec.psk", "802-11-wireless-security.psk"}
+)
 
 _ALLOWED_PHASE_TRANSITIONS: dict[UpdatePhase, frozenset[UpdatePhase]] = {
     UpdatePhase.validating: frozenset(
@@ -209,46 +215,35 @@ class UpdateStatusTracker:
     def clear_secret(self) -> None:
         self._secret = ""
 
-    def redact(self, text: str) -> str:
+    def _redact(self, text: str) -> str:
         return text.replace(self._secret, "***") if self._secret else text
 
-    def redacted_args(self, args: list[str], sensitive_keys: set[str]) -> list[str]:
-        """Hide the value that follows each of *sensitive_keys*."""
-        return [
-            "***" if previous.lower() in sensitive_keys else self.redact(arg)
-            for previous, arg in zip(["", *args], args, strict=False)
-        ]
+    def _safe_line(self, text: str) -> str:
+        """*text* without credentials, capped. A credential cut by the cap would not match."""
+        return _CREDENTIAL_RE.sub(r"\1=***", self._redact(text))[:_LINE_MAX_CHARS]
 
     # -- log and issues ----------------------------------------------------
 
     def log(self, message: str) -> None:
-        # Redact before the line is capped: a cut secret no longer matches.
-        sanitized = sanitize_log_line(self.redact(message))
-        self._status.log_tail.append(sanitized)
+        self._status.log_tail.append(self._safe_line(message))
         if len(self._status.log_tail) > _LOG_TAIL_MAX:
             del self._status.log_tail[:-_LOG_TAIL_TRIM_TO]
         self._touch()
+
+    def log_command(self, phase: str, args: list[str]) -> None:
+        shown = (
+            "***" if previous.lower() in _CREDENTIAL_ARGS else arg
+            for previous, arg in zip(["", *args], args, strict=False)
+        )
+        self.log(f"[{phase}] $ {' '.join(shown)}")
 
     def add_issue(self, phase: UpdatePhase | str, message: str, detail: str = "") -> None:
         phase_name = phase.value if isinstance(phase, UpdatePhase) else phase
         self._status.issues.append(
             UpdateIssue(
                 phase=phase_name,
-                message=self.redact(message),
-                detail=sanitize_log_line(self.redact(detail)),
+                message=self._redact(message),
+                detail=self._safe_line(detail),
             ),
         )
         self._touch()
-
-    def extend_issues(self, issues: Iterable[UpdateIssue]) -> None:
-        rewritten = [
-            UpdateIssue(
-                phase=issue.phase,
-                message=self.redact(issue.message),
-                detail=self.redact(issue.detail),
-            )
-            for issue in issues
-        ]
-        if rewritten:
-            self._status.issues.extend(rewritten)
-            self._touch()

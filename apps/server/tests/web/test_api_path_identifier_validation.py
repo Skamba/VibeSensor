@@ -8,20 +8,19 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from vibesensor.cli.http_api_schema_export import export_schema
+from vibesensor.history.exports import HistoryExportService
+from vibesensor.history.runs import HistoryRunService
 from vibesensor.report.service import HistoryReportService
 from vibesensor.settings.car_settings import CarSettingsService
-from vibesensor.web.history_services import (
-    ProjectedHistoryExportService,
-    ProjectedHistoryRunService,
-)
+from vibesensor.settings.ui_preferences import UiPreferencesService
 
 
 def _history_test_client() -> tuple[TestClient, MagicMock, MagicMock, MagicMock]:
     from vibesensor.web.history import create_history_routes
 
-    run_service = create_autospec(ProjectedHistoryRunService, instance=True)
+    run_service = create_autospec(HistoryRunService, instance=True)
     report_service = create_autospec(HistoryReportService, instance=True)
-    export_service = create_autospec(ProjectedHistoryExportService, instance=True)
+    export_service = create_autospec(HistoryExportService, instance=True)
 
     app = FastAPI()
     app.include_router(
@@ -29,6 +28,8 @@ def _history_test_client() -> tuple[TestClient, MagicMock, MagicMock, MagicMock]
             run_service=run_service,
             report_service=report_service,
             export_service=export_service,
+            car_settings=create_autospec(CarSettingsService, instance=True),
+            ui_preferences=create_autospec(UiPreferencesService, instance=True),
         )
     )
     return TestClient(app), run_service, report_service, export_service

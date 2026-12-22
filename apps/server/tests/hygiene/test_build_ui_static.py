@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import builtins
 import hashlib
-import importlib.util
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from test_support.scripts import load_script
 
 from tests._paths import REPO_ROOT
 
@@ -40,12 +39,7 @@ def _load_temp_build_ui_static(tmp_path: Path):
     static_dir = repo / "apps" / "server" / "vibesensor" / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
 
-    spec = importlib.util.spec_from_file_location("build_ui_static_local", script_path)
-    assert spec is not None and spec.loader is not None, f"Unable to load {script_path}"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module, repo, ui_dir, static_dir
+    return load_script(script_path), repo, ui_dir, static_dir
 
 
 def _install_fake_subprocess(

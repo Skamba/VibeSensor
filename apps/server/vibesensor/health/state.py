@@ -13,7 +13,6 @@ class RuntimeHealthState:
     background_task_failures: dict[str, str] = field(default_factory=dict)
     startup_warnings: list[str] = field(default_factory=list)
     db_corruption_detected: bool = False
-    db_corruption_details: str | None = None
     history_db_quarantined: list[str] = field(default_factory=list)
     """Entries under ``history-db-backups/``: databases this or an earlier start set aside."""
 
@@ -38,7 +37,3 @@ class RuntimeHealthState:
 
     def clear_task_failure(self, task_name: str) -> None:
         self.background_task_failures.pop(task_name, None)
-
-    def mark_db_corrupted(self, details: str) -> None:
-        self.db_corruption_detected = True
-        self.db_corruption_details = details

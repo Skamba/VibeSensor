@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
-import tempfile
 import zipfile
 import zlib
 from pathlib import Path
@@ -12,6 +10,7 @@ from pathlib import Path
 import msgspec
 
 from vibesensor.updates.artifact_validation import sha256_file
+from vibesensor.updates.boot_check import write_json_atomic
 
 __all__ = [
     "MANIFEST_FILE",
@@ -195,19 +194,7 @@ def read_meta(bundle_dir: Path) -> BundleMeta | None:
 
 
 def write_meta(bundle_dir: Path, meta: BundleMeta) -> None:
-    """Atomically write metadata to the bundle directory.
-
-    Uses a temp-file + ``os.replace`` so a crash mid-write never leaves
-    a truncated ``_meta.json``.
-    """
-    with tempfile.NamedTemporaryFile(
-        dir=bundle_dir, prefix="._meta_", suffix=".tmp", delete_on_close=False
-    ) as tmp:
-        tmp.write(msgspec.json.encode(meta) + b"\n")
-        tmp.flush()
-        os.fsync(tmp.fileno())
-        tmp.close()
-        Path(tmp.name).replace(bundle_dir / _META_FILE)
+    write_json_atomic(bundle_dir / _META_FILE, msgspec.to_builtins(meta))
 
 
 def dir_sha256(directory: Path) -> str:

@@ -35,7 +35,7 @@ class UpdateUsbInternetSession:
     async def prepare(self, _request: UpdateRequest) -> None:
         phase = UpdatePhase.connecting_usb_internet
         self._status.transition(phase)
-        usb = await self._status_service.snapshot(activate=True)
+        usb = await self._status_service.snapshot()
         if not usb.usable:
             raise UpdateTransportError(
                 "USB internet detected but not usable"

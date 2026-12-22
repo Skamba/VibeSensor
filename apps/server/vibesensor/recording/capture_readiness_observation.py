@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from vibesensor.domain.capture_readiness import CaptureReadinessPolicy
 from vibesensor.domain.run_context import RunContextSnapshot
 from vibesensor.domain.speed_source import SpeedSourceKind
-from vibesensor.settings.sensor_config import SensorConfigPayload
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.settings.sensor_metadata import resolve_sensor_presentation
 
 if TYPE_CHECKING:
@@ -100,7 +100,7 @@ def observe_capture_readiness(
 def _active_sensors(
     registry: SensorRegistry,
     *,
-    sensors_by_mac: Mapping[str, SensorConfigPayload],
+    sensors_by_mac: Mapping[str, SensorConfig],
 ) -> tuple[CaptureReadinessSensorObservation, ...]:
     active_sensors: list[CaptureReadinessSensorObservation] = []
     for sensor_id in registry.active_sensor_ids():
@@ -113,7 +113,7 @@ def _active_sensors(
 def _sensor_observation(
     sensor: SensorRecord,
     *,
-    sensors_by_mac: Mapping[str, SensorConfigPayload],
+    sensors_by_mac: Mapping[str, SensorConfig],
 ) -> CaptureReadinessSensorObservation:
     _, location_code = resolve_sensor_presentation(
         sensor_id=sensor.sensor_id,

@@ -9,9 +9,11 @@ from functools import cache
 from typing import Any
 
 from vibesensor.common.units import KMH_TO_MPS
-from vibesensor.domain.analysis_settings import ANALYSIS_SETTINGS_DEFAULTS
+from vibesensor.domain.analysis_settings import (
+    ANALYSIS_SETTINGS_DEFAULTS,
+    ANALYSIS_SETTINGS_REFERENCE_KEYS,
+)
 from vibesensor.domain.tire_spec import TireSpec
-from vibesensor.settings.analysis_settings_schema import ANALYSIS_SETTINGS_NUMERIC_FIELDS
 
 # Tests use the simulated car's specs (``simulator.profiles.SIMULATOR_CAR``) as
 # their reference car, entered with the default analysis settings.
@@ -152,7 +154,7 @@ def canonicalize_run_context_metadata(metadata: dict[str, Any]) -> dict[str, Any
 
     raw_settings = normalized.get("analysis_settings_snapshot")
     settings_snapshot = dict(raw_settings) if isinstance(raw_settings, Mapping) else {}
-    for key in ANALYSIS_SETTINGS_NUMERIC_FIELDS:
+    for key in (*ANALYSIS_SETTINGS_REFERENCE_KEYS, *ANALYSIS_SETTINGS_DEFAULTS):
         value = normalized.pop(key, None)
         if value is not None:
             settings_snapshot[key] = value

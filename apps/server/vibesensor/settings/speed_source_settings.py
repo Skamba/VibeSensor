@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-from typing import TYPE_CHECKING
+from dataclasses import asdict, replace
+from typing import TYPE_CHECKING, Unpack
 
-from vibesensor.speed.speed_source_config import (
-    SpeedSourceConfig,
-    SpeedSourcePayload,
-    SpeedSourceUpdatePayload,
-)
+from vibesensor.speed.speed_source_config import SpeedSourceChanges, SpeedSourceConfig
 
 if TYPE_CHECKING:
     from vibesensor.settings.settings_persistence import SettingsPersistence
@@ -34,25 +30,21 @@ class SpeedSourceSettingsService:
     def speed_source_config(self) -> SpeedSourceConfig:
         return self._settings.state.speed_source
 
-    def get_speed_source(self) -> SpeedSourcePayload:
-        return self._settings.state.speed_source.to_dict()
-
-    def update_speed_source(self, data: SpeedSourceUpdatePayload) -> SpeedSourcePayload:
+    def update_speed_source(self, **changes: Unpack[SpeedSourceChanges]) -> SpeedSourceConfig:
         # One lock from reading the stored config to the live push: two updates
         # (an adapter pairing, a timeout edit) neither drop each other's change
         # nor reach the live speed source in another order than they were saved.
         with self._settings.lock:
             state = self._settings.state
-            config = state.speed_source.updated(data)
-            payload = config.to_dict()
+            config = state.speed_source.updated(**changes)
             self._settings.commit(
                 replace(state, speed_source=config),
                 action="persist_speed_source",
-                before=state.speed_source.to_dict(),
-                after=payload,
+                before=asdict(state.speed_source),
+                after=asdict(config),
             )
             self.sync_all()
-        return payload
+        return config
 
     def sync_all(self) -> None:
         """Push the stored config into the live speed source (none in settings-only tests)."""

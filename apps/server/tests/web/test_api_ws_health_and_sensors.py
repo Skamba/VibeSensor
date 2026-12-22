@@ -15,6 +15,7 @@ from vibesensor.ingest.protocol_messages import HelloMessage
 from vibesensor.ingest.registry import SensorRegistry
 from vibesensor.ingest.sensor_payloads import snapshot_for_api
 from vibesensor.ingest.udp_control_tx import UDPControlPlane
+from vibesensor.settings.sensor_config import SensorConfig
 from vibesensor.settings.sensor_settings import SensorSettingsService
 from vibesensor.settings.services import build_settings_services
 from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
@@ -161,7 +162,7 @@ def test_set_sensor_location_persists_canonical_name_and_location(sensor_rig: _S
     assert response.json()["name"] == "Front Left Wheel"
     assert response.json()["location_code"] == "front_left_wheel"
     assert sensor_rig.settings.get_sensors() == {
-        "001122334455": {"name": "Front Left Wheel", "location_code": "front_left_wheel"}
+        "001122334455": SensorConfig(name="Front Left Wheel", location_code="front_left_wheel")
     }
     listed = snapshot_for_api(sensor_rig.registry, sensor_metadata_reader=sensor_rig.settings)
     assert [(row["name"], row["location_code"]) for row in listed] == [
@@ -270,8 +271,8 @@ def test_remove_sensor_releases_location_for_replacement_sensor(sensor_rig: _Sen
 
     assert (assigned.status_code, removed.status_code, replacement.status_code) == (200, 200, 200)
     sensors = sensor_rig.settings.get_sensors()
-    assert sensors["001122334455"]["location_code"] == ""
-    assert sensors["001122334466"]["location_code"] == "front_left_wheel"
+    assert sensors["001122334455"].location_code == ""
+    assert sensors["001122334466"].location_code == "front_left_wheel"
 
 
 def test_get_sensors_keeps_retained_stale_sensor_but_marks_it_disconnected(

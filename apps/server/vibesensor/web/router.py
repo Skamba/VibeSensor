@@ -24,6 +24,8 @@ from vibesensor.web.websocket import create_websocket_routes
 if TYPE_CHECKING:
     from vibesensor.clock.browser_clock import BrowserClockCorrector
     from vibesensor.health.state import RuntimeHealthState
+    from vibesensor.history.exports import HistoryExportService
+    from vibesensor.history.runs import HistoryRunService
     from vibesensor.ingest.diagnostics import IngestDiagnosticsCollector
     from vibesensor.ingest.registry import SensorRegistry
     from vibesensor.ingest.udp_control_tx import UDPControlPlane
@@ -41,10 +43,6 @@ if TYPE_CHECKING:
     from vibesensor.speed.source_coordinator import SpeedSourceService
     from vibesensor.updates.firmware.esp_flash_manager import EspFlashManager
     from vibesensor.updates.manager import UpdateManager
-    from vibesensor.web.history_services import (
-        ProjectedHistoryExportService,
-        ProjectedHistoryRunService,
-    )
 
 __all__ = ["WebServices", "create_router"]
 
@@ -67,9 +65,9 @@ class WebServices:
     speed_source_settings: SpeedSourceSettingsService
     speed_source: SpeedSourceService
     obd: ObdService
-    run_service: ProjectedHistoryRunService
+    run_service: HistoryRunService
     report_service: HistoryReportService
-    export_service: ProjectedHistoryExportService
+    export_service: HistoryExportService
     update_manager: UpdateManager
     esp_flash_manager: EspFlashManager
     browser_clock: BrowserClockCorrector
@@ -124,6 +122,8 @@ def create_router(services: WebServices) -> APIRouter:
             run_service=s.run_service,
             report_service=s.report_service,
             export_service=s.export_service,
+            car_settings=s.car_settings,
+            ui_preferences=s.ui_preferences,
         ),
     )
     router.include_router(create_update_routes(s.update_manager, s.esp_flash_manager))

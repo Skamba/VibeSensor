@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 
-from vibesensor.updates.firmware.esp_flash_types import SerialPortInfo, SerialPortProvider
+from vibesensor.updates.firmware.esp_flash_types import SerialPortInfo
 
 LOGGER = logging.getLogger(__name__)
 
-__all__ = ["GPSD_USB_IDS", "PyserialPortProvider", "resolve_selected_port"]
+__all__ = ["GPSD_USB_IDS", "list_serial_ports", "resolve_selected_port"]
 
 GPSD_USB_IDS: frozenset[tuple[int, int]] = frozenset(
     {
@@ -25,31 +25,26 @@ still flashes it.
 """
 
 
-class PyserialPortProvider(SerialPortProvider):
-    """List serial ports using pyserial when available."""
+def list_serial_ports() -> list[SerialPortInfo]:
+    """The serial ports pyserial finds; none when it is not installed."""
+    try:
+        from serial.tools import list_ports  # type: ignore[import-untyped]
 
-    async def list_ports(self) -> list[SerialPortInfo]:
-        try:
-            from serial.tools import list_ports as serial_list_ports  # type: ignore[import-untyped]
-
-            ports: list[SerialPortInfo] = []
-            for row in serial_list_ports.comports():
-                port = str(getattr(row, "device", "") or "").strip()
-                if not port:
-                    continue
-                ports.append(
-                    SerialPortInfo(
-                        port=port,
-                        description=str(getattr(row, "description", "") or ""),
-                        vid=getattr(row, "vid", None),
-                        pid=getattr(row, "pid", None),
-                        serial_number=str(getattr(row, "serial_number", "") or "") or None,
-                    ),
-                )
-            return ports
-        except (ImportError, OSError):
-            LOGGER.warning("Serial port enumeration failed; returning empty list.", exc_info=True)
-            return []
+        rows = list(list_ports.comports())
+    except (ImportError, OSError):
+        LOGGER.warning("Serial port enumeration failed; returning empty list.", exc_info=True)
+        return []
+    return [
+        SerialPortInfo(
+            port=row.device.strip(),
+            description=row.description or "",
+            vid=row.vid,
+            pid=row.pid,
+            serial_number=row.serial_number or None,
+        )
+        for row in rows
+        if row.device
+    ]
 
 
 def resolve_selected_port(configured: str | None, ports: list[SerialPortInfo]) -> str:

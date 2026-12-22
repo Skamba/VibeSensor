@@ -98,18 +98,16 @@ def create_obd_admin_routes(
                 normalized_mac,
             )
         try:
-            persisted = await asyncio.to_thread(
+            config = await asyncio.to_thread(
                 speed_source_settings.update_speed_source,
-                {
-                    "obdDeviceMac": device.mac_address,
-                    "obdDeviceName": device.name,
-                },
+                obd_device_mac=device.mac_address,
+                obd_device_name=device.name,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return ObdPairResponse(
-            configured_device_mac=persisted.get("obdDeviceMac") or device.mac_address,
-            configured_device_name=persisted.get("obdDeviceName") or device.name,
+            configured_device_mac=config.obd_device_mac or device.mac_address,
+            configured_device_name=config.obd_device_name or device.name,
             paired=device.paired,
             trusted=device.trusted,
             connected=device.connected,

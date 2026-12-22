@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec
 import pytest
 from test_support.update_status import build_update_status_harness
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.common.exceptions import (
     UpdateCleanupError,
     UpdatePreparationError,
@@ -27,7 +28,7 @@ from vibesensor.updates.models import (
     UpdateTerminalState,
     UpdateTransport,
 )
-from vibesensor.updates.runner import CommandExecutionResult, UpdateCommandExecutor
+from vibesensor.updates.runner import UpdateCommandExecutor
 from vibesensor.updates.status.payload_codec import UpdateStateStore
 from vibesensor.updates.status.tracker import UpdateStatusTracker
 from vibesensor.updates.venv_slots import RevertedBoot
@@ -36,11 +37,7 @@ CURRENT_VERSION = "2026.4.3"
 
 
 def _request() -> UpdateRequest:
-    return UpdateRequest(
-        transport=UpdateTransport.wifi,
-        ssid="TestNet",
-        password="pass123",
-    )
+    return UpdateRequest("TestNet", "pass123")
 
 
 def _running_tracker(tmp_path: Path, *phases: UpdatePhase) -> UpdateStatusTracker:
@@ -110,13 +107,10 @@ class _Stager:
     async def stage(self, release: object):
         if self._status is not None:
             self._status.transition(UpdatePhase.downloading)
-        staged = SimpleNamespace(
-            release=release,
-            wheel_path=self._wheel_path,
-            wheelhouse_dir=self._wheel_path.parent / "wheelhouse",
+        self.staged.append(release)
+        yield SimpleNamespace(
+            wheel_path=self._wheel_path, wheelhouse_dir=self._wheel_path.parent / "wheelhouse"
         )
-        self.staged.append(staged)
-        yield staged
 
 
 class _FirmwareRefresher:
@@ -161,7 +155,7 @@ class _Slots:
 def _ok_commands() -> MagicMock:
     commands = create_autospec(UpdateCommandExecutor, instance=True)
     commands.run = AsyncMock(
-        return_value=CommandExecutionResult(returncode=0, stdout="", stderr=""),
+        return_value=CommandResult(returncode=0, stdout="", stderr=""),
     )
     return commands
 
@@ -366,7 +360,7 @@ async def test_run_installs_release_when_latest_version_is_newer(tmp_path: Path)
 
     await harness.job.run(_request())
 
-    assert [staged.release for staged in harness.stager.staged] == [release]
+    assert harness.stager.staged == [release]
     assert harness.firmware.pinned_tags == ["server-v2026.4.4"]
     assert harness.installer.install_args == (
         tmp_path / "release.whl",
@@ -474,7 +468,7 @@ def _commands(*returncodes: int) -> MagicMock:
     commands = create_autospec(UpdateCommandExecutor, instance=True)
     commands.run = AsyncMock(
         side_effect=[
-            CommandExecutionResult(returncode=code, stdout="", stderr="boom" if code else "")
+            CommandResult(returncode=code, stdout="", stderr="boom" if code else "")
             for code in returncodes
         ],
     )

@@ -39,6 +39,7 @@ from vibesensor.app.config_loader import load_config
 from vibesensor.common.time_utils import utc_now_iso
 from vibesensor.domain.drive_layout import Axle
 from vibesensor.domain.engine_profile import EngineProfile, engine_profile_payload
+from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.dsp.constants import FFT_N, FFT_UPDATE_HZ
 from vibesensor.history.history_db import HistoryDB
 from vibesensor.ingest.protocol_packing import pack_data, pack_hello
@@ -109,7 +110,7 @@ _CAR_START_BOOT_SPREAD_S = 2.0
 _POST_ANALYSIS_TIMEOUT_S = 90.0
 _POST_ANALYSIS_S_PER_DRIVE_S = 0.5
 # A paired Bluetooth OBD adapter.
-_OBD_ADAPTER = {"obdDeviceMac": "00:1D:A5:68:98:8A", "obdDeviceName": "OBDII"}
+_OBD_ADAPTER = {"obd_device_mac": "00:1D:A5:68:98:8A", "obd_device_name": "OBDII"}
 _IDLE_RPM = 800.0
 
 SpeedSource = Literal["gps", "obd2"]
@@ -659,12 +660,14 @@ def _record(
         # assigns locations once the sensors show up.
         if speed_source == "obd2":
             web.speed_source_settings.update_speed_source(
-                {"speedSource": "obd2", "manualSpeedKph": fallback_speed_kmh, **_OBD_ADAPTER}  # type: ignore[typeddict-item]
+                speed_source=SpeedSourceKind.OBD2,
+                manual_speed_kph=fallback_speed_kmh,
+                **_OBD_ADAPTER,
             )
             lifecycle.obd_runner.mark_connected()
         else:
             web.speed_source_settings.update_speed_source(
-                {"speedSource": "gps", "manualSpeedKph": fallback_speed_kmh}
+                speed_source=SpeedSourceKind.GPS, manual_speed_kph=fallback_speed_kmh
             )
             lifecycle.gps_monitor.enabled = True
             lifecycle.gps_monitor.mark_connected()

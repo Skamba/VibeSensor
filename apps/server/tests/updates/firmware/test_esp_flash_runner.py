@@ -7,7 +7,7 @@ import pytest
 from vibesensor.updates.firmware.esp_flash_runner import (
     FLASH_CANCELLED_RETURN_CODE,
     FLASH_TIMEOUT_RETURN_CODE,
-    SubprocessFlashCommandRunner,
+    run_flash_command,
 )
 
 
@@ -75,11 +75,12 @@ async def test_subprocess_flash_runner_returns_cancel_code_before_output(
     cancel_event.set()
     lines: list[str] = []
 
-    result = await SubprocessFlashCommandRunner().run(
+    result = await run_flash_command(
         ["esptool.py", "erase_flash"],
         cwd="/tmp",
         line_cb=lines.append,
         cancel_event=cancel_event,
+        timeout_s=60,
     )
 
     assert result == FLASH_CANCELLED_RETURN_CODE
@@ -110,11 +111,12 @@ async def test_subprocess_flash_runner_returns_cancel_code_during_output(
         if line == "Connecting...":
             cancel_event.set()
 
-    result = await SubprocessFlashCommandRunner().run(
+    result = await run_flash_command(
         ["esptool.py", "write_flash"],
         cwd="/tmp",
         line_cb=_line_cb,
         cancel_event=cancel_event,
+        timeout_s=60,
     )
 
     assert result == FLASH_CANCELLED_RETURN_CODE
@@ -144,7 +146,7 @@ async def test_subprocess_flash_runner_kills_timed_out_process_that_ignores_term
     )
     lines: list[str] = []
 
-    result = await SubprocessFlashCommandRunner().run(
+    result = await run_flash_command(
         ["esptool.py", "write_flash"],
         cwd="/tmp",
         line_cb=lines.append,

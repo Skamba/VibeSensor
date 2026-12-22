@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from vibesensor.settings.settings_types import LanguageCode, SpeedUnitCode
@@ -26,10 +26,7 @@ class UiPreferencesService:
     def language(self) -> LanguageCode:
         return self._settings.state.language
 
-    def set_language(self, value: str) -> LanguageCode:
-        language = cast(LanguageCode, value.strip().lower())
-        if language not in {"en", "nl"}:
-            raise ValueError("language must be 'en' or 'nl'")
+    def set_language(self, language: LanguageCode) -> LanguageCode:
         with self._settings.lock:
             state = self._settings.state
             self._settings.commit(
@@ -44,10 +41,7 @@ class UiPreferencesService:
     def speed_unit(self) -> SpeedUnitCode:
         return self._settings.state.speed_unit
 
-    def set_speed_unit(self, value: str) -> SpeedUnitCode:
-        unit = cast(SpeedUnitCode, value.strip().lower())
-        if unit not in {"kmh", "mps"}:
-            raise ValueError("speed_unit must be 'kmh' or 'mps'")
+    def set_speed_unit(self, unit: SpeedUnitCode) -> SpeedUnitCode:
         with self._settings.lock:
             state = self._settings.state
             self._settings.commit(

@@ -21,32 +21,11 @@ def _run_git(repo: Path, *args: str) -> str:
 
 
 def _init_git_repo(repo: Path) -> str:
-    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True, text=True)
-    subprocess.run(
-        ["git", "-C", str(repo), "config", "user.name", "Test User"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["git", "-C", str(repo), "config", "user.email", "test@example.com"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    (repo / "README.md").write_text("test\n", encoding="utf-8")
-    subprocess.run(
-        ["git", "-C", str(repo), "add", "README.md"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "init"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    repo.mkdir()
+    _run_git(repo, "init")
+    _run_git(repo, "config", "user.name", "Test User")
+    _run_git(repo, "config", "user.email", "test@example.com")
+    _run_git(repo, "commit", "--allow-empty", "-m", "init")
     return _run_git(repo, "rev-parse", "--short=12", "HEAD")
 
 
@@ -66,24 +45,16 @@ def _run_app_artifacts_function(repo: Path, command: str) -> str:
 
 def test_compute_app_build_version_prefers_release_tag_at_head(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
-    repo.mkdir()
     _init_git_repo(repo)
-    subprocess.run(
-        ["git", "-C", str(repo), "tag", "server-v2026.3.29"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    _run_git(repo, "tag", "server-v2026.3.29")
 
     version = _run_app_artifacts_function(repo, "compute_app_build_version")
 
     assert version == "2026.3.29"
-    assert not version.startswith("server-v")
 
 
 def test_compute_app_build_version_falls_back_to_git_sha(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
-    repo.mkdir()
     git_sha = _init_git_repo(repo)
 
     version = _run_app_artifacts_function(repo, "compute_app_build_version")

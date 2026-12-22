@@ -2,28 +2,34 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import TypeAdapter
 
 from vibesensor.common.filenames import safe_filename
+from vibesensor.history.projection import project_history_run_record
+from vibesensor.report.history_insights import build_history_insights
 from vibesensor.web._helpers import OpenAPIResponses, normalize_run_id_or_400
 from vibesensor.web.error_boundary import route_errors_to_http
 from vibesensor.web.models.history import (
     DeleteHistoryRunResponse,
     HistoryInsightsAnalyzingResponse,
     HistoryInsightsResponse,
+    HistoryListEntryResponse,
     HistoryListResponse,
     HistoryRunResponse,
 )
 
 if TYPE_CHECKING:
+    from vibesensor.history.exports import HistoryExportService
+    from vibesensor.history.runs import HistoryRunService
     from vibesensor.report.service import HistoryReportService
-    from vibesensor.web.history_services import (
-        ProjectedHistoryExportService,
-        ProjectedHistoryRunService,
-    )
+    from vibesensor.settings.car_settings import CarSettingsService
+    from vibesensor.settings.ui_preferences import UiPreferencesService
+
+_HISTORY_INSIGHTS_ADAPTER = TypeAdapter(HistoryInsightsResponse)
 
 _RUN_NOT_FOUND_RESPONSE: OpenAPIResponses = {
     404: {"description": "Requested run was not found."},
@@ -66,9 +72,11 @@ _EXPORT_RESPONSES: OpenAPIResponses = {
 
 def create_history_routes(
     *,
-    run_service: ProjectedHistoryRunService,
+    run_service: HistoryRunService,
     report_service: HistoryReportService,
-    export_service: ProjectedHistoryExportService,
+    export_service: HistoryExportService,
+    car_settings: CarSettingsService,
+    ui_preferences: UiPreferencesService,
 ) -> APIRouter:
     """Create and return the run-history / report API routes."""
     router = APIRouter(tags=["history"])
@@ -78,7 +86,12 @@ def create_history_routes(
     @router.get("/api/history", response_model=HistoryListResponse)
     async def get_history() -> HistoryListResponse:
         """List all persisted recording runs available in history storage."""
-        return HistoryListResponse(runs=await run_service.list_runs())
+        return HistoryListResponse(
+            runs=[
+                HistoryListEntryResponse.model_validate(entry.to_json_object())
+                for entry in await run_service.list_runs()
+            ]
+        )
 
     @router.get(
         "/api/history/{run_id}",
@@ -95,7 +108,9 @@ def create_history_routes(
         """Return full metadata and analysis payloads for a single recorded run."""
         run_id = normalize_run_id_or_400(run_id)
         with route_errors_to_http():
-            return await run_service.get_run(run_id)
+            return HistoryRunResponse.model_validate(
+                project_history_run_record(await run_service.get_run(run_id))
+            )
 
     @router.get(
         "/api/history/{run_id}/insights",
@@ -114,14 +129,22 @@ def create_history_routes(
         """Return localized post-analysis findings, or a 202 while analysis is still running."""
         run_id = normalize_run_id_or_400(run_id)
         with route_errors_to_http():
-            result = await run_service.get_insights(run_id, requested_lang=lang)
-        if result is None:
-            analyzing_response = HistoryInsightsAnalyzingResponse(run_id=run_id, status="analyzing")
-            return JSONResponse(
-                status_code=202,
-                content=analyzing_response.model_dump(),
+            analysis = await run_service.get_insights(run_id)
+            if analysis is None:
+                analyzing = HistoryInsightsAnalyzingResponse(run_id=run_id, status="analyzing")
+                return JSONResponse(status_code=202, content=analyzing.model_dump())
+            insights = _HISTORY_INSIGHTS_ADAPTER.validate_python(
+                build_history_insights(
+                    analysis,
+                    lang=lang,
+                    speed_unit=ui_preferences.speed_unit,
+                    current_car_reader=car_settings,
+                )
             )
-        return result
+            return cast(
+                HistoryInsightsResponse,
+                _HISTORY_INSIGHTS_ADAPTER.dump_python(insights, mode="json"),
+            )
 
     @router.delete(
         "/api/history/{run_id}",
@@ -132,7 +155,7 @@ def create_history_routes(
         """Delete a persisted run and its derived artifacts from history storage."""
         run_id = normalize_run_id_or_400(run_id)
         with route_errors_to_http():
-            return await run_service.delete_run(run_id)
+            return DeleteHistoryRunResponse.model_validate(await run_service.delete_run(run_id))
 
     # -- report PDF ------------------------------------------------------------
 

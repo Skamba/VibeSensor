@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 
 from vibesensor.updates.status.payload_codec import update_status_to_builtins
 from vibesensor.web._helpers import OpenAPIResponses
@@ -74,14 +74,7 @@ def create_update_routes(
     async def start_update(req: UpdateStartRequest) -> UpdateStartResponse:
         """Start an OTA software update using the supplied uplink Wi-Fi credentials."""
         with route_errors_to_http():
-            try:
-                update_manager.start(
-                    ssid=req.ssid,
-                    password=req.password,
-                    transport=req.transport,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            update_manager.start(req.to_update_request())
         return UpdateStartResponse(
             status="started",
             transport=req.transport.value,
@@ -98,8 +91,9 @@ def create_update_routes(
     @router.get("/api/esp-flash/ports", response_model=EspFlashPortsResponse)
     async def list_esp_flash_ports() -> EspFlashPortsResponse:
         """List serial ports currently available for ESP32 firmware flashing."""
-        ports = await esp_flash_manager.list_ports()
-        return EspFlashPortsResponse.model_validate({"ports": ports}, from_attributes=True)
+        return EspFlashPortsResponse.model_validate(
+            {"ports": esp_flash_manager.list_ports()}, from_attributes=True
+        )
 
     @router.post(
         "/api/esp-flash/start",

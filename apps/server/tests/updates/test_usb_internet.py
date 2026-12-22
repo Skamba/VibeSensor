@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from _update_manager_test_helpers import FakeRunner
 
+from vibesensor.common.command_result import CommandResult
 from vibesensor.updates.usb_status import UsbInternetStatusService
 
 
@@ -39,32 +40,32 @@ class _UsbActivationRunner(FakeRunner):
         timeout: float = 30,
         env: dict[str, str] | None = None,
         privileged: bool = False,
-    ) -> tuple[int, str, str]:
+    ) -> CommandResult:
         self.calls.append((list(args), {"timeout": timeout, "env": env, "privileged": privileged}))
         joined = " ".join(args)
         if "nmcli --wait 15 device up eth0" in joined:
             self._activation_attempted = True
-            return (0, "", "")
+            return CommandResult(0, "", "")
         if "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status" in joined:
             if self._activation_attempted:
-                return (0, "eth0:ethernet:connected:iPhone USB\n", "")
-            return (0, "eth0:ethernet:unavailable:--\n", "")
+                return CommandResult(0, "eth0:ethernet:connected:iPhone USB\n", "")
+            return CommandResult(0, "eth0:ethernet:unavailable:--\n", "")
         if "ip -4 -o addr show dev eth0 scope global" in joined:
             if self._activation_attempted:
-                return (
+                return CommandResult(
                     0,
                     "2: eth0    inet 172.20.10.2/28 brd 172.20.10.15 scope global eth0\n",
                     "",
                 )
-            return (0, "", "")
+            return CommandResult(0, "", "")
         if "ip -4 route show default dev eth0" in joined:
             if self._activation_attempted:
-                return (
+                return CommandResult(
                     0,
                     "default via 172.20.10.1 dev eth0 proto dhcp src 172.20.10.2 metric 100\n",
                     "",
                 )
-            return (0, "", "")
+            return CommandResult(0, "", "")
         return self.default_response
 
 
@@ -143,7 +144,7 @@ async def test_usb_internet_snapshot_can_activate_detected_but_unavailable_inter
     runner = _UsbActivationRunner()
     service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     activation_calls = [opts for args, opts in runner.calls if "up" in args]
     assert [opts["privileged"] for opts in activation_calls] == [True]
@@ -178,7 +179,7 @@ async def test_usb_internet_snapshot_reports_activation_failure_in_diagnostic(
     runner.set_response("device status", 0, "eth0:ethernet:unavailable:--\n")
     service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     assert snapshot.detected is True
     assert snapshot.usable is False
@@ -215,7 +216,7 @@ async def test_usb_internet_snapshot_reports_no_carrier_hint_without_activation(
     runner.set_response("ip -4 route show default dev eth0", 0, "")
     service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     assert snapshot.detected is True
     assert snapshot.usable is False
@@ -301,7 +302,7 @@ async def test_the_hotspot_radio_is_never_taken_for_usb_internet(tmp_path: Path)
     )
     service = UsbInternetStatusService(runner=runner, sys_class_net=sys_root / "class" / "net")
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     inspected = {args[args.index("dev") + 1] for args, _ in runner.calls if args[0] == "ip"}
     activated = [args[-1] for args, _ in runner.calls if args[-3:-1] == ["device", "up"]]
@@ -351,7 +352,7 @@ async def test_a_failing_probe_is_named_and_the_link_is_not_called_usable(
     runner.set_response("route show default dev usb0", 0, _USB_ROUTE)
     service = UsbInternetStatusService(runner=runner, sys_class_net=sys_class_net)
 
-    snapshot = await service.snapshot(activate=True)
+    snapshot = await service.snapshot()
 
     assert snapshot.detected is True
     assert snapshot.usable is False

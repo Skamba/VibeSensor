@@ -8,7 +8,7 @@ import json
 import pytest
 from test_support.root_helpers import load_root_helper
 
-from vibesensor.common.privileged_helper import PrivilegedResult
+from vibesensor.common.command_result import CommandResult
 from vibesensor.domain.sensor import normalize_sensor_id
 from vibesensor.speed.obd.admin_client import PAIR_TIMEOUT_S, ObdAdminClient
 from vibesensor.speed.obd.admin_client import POWER_ON_WAIT_S as CLIENT_POWER_ON_WAIT_S
@@ -251,7 +251,7 @@ def test_main_output_round_trips_through_the_server_client(
 
     def run_main(args: list[str]):
         code = obd_admin.main(args, admin=bluez.admin())
-        return PrivilegedResult(code, capsys.readouterr().out, "")
+        return CommandResult(code, capsys.readouterr().out, "")
 
     client = ObdAdminClient(runner=lambda args, _timeout: run_main(args))
 

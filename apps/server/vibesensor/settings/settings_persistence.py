@@ -9,18 +9,17 @@ from dataclasses import dataclass, field, replace
 from threading import RLock
 from typing import TYPE_CHECKING
 
-import msgspec
-
 from vibesensor.common.exceptions import PersistenceError
 from vibesensor.common.structured_logging import log_extra
 from vibesensor.domain.car import Car
+from vibesensor.domain.speed_source import SpeedSourceKind
 from vibesensor.settings.car_config import (
     car_from_persistence_dict,
     car_to_persistence_dict,
     needs_library_fields,
 )
 from vibesensor.settings.sensor_config import SensorConfig
-from vibesensor.settings.settings_store import SensorConfigRecord, SettingsSnapshot
+from vibesensor.settings.settings_store import SettingsSnapshot
 from vibesensor.settings.settings_types import LanguageCode, SpeedUnitCode
 from vibesensor.speed.speed_source_config import SpeedSourceConfig
 
@@ -115,10 +114,7 @@ def settings_snapshot(state: SettingsState) -> SettingsSnapshot:
         language=state.language,
         speedUnit=state.speed_unit,
         timeZone=state.time_zone,
-        sensorsByMac={
-            sensor_id: SensorConfigRecord(name=sensor.name, location_code=sensor.location_code)
-            for sensor_id, sensor in state.sensors.items()
-        },
+        sensorsByMac=dict(state.sensors),
     )
 
 
@@ -129,15 +125,27 @@ def _state_from_snapshot(snapshot: SettingsSnapshot) -> SettingsState:
         active_car_id=(
             snapshot.activeCarId if any(car.id == snapshot.activeCarId for car in cars) else None
         ),
-        speed_source=SpeedSourceConfig.from_dict(msgspec.structs.asdict(snapshot)),
+        speed_source=_speed_source_from_snapshot(snapshot),
         language=snapshot.language,
         speed_unit=snapshot.speedUnit,
         time_zone=snapshot.timeZone,
-        sensors={
-            sensor_id: SensorConfig.from_dict(sensor_id, msgspec.structs.asdict(sensor))
-            for sensor_id, sensor in snapshot.sensorsByMac.items()
-        },
+        sensors=snapshot.sensorsByMac,
     )
+
+
+def _speed_source_from_snapshot(snapshot: SettingsSnapshot) -> SpeedSourceConfig:
+    chosen = snapshot.speedSourceChosen
+    if chosen is None:
+        # Older versions did not record the choice; only GPS, the default, could be unchosen.
+        chosen = snapshot.speedSource is not SpeedSourceKind.GPS
+    return SpeedSourceConfig(
+        speed_source=snapshot.speedSource,
+        speed_source_chosen=chosen,
+        manual_speed_kph=snapshot.manualSpeedKph,
+        stale_timeout_s=snapshot.staleTimeoutS,
+        obd_device_mac=snapshot.obdDeviceMac,
+        obd_device_name=snapshot.obdDeviceName,
+    ).normalized()
 
 
 def _with_library_fields(cars: tuple[Car, ...]) -> tuple[Car, ...]:

@@ -2,33 +2,21 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+from test_support.scripts import load_script
 
 from tests._paths import REPO_ROOT
 
 _MAIN_RELEASE_SCRIPT = REPO_ROOT / "tools" / "release" / "main_release.py"
 _CONSTRAINTS = REPO_ROOT / "apps" / "server" / "constraints.txt"
 _PYPROJECT = REPO_ROOT / "apps" / "server" / "pyproject.toml"
-
-
-def _load_main_release_module():
-    spec = importlib.util.spec_from_file_location(
-        "main_release_for_constraints", _MAIN_RELEASE_SCRIPT
-    )
-    assert spec is not None and spec.loader is not None, f"Unable to load {_MAIN_RELEASE_SCRIPT}"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def _pins(text: str) -> dict[str, str]:
@@ -66,7 +54,7 @@ def test_update_constraints_writes_the_pi_resolution_and_checks_the_host_install
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = _load_main_release_module()
+    module = load_script(_MAIN_RELEASE_SCRIPT)
     server_dir = tmp_path / "apps" / "server"
     server_dir.mkdir(parents=True)
     (server_dir / "pyproject.toml").write_text(

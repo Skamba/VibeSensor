@@ -134,20 +134,18 @@ def _quick_check_findings(db_path: Path) -> str:
     return "; ".join(row for row in rows if row != "ok")
 
 
-def test_startup_quick_check_reports_and_logs_what_it_found(
+def test_startup_quick_check_logs_what_it_found(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    reported: list[str] = []
     db_path = create_corrupted_history_db(tmp_path)
     findings = _quick_check_findings(db_path)
     assert "page" in findings  # the fixture's damage, as SQLite words it
 
     with caplog.at_level(logging.CRITICAL, logger="vibesensor.history"):
-        db = HistoryDB(db_path, corruption_reporter=reported.append)
+        db = HistoryDB(db_path)
     try:
         assert db.corruption_detected is True
-        assert reported == [findings]
         assert caplog.messages == [
             f"History DB quick_check reported corruption for {db_path}: {findings}"
         ]

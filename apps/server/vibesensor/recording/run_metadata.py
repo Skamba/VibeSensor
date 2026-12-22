@@ -27,7 +27,7 @@ from vibesensor.recording.run_schema import (
     RunSensorMetadata,
     RunStartClock,
 )
-from vibesensor.settings.analysis_settings_codec import (
+from vibesensor.settings.analysis_settings import (
     analysis_settings_snapshot_from_mapping,
     analysis_settings_snapshot_to_metadata,
 )

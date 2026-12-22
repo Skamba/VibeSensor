@@ -26,26 +26,6 @@ class _NotReadyYetError(RuntimeError):
     """The smoke server answered, but is still starting."""
 
 
-def build_release_smoke_config(
-    source_config: Path,
-    runtime_root: Path,
-    *,
-    host: str,
-    port: int,
-) -> Path:
-    from vibesensor.updates.isolated_server_runtime import build_isolated_server_config
-
-    return build_isolated_server_config(
-        source_config,
-        runtime_root,
-        host=host,
-        port=port,
-        udp_data_port=port + 1000,
-        udp_control_port=port + 1001,
-        config_name="release-smoke.yaml",
-    ).config_path
-
-
 def validate_firmware_dist(dist_dir: Path) -> list[str]:
     """What makes the Pi refuse the firmware bundle in *dist_dir*; empty when nothing does.
 
@@ -237,24 +217,29 @@ def run_server_smoke(
     *,
     host: str,
     port: int,
-    startup_timeout_s: float = 45.0,
-    require_packaged_static: bool = True,
-    extra_env: dict[str, str] | None = None,
+    startup_timeout_s: float,
 ) -> None:
     """Start an isolated server from *source_config* and require it to work in time."""
     from vibesensor.updates.isolated_server_runtime import (
+        build_isolated_server_config,
         build_isolated_server_env,
         start_server_subprocess,
         terminate_subprocess,
     )
 
-    if require_packaged_static:
-        validate_packaged_static_assets()
+    validate_packaged_static_assets()
 
     with tempfile.TemporaryDirectory(prefix="vibesensor-release-smoke-") as tmp_dir_text:
         tmp_dir = Path(tmp_dir_text)
-        config_path = build_release_smoke_config(source_config, tmp_dir, host=host, port=port)
-        env = build_isolated_server_env(tmp_dir, extra_env=extra_env)
+        config_path = build_isolated_server_config(
+            source_config,
+            tmp_dir,
+            host=host,
+            port=port,
+            udp_data_port=port + 1000,
+            udp_control_port=port + 1001,
+        )
+        env = build_isolated_server_env(tmp_dir)
         # A file, not a pipe: nothing reads the output while the server runs (a
         # full pipe would stall it), and reading a pipe on a timeout blocks
         # until the still-running server exits.
