@@ -1,4 +1,4 @@
-import { type ReadonlySignal, signal } from "@preact/signals";
+import { computed, type ReadonlySignal, signal } from "@preact/signals";
 
 import { InvalidResponseError, NetworkError } from "./api/http";
 import {
@@ -52,6 +52,13 @@ export function isDemoMode(): boolean {
 
 export const activeView = signal<ViewId>("dashboardView");
 export const settingsTab = signal<SettingsTabId>("carTab");
+/** Whether the settings tab *id* is on screen. */
+export function settingsTabVisible(id: SettingsTabId): ReadonlySignal<boolean> {
+  return computed(
+    () => activeView.value === "settingsView" && settingsTab.value === id,
+  );
+}
+
 export const errorBanner = signal<string | null>(null);
 
 /**

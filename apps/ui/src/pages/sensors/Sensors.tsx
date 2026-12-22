@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { useRef } from "preact/hooks";
+import { Disclosure } from "../../components/disclosure";
 
 import { Note, Pill, type Variant } from "../../components/maintenance";
 import { t } from "../../i18n";
@@ -313,51 +314,39 @@ function MountingGuide(props: { placed: boolean }) {
   const layout = liveSensorLayout.value;
   const fuelType = activeCar.value?.fuel_type ?? null;
   return (
-    <details
+    <Disclosure
       id="sensorMountingGuide"
-      class="settings-help-disclosure sensor-mounting-guide"
+      class="sensor-mounting-guide"
       open={!props.placed}
+      title={t("settings.sensors.mounting.title")}
+      captionId="sensorLayoutConsequence"
+      caption={
+        layout
+          ? layoutConsequence(layout, fuelType)
+          : t("settings.sensors.mounting.no_layout")
+      }
     >
-      <summary class="settings-help-disclosure__summary">
-        <span class="settings-help-disclosure__heading">
-          <span class="settings-help-disclosure__title">
-            {t("settings.sensors.mounting.title")}
-          </span>
-          <span
-            id="sensorLayoutConsequence"
-            class="settings-help-disclosure__caption"
-          >
-            {layout
-              ? layoutConsequence(layout, fuelType)
-              : t("settings.sensors.mounting.no_layout")}
-          </span>
-        </span>
-      </summary>
-      <div class="settings-help-disclosure__body">
-        <div class="mini-label">
-          {t("settings.sensors.mounting.layouts_title")}
-        </div>
-        <ul class="sensor-mounting-guide__list">
-          {RECOMMENDED_LAYOUTS.map((key) => (
-            <li key={key}>
-              {t(
-                `settings.sensors.mounting.layout.${key}${
-                  key === "cabin_only" && fuelType === "EV" ? "_ev" : ""
-                }`,
-              )}
-            </li>
-          ))}
-        </ul>
-        <div class="mini-label">
-          {t("settings.sensors.mounting.rules_title")}
-        </div>
-        <ul class="sensor-mounting-guide__list">
-          {MOUNTING_RULES.map((key) => (
-            <li key={key}>{t(`settings.sensors.mounting.rule.${key}`)}</li>
-          ))}
-        </ul>
+      <div class="mini-label">
+        {t("settings.sensors.mounting.layouts_title")}
       </div>
-    </details>
+      <ul class="sensor-mounting-guide__list">
+        {RECOMMENDED_LAYOUTS.map((key) => (
+          <li key={key}>
+            {t(
+              `settings.sensors.mounting.layout.${key}${
+                key === "cabin_only" && fuelType === "EV" ? "_ev" : ""
+              }`,
+            )}
+          </li>
+        ))}
+      </ul>
+      <div class="mini-label">{t("settings.sensors.mounting.rules_title")}</div>
+      <ul class="sensor-mounting-guide__list">
+        {MOUNTING_RULES.map((key) => (
+          <li key={key}>{t(`settings.sensors.mounting.rule.${key}`)}</li>
+        ))}
+      </ul>
+    </Disclosure>
   );
 }
 

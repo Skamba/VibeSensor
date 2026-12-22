@@ -22,7 +22,6 @@ import {
   internetBadge,
   internetRows,
   journeyStages,
-  logPlaceholder,
   rootSideFix,
   startLabel,
   startReadiness,
@@ -189,10 +188,9 @@ describe("update readiness", () => {
       phaseLabel: "downloading",
       message: "GitHub release download timed out",
       detail: "Upstream connectivity dropped during fetch.",
-      recoveryTitle: "settings.update.recovery.network.title",
-      recoveryDetail: "settings.update.recovery.network.detail",
+      guidance: "network",
     });
-    expect(startReadiness(view).title).toBe("settings.update.recovery.title");
+    expect(startReadiness(view).title).toBe("maintenance.recovery.title");
   });
 
   test("retry stays enabled when the recovery checklist is blocked", () => {
@@ -206,8 +204,8 @@ describe("update readiness", () => {
     const readiness = startReadiness(view);
     expect(readiness.summary).toBe("settings.update.recovery.summary_blocked");
     expect(readiness.items).toContainEqual({
-      label: "settings.update.recovery.item.next_step",
-      detail: "settings.update.recovery.item.next_step_blocked",
+      label: "maintenance.recovery.next_step",
+      detail: "settings.update.recovery.next_step_blocked",
       state: "blocked",
     });
   });
@@ -252,9 +250,7 @@ describe("update status", () => {
         },
       ],
     });
-    expect(failureSummary(status)?.recoveryTitle).toBe(
-      "settings.update.recovery.wifi.title",
-    );
+    expect(failureSummary(status)?.guidance).toBe("wifi");
     const stages = journeyStages(status, makeView({ status }));
     expect(stages.map((stage) => stage.phase)).toContain("stopping_hotspot");
     expect(
@@ -278,18 +274,6 @@ describe("update status", () => {
     expect(stages.find((stage) => stage.phase === "downloading")?.state).toBe(
       "active",
     );
-  });
-
-  test("an empty log shows a state-specific placeholder", () => {
-    expect(
-      logPlaceholder(createIdleUpdateStatus({ state: "running" })),
-    ).toEqual({
-      title: "settings.update.log_running_title",
-      body: "settings.update.log_running_body",
-    });
-    expect(
-      logPlaceholder(createIdleUpdateStatus({ log_tail: ["line"] })),
-    ).toBeNull();
   });
 
   test("health rows explain degradation and affected subsystems", () => {

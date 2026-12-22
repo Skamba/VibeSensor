@@ -1,4 +1,4 @@
-import { computed, effect, signal } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 
 import {
   addSettingsCar,
@@ -8,9 +8,8 @@ import {
 } from "../../api/settings";
 import type { CarUpsertRequest } from "../../api/types";
 import {
-  activeView,
   requestConfirmation,
-  settingsTab,
+  settingsTabVisible,
   showError,
 } from "../../app_store";
 import { hasTireSize } from "../../car_references";
@@ -22,9 +21,7 @@ export const highlighted = signal<{ carId: string; carName: string } | null>(
   null,
 );
 
-const carTabVisible = computed(
-  () => activeView.value === "settingsView" && settingsTab.value === "carTab",
-);
+const carTabVisible = settingsTabVisible("carTab");
 
 effect(() => {
   if (!carTabVisible.value) {

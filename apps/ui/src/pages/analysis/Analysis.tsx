@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "preact/hooks";
 
+import { Disclosure } from "../../components/disclosure";
 import {
   FeedbackBlock,
   FeedbackSlot,
@@ -58,26 +59,16 @@ export function Analysis() {
   const errors = fieldErrors.value;
   return (
     <div class="panel card settings-layout">
-      <details
+      <Disclosure
         id="analysisGuidanceHelp"
-        ref={guidance}
-        class="settings-help-disclosure settings-help-disclosure--banner"
+        detailsRef={guidance}
+        look="banner"
+        title={t("settings.analysis.guidance_title")}
+        caption={t("settings.analysis.guidance_summary")}
       >
-        <summary class="settings-help-disclosure__summary">
-          <span class="settings-help-disclosure__heading">
-            <strong class="settings-help-disclosure__title">
-              {t("settings.analysis.guidance_title")}
-            </strong>
-            <span class="settings-help-disclosure__caption">
-              {t("settings.analysis.guidance_summary")}
-            </span>
-          </span>
-        </summary>
-        <div class="settings-help-disclosure__body">
-          <div class="subtle">{t("settings.analysis.guidance_intro")}</div>
-          <div class="subtle">{t("settings.analysis.guidance_guardrail")}</div>
-        </div>
-      </details>
+        <div class="subtle">{t("settings.analysis.guidance_intro")}</div>
+        <div class="subtle">{t("settings.analysis.guidance_guardrail")}</div>
+      </Disclosure>
       <div
         id="analysisNoCarMessage"
         class="empty-state empty-state--inline"
@@ -88,23 +79,17 @@ export function Analysis() {
       <div class="settings-groups">
         <section class="settings-group">
           <h3>{t("settings.group.uncertainty_model")}</h3>
-          <details
+          <Disclosure
             id="analysisUncertaintyHelp"
-            class="settings-help-disclosure settings-help-disclosure--inline"
+            look="inline"
+            title={t("settings.analysis.more_guidance")}
           >
-            <summary class="settings-help-disclosure__summary">
-              <span class="settings-help-disclosure__title">
-                {t("settings.analysis.more_guidance")}
-              </span>
-            </summary>
-            <div class="settings-help-disclosure__body">
-              {HELP_KEYS.map((key) => (
-                <div key={key} class="subtle">
-                  {t(key)}
-                </div>
-              ))}
-            </div>
-          </details>
+            {HELP_KEYS.map((key) => (
+              <div key={key} class="subtle">
+                {t(key)}
+              </div>
+            ))}
+          </Disclosure>
           <div class="settings-subgrid settings-subgrid--aligned-labels">
             {FIELDS.map((field) => {
               const error = errors[field.key];

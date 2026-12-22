@@ -1,8 +1,11 @@
 import { useEffect, useRef } from "preact/hooks";
 
+import { Disclosure } from "../../components/disclosure";
 import {
   Card,
+  emptyLogText,
   InlineEmpty,
+  JobButtons,
   Note,
   Pill,
   ReadinessPanel,
@@ -16,7 +19,6 @@ import {
   historyItems,
   journeyNote,
   journeyStages,
-  logPlaceholder,
   portLabel,
   readinessRows,
   readinessSummary,
@@ -34,33 +36,33 @@ import {
 } from "./esp_flash_store";
 
 function FlashLog() {
-  const view = flashView.value;
+  const { status } = flashView.value;
   const text = logText.value;
-  const placeholder = logPlaceholder(view, text);
+  const empty = status.log_count === 0 && text === "";
   const panel = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const element = panel.current;
-    if (!element || placeholder) {
+    if (!element || empty) {
       return;
     }
     const frame = requestAnimationFrame(() => {
       element.scrollTop = element.scrollHeight;
     });
     return () => cancelAnimationFrame(frame);
-  }, [text, placeholder]);
+  }, [text, empty]);
   return (
     <div
       ref={panel}
       id="espFlashLogPanel"
       class={
-        placeholder
+        empty
           ? "maintenance-log-slot"
           : "maintenance-log-slot maintenance-log-panel"
       }
       aria-live="polite"
     >
-      {placeholder ? (
-        <InlineEmpty title={placeholder.title} body={placeholder.body} />
+      {empty ? (
+        <InlineEmpty {...emptyLogText("esp_flash", status.state)} />
       ) : (
         <pre class="log-pre log-pre--contained">{text}</pre>
       )}
@@ -83,7 +85,7 @@ function FlashHistory() {
       {items.map((item, index) => (
         <li class="maintenance-attempt" key={`${item.port}:${index}`}>
           <div class="maintenance-attempt__header">
-            <Pill variant={item.variant}>{item.stateText}</Pill>
+            <Pill variant={item.badge.variant}>{item.badge.text}</Pill>
             <strong>{item.port}</strong>
           </div>
           <div class="maintenance-attempt__meta subtle">{item.meta}</div>
@@ -166,43 +168,23 @@ export function EspFlash() {
                   ) : null}
                 </div>
               </div>
-              <details class="settings-help-disclosure settings-help-disclosure--inline">
-                <summary class="settings-help-disclosure__summary">
-                  <span class="settings-help-disclosure__heading">
-                    <span class="settings-help-disclosure__title">
-                      {t("settings.esp_flash.details_title")}
-                    </span>
-                    <span class="settings-help-disclosure__caption">
-                      {t("settings.esp_flash.details_caption")}
-                    </span>
-                  </span>
-                </summary>
-                <div class="settings-help-disclosure__body">
-                  <Note>{t("settings.esp_flash.preflight_note")}</Note>
-                </div>
-              </details>
-              <div class="maintenance-action-row">
-                <button
-                  type="button"
-                  id="espFlashStartBtn"
-                  class="btn btn--success"
-                  hidden={running}
-                  disabled={!canStart(view)}
-                  onClick={() => void startFlash()}
-                >
-                  {startLabel(view)}
-                </button>
-                <button
-                  type="button"
-                  id="espFlashCancelBtn"
-                  class="btn btn--danger"
-                  hidden={!running}
-                  disabled={!running}
-                  onClick={() => void cancelFlash()}
-                >
-                  {t("settings.esp_flash.cancel")}
-                </button>
-              </div>
+              <Disclosure
+                look="inline"
+                title={t("maintenance.details_title")}
+                caption={t("settings.esp_flash.details_caption")}
+              >
+                <Note>{t("settings.esp_flash.preflight_note")}</Note>
+              </Disclosure>
+              <JobButtons
+                startId="espFlashStartBtn"
+                cancelId="espFlashCancelBtn"
+                running={running}
+                canStart={canStart(view)}
+                startLabel={startLabel(view)}
+                cancelLabel={t("settings.esp_flash.cancel")}
+                onStart={startFlash}
+                onCancel={cancelFlash}
+              />
             </div>
           </Card>
 

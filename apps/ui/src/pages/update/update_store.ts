@@ -13,13 +13,9 @@ import {
   getUpdateStatus,
   startUpdate as startUpdateApi,
 } from "../../api/update";
-import {
-  activeView,
-  errorMessage,
-  settingsTab,
-  showError,
-} from "../../app_store";
+import { errorMessage, settingsTabVisible, showError } from "../../app_store";
 import { t } from "../../i18n";
+import { cancelJob, oneAtATime } from "../../maintenance_job";
 import { poll } from "../../poll";
 import { RuntimeBoundaryError } from "../../runtime_boundary_validation";
 import {
@@ -48,10 +44,7 @@ export const updateView = computed<UpdateView>(() => ({
   ssid: ssid.value,
 }));
 
-const tabVisible = computed(
-  () =>
-    activeView.value === "settingsView" && settingsTab.value === "updateTab",
-);
+const tabVisible = settingsTabVisible("updateTab");
 
 let ssidHydrated = false;
 
@@ -103,25 +96,17 @@ effect(() => {
   }
 });
 
-let startInFlight = false;
-let cancelInFlight = false;
-
-export async function startUpdate(): Promise<void> {
-  if (startInFlight) {
-    return;
-  }
+export const startUpdate = oneAtATime(async () => {
   const view = updateView.value;
   const transport = activeTransport(view);
   const wifiSsid = view.ssid.trim();
   if (transport === "wifi" && !wifiSsid) {
-    settingsTab.value = "updateTab";
     ssidFocusRequest.value += 1;
     return;
   }
   if (!canStart(view)) {
     return;
   }
-  startInFlight = true;
   try {
     await startUpdateApi(
       transport === "wifi"
@@ -136,24 +121,7 @@ export async function startUpdate(): Promise<void> {
         ? t("settings.update.already_running")
         : `${t("settings.update.start_failed")}\n${errorMessage(error, String(error))}`,
     );
-  } finally {
-    startInFlight = false;
   }
-}
+});
 
-export async function cancelUpdate(): Promise<void> {
-  if (cancelInFlight) {
-    return;
-  }
-  cancelInFlight = true;
-  try {
-    await cancelUpdateApi();
-  } catch {
-    // The job may already be finishing; the refresh below resyncs.
-  }
-  try {
-    await snapshots.refresh();
-  } finally {
-    cancelInFlight = false;
-  }
-}
+export const cancelUpdate = cancelJob(cancelUpdateApi, snapshots);
