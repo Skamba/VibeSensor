@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { useRef } from "preact/hooks";
+import { Disclosure } from "../../components/disclosure";
 
 import { Note, Pill, type Variant } from "../../components/maintenance";
 import { t } from "../../i18n";
@@ -171,7 +172,7 @@ function SelectedSensor(props: { model: Placement }) {
       <div class="sensor-selection__actions">
         <button
           type="button"
-          class="btn btn--primary sensor-identify"
+          class="btn btn--primary"
           disabled={!sensor.connected}
           onClick={() => void identify(sensor.id)}
         >
@@ -180,18 +181,14 @@ function SelectedSensor(props: { model: Placement }) {
         {location ? (
           <button
             type="button"
-            class="btn sensor-unplace"
+            class="btn"
             disabled={placing.value}
             onClick={() => void unplace(sensor.id)}
           >
             {t("settings.sensors.unplace")}
           </button>
         ) : null}
-        <button
-          type="button"
-          class="btn sensor-done"
-          onClick={() => select(null)}
-        >
+        <button type="button" class="btn" onClick={() => select(null)}>
           {t("settings.sensors.done")}
         </button>
       </div>
@@ -201,7 +198,7 @@ function SelectedSensor(props: { model: Placement }) {
         </summary>
         <button
           type="button"
-          class="btn btn--danger-quiet sensor-remove"
+          class="btn btn--danger-quiet"
           onClick={() => void remove(sensor.id)}
         >
           {t("settings.sensors.remove")}
@@ -264,7 +261,7 @@ function SpotButton(props: { spot: Spot; model: Placement }) {
       }}
       onClick={() => void tapSpot(spot.code)}
     >
-      <span class="car-spot__label">{spotLabel(spot.code)}</span>
+      <span>{spotLabel(spot.code)}</span>
       {occupant ? (
         <span class="car-spot__sensor">
           <StatusDot connected={occupant.connected} />
@@ -313,51 +310,39 @@ function MountingGuide(props: { placed: boolean }) {
   const layout = liveSensorLayout.value;
   const fuelType = activeCar.value?.fuel_type ?? null;
   return (
-    <details
+    <Disclosure
       id="sensorMountingGuide"
-      class="settings-help-disclosure sensor-mounting-guide"
+      class="sensor-mounting-guide"
       open={!props.placed}
+      title={t("settings.sensors.mounting.title")}
+      captionId="sensorLayoutConsequence"
+      caption={
+        layout
+          ? layoutConsequence(layout, fuelType)
+          : t("settings.sensors.mounting.no_layout")
+      }
     >
-      <summary class="settings-help-disclosure__summary">
-        <span class="settings-help-disclosure__heading">
-          <span class="settings-help-disclosure__title">
-            {t("settings.sensors.mounting.title")}
-          </span>
-          <span
-            id="sensorLayoutConsequence"
-            class="settings-help-disclosure__caption"
-          >
-            {layout
-              ? layoutConsequence(layout, fuelType)
-              : t("settings.sensors.mounting.no_layout")}
-          </span>
-        </span>
-      </summary>
-      <div class="settings-help-disclosure__body">
-        <div class="mini-label">
-          {t("settings.sensors.mounting.layouts_title")}
-        </div>
-        <ul class="sensor-mounting-guide__list">
-          {RECOMMENDED_LAYOUTS.map((key) => (
-            <li key={key}>
-              {t(
-                `settings.sensors.mounting.layout.${key}${
-                  key === "cabin_only" && fuelType === "EV" ? "_ev" : ""
-                }`,
-              )}
-            </li>
-          ))}
-        </ul>
-        <div class="mini-label">
-          {t("settings.sensors.mounting.rules_title")}
-        </div>
-        <ul class="sensor-mounting-guide__list">
-          {MOUNTING_RULES.map((key) => (
-            <li key={key}>{t(`settings.sensors.mounting.rule.${key}`)}</li>
-          ))}
-        </ul>
+      <div class="mini-label">
+        {t("settings.sensors.mounting.layouts_title")}
       </div>
-    </details>
+      <ul class="sensor-mounting-guide__list">
+        {RECOMMENDED_LAYOUTS.map((key) => (
+          <li key={key}>
+            {t(
+              `settings.sensors.mounting.layout.${key}${
+                key === "cabin_only" && fuelType === "EV" ? "_ev" : ""
+              }`,
+            )}
+          </li>
+        ))}
+      </ul>
+      <div class="mini-label">{t("settings.sensors.mounting.rules_title")}</div>
+      <ul class="sensor-mounting-guide__list">
+        {MOUNTING_RULES.map((key) => (
+          <li key={key}>{t(`settings.sensors.mounting.rule.${key}`)}</li>
+        ))}
+      </ul>
+    </Disclosure>
   );
 }
 

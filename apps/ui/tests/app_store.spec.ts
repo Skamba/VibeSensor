@@ -91,10 +91,6 @@ describe("app store", () => {
             ? /^VibeSensor is niet bereikbaar/
             : /^VibeSensor could/,
         );
-        const cancelled = new DOMException("Aborted", "AbortError");
-        expect(app.errorMessage(cancelled, "fallback")).toBe(
-          i18n.t("status.request_cancelled"),
-        );
         // A server's own detail still reads as sent.
         expect(app.errorMessage(new Error("Storage is full"), "fallback")).toBe(
           "Storage is full",

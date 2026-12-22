@@ -11,7 +11,7 @@ import type {
   EspFlashPortsPayload,
   EspFlashStatusPayload,
   HistoryEntry,
-  HistoryInsightsAnalyzingPayload,
+  HistoryInsightsResult,
   HistoryListPayload,
   LanguagePayload,
   LocationOption,
@@ -580,7 +580,7 @@ export async function installCommonRoutes(
         body: JSON.stringify({
           run_id: decodeURIComponent(insights[1]),
           status: "analyzing",
-        } satisfies HistoryInsightsAnalyzingPayload),
+        } satisfies HistoryInsightsResult),
       });
       return;
     }

@@ -14,7 +14,6 @@ import {
   historyItems,
   journeyNote,
   journeyStages,
-  logPlaceholder,
   nextJourneyPhase,
   readinessRows,
   readinessSummary,
@@ -100,11 +99,8 @@ describe("esp flash model", () => {
       "settings.esp_flash.readiness.summary.ready_ports",
     );
     expect(historyItems(view)).toEqual([]);
-    expect(logPlaceholder(view, "")?.title).toBe(
-      "settings.esp_flash.logs_idle_title",
-    );
     expect(statusBadge(view)).toEqual({
-      text: "settings.esp_flash.state.idle",
+      text: "maintenance.state.idle",
       variant: "muted",
     });
   });
@@ -144,10 +140,6 @@ describe("esp flash model", () => {
       "active",
     );
     expect(stages.filter((stage) => stage.state === "done")).toHaveLength(3);
-    expect(logPlaceholder(view, "")?.title).toBe(
-      "settings.esp_flash.logs_running_title",
-    );
-    expect(logPlaceholder(view, "build ok\n")).toBeNull();
   });
 
   test("a failed flash offers recovery at the step that failed", () => {
@@ -166,10 +158,10 @@ describe("esp flash model", () => {
     });
     expect(startLabel(view)).toBe("settings.esp_flash.retry");
     const readiness = startReadiness(view);
-    expect(readiness.title).toBe("settings.esp_flash.recovery.title");
+    expect(readiness.title).toBe("maintenance.recovery.title");
     expect(readiness.items).toContainEqual({
       detail: "flashing",
-      label: "settings.esp_flash.recovery.item.failed_step",
+      label: "maintenance.recovery.failed_step",
       state: "attention",
     });
     expect(readiness.items[2].detail).toBe(
@@ -181,14 +173,11 @@ describe("esp flash model", () => {
     expect(
       journeyStages(view).find((stage) => stage.phase === "flashing")?.state,
     ).toBe("attention");
-    expect(logPlaceholder(view, "")?.title).toBe(
-      "settings.esp_flash.logs_failed_title",
-    );
     // Without API history the failed status itself is the latest attempt.
     expect(historyItems(view)[0]).toMatchObject({
       error: "serial port disconnected",
       port: "/dev/ttyUSB0",
-      variant: "bad",
+      badge: { variant: "bad" },
     });
   });
 
@@ -201,7 +190,7 @@ describe("esp flash model", () => {
       "settings.esp_flash.recovery.summary_blocked",
     );
     expect(readiness.items[2]).toMatchObject({
-      detail: "settings.esp_flash.recovery.item.next_step_blocked",
+      detail: "settings.esp_flash.recovery.next_step_blocked",
       state: "blocked",
     });
   });

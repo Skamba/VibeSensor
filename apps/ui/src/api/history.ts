@@ -1,8 +1,6 @@
-import { apiJson, apiJsonResponse, apiUrl } from "./http";
+import { apiJson, apiUrl } from "./http";
 import type {
   DeleteHistoryRunPayload,
-  HistoryInsightsAnalyzingPayload,
-  HistoryInsightsPayload,
   HistoryInsightsResult,
   HistoryListPayload,
 } from "./types";
@@ -39,16 +37,9 @@ export async function getHistoryInsights(
   runId: string,
   lang: string,
 ): Promise<HistoryInsightsResult> {
-  const response = await apiJsonResponse<HistoryInsightsResult>({
+  return await apiJson<HistoryInsightsResult>({
     route: "GET /api/history/{run_id}/insights",
     params: { run_id: runId },
     query: { lang },
   });
-  if (typeof response.body === "undefined") {
-    throw new Error("Empty history insights response");
-  }
-  if (response.status === 202) {
-    return response.body as HistoryInsightsAnalyzingPayload;
-  }
-  return response.body as HistoryInsightsPayload;
 }

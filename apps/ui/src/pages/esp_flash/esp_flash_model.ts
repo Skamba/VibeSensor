@@ -6,13 +6,14 @@ import type {
 } from "../../api/types";
 import {
   type Badge,
+  jobBadge,
   jobStages,
+  phaseLabel,
   type Readiness,
-  type ReadinessItem,
+  recoveryReadiness,
   type Stage,
   type StatusRow,
   statusRows,
-  type Variant,
 } from "../../components/maintenance";
 import { formatEpochTimestamp } from "../../format";
 import { t } from "../../i18n";
@@ -27,11 +28,6 @@ const JOURNEY_PHASES = [
   "flashing",
   "done",
 ];
-const STATE_VARIANTS: Record<string, Variant> = {
-  failed: "bad",
-  running: "warn",
-  success: "ok",
-};
 
 export interface FlashView {
   status: EspFlashStatusPayload;
@@ -43,8 +39,7 @@ export interface FlashView {
 }
 
 interface AttemptItem {
-  stateText: string;
-  variant: Variant;
+  badge: Badge;
   port: string;
   meta: string;
   error: string | null;
@@ -72,12 +67,6 @@ export function nextJourneyPhase(
   return stopped(status.state) || status.state === "running" ? previous : null;
 }
 
-function phaseLabel(phase: string): string {
-  const key = `settings.esp_flash.phase.${phase}`;
-  const text = t(key);
-  return text === key ? phase : text;
-}
-
 export function portLabel(port: EspSerialPortPayload): string {
   return port.description ? `${port.port} — ${port.description}` : port.port;
 }
@@ -103,16 +92,9 @@ function detectedPortsLabel(view: FlashView): string {
   });
 }
 
-function stateVariant(state: string): Variant {
-  return STATE_VARIANTS[state] ?? "muted";
-}
-
 export function statusBadge({ status: { state, error } }: FlashView): Badge {
-  const label = t(`settings.esp_flash.state.${state}`);
-  return {
-    text: error ? `${label} — ${error}` : label,
-    variant: stateVariant(state),
-  };
+  const badge = jobBadge(state);
+  return error ? { ...badge, text: `${badge.text} — ${error}` } : badge;
 }
 
 export function canStart(view: FlashView): boolean {
@@ -127,38 +109,12 @@ export function startLabel(view: FlashView): string {
   );
 }
 
-function recoveryItems(
-  view: FlashView,
-  portsDetected: boolean,
-): ReadinessItem[] {
-  const phase = view.journeyPhase ?? view.status.phase;
-  const guidance =
-    view.status.state === "cancelled"
-      ? "cancelled"
-      : isJourneyPhase(phase) && phase !== "done"
-        ? phase
-        : "generic";
-  const keyBase = `settings.esp_flash.recovery.${guidance}`;
-  return [
-    {
-      label: t("settings.esp_flash.recovery.item.failed_step"),
-      detail: phaseLabel(phase),
-      state: "attention",
-    },
-    {
-      label: t("settings.esp_flash.recovery.item.captured_detail"),
-      detail:
-        view.status.error || t("settings.esp_flash.recovery.fallback_error"),
-      state: "attention",
-    },
-    {
-      label: t("settings.esp_flash.recovery.item.next_step"),
-      detail: portsDetected
-        ? `${t(`${keyBase}.title`)} — ${t(`${keyBase}.detail`)}`
-        : t("settings.esp_flash.recovery.item.next_step_blocked"),
-      state: portsDetected ? "attention" : "blocked",
-    },
-  ];
+/** Which `settings.esp_flash.recovery` advice fits a job that stopped at *phase*. */
+function recoveryAdvice(state: string, phase: string): string {
+  if (state === "cancelled") {
+    return "cancelled";
+  }
+  return isJourneyPhase(phase) && phase !== "done" ? phase : "generic";
 }
 
 /** The start (or, after a failure, recovery) checklist above the buttons. */
@@ -166,24 +122,20 @@ export function startReadiness(view: FlashView): Readiness {
   const state = view.status.state;
   const portsDetected = view.ports.length > 0;
   if (stopped(state)) {
-    return {
-      title: t("settings.esp_flash.recovery.title"),
-      summary: t(
-        portsDetected
-          ? "settings.esp_flash.recovery.summary_retry"
-          : "settings.esp_flash.recovery.summary_blocked",
-      ),
-      stateLabel: portsDetected
-        ? t(`settings.esp_flash.state.${state}`)
-        : t("maintenance.readiness.blocked"),
-      stateVariant: "bad",
-      items: recoveryItems(view, portsDetected),
-    };
+    const phase = view.journeyPhase ?? view.status.phase;
+    return recoveryReadiness("esp_flash", {
+      state,
+      failedStep: phaseLabel("esp_flash", phase),
+      capturedDetail:
+        view.status.error || t("settings.esp_flash.recovery.fallback_error"),
+      guidance: recoveryAdvice(state, phase),
+      blocked: !portsDetected,
+    });
   }
   const running = state === "running";
   const readiness = portsDetected ? "ready" : "blocked";
   return {
-    title: t("settings.esp_flash.start_readiness.title"),
+    title: t("maintenance.readiness.title"),
     summary: t(
       `settings.esp_flash.start_readiness.summary_${running ? "running" : readiness}`,
     ),
@@ -255,7 +207,7 @@ export function readinessRows(view: FlashView): StatusRow[] {
     ["settings.esp_flash.readiness.selected_target", targetLabel(view)],
     [
       "settings.esp_flash.readiness.current_step",
-      status.state === "running" && phaseLabel(status.phase),
+      status.state === "running" && phaseLabel("esp_flash", status.phase),
     ],
     [
       "settings.esp_flash.readiness.last_success",
@@ -266,7 +218,7 @@ export function readinessRows(view: FlashView): StatusRow[] {
       "settings.esp_flash.readiness.last_result",
       latest &&
         t("settings.esp_flash.last_result_value", {
-          state: t(`settings.esp_flash.state.${latest.state}`),
+          state: jobBadge(latest.state).text,
           when: formatEpochTimestamp(latest.finished_at ?? latest.started_at),
         }),
     ],
@@ -287,23 +239,6 @@ export function journeyNote(view: FlashView): string | null {
   return stopped(state)
     ? t(`settings.esp_flash.journey_terminal.${state}`)
     : null;
-}
-
-/** Placeholder for the log panel until the job has produced output. */
-export function logPlaceholder(
-  view: FlashView,
-  logText: string,
-): { title: string; body: string } | null {
-  if (view.status.log_count > 0 || logText.length > 0) {
-    return null;
-  }
-  const state = view.status.state;
-  const kind =
-    state === "running" ? "running" : stopped(state) ? "failed" : "idle";
-  return {
-    title: t(`settings.esp_flash.logs_${kind}_title`),
-    body: t(`settings.esp_flash.logs_${kind}_body`),
-  };
 }
 
 export function historyItems(view: FlashView): AttemptItem[] {
@@ -332,8 +267,7 @@ export function historyItems(view: FlashView): AttemptItem[] {
         );
       }
       return {
-        stateText: t(`settings.esp_flash.state.${attempt.state}`),
-        variant: stateVariant(attempt.state),
+        badge: jobBadge(attempt.state),
         port: attempt.selected_port || t("settings.esp_flash.auto_detect"),
         meta: meta.join(" · "),
         error: attempt.error ?? null,

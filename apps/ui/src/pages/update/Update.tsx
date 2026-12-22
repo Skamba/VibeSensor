@@ -1,12 +1,17 @@
 import type { TargetedInputEvent } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
+import { Disclosure } from "../../components/disclosure";
 import {
   Card,
+  emptyLogText,
   InlineEmpty,
+  JobButtons,
+  jobBadge,
   Note,
   Pill,
   ReadinessPanel,
+  recoveryGuidance,
   StageList,
   StatusGrid,
 } from "../../components/maintenance";
@@ -27,14 +32,12 @@ import {
   isRunning,
   journeyStages,
   latestAttemptRows,
-  logPlaceholder,
   ROOT_SIDE_GIT_COMMAND,
   ROOT_SIDE_IMAGE_COMMAND,
   ROOT_SIDE_RUNBOOK_URL,
   rootSideFix,
   startLabel,
   startReadiness,
-  stateBadge,
   type Transport,
   usbSummary,
 } from "./update_model";
@@ -152,7 +155,7 @@ function UpdateConnection() {
           </div>
         </div>
         <div id="updateWifiFields" hidden={usingUsb}>
-          <div class="form-group">
+          <div>
             <label htmlFor="updateSsidInput">{t("settings.update.ssid")}</label>
             <input
               type="text"
@@ -168,7 +171,7 @@ function UpdateConnection() {
               }}
             />
           </div>
-          <div class="form-group">
+          <div>
             <label htmlFor="updatePasswordInput">
               {t("settings.update.password")}
             </label>
@@ -183,7 +186,7 @@ function UpdateConnection() {
               <button
                 type="button"
                 id="updateTogglePasswordBtn"
-                class="btn btn--small"
+                class="btn"
                 disabled={locked}
                 onClick={() => {
                   passwordVisible.value = !passwordVisible.value;
@@ -207,56 +210,34 @@ function UpdateConnection() {
         >
           <ReadinessPanel model={startReadiness(view)} />
         </div>
-        <div class="maintenance-action-row">
-          <button
-            type="button"
-            id="updateStartBtn"
-            class="btn btn--success"
-            hidden={locked}
-            disabled={!canStart(view)}
-            onClick={() => void startUpdate()}
-          >
-            {startLabel(view)}
-          </button>
-          <button
-            type="button"
-            id="updateCancelBtn"
-            class="btn btn--danger"
-            hidden={!locked}
-            disabled={!locked}
-            onClick={() => void cancelUpdate()}
-          >
-            {t("settings.update.cancel")}
-          </button>
-        </div>
-        <details class="settings-help-disclosure settings-help-disclosure--inline">
-          <summary class="settings-help-disclosure__summary">
-            <span class="settings-help-disclosure__heading">
-              <span class="settings-help-disclosure__title">
-                {t("settings.update.details_title")}
-              </span>
-              <span
-                id="updateDetailsCaption"
-                class="settings-help-disclosure__caption"
-              >
-                {t(
-                  usingUsb
-                    ? "settings.update.details_caption_usb"
-                    : "settings.update.details_caption_wifi",
-                )}
-              </span>
-            </span>
-          </summary>
-          <div class="settings-help-disclosure__body">
-            <div id="updateTransportNote" class="maintenance-note">
-              {t(
-                usingUsb
-                  ? "settings.update.preflight_note_usb"
-                  : "settings.update.preflight_note_wifi",
-              )}
-            </div>
+        <JobButtons
+          startId="updateStartBtn"
+          cancelId="updateCancelBtn"
+          running={locked}
+          canStart={canStart(view)}
+          startLabel={startLabel(view)}
+          cancelLabel={t("settings.update.cancel")}
+          onStart={startUpdate}
+          onCancel={cancelUpdate}
+        />
+        <Disclosure
+          look="inline"
+          title={t("maintenance.details_title")}
+          captionId="updateDetailsCaption"
+          caption={t(
+            usingUsb
+              ? "settings.update.details_caption_usb"
+              : "settings.update.details_caption_wifi",
+          )}
+        >
+          <div id="updateTransportNote" class="maintenance-note">
+            {t(
+              usingUsb
+                ? "settings.update.preflight_note_usb"
+                : "settings.update.preflight_note_wifi",
+            )}
           </div>
-        </details>
+        </Disclosure>
       </div>
     </Card>
   );
@@ -293,13 +274,13 @@ function UpdateStatusCards() {
     return null;
   }
   const failure = failureSummary(status);
+  const recovery = failure && recoveryGuidance("update", failure.guidance);
   const attemptRows = latestAttemptRows(status);
-  const placeholder = logPlaceholder(status);
   const running = status.state === "running";
-  const badge = stateBadge(status);
+  const badge = jobBadge(status.state);
   return (
     <>
-      <div class="maintenance-pair-grid maintenance-pair-grid--focus">
+      <div class="maintenance-pair-grid">
         <Card
           title={t("settings.update.journey_title")}
           subtitle={t("settings.update.journey_intro")}
@@ -318,10 +299,12 @@ function UpdateStatusCards() {
                       <IssueDetail text={failure.detail} />
                     ) : null}
                   </Note>
-                  <Note>
-                    <strong>{failure.recoveryTitle}</strong>
-                    <IssueDetail text={failure.recoveryDetail} />
-                  </Note>
+                  {recovery ? (
+                    <Note>
+                      <strong>{recovery.title}</strong>
+                      <IssueDetail text={recovery.detail} />
+                    </Note>
+                  ) : null}
                 </div>
               ) : null}
               <StageList stages={journeyStages(status, view)} />
@@ -337,14 +320,14 @@ function UpdateStatusCards() {
           )}
         >
           <div class="maintenance-card__body">
-            {placeholder ? (
-              <InlineEmpty title={placeholder.title} body={placeholder.body} />
+            {status.log_tail.length === 0 ? (
+              <InlineEmpty {...emptyLogText("update", status.state)} />
             ) : (
               <>
                 {running ? (
                   <Note>{t("settings.update.log_running_note")}</Note>
                 ) : null}
-                <pre class="log-pre">
+                <pre class="maintenance-log">
                   {status.log_tail.map((line) => `${line}\n`).join("")}
                 </pre>
               </>
@@ -430,7 +413,7 @@ function UpdateOverview() {
     return null;
   }
   const rows = currentStatusRows(status);
-  const badge = stateBadge(status);
+  const badge = jobBadge(status.state);
   const healthState = healthBadge(health);
   return (
     <div class="maintenance-pair-grid maintenance-pair-grid--summary">
@@ -465,7 +448,7 @@ function UpdateOverview() {
 export function SystemUpdate() {
   return (
     <div class="panel card">
-      <div class="maintenance-layout maintenance-layout--compact">
+      <div class="maintenance-layout">
         <Card
           hero
           title={t("settings.update.title")}

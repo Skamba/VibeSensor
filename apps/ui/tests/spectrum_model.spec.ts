@@ -285,8 +285,8 @@ describe("band status", () => {
     });
     expect(status.families.map((family) => [family.key, family.label])).toEqual(
       [
-        ["wheel", "spectrum.bands.family.wheel"],
-        ["driveline", "spectrum.bands.family.motor"],
+        ["wheel", "spectrum.bands.wheel"],
+        ["driveline", "capabilities.family.motor"],
       ],
     );
   });

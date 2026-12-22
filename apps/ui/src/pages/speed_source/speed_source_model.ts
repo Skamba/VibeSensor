@@ -5,7 +5,7 @@ import type {
   SpeedSourceRequest,
   SpeedSourceStatusPayload,
 } from "../../api/types";
-import { fmt, formatSpeed, speedUnit } from "../../format";
+import { fmt, formatSpeed, speedUnit, yesNo } from "../../format";
 import { t } from "../../i18n";
 import {
   fallbackReasonKey,
@@ -98,7 +98,7 @@ export function choiceState(options: {
     badge: pending
       ? t("settings.speed.choice_pending")
       : active
-        ? t("settings.speed.choice_active")
+        ? t("settings.speed.selected")
         : null,
   };
 }
@@ -254,12 +254,6 @@ export function checkSave(draft: {
     request.stale_timeout_s = staleValue;
   }
   return { ok: true, request };
-}
-
-function yesNo(value: boolean): string {
-  return t(
-    value ? "settings.speed.fallback_yes" : "settings.speed.fallback_no",
-  );
 }
 
 function ageText(seconds: number | null): string | null {

@@ -13,13 +13,9 @@ import type {
   EspFlashStatusPayload,
   EspSerialPortPayload,
 } from "../../api/types";
-import {
-  activeView,
-  errorMessage,
-  settingsTab,
-  showError,
-} from "../../app_store";
+import { errorMessage, settingsTabVisible, showError } from "../../app_store";
 import { t } from "../../i18n";
+import { cancelJob, oneAtATime } from "../../maintenance_job";
 import { poll } from "../../poll";
 import {
   AUTO_PORT,
@@ -79,10 +75,7 @@ async function loadSnapshot(): Promise<Snapshot> {
   return { status: nextStatus, attempts: history.attempts, log: nextLog };
 }
 
-const tabVisible = computed(
-  () =>
-    activeView.value === "settingsView" && settingsTab.value === "espFlashTab",
-);
+const tabVisible = settingsTabVisible("espFlashTab");
 
 const snapshots = poll({
   active: tabVisible,
@@ -138,18 +131,10 @@ effect(() => {
   }
 });
 
-let startInFlight = false;
-let cancelInFlight = false;
-
-export async function startFlash(): Promise<void> {
-  if (
-    startInFlight ||
-    status.value.state === "running" ||
-    ports.value.length === 0
-  ) {
+export const startFlash = oneAtATime(async () => {
+  if (status.value.state === "running" || ports.value.length === 0) {
     return;
   }
-  startInFlight = true;
   const port = selectedPort.value === AUTO_PORT ? null : selectedPort.value;
   try {
     await startEspFlash(port, port === null);
@@ -160,24 +145,7 @@ export async function startFlash(): Promise<void> {
     showError(
       `${t("settings.esp_flash.start_failed")}\n${errorMessage(error, String(error))}`,
     );
-  } finally {
-    startInFlight = false;
   }
-}
+});
 
-export async function cancelFlash(): Promise<void> {
-  if (cancelInFlight) {
-    return;
-  }
-  cancelInFlight = true;
-  try {
-    await cancelEspFlash();
-  } catch {
-    // Cancel can race the job finishing; the refresh below resyncs.
-  }
-  try {
-    await snapshots.refresh();
-  } finally {
-    cancelInFlight = false;
-  }
-}
+export const cancelFlash = cancelJob(cancelEspFlash, snapshots);

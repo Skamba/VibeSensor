@@ -29,16 +29,11 @@ export type EspFlashStatusPayload = Schema<"EspFlashStatusResponse">;
 export type EspSerialPortPayload = Schema<"EspSerialPortResponse">;
 export type HealthStatusPayload = Schema<"HealthResponse">;
 export type HistoryEntry = Schema<"HistoryListEntryResponse">;
-export type HistoryInsightWarningPayload =
-  Schema<"HistoryInsightWarningResponse">;
-export type HistoryInsightsAnalyzingPayload =
-  Schema<"HistoryInsightsAnalyzingResponse">;
 export type HistoryInsightsPayload = Schema<"HistoryInsightsResponse">;
 export type HistoryInsightsResult =
   | HistoryInsightsPayload
-  | HistoryInsightsAnalyzingPayload;
+  | Schema<"HistoryInsightsAnalyzingResponse">;
 export type HistoryListPayload = Schema<"HistoryListResponse">;
-export type HistoryRunPayload = Schema<"HistoryRunResponse">;
 export type LanguagePayload = Schema<"LanguageResponse">;
 export type LocationOption = Schema<"LocationOptionResponse">;
 export type RecordingStatusPayload = Schema<"RecordingStatusResponse">;

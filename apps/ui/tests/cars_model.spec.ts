@@ -309,7 +309,9 @@ test("staggered tires show front and rear sizes", () => {
     null,
     null,
   );
-  expect(row.metrics[0].value).toBe("Front 275/35R22 · Rear 315/30R22");
+  expect(row.metrics[0].value).toBe(
+    'settings.car.tires_staggered:{"front":"275/35R22","rear":"315/30R22"}',
+  );
 });
 
 test("guidance shows creation feedback or asks for an active car", () => {
@@ -368,7 +370,6 @@ function specs(overrides: Partial<WizardState> = {}): WizardState {
     ...INITIAL_WIZARD_STATE,
     step: SPECS_STEP,
     brand: "VW",
-    carType: "Hatchback",
     model: "Golf",
     selectedModel: MODEL,
     ...overrides,
@@ -377,7 +378,7 @@ function specs(overrides: Partial<WizardState> = {}): WizardState {
 
 test("tire options format staggered sizes and keep front/rear aspects", () => {
   expect(formatCarLibraryTireOption(TIRE)).toBe(
-    "Front 225/40R18 · Rear 255/35R18",
+    'settings.car.tires_staggered:{"front":"225/40R18","rear":"255/35R18"}',
   );
   expect(tireSetupAspectsFromOption(TIRE)).toMatchObject({
     front_tire_width_mm: 225,
@@ -463,10 +464,10 @@ test("an out-of-range field says which range, and the hint points at it", () => 
   // Empty or unreadable is not a range problem: the existing hints cover it.
   expect(fieldRangeMessage(EMPTY_MANUAL_INPUTS, "rim")).toBeNull();
   expect(fieldRangeMessage({ ...TYPED, topGear: "abc" }, "topGear")).toBeNull();
-  expect(actionHint(specs(), inputs, 0)).toBe(
+  expect(actionHint(specs(), inputs)).toBe(
     "settings.car.finish_value_out_of_range",
   );
-  expect(actionHint(specs(), { ...TYPED, finalDrive: "25" }, 0)).toBe(
+  expect(actionHint(specs(), { ...TYPED, finalDrive: "25" })).toBe(
     "settings.car.finish_value_out_of_range",
   );
 });
@@ -479,25 +480,26 @@ test("the specs step needs a tire size; the ratios are optional but must be read
   expect(canFinish(specs(), TYPED)).toBe(true);
   expect(canFinish(specs({ step: SPECS_STEP - 1 }), TYPED)).toBe(false);
 
-  const hint = (state: WizardState, inputs: typeof TYPED) =>
-    actionHint(state, inputs, 1);
   // Library wheels are never preselected: the hint points at them.
-  expect(hint(specs(), EMPTY_MANUAL_INPUTS)).toBe(
+  expect(actionHint(specs(), EMPTY_MANUAL_INPUTS)).toBe(
     "settings.car.finish_needs_tire_pick",
   );
-  const byHand = specs({ libraryMiss: "brand", selectedModel: null });
-  expect(hint(byHand, EMPTY_MANUAL_INPUTS)).toBe(
+  const byHand = specs({ brandNotInLibrary: true, selectedModel: null });
+  expect(actionHint(byHand, EMPTY_MANUAL_INPUTS)).toBe(
     "settings.car.finish_needs_tire",
   );
-  expect(hint(specs(), { ...TYPED, finalDrive: "-1" })).toBe(
+  expect(actionHint(specs(), { ...TYPED, finalDrive: "-1" })).toBe(
     "settings.car.finish_ratio_invalid",
   );
   // The library has a gearbox the user has not picked yet.
-  expect(hint(specs(), TYPED)).toBe("settings.car.finish_pick_gearbox");
-  expect(actionHint(specs(), TYPED, 0)).toBe("settings.car.finish_ready");
+  expect(actionHint(specs(), TYPED)).toBe("settings.car.finish_pick_gearbox");
+  const noGearboxes = { ...MODEL, gearboxes: [] };
+  expect(actionHint(specs({ selectedModel: noGearboxes }), TYPED)).toBe(
+    "settings.car.finish_ready",
+  );
   // A kept family-default gearbox says what the estimate means for a run.
   const kept = { ...TYPED, finalDrive: "3.94", topGear: "0.79" };
-  expect(hint(specs({ selectedGearbox: GEARBOX }), kept)).toBe(
+  expect(actionHint(specs({ selectedGearbox: GEARBOX }), kept)).toBe(
     "settings.car.estimate.both settings.car.estimate.edit_hint",
   );
 });
@@ -570,10 +572,10 @@ test("each saved spec records where it came from", () => {
   });
 
   // A custom car is all the user's; an unreadable ratio is refused.
-  const custom = specs({ libraryMiss: "brand", selectedModel: null });
+  const custom = specs({ brandNotInLibrary: true, selectedModel: null });
   expect(carRequest(custom, { ...TYPED, rim: "17" })).toEqual({
     name: "VW Golf",
-    type: "Hatchback",
+    type: "Custom",
     aspects: {
       current_gear_ratio: null,
       final_drive_ratio: null,
@@ -599,13 +601,13 @@ test("the wizard asks the powertrain only where the library does not say", () =>
   expect(wizardFuelType({ ...library, fuelType: "EV" })).toBe("PHEV");
 
   // A car entered by hand: the user's pick is saved; unpicked stays unknown.
-  const custom = specs({ libraryMiss: "brand", selectedModel: null });
+  const custom = specs({ brandNotInLibrary: true, selectedModel: null });
   expect(asksPowertrain(custom)).toBe(true);
   expect(carRequest(custom, TYPED)).toMatchObject({ fuel_type: undefined });
   const ev = { ...custom, fuelType: "EV" as const };
   expect(carRequest(ev, TYPED)).toMatchObject({ fuel_type: "EV" });
   // An EV has no top gear: the specs need only the tire size and reduction.
-  expect(actionHint(ev, TYPED, 0)).toBe("settings.car.finish_ready");
+  expect(actionHint(ev, TYPED)).toBe("settings.car.finish_ready");
   expect(summary(ev, { ...TYPED, finalDrive: "9.05" }).rows.at(-1)?.value).toBe(
     'settings.car.wizard_summary_ev_gearbox:{"finalDrive":"9.05"}',
   );
@@ -621,7 +623,7 @@ test("the wizard asks the powertrain only where the library does not say", () =>
   const evPick = specs({ selectedTire: TIRE, selectedGearbox: evGearbox });
   const evInputs = ratioInputsFromGearbox(evGearbox, TYPED);
   expect(evInputs).toMatchObject({ finalDrive: "9.05", topGear: "" });
-  expect(actionHint(evPick, evInputs, 1)).toBe("settings.car.finish_ready");
+  expect(actionHint(evPick, evInputs)).toBe("settings.car.finish_ready");
   // With an official reduction ratio there is nothing to confirm.
   expect(carRequest(evPick, evInputs)).toMatchObject({
     fuel_type: "EV",
@@ -720,7 +722,7 @@ test("editing a car sends only what changed, and clearing a ratio unsets it", ()
   );
   expect(staggered.inputs.tireWidth).toBe("275");
   expect(staggered.target.staggeredTire).toBe(
-    "Front 275/35R22 · Rear 315/30R22",
+    'settings.car.tires_staggered:{"front":"275/35R22","rear":"315/30R22"}',
   );
 });
 
@@ -731,7 +733,7 @@ test("the summary fills in as the wizard advances", () => {
   );
   expect(early.profileName).toBe("settings.car.wizard_summary_pending");
   expect(early.rows).toEqual([
-    { label: "settings.car.wizard_summary_brand", value: "VW" },
+    { label: "settings.car.step_brand_short", value: "VW" },
   ]);
   const done = summary(
     specs({ selectedTire: TIRE, selectedGearbox: GEARBOX }),
@@ -743,7 +745,7 @@ test("the summary fills in as the wizard advances", () => {
     "Golf",
     "Hatchback",
     "settings.car.wizard_summary_not_needed",
-    "Sport · Front 225/40R18 · Rear 255/35R18",
+    'Sport · settings.car.tires_staggered:{"front":"225/40R18","rear":"255/35R18"}',
     '6-speed manual · settings.car.wizard_summary_manual_gearbox:{"finalDrive":"3.94","topGear":"settings.car.ratio_unknown"}',
   ]);
   expect(progressText(SPECS_STEP)).toBe(
@@ -846,7 +848,7 @@ test("the wizard asks the drive layout only where the library does not say", () 
   ).toMatchObject({ drive_layout: "AWD", final_drive_axle: undefined });
 
   // A car entered by hand: the user's pick is saved; "don't know" stays unknown.
-  const custom = specs({ libraryMiss: "brand", selectedModel: null });
+  const custom = specs({ brandNotInLibrary: true, selectedModel: null });
   expect(asksDriveLayout(custom)).toBe(true);
   expect(carRequest(custom, TYPED)).toMatchObject({
     drive_layout: undefined,
@@ -895,7 +897,7 @@ test("the wizard asks the engine only where the library does not say, never for 
   });
 
   // A car entered by hand: the user's pick is saved; "not sure" stays unknown.
-  const custom = specs({ libraryMiss: "brand", selectedModel: null });
+  const custom = specs({ brandNotInLibrary: true, selectedModel: null });
   expect(asksEngine(custom)).toBe(true);
   expect(carRequest(custom, TYPED)).toMatchObject({
     engine_profile: undefined,

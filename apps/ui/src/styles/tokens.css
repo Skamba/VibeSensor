@@ -29,10 +29,12 @@
   --pill-muted-text: #4a4d5a;
   --pill-ok-bg: #dff4e8;
   --pill-ok-text: #0b6a3d;
+  --pill-ok-border: rgba(11, 122, 68, 0.18);
   --pill-warn-bg: #fff3cd;
   --pill-warn-text: #8a6d1d;
   --pill-bad-bg: #fae3e3;
   --pill-bad-text: #8c2b2b;
+  --pill-bad-border: #f0c4c4;
   --button-danger-quiet-surface: #fff4f4;
   --button-danger-quiet-border: #efc1c1;
   --button-danger-quiet-text: #9f1b18;
@@ -108,7 +110,7 @@ body {
 [data-variant="bad"] {
   --variant-surface: var(--pill-bad-bg);
   --variant-text: var(--pill-bad-text);
-  --variant-border: #f0c4c4;
+  --variant-border: var(--pill-bad-border);
 }
 
 [data-readiness-state] {
@@ -122,7 +124,7 @@ body {
 [data-readiness-state="ready"] {
   --readiness-surface: var(--pill-ok-bg);
   --readiness-text: var(--pill-ok-text);
-  --readiness-border: rgba(11, 122, 68, 0.18);
+  --readiness-border: var(--pill-ok-border);
   --readiness-marker-surface: var(--md-sys-color-tertiary);
   --readiness-marker-text: var(--on-fill);
 }
@@ -138,7 +140,7 @@ body {
 [data-readiness-state="blocked"] {
   --readiness-surface: var(--pill-bad-bg);
   --readiness-text: var(--pill-bad-text);
-  --readiness-border: #f0c4c4;
+  --readiness-border: var(--pill-bad-border);
   --readiness-marker-surface: var(--md-sys-color-error);
   --readiness-marker-text: var(--on-fill);
 }

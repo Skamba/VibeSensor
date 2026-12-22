@@ -262,7 +262,7 @@ describe("speed source summary", () => {
       {
         selected: true,
         state: "active",
-        badge: "settings.speed.choice_active",
+        badge: "settings.speed.selected",
       },
     );
     expect(choiceState({ active: false, pending: true, error: false })).toEqual(
@@ -397,7 +397,7 @@ describe("diagnostics", () => {
       gpsStatusEffectiveSpeed: "50.0 km/h",
       gpsStatusLastError: "--",
       gpsStatusReconnect: "2.5s",
-      gpsStatusFallback: "settings.speed.fallback_no",
+      gpsStatusFallback: "yes_no.no",
     });
     const obd: ObdStatusPayload = {
       backoff_active: true,
@@ -436,7 +436,7 @@ describe("diagnostics", () => {
       obdStatusEffectiveCadence: "4.0 Hz",
       obdStatusRequestRtt: "42 ms",
       obdStatusMode: "settings.speed.obd_mode_rpm_priority_backoff",
-      obdStatusBackoff: "settings.speed.fallback_yes",
+      obdStatusBackoff: "yes_no.yes",
       obdStatusRawResponse: "41 0D 32",
       obdStatusDebugHint: "--",
     });

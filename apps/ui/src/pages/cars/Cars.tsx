@@ -24,7 +24,7 @@ function InlineStatePanel(props: {
     <div
       class={
         success
-          ? "empty-state empty-state--inline car-selection-feedback car-selection-feedback--success"
+          ? "empty-state empty-state--inline car-selection-feedback--success"
           : "empty-state empty-state--inline empty-state--actionable"
       }
       role={success ? "status" : undefined}
@@ -99,7 +99,6 @@ function CarTableBody() {
       {rows.map(({ car, ...row }) => (
         <tr
           key={car.id}
-          class={row.isHighlighted ? "car-list-row--highlighted" : undefined}
           data-car-id={car.id}
           data-car-complete={row.isComplete ? "true" : "false"}
           data-highlighted={row.isHighlighted ? "true" : "false"}
@@ -181,7 +180,7 @@ function CarTableBody() {
               {row.isComplete && !row.isActive ? (
                 <button
                   type="button"
-                  class="btn car-activate-btn"
+                  class="btn"
                   data-car-action="activate"
                   data-car-id={car.id}
                   onClick={() => void activateCar(car.id)}
@@ -191,11 +190,7 @@ function CarTableBody() {
               ) : null}
               <button
                 type="button"
-                class={
-                  row.isComplete
-                    ? "btn car-edit-btn"
-                    : "btn btn--primary car-edit-btn"
-                }
+                class={row.isComplete ? "btn" : "btn btn--primary"}
                 data-car-action="edit"
                 data-car-id={car.id}
                 onClick={() => openEditor(car.id)}
@@ -208,7 +203,7 @@ function CarTableBody() {
               </button>
               <button
                 type="button"
-                class="btn btn--danger-quiet car-delete-btn"
+                class="btn btn--danger-quiet"
                 data-car-action="delete"
                 data-car-id={car.id}
                 onClick={() => void deleteCar(car.id)}

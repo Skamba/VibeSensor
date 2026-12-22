@@ -15,7 +15,7 @@ import type {
   SpeedSourcePayload,
   SpeedSourceStatusPayload,
 } from "./api/types";
-import { activeView, isDemoMode, settingsTab } from "./app_store";
+import { activeView, isDemoMode, settingsTabVisible } from "./app_store";
 import { defaultAnalysisSettings } from "./constants";
 import { poll } from "./poll";
 import type { SpeedSourceSnapshot } from "./speed_source";
@@ -138,11 +138,7 @@ export async function loadSpeedSource(): Promise<void> {
   });
 }
 
-const speedTabVisible = computed(
-  () =>
-    activeView.value === "settingsView" &&
-    settingsTab.value === "speedSourceTab",
-);
+const speedTabVisible = settingsTabVisible("speedSourceTab");
 
 // The dashboard readout and the speed page both follow the live status.
 const statusPoll = poll({

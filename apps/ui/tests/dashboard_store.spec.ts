@@ -5,7 +5,7 @@ import type {
   RecordingStatusPayload,
   SpeedSourceStatusPayload,
 } from "../src/api/types";
-import { IDLE_STATUS } from "../src/pages/dashboard/dashboard_model";
+import { IDLE_STATUS } from "../src/pages/dashboard/recording_model";
 import { createDeferred } from "./deferred_test_helpers";
 import { json, route, stubFetch } from "./fetch_stub";
 

@@ -1,7 +1,9 @@
 /** Tire-size formatting and library tire setup aspects. */
 
 import type { CarLibraryTireOption, CarUpsertRequest } from "../../api/types";
+import { isPositiveNumber } from "../../car_references";
 import { fmt } from "../../format";
+import { t } from "../../i18n";
 
 interface TireDimensions {
   width_mm: number;
@@ -10,10 +12,6 @@ interface TireDimensions {
 }
 
 type AspectsRecord = Record<string, number | string | null | undefined>;
-
-function isPositiveNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
 
 export function formatRim(rimIn: number): string {
   return fmt(rimIn, Number.isInteger(rimIn) ? 0 : 1);
@@ -45,7 +43,10 @@ function formatTireSize(size: TireDimensions): string {
 function formatTireSetup(front: TireDimensions, rear: TireDimensions): string {
   return sameSize(front, rear)
     ? formatTireSize(front)
-    : `Front ${formatTireSize(front)} · Rear ${formatTireSize(rear)}`;
+    : t("settings.car.tires_staggered", {
+        front: formatTireSize(front),
+        rear: formatTireSize(rear),
+      });
 }
 
 export function formatCarLibraryTireOption(

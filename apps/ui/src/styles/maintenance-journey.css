@@ -124,7 +124,7 @@
 }
 
 .maintenance-stage[data-stage-state="done"] {
-  border-color: rgba(11, 122, 68, 0.18);
+  border-color: var(--pill-ok-border);
   background: var(--pill-ok-bg);
 }
 
@@ -139,7 +139,7 @@
 }
 
 .maintenance-stage[data-stage-state="attention"] {
-  border-color: #f0c4c4;
+  border-color: var(--pill-bad-border);
   background: var(--pill-bad-bg);
 }
 

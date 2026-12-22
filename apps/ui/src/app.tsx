@@ -252,7 +252,7 @@ function HotspotHint() {
       data-variant="muted"
     >
       <span>{t("shell.hotspot_hint")}</span>
-      <button type="button" class="btn btn--muted" onClick={dismissHotspotHint}>
+      <button type="button" class="btn" onClick={dismissHotspotHint}>
         {t("shell.hotspot_hint_dismiss")}
       </button>
     </div>
@@ -371,7 +371,6 @@ function AdvancedSettings() {
   return (
     <div
       id={ADVANCED_TAB}
-      class="settings-tab-panel settings-advanced"
       role="tabpanel"
       hidden={!isAdvancedSettingsTab(current)}
     >
@@ -408,12 +407,7 @@ function SettingsTab(props: {
   children: ComponentChildren;
 }) {
   return (
-    <div
-      id={props.id}
-      class="settings-tab-panel"
-      role="tabpanel"
-      hidden={settingsTab.value !== props.id}
-    >
+    <div id={props.id} role="tabpanel" hidden={settingsTab.value !== props.id}>
       {props.children}
     </div>
   );

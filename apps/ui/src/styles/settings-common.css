@@ -70,6 +70,9 @@
     rgba(124, 58, 237, 0.03)
   );
 }
+.settings-help-disclosure--banner .settings-help-disclosure__title {
+  font-weight: 900;
+}
 .settings-help-disclosure--inline {
   background: transparent;
   border: 0;

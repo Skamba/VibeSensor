@@ -4,12 +4,6 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { CAPABILITY_MARK_SYMBOL } from "../../capabilities";
 import { FeedbackBlock } from "../../components/feedback";
 import { t } from "../../i18n";
-import type {
-  ActionBarButton,
-  GuidedStep,
-  RecordingModel,
-  SummaryAction,
-} from "./dashboard_model";
 import {
   actionBar,
   advanceGuidedTest,
@@ -18,25 +12,28 @@ import {
   confirmAndStopRecording,
   guidedTest,
   hasLiveSignal,
-  openSummaryTarget,
+  openPage,
   overview,
   recording,
   setup,
   speedReadout,
   startRecording,
 } from "./dashboard_store";
+import type { GuidedStep } from "./guided_model";
+import type { LiveAction } from "./readiness";
+import type { ActionBarButton, RecordingModel } from "./recording_model";
 
 function Stat(props: {
   id?: string;
   labelKey: string;
-  /** A long value (a car name, a location and level): the full row on a phone. */
-  wide?: boolean;
+  /** `wide`: a long value (a car name, a location and level), the full row on a phone. */
+  look?: "wide" | "compact";
   /** A smaller line under a short value (its age, its source). */
   detail?: string | null;
   children: ComponentChildren;
 }) {
   return (
-    <div id={props.id} class={props.wide ? "stat stat--wide" : "stat"}>
+    <div id={props.id} class={props.look ? `stat stat--${props.look}` : "stat"}>
       <div class="stat__label">{t(props.labelKey)}</div>
       <div class="stat__value" data-value>
         {props.children}
@@ -60,7 +57,7 @@ function Overview() {
         <Stat id="liveConnectedSensors" labelKey="dashboard.connected_sensors">
           {model.connectedText}
         </Stat>
-        <Stat id="liveActiveCar" labelKey="dashboard.active_car" wide>
+        <Stat id="liveActiveCar" labelKey="dashboard.active_car" look="wide">
           {model.activeCarText}
         </Stat>
         <Stat id="liveRecordingState" labelKey="dashboard.recording_state">
@@ -76,7 +73,7 @@ function Overview() {
         <Stat
           id="liveStrongestSignal"
           labelKey="dashboard.strongest_signal"
-          wide
+          look="wide"
         >
           {model.strongestText}
         </Stat>
@@ -84,7 +81,7 @@ function Overview() {
           id="liveOrdersHeard"
           labelKey="dashboard.orders_heard"
           detail={t("dashboard.orders_heard_detail")}
-          wide
+          look="wide"
         >
           {model.ordersHeard}
         </Stat>
@@ -136,7 +133,7 @@ function Overview() {
 
 function Summary(props: {
   model: RecordingModel;
-  onAction: (action: SummaryAction) => void;
+  onAction: (action: LiveAction) => void;
 }) {
   const { summaryPanel: panel, summaryText } = props.model;
   return (
@@ -186,18 +183,20 @@ function Progress(props: { model: RecordingModel }) {
     <>
       <div class="mini-label">{t("dashboard.recording_progress")}</div>
       <div class="stat-grid stat-grid--compact">
-        <div id="loggingElapsed" class="stat stat--compact">
-          <div class="stat__label">{t("dashboard.recording_elapsed")}</div>
-          <div class="stat__value" data-value>
-            {model.elapsedText}
-          </div>
-        </div>
-        <div id="loggingSamples" class="stat stat--compact">
-          <div class="stat__label">{t("dashboard.recording_samples")}</div>
-          <div class="stat__value" data-value>
-            {model.samplesText}
-          </div>
-        </div>
+        <Stat
+          id="loggingElapsed"
+          labelKey="dashboard.recording_elapsed"
+          look="compact"
+        >
+          {model.elapsedText}
+        </Stat>
+        <Stat
+          id="loggingSamples"
+          labelKey="dashboard.recording_samples"
+          look="compact"
+        >
+          {model.samplesText}
+        </Stat>
       </div>
       <div
         id="loggingChecklist"
@@ -233,7 +232,7 @@ function Progress(props: { model: RecordingModel }) {
   );
 }
 
-function CapabilityLine() {
+function CapabilityLine(props: { onAction: (action: LiveAction) => void }) {
   const model = capabilities.value;
   if (!model) {
     return null;
@@ -244,7 +243,7 @@ function CapabilityLine() {
         {t("dashboard.capabilities.title")}
       </div>
       <ul class="capture-capabilities__list">
-        {model.items.map((item) => (
+        {model.items.map(({ fix, ...item }) => (
           <li
             key={item.family}
             class="capture-capabilities__item"
@@ -258,19 +257,13 @@ function CapabilityLine() {
             {item.note ? (
               <span class="capture-capabilities__note">{item.note}</span>
             ) : null}
-            {item.fix ? (
+            {fix ? (
               <button
                 type="button"
                 class="btn capture-capabilities__fix"
-                onClick={() =>
-                  openSummaryTarget(
-                    item.fix?.target === "cars"
-                      ? "open-cars"
-                      : "open-speed-source",
-                  )
-                }
+                onClick={() => props.onAction(fix.action)}
               >
-                {item.fix.label}
+                {fix.label}
               </button>
             ) : null}
           </li>
@@ -282,7 +275,7 @@ function CapabilityLine() {
           <button
             type="button"
             class="btn capture-capabilities__fix"
-            onClick={() => openSummaryTarget("open-speed-source")}
+            onClick={() => openPage("open-speed-source")}
           >
             {t("dashboard.capabilities.fix.manual_speed")}
           </button>
@@ -342,7 +335,7 @@ function GuidedTypedInNote(props: { note: string }) {
       <button
         type="button"
         class="btn capture-capabilities__fix"
-        onClick={() => openSummaryTarget("open-speed-source")}
+        onClick={() => openPage("open-speed-source")}
       >
         {t("dashboard.capabilities.fix.manual_speed")}
       </button>
@@ -396,7 +389,7 @@ function GuidedTest() {
       {action ? (
         <button
           id="guidedTestBtn"
-          class="btn btn--secondary"
+          class="btn"
           type="button"
           disabled={model.disabled}
           onClick={() => void advanceGuidedTest(action.phase)}
@@ -448,7 +441,7 @@ function GuidedStepCard() {
  * The first-run checklist at the top of Live: car, speed source, sensors, each
  * with its status and the button that fixes it. Gone once all three are set.
  */
-function SetupCard(props: { onAction: (action: SummaryAction) => void }) {
+function SetupCard(props: { onAction: (action: LiveAction) => void }) {
   const model = setup.value;
   if (!model) {
     return null;
@@ -476,7 +469,7 @@ function SetupCard(props: { onAction: (action: SummaryAction) => void }) {
               {step.state === "done" ? "✓" : ""}
             </span>
             <div class="live-setup__text">
-              <strong class="live-setup__title">{step.title}</strong>
+              <strong>{step.title}</strong>
               <span class="live-setup__status">{step.status}</span>
             </div>
             {step.action ? (
@@ -505,15 +498,15 @@ function SetupCard(props: { onAction: (action: SummaryAction) => void }) {
 function BarButton(props: {
   button: ActionBarButton;
   primary: boolean;
-  onAction: (action: SummaryAction) => void;
+  onAction: (action: LiveAction) => void;
 }) {
   const { button } = props;
-  const tone = props.primary ? "btn--primary" : "btn--muted";
+  const look = props.primary ? "btn btn--primary" : "btn";
   if (button.kind === "start") {
     return (
       <button
         id="startLoggingBtn"
-        class={`btn ${tone}`}
+        class={look}
         type="button"
         disabled={button.disabled}
         onClick={() => void startRecording()}
@@ -539,7 +532,7 @@ function BarButton(props: {
   return (
     <button
       id={action === "open-history" ? "liveOpenHistoryBtn" : "liveNextStepBtn"}
-      class={`btn ${tone}`}
+      class={look}
       type="button"
       data-bar-action={action}
       onClick={() => props.onAction(action)}
@@ -554,7 +547,7 @@ function BarButton(props: {
  * reach wherever the page is scrolled; at the end of the recording card on a
  * wide screen. While recording it turns red with the elapsed time and Stop.
  */
-function ActionBar(props: { onAction: (action: SummaryAction) => void }) {
+function ActionBar(props: { onAction: (action: LiveAction) => void }) {
   const model = actionBar.value;
   // In the bar, so it is on screen right after the Start tap on a phone.
   const { keepAwakeHint } = alerts.value;
@@ -631,7 +624,7 @@ function ActionBar(props: { onAction: (action: SummaryAction) => void }) {
   );
 }
 
-function Recording(props: { onAction: (action: SummaryAction) => void }) {
+function Recording(props: { onAction: (action: LiveAction) => void }) {
   const model = recording.value;
   return (
     <div
@@ -662,7 +655,7 @@ function Recording(props: { onAction: (action: SummaryAction) => void }) {
         </span>
       </div>
       <Progress model={model} />
-      <CapabilityLine />
+      <CapabilityLine onAction={props.onAction} />
       <GuidedTest />
       <ActionBar onAction={props.onAction} />
       {model.blockedReason ? (
@@ -670,7 +663,7 @@ function Recording(props: { onAction: (action: SummaryAction) => void }) {
           {model.blockedReason}
         </p>
       ) : null}
-      {model.showStop || model.startDisabled ? null : (
+      {model.startDisabled ? null : (
         <p id="startHint" class="card__subtle logging-start-hint">
           {t("dashboard.logging.start_hint")}
         </p>
@@ -718,11 +711,11 @@ export function Dashboard(props: {
   spectrum: ComponentChildren;
   onAddCar: () => void;
 }) {
-  const onAction = (action: SummaryAction) => {
+  const onAction = (action: LiveAction) => {
     if (action === "open-add-car") {
       props.onAddCar();
     } else {
-      openSummaryTarget(action);
+      openPage(action);
     }
   };
   const live = hasLiveSignal.value;

@@ -18,6 +18,10 @@ export function formatInt(value: number): string {
   return numberFormat(lang.value).format(Math.round(value));
 }
 
+export function yesNo(value: boolean): string {
+  return t(value ? "yes_no.yes" : "yes_no.no");
+}
+
 /** An amplitude in mg as the report writes it: no grouping, two significant digits under 10 mg. */
 export function formatMg(mg: number): string {
   return fmt(mg, mg < 1 ? 2 : mg < 10 ? 1 : 0);

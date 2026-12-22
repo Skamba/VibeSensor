@@ -11,7 +11,7 @@ import type { FuelType } from "../../capabilities";
 import {
   type CarReferences,
   confidenceProvenance,
-  isWeak,
+  estimateNoteKey,
   type ProvenanceTier,
   provenanceTier,
   type ReferenceProvenance,
@@ -61,12 +61,8 @@ function engineChoice(profile: EngineProfile | undefined): EngineChoice {
   return profile ? `${profile.layout}-${profile.cylinders}` : null;
 }
 
-function engineProfileFromChoice(
-  choice: EngineChoice,
-): NonNullable<EngineProfile> | undefined {
-  if (!choice) {
-    return undefined;
-  }
+/** The engine a choice names. */
+export function engineProfile(choice: string): NonNullable<EngineProfile> {
   const [layout, cylinders] = choice.split("-");
   return {
     layout: layout as NonNullable<EngineProfile>["layout"],
@@ -116,11 +112,9 @@ export interface EditTarget {
 export interface WizardState {
   step: number;
   brand: string;
-  /** The picked library model's body type; empty for a custom car. */
-  carType: string;
   model: string;
-  /** A typed brand is not in the car library, so its lists are skipped. */
-  libraryMiss: "brand" | null;
+  /** A typed brand is not in the car library, so there are no models to list. */
+  brandNotInLibrary: boolean;
   selectedModel: CarLibraryModel | null;
   selectedVariant: CarLibraryVariant | null;
   selectedGearbox: CarLibraryGearbox | null;
@@ -158,9 +152,8 @@ export const EMPTY_MANUAL_INPUTS: ManualInputs = {
 export const INITIAL_WIZARD_STATE: WizardState = {
   step: 0,
   brand: "",
-  carType: "",
   model: "",
-  libraryMiss: null,
+  brandNotInLibrary: false,
   selectedModel: null,
   selectedVariant: null,
   selectedGearbox: null,
@@ -171,19 +164,17 @@ export const INITIAL_WIZARD_STATE: WizardState = {
   engine: null,
 };
 
-export function resolveGearboxes(
-  model: CarLibraryModel | null,
-  variant: CarLibraryVariant | null,
-): CarLibraryGearbox[] {
+/** The gearboxes the library knows for the picked car. */
+export function gearboxOptions(state: WizardState): CarLibraryGearbox[] {
+  const { selectedModel: model, selectedVariant: variant } = state;
   return variant?.gearboxes?.length
     ? variant.gearboxes
     : (model?.gearboxes ?? []);
 }
 
-export function resolveTireOptions(
-  model: CarLibraryModel | null,
-  variant: CarLibraryVariant | null,
-): CarLibraryTireOption[] {
+/** The wheels the library knows for the picked car. */
+export function tireOptions(state: WizardState): CarLibraryTireOption[] {
+  const { selectedModel: model, selectedVariant: variant } = state;
   return variant?.tire_options?.length
     ? variant.tire_options
     : (model?.tire_options ?? []);
@@ -431,14 +422,13 @@ export function specProvenance(
     field: RatioField,
     libraryValue: number | null | undefined,
     libraryConfidence: string | null | undefined,
-    saved: ReferenceProvenance | undefined,
   ): ReferenceProvenance => {
     const value = ratioInput(inputs[field]);
     if (value === null || value === "invalid") {
       return "missing";
     }
     if (editing && sameRatio(inputs[field], editing.original[field])) {
-      return saved ?? "user_confirmed";
+      return editing.provenance[field];
     }
     if (gearbox && libraryValue === value) {
       return confidenceProvenance(libraryConfidence, "unverified");
@@ -464,13 +454,11 @@ export function specProvenance(
       "finalDrive",
       gearbox?.final_drive_ratio,
       gearbox?.final_drive_ratio_confidence,
-      editing?.provenance.finalDrive,
     ),
     topGear: ratio(
       "topGear",
       gearbox?.top_gear_ratio,
       gearbox?.top_gear_ratio_confidence,
-      editing?.provenance.topGear,
     ),
   };
 }
@@ -479,30 +467,7 @@ export function canFinish(state: WizardState, inputs: ManualInputs): boolean {
   return state.step === SPECS_STEP && firstInvalidField(inputs) === null;
 }
 
-/** The consequence of the library estimates in the specs, or `null` without any. */
-export function estimateNoteKey(
-  refs: CarReferences,
-  fuelType: FuelType,
-): string | null {
-  const finalDrive = isWeak(refs.finalDrive);
-  // An EV has no gearbox ratio to estimate: its top gear is not used.
-  const topGear = fuelType !== "EV" && isWeak(refs.topGear);
-  if (finalDrive && topGear) {
-    return "settings.car.estimate.both";
-  }
-  if (finalDrive) {
-    return fuelType === "EV"
-      ? "settings.car.estimate.final_drive_ev"
-      : "settings.car.estimate.final_drive";
-  }
-  return topGear ? "settings.car.estimate.top_gear" : null;
-}
-
-export function actionHint(
-  state: WizardState,
-  inputs: ManualInputs,
-  gearboxCount: number,
-): string {
+export function actionHint(state: WizardState, inputs: ManualInputs): string {
   if (state.step !== SPECS_STEP) {
     return "";
   }
@@ -517,25 +482,25 @@ export function actionHint(
   if (invalid) {
     // Nothing is preselected: the library's wheels are a pick, never a default.
     return t(
-      resolveTireOptions(state.selectedModel, state.selectedVariant).length
+      tireOptions(state).length
         ? "settings.car.finish_needs_tire_pick"
         : "settings.car.finish_needs_tire",
     );
   }
   const refs = specProvenance(state, inputs);
-  const estimate = estimateNoteKey(refs, wizardFuelType(state));
+  const fuelType = wizardFuelType(state);
+  const estimate = estimateNoteKey(refs, fuelType);
   if (estimate) {
     return `${t(estimate)} ${t("settings.car.estimate.edit_hint")}`;
   }
   if (
-    !state.editing &&
-    gearboxCount > 0 &&
+    gearboxOptions(state).length > 0 &&
     !state.selectedGearbox &&
     refs.finalDrive === "missing" &&
-    (refs.topGear === "missing" || wizardFuelType(state) === "EV")
+    (refs.topGear === "missing" || fuelType === "EV")
   ) {
     return t(
-      wizardFuelType(state) === "EV"
+      fuelType === "EV"
         ? "settings.car.finish_pick_gearbox_ev"
         : "settings.car.finish_pick_gearbox",
     );
@@ -643,16 +608,16 @@ export function summary(
     ((!state.selectedModel && Boolean(state.model)) ||
       (state.selectedModel !== null && !state.selectedModel.variants?.length));
   const rows: Array<[string, string | null, number]> = [
-    ["settings.car.wizard_summary_brand", state.brand || null, 1],
-    ["settings.car.wizard_summary_model", state.model || null, 2],
+    ["settings.car.step_brand_short", state.brand || null, 1],
+    ["settings.car.step_model_short", state.model || null, 2],
     // The body type comes with the library model; a custom car has none.
     [
       "settings.car.wizard_summary_type",
-      state.carType || null,
+      state.selectedModel?.type || null,
       Number.POSITIVE_INFINITY,
     ],
     [
-      "settings.car.wizard_summary_variant",
+      "settings.car.step_variant_short",
       state.selectedVariant?.name ||
         (variantImplicit ? t("settings.car.wizard_summary_not_needed") : null),
       SPECS_STEP,
@@ -771,9 +736,7 @@ function libraryFuelType(state: WizardState): FuelType {
     return state.selectedGearbox.fuel_type;
   }
   const fuelTypes = new Set(
-    resolveGearboxes(state.selectedModel, state.selectedVariant).map(
-      (gearbox) => gearbox.fuel_type,
-    ),
+    gearboxOptions(state).map((gearbox) => gearbox.fuel_type),
   );
   return fuelTypes.size === 1 ? [...fuelTypes][0] : null;
 }
@@ -834,6 +797,7 @@ export function carRequest(
     ? state.selectedTire
     : null;
   const fuelType = wizardFuelType(state);
+  const engine = wizardEngine(state);
   const fromLibrary =
     keptTire !== null &&
     gearbox !== null &&
@@ -853,7 +817,7 @@ export function carRequest(
   }
   return {
     name: wizardCarName(state.brand, state.model, variant),
-    type: state.carType || "Custom",
+    type: state.selectedModel?.type || "Custom",
     variant: variant?.name,
     aspects: {
       current_gear_ratio: positive(inputs.topGear),
@@ -872,7 +836,7 @@ export function carRequest(
       fuelType === "EV"
         ? undefined
         : (variant?.engine_profile ??
-          engineProfileFromChoice(wizardEngine(state))),
+          (engine ? engineProfile(engine) : undefined)),
   };
 }
 
@@ -895,6 +859,7 @@ export function editRequest(
 ): CarUpsertRequest {
   const changed = <T>(pick: T | null, saved: T | null | undefined) =>
     pick !== null && pick !== saved ? pick : undefined;
+  const engine = changed(state.engine, engineChoice(car.engine_profile));
   return {
     aspects: {
       ...(sameTire(inputs, original) ? {} : tireAspects(inputs)),
@@ -907,8 +872,6 @@ export function editRequest(
     },
     fuel_type: changed(state.fuelType, car.fuel_type),
     drive_layout: changed(state.driveLayout, car.drive_layout),
-    engine_profile: engineProfileFromChoice(
-      changed(state.engine, engineChoice(car.engine_profile)) ?? null,
-    ),
+    engine_profile: engine ? engineProfile(engine) : undefined,
   };
 }

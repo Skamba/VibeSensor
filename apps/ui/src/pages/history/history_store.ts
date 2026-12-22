@@ -1,4 +1,4 @@
-import { batch, effect, signal } from "@preact/signals";
+import { batch, computed, signal } from "@preact/signals";
 
 import {
   deleteHistoryRun,
@@ -16,12 +16,9 @@ import {
 import { speedUnit } from "../../format";
 import { lang, t } from "../../i18n";
 import { runsChanged } from "../../live_store";
+import { onChange } from "../../on_change";
 import { downloadFile } from "./download";
-import {
-  EMPTY_RUN_DETAIL,
-  postAnalysisReady,
-  type RunDetail,
-} from "./history_model";
+import { EMPTY_RUN_DETAIL, type RunDetail, ready } from "./history_model";
 
 const PREFETCH_CONCURRENCY = 3;
 
@@ -37,9 +34,7 @@ const requestSeq = new Map<string, number>();
 const requestWording = new Map<string, string>();
 
 /** The server words a diagnosis in the UI language and speed unit. */
-function wording(): string {
-  return `${lang.peek()}|${speedUnit.peek()}`;
-}
+const wording = computed(() => `${lang.value}|${speedUnit.value}`);
 
 function updateDetail(runId: string, patch: Partial<RunDetail>): void {
   details.value = {
@@ -48,11 +43,17 @@ function updateDetail(runId: string, patch: Partial<RunDetail>): void {
   };
 }
 
-function dropDetail(runId: string): void {
+/** The run was deleted. */
+function forgetRun(runId: string): void {
   requestSeq.delete(runId);
   requestWording.delete(runId);
   const { [runId]: _dropped, ...rest } = details.value;
-  details.value = rest;
+  batch(() => {
+    details.value = rest;
+    if (expandedRunId.value === runId) {
+      expandedRunId.value = null;
+    }
+  });
 }
 
 /** Loads the run's diagnosis: the row's title and the opened page. A reload
@@ -61,7 +62,7 @@ function dropDetail(runId: string): void {
  * unit is loaded again, so a switch rewords every run whatever else reloads. */
 async function loadDiagnosis(runId: string, force = false): Promise<void> {
   const detail = details.value[runId] ?? EMPTY_RUN_DETAIL;
-  const words = wording();
+  const words = wording.value;
   if (
     !force &&
     (detail.loading || detail.summary) &&
@@ -102,13 +103,13 @@ let prefetchToken = 0;
  */
 async function prefetchDiagnoses(): Promise<void> {
   const token = ++prefetchToken;
-  const ready = runs.value.filter(postAnalysisReady);
-  for (let index = 0; index < ready.length; index += PREFETCH_CONCURRENCY) {
+  const analysed = runs.value.filter((run) => ready(run, "post_analysis"));
+  for (let index = 0; index < analysed.length; index += PREFETCH_CONCURRENCY) {
     if (token !== prefetchToken) {
       return;
     }
     await Promise.all(
-      ready
+      analysed
         .slice(index, index + PREFETCH_CONCURRENCY)
         .map((run) => loadDiagnosis(run.run_id)),
     );
@@ -154,14 +155,7 @@ onViewEnter("historyView", async () => {
 });
 
 // A recording started, stopped, or finished analysis on the dashboard.
-let seenRunsChange = runsChanged.peek();
-effect(() => {
-  const change = runsChanged.value;
-  if (change !== seenRunsChange) {
-    seenRunsChange = change;
-    void refreshHistory();
-  }
-});
+onChange(runsChanged, () => void refreshHistory());
 
 /** Opens or closes a run's diagnosis; a closed run keeps its loaded title. */
 export function toggleRun(runId: string): void {
@@ -179,15 +173,7 @@ export function reloadDiagnosis(runId: string): Promise<void> {
 
 // A language or speed-unit switch reloads every diagnosis: the server words
 // them in both.
-let lastWording = wording();
-effect(() => {
-  const next = `${lang.value}|${speedUnit.value}`;
-  if (next === lastWording) {
-    return;
-  }
-  lastWording = next;
-  void prefetchDiagnoses();
-});
+onChange(wording, () => void prefetchDiagnoses());
 
 /** Deletes one run after confirmation; `name` is its title in the list. */
 export async function deleteRun(runId: string, name: string): Promise<void> {
@@ -200,12 +186,7 @@ export async function deleteRun(runId: string, name: string): Promise<void> {
     showError(errorMessage(error, t("history.delete_failed")));
     return;
   }
-  batch(() => {
-    if (expandedRunId.value === runId) {
-      expandedRunId.value = null;
-    }
-    dropDetail(runId);
-  });
+  forgetRun(runId);
   await refreshHistory();
 }
 
@@ -225,12 +206,7 @@ export async function deleteAllRuns(): Promise<void> {
   for (const runId of ids) {
     try {
       await deleteHistoryRun(runId);
-      batch(() => {
-        if (expandedRunId.value === runId) {
-          expandedRunId.value = null;
-        }
-        dropDetail(runId);
-      });
+      forgetRun(runId);
     } catch (error) {
       failed += 1;
       firstError ||= errorMessage(error, t("history.delete_failed"));

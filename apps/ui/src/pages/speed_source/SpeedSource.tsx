@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "preact/hooks";
 
 import type { SpeedSourceKind } from "../../api/types";
+import { Disclosure } from "../../components/disclosure";
 import {
   FeedbackBlock,
   FeedbackSlot,
@@ -154,42 +155,34 @@ function Choices() {
 /** What each source needs and can test (docs/user_journeys.md §3.4). */
 function Consequences() {
   return (
-    <details
+    <Disclosure
       id="speedSourceConsequences"
-      class="settings-help-disclosure speed-source-consequences"
+      class="speed-source-consequences"
       open
+      title={t("settings.speed.compare.title")}
     >
-      <summary class="settings-help-disclosure__summary">
-        <span class="settings-help-disclosure__heading">
-          <span class="settings-help-disclosure__title">
-            {t("settings.speed.compare.title")}
-          </span>
-        </span>
-      </summary>
-      <div class="settings-help-disclosure__body">
-        {CHOICES.map((choice) => (
-          <dl
-            key={choice.mode}
-            class="speed-source-consequence"
-            data-speed-source-consequence={choice.mode}
-          >
-            <dt class="speed-source-consequence__source">
-              {selectedSourceLabel(choice.mode)}
-            </dt>
-            {(["hardware", "enables", "limits"] as const).map((aspect) => (
-              <dd key={aspect} class="speed-source-consequence__row">
-                <span class="speed-source-consequence__label">
-                  {t(`settings.speed.compare.${aspect}`)}
-                </span>
-                <span>
-                  {t(`settings.speed.compare.${choice.mode}.${aspect}`)}
-                </span>
-              </dd>
-            ))}
-          </dl>
-        ))}
-      </div>
-    </details>
+      {CHOICES.map((choice) => (
+        <dl
+          key={choice.mode}
+          class="speed-source-consequence"
+          data-speed-source-consequence={choice.mode}
+        >
+          <dt class="speed-source-consequence__source">
+            {selectedSourceLabel(choice.mode)}
+          </dt>
+          {(["hardware", "enables", "limits"] as const).map((aspect) => (
+            <dd key={aspect} class="speed-source-consequence__row">
+              <span class="speed-source-consequence__label">
+                {t(`settings.speed.compare.${aspect}`)}
+              </span>
+              <span>
+                {t(`settings.speed.compare.${choice.mode}.${aspect}`)}
+              </span>
+            </dd>
+          ))}
+        </dl>
+      ))}
+    </Disclosure>
   );
 }
 
@@ -257,7 +250,7 @@ function NumberField(props: {
           aria-describedby={props.feedback ? props.feedbackId : undefined}
         />
       </div>
-      <FeedbackSlot id={props.feedbackId} message={props.feedback} compact />
+      <FeedbackSlot id={props.feedbackId} message={props.feedback} />
     </>
   );
 }
@@ -289,7 +282,7 @@ function ObdConfig(props: {
         <button
           id="scanObdDevicesBtn"
           ref={props.scanRef}
-          class="btn btn--secondary"
+          class="btn"
           type="button"
           disabled={busy}
           onClick={() => void scanDevices()}
@@ -336,7 +329,7 @@ function ObdConfig(props: {
             </div>
             <div class="speed-source-device__actions">
               <button
-                class="btn btn--secondary"
+                class="btn"
                 type="button"
                 disabled={busy}
                 data-obd-pair-mac={device.mac_address}
@@ -380,58 +373,48 @@ function Advanced(props: {
   staleRef: (element: HTMLInputElement | null) => void;
 }) {
   return (
-    <details
+    <Disclosure
       id="speedSourceAdvanced"
-      class="settings-help-disclosure speed-source-diagnostics"
+      class="speed-source-diagnostics"
       open={advancedOpen.value || staleTimeoutFeedback.value !== null}
-      onToggle={(event) => {
-        advancedOpen.value = event.currentTarget.open;
+      onToggle={(open) => {
+        advancedOpen.value = open;
       }}
+      title={t("settings.speed.advanced_title")}
+      caption={t("settings.speed.advanced_caption")}
     >
-      <summary class="settings-help-disclosure__summary">
-        <span class="settings-help-disclosure__heading">
-          <span class="settings-help-disclosure__title">
-            {t("settings.speed.advanced_title")}
-          </span>
-          <span class="settings-help-disclosure__caption">
-            {t("settings.speed.advanced_caption")}
-          </span>
-        </span>
-      </summary>
-      <div class="settings-help-disclosure__body">
-        <div
-          id="gpsFallbackPanel"
-          class="speed-source-config"
-          hidden={selectedMode.value === "manual"}
-        >
-          <div class="subtle">{t("settings.speed.gps_intro")}</div>
-          <NumberField
-            id="staleTimeoutInput"
-            label={t("settings.speed.stale_timeout_label")}
-            value={staleTimeoutInput.value}
-            step="1"
-            min="3"
-            max="120"
-            feedbackId="staleTimeoutFeedback"
-            feedback={staleTimeoutFeedback.value}
-            inputRef={props.staleRef}
-            onInput={editStaleTimeout}
-          />
-        </div>
-        <strong class="speed-source-diagnostics__title">
-          {t("settings.speed.status_title")}
-        </strong>
-        <DiagnosticsTable
-          id="gpsStatusPanel"
-          rows={gpsDiagnostics(speedStatus.value)}
-        />
-        <DiagnosticsTable
-          id="obdStatusPanel"
-          rows={obdDiagnostics(obdStatus.value)}
-          hidden={obdStatus.value === null}
+      <div
+        id="gpsFallbackPanel"
+        class="speed-source-config"
+        hidden={selectedMode.value === "manual"}
+      >
+        <div class="subtle">{t("settings.speed.gps_intro")}</div>
+        <NumberField
+          id="staleTimeoutInput"
+          label={t("settings.speed.stale_timeout_label")}
+          value={staleTimeoutInput.value}
+          step="1"
+          min="3"
+          max="120"
+          feedbackId="staleTimeoutFeedback"
+          feedback={staleTimeoutFeedback.value}
+          inputRef={props.staleRef}
+          onInput={editStaleTimeout}
         />
       </div>
-    </details>
+      <strong class="speed-source-diagnostics__title">
+        {t("settings.speed.status_title")}
+      </strong>
+      <DiagnosticsTable
+        id="gpsStatusPanel"
+        rows={gpsDiagnostics(speedStatus.value)}
+      />
+      <DiagnosticsTable
+        id="obdStatusPanel"
+        rows={obdDiagnostics(obdStatus.value)}
+        hidden={obdStatus.value === null}
+      />
+    </Disclosure>
   );
 }
 

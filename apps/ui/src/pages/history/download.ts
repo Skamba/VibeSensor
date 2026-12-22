@@ -1,4 +1,4 @@
-import { ApiError, fetchOrNetworkError } from "../../api/http";
+import { fetchOrNetworkError, throwIfRefused } from "../../api/http";
 
 const REVOKE_DELAY_MS = 1000;
 
@@ -24,18 +24,7 @@ export async function downloadFile(
   fallbackName: string,
 ): Promise<void> {
   const response = await fetchOrNetworkError(url);
-  if (!response.ok) {
-    let detail = `${response.status} ${response.statusText}`;
-    try {
-      const payload = await response.json();
-      if (typeof payload?.detail === "string") {
-        detail = payload.detail;
-      }
-    } catch {
-      // Keep the status text.
-    }
-    throw new ApiError(response.status, detail);
-  }
+  await throwIfRefused(response);
   const objectUrl = URL.createObjectURL(await response.blob());
   const anchor = document.createElement("a");
   anchor.href = objectUrl;

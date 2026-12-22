@@ -10,6 +10,7 @@ import {
 } from "../../app_store";
 import type { Feedback } from "../../components/feedback";
 import { lang, t } from "../../i18n";
+import { onChange } from "../../on_change";
 import {
   type AnalysisTuning,
   activeCar,
@@ -112,13 +113,7 @@ onViewEnter("settingsView", retryLoad);
 
 // Another active car has its own tuning: what is shown (and would be saved)
 // must be that car's, never the previous one's.
-let seenCarId = activeCarId.peek();
-effect(() => {
-  const carId = activeCarId.value;
-  if (carId === seenCarId) {
-    return;
-  }
-  seenCarId = carId;
+onChange(activeCarId, () => {
   analysisRequest += 1;
   if (requested) {
     loadAnalysis().catch((error: unknown) => {

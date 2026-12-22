@@ -8,14 +8,16 @@ import type {
 import {
   type Badge,
   jobStages,
+  phaseLabel,
   type Readiness,
   type ReadinessItem,
+  recoveryReadiness,
   type Stage,
   type StatusRow,
   statusRows,
   type Variant,
 } from "../../components/maintenance";
-import { formatEpochTimestamp, formatInt } from "../../format";
+import { formatEpochTimestamp, formatInt, yesNo } from "../../format";
 import { t } from "../../i18n";
 
 /** Pure text and state derivations for the System update page. */
@@ -35,16 +37,10 @@ interface FailureSummary {
   phaseLabel: string;
   message: string | null;
   detail: string | null;
-  recoveryTitle: string;
-  recoveryDetail: string;
+  /** Which `settings.update.recovery` advice fits the failed phase. */
+  guidance: string;
 }
 
-const STATE_VARIANTS: Record<UpdateStatusPayload["state"], Variant> = {
-  idle: "muted",
-  running: "warn",
-  success: "ok",
-  failed: "bad",
-};
 const ASSET_ISSUE_RE = /asset|artifacts|stale|hash|missing/i;
 const WIFI_STAGES = [
   "validating",
@@ -129,10 +125,7 @@ function normalizePhase(phase: string): string {
 }
 
 export function formatPhase(phase: string): string {
-  const normalized = normalizePhase(phase);
-  const key = `settings.update.phase.${normalized}`;
-  const text = t(key);
-  return text === key ? normalized : text;
+  return phaseLabel("update", normalizePhase(phase));
 }
 
 /** The issue raised in the failed phase, else the most recent issue. */
@@ -152,14 +145,12 @@ export function failureSummary(
     return null;
   }
   const issue = primaryIssue(status);
-  const phase = issue?.phase ?? status.phase;
-  const guidance = RECOVERY_GUIDANCE[normalizePhase(phase)] ?? "generic";
+  const phase = normalizePhase(issue?.phase ?? status.phase);
   return {
     phaseLabel: formatPhase(phase),
     message: issue?.message ?? null,
     detail: issue?.detail ?? null,
-    recoveryTitle: t(`settings.update.recovery.${guidance}.title`),
-    recoveryDetail: t(`settings.update.recovery.${guidance}.detail`),
+    guidance: RECOVERY_GUIDANCE[phase] ?? "generic",
   };
 }
 
@@ -221,51 +212,22 @@ export function startReadiness(view: UpdateView): Readiness {
   const blocked = items.some((item) => item.state === "blocked");
   const failure = view.status ? failureSummary(view.status) : null;
   if (failure) {
-    const captured = failure.message
-      ? failure.detail
-        ? `${failure.message} — ${failure.detail}`
-        : failure.message
-      : failure.detail || failure.phaseLabel;
-    return {
-      title: t("settings.update.recovery.title"),
-      summary: t(
-        blocked
-          ? "settings.update.recovery.summary_blocked"
-          : "settings.update.recovery.summary_retry",
-      ),
-      stateLabel: t(
-        blocked
-          ? "maintenance.readiness.blocked"
-          : "settings.update.state.failed",
-      ),
-      stateVariant: "bad",
-      items: [
-        {
-          label: t("settings.update.recovery.item.failed_step"),
-          detail: failure.phaseLabel,
-          state: "attention",
-        },
-        {
-          label: t("settings.update.recovery.item.captured_detail"),
-          detail: captured,
-          state: "attention",
-        },
-        {
-          label: t("settings.update.recovery.item.next_step"),
-          detail: blocked
-            ? t("settings.update.recovery.item.next_step_blocked")
-            : `${failure.recoveryTitle} — ${failure.recoveryDetail}`,
-          state: blocked ? "blocked" : "attention",
-        },
-      ],
-    };
+    return recoveryReadiness("update", {
+      state: "failed",
+      failedStep: failure.phaseLabel,
+      capturedDetail:
+        [failure.message, failure.detail].filter(Boolean).join(" — ") ||
+        failure.phaseLabel,
+      guidance: failure.guidance,
+      blocked,
+    });
   }
   const running = isRunning(view);
   const readiness = running ? "running" : blocked ? "blocked" : "ready";
   const warned =
     readiness === "ready" && items.some((item) => item.state === "attention");
   return {
-    title: t("settings.update.readiness.title"),
+    title: t("maintenance.readiness.title"),
     summary: t(
       warned
         ? "settings.update.readiness.summary_ready_with_warning"
@@ -328,8 +290,6 @@ export function internetSummary(internet: UsbInternetStatusPayload): string {
 }
 
 export function internetRows(internet: UsbInternetStatusPayload): StatusRow[] {
-  const yesNo = (value: boolean) =>
-    t(value ? "settings.internet.bool.yes" : "settings.internet.bool.no");
   return statusRows([
     ["settings.internet.detected", yesNo(internet.detected)],
     ["settings.internet.usable", yesNo(internet.usable)],
@@ -341,13 +301,6 @@ export function internetRows(internet: UsbInternetStatusPayload): StatusRow[] {
     ["settings.internet.default_route", yesNo(internet.has_default_route)],
     ["settings.internet.diagnostic", internet.diagnostic],
   ]);
-}
-
-export function stateBadge(status: UpdateStatusPayload): Badge {
-  return {
-    text: t(`settings.update.state.${status.state}`),
-    variant: STATE_VARIANTS[status.state],
-  };
 }
 
 function transportValue(status: UpdateStatusPayload): string {
@@ -619,21 +572,4 @@ export function latestAttemptRows(
     ["settings.update.transport_label", transportValue(status)],
     ["settings.update.exit_code", status.exit_code?.toString()],
   ]);
-}
-
-/** Placeholder for the updater log while it has no lines yet. */
-export function logPlaceholder(
-  status: UpdateStatusPayload,
-): { title: string; body: string } | null {
-  if (status.log_tail.length > 0) {
-    return null;
-  }
-  const kind =
-    status.state === "running" || status.state === "failed"
-      ? status.state
-      : "empty";
-  return {
-    title: t(`settings.update.log_${kind}_title`),
-    body: t(`settings.update.log_${kind}_body`),
-  };
 }
