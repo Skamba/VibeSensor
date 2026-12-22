@@ -31,12 +31,6 @@ export const GUIDED_WARM_UP_KM = 20;
 export const GUIDED_WARM_UP_MINUTES = 15;
 export const GUIDED_WARM_UP_ABOVE_KMH = 40;
 
-export const SPECTRUM_DB_MIN = 0;
-export const SPECTRUM_DB_MAX = 100;
-export const SPECTRUM_DB_REFERENCE_AMP_G = 1e-4;
-export const SPECTRUM_MIN_RENDER_AMP_G = 1e-6;
-export const SPECTRUM_TWEEN_DURATION_MS = 180;
-
 export const HISTORY_HEATMAP_POSITIONS = [
   { key: "front_left_wheel", area: "front-left" },
   { key: "front_right_wheel", area: "front-right" },

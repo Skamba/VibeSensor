@@ -3,7 +3,8 @@ import { computed, signal } from "@preact/signals";
 import { getSensorLocations } from "./api/sensors";
 import { defaultLocationCodes } from "./constants";
 import { sensorLayout } from "./sensor_layout";
-import { assignedLocation } from "./sensor_locations";
+import { t } from "./i18n";
+import { assignedLocation, sensorLabel } from "./sensor_locations";
 import type {
   AdaptedSensor,
   RotationalSpeeds,
@@ -42,6 +43,11 @@ export const runsChanged = signal(0);
 /** The sensor's assigned location code, or "" while it is unplaced. */
 export function locationOf(sensor: AdaptedSensor): string {
   return assignedLocation(sensor, locationCodes.value);
+}
+
+/** How Live names a sensor (see `sensorLabel`). */
+export function labelOf(sensor: AdaptedSensor): string {
+  return sensorLabel(sensor, locationOf(sensor), t);
 }
 
 /** The layout of the connected sensors that have a location. */

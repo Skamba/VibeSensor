@@ -169,11 +169,11 @@ build an `/api` URL by hand.
 Frames are prepared synchronously on the main thread (a handful of sensors at
 a few frames per second is cheap).
 
-- `pages/spectrum/frame_preparer.ts` turns the live spectra into aligned dB
-  series with a per-sensor cache; it is the only owner of frame preparation.
-- `pages/spectrum/spectrum_renderer.ts` owns the canvas chart lifecycle
-  (`src/spectrum_chart.ts`, the custom renderer), tweening between frames
-  (`spectrum_animation.ts`), order bands, and the focus marker.
+- `pages/spectrum/spectrum_frame.ts` turns the live spectra into dB traces on
+  one frequency axis and tweens between two frames; `scale.ts` holds the dB/mg
+  conversion, the axis ranges and the ticks.
+- `pages/spectrum/spectrum_chart.ts` draws the canvas: axes, traces, order
+  bands, the focus marker and the cursor.
 - `pages/spectrum/spectrum_store.ts` re-renders on every new spectra object and
   owns trace focus, reference bands, the inspector line, and the overlay; the
   text for those lives in the pure `spectrum_model.ts`.

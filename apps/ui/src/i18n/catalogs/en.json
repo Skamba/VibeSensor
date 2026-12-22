@@ -686,8 +686,6 @@
   "spectrum.loading": "Loading spectrum...",
   "spectrum.stale": "Data is stale. Waiting for fresh frames.",
   "spectrum.empty": "Connected, but no spectrum frames yet.",
-  "spectrum.chart_load_error": "The spectrum chart could not be loaded.",
-  "spectrum.frame_prepare_error": "A spectrum frame could not be drawn.",
   "spectrum.inspector_idle": "Hover the chart or select a trace to inspect the peak.",
   "spectrum.inspector_hover": "{sensor} · {freq} Hz · {value} mg",
   "spectrum.inspector_focus_selected": "Focused: {sensor} · {freq} Hz · {mg} mg ({value} dB above floor)",
